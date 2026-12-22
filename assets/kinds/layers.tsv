@@ -16,17 +16,38 @@ neutral	*	temporary	status	TEMP
 nlcs	tree		shape	GR/BOOM_KROON
 nlcs	tree		label	GR/BOOM	1.8
 nlcs	building		shape	OG/BEBOUWING
-nlcs	building		hatch	OG/BEBOUWING	2.5
-nlcs	sewer_pipe	system=foul	shape	RI/DWA_RIOOLLEIDING
-nlcs	sewer_pipe	system=storm	shape	RI/HWA_RIOOLLEIDING
-nlcs	sewer_pipe	system=combined	shape	RI/GWA_RIOOLLEIDING
+nlcs	building		hatch		2.5
+nlcs	sewer_pipe	flow=pressure	shape	RI/PERSLEIDING
+nlcs	sewer_pipe	flow=vacuum	shape	RI/VACUUMLEIDING
+nlcs	sewer_pipe		shape	RI/{system}_RIOOLLEIDING_{material}_{diameter:mm}
+nlcs	sewer_pipe		shape	RI/{system}_RIOOLLEIDING_{material}
+nlcs	sewer_pipe		shape	RI/{system}_RIOOLLEIDING
 nlcs	sewer_pipe		shape	RI/OVERIG_RIOOLLEIDING
-nlcs	sewer_pipe	system=foul	label	RI/DWA_RIOOLLEIDING	1.8
-nlcs	sewer_pipe	system=storm	label	RI/HWA_RIOOLLEIDING	1.8
-nlcs	sewer_pipe	system=combined	label	RI/GWA_RIOOLLEIDING	1.8
-nlcs	sewer_pipe		label	RI/OVERIG_RIOOLLEIDING	1.8
+nlcs	sewer_pipe		label		1.8
+nlcs	manhole		shape	RI/{system}_RIOOLPUT_{manhole_type}
+nlcs	manhole		shape	RI/{system}_RIOOLPUT
 nlcs	manhole		shape	RI/OVERIG_RIOOLPUT
+nlcs	manhole		label	RI/{system}_PUTNUMMER	1.8
 nlcs	manhole		label	RI/OVERIG_RIOOLPUT	1.8
+nlcs	*	system=foul	word	DWA
+nlcs	*	system=storm	word	HWA
+nlcs	*	system=combined	word	GWA
+nlcs	*	manhole_type=inspection	word	INSPECTIEPUT
+nlcs	*	manhole_type=pumping	word	POMPPUT
+nlcs	*	manhole_type=overflow	word	OVERSTORTPUT
+nlcs	*	manhole_type=blind	word	BLINDEPUT
+nlcs	*	material=concrete	word	BETON
+nlcs	*	material=reinforced_concrete	word	BETON
+nlcs	*	material=vitrified_clay	word	GRES
+nlcs	*	material=pvc	word	PVC
+nlcs	*	material=pe	word	PE
+nlcs	*	material=pp	word	PP
+nlcs	*	material=grp	word	GVK
+nlcs	*	material=cast_iron	word	GIETIJZER
+nlcs	*	material=ductile_iron	word	GIETIJZER
+nlcs	*	material=steel	word	STAAL
+nlcs	*	material=asbestos_cement	word	ASBESTCEMENT
+nlcs	*	material=masonry	word	METSELWERK
 neutral	tree		shape	TREE		3	0.18	CONTINUOUS
 neutral	tree		label	TREE	1.8	3	0.13	CONTINUOUS
 neutral	building		shape	BUILDING		7	0.35	CONTINUOUS
@@ -47,12 +68,25 @@ nlcs	road_surface	surface=block_paving	shape	VH/OPENVERHARDING_BETONSTRAATSTEEN
 nlcs	road_surface	surface=tiles	shape	VH/OPENVERHARDING_TEGEL	
 nlcs	road_surface	surface=brick	shape	VH/OPENVERHARDING_STRAATBAKSTEEN	
 nlcs	road_surface	surface=natural_stone	shape	VH/OPENVERHARDING_NATUURSTEEN	
-nlcs	road_surface	surface=gravel	shape	VH/HALFVERHARDING_GRAVEL	
+nlcs	road_surface	surface=gravel	shape	VH/HALFVERHARDING_GRIND	
+nlcs	road_surface	surface=crushed_brick	shape	VH/HALFVERHARDING_GRAVEL	
 nlcs	road_surface	surface=semi_paved	shape	VH/HALFVERHARDING	
 nlcs	road_surface	surface=unpaved	shape	VH/ONVERHARD	
-nlcs	road_surface		shape	VH/GESLOTENVERHARDING	
-nlcs	road_surface		hatch	VH/GESLOTENVERHARDING	4.0
+nlcs	road_surface	surface=paved	shape	VH/GESLOTENVERHARDING	
+nlcs	road_surface	surface=unit_paving	shape	VH/OPENVERHARDING	
+nlcs	road_surface	surface=concrete_elements	shape	VH/OPENVERHARDING_BETONELEMENT	
+nlcs	road_surface	surface=decorative_paving	shape	VH/OPENVERHARDING_SIERBESTRATING	
+nlcs	road_surface	surface=grass_pavers	shape	VH/HALFVERHARDING_GRASBETONSTEEN	
+nlcs	road_surface	surface=shells	shape	VH/HALFVERHARDING_SCHELP	
+nlcs	road_surface	surface=rubble	shape	VH/HALFVERHARDING_PUIN	
+nlcs	road_surface	surface=bark	shape	VH/ONVERHARD_BOOMSCHORS	
+nlcs	road_surface	surface=sand	shape	VH/ONVERHARD_ZAND	
+nlcs	road_surface	surface=synthetic	shape	VH/GESLOTENVERHARDING_KUNSTSTOF	
+nlcs	road_surface		shape	OG/WEG	
+nlcs	road_surface		hatch		4.0
 nlcs	road_edge		shape	VH/MATERIAALGRENS	
+nlcs	road_centreline		shape	AM/AS_WEG	
+nlcs	road_centreline		label	AM/AS_WEG	1.8
 nlcs	kerb		shape	VH/KANTOPSLUITING	
 nlcs	kerb		label	VH/KANTOPSLUITING	1.8
 nlcs	footway	surface=asphalt	shape	VH/GESLOTENVERHARDING_ASFALT	
@@ -61,11 +95,47 @@ nlcs	footway	surface=block_paving	shape	VH/OPENVERHARDING_BETONSTRAATSTEEN
 nlcs	footway	surface=tiles	shape	VH/OPENVERHARDING_TEGEL	
 nlcs	footway	surface=brick	shape	VH/OPENVERHARDING_STRAATBAKSTEEN	
 nlcs	footway	surface=natural_stone	shape	VH/OPENVERHARDING_NATUURSTEEN	
-nlcs	footway	surface=gravel	shape	VH/HALFVERHARDING_GRAVEL	
+nlcs	footway	surface=gravel	shape	VH/HALFVERHARDING_GRIND	
+nlcs	footway	surface=crushed_brick	shape	VH/HALFVERHARDING_GRAVEL	
 nlcs	footway	surface=semi_paved	shape	VH/HALFVERHARDING	
 nlcs	footway	surface=unpaved	shape	VH/ONVERHARD	
-nlcs	footway		shape	VH/OPENVERHARDING_TEGEL	
-nlcs	footway		hatch	VH/OPENVERHARDING_TEGEL	2.0
+nlcs	footway	surface=paved	shape	VH/GESLOTENVERHARDING	
+nlcs	footway	surface=unit_paving	shape	VH/OPENVERHARDING	
+nlcs	footway	surface=concrete_elements	shape	VH/OPENVERHARDING_BETONELEMENT	
+nlcs	footway	surface=decorative_paving	shape	VH/OPENVERHARDING_SIERBESTRATING	
+nlcs	footway	surface=grass_pavers	shape	VH/HALFVERHARDING_GRASBETONSTEEN	
+nlcs	footway	surface=shells	shape	VH/HALFVERHARDING_SCHELP	
+nlcs	footway	surface=rubble	shape	VH/HALFVERHARDING_PUIN	
+nlcs	footway	surface=bark	shape	VH/ONVERHARD_BOOMSCHORS	
+nlcs	footway	surface=sand	shape	VH/ONVERHARD_ZAND	
+nlcs	footway	surface=synthetic	shape	VH/GESLOTENVERHARDING_KUNSTSTOF	
+nlcs	footway		shape	OG/WEG	
+nlcs	footway		hatch		2.0
+nlcs	open_ground	ground_type=yard	shape	OG/TERREIN_ERF	
+nlcs	open_ground	ground_type=beach	shape	OG/TERREIN_ONBEGROEID_STRAND	
+nlcs	open_ground	ground_type=shifting_sand	shape	OG/TERREIN_ONBEGROEID_ZANDVERSTUIVING	
+nlcs	open_ground	ground_type=natural_sand	shape	OG/TERREIN_ONBEGROEID_ZAND	
+nlcs	open_ground	surface=asphalt	shape	VH/GESLOTENVERHARDING_ASFALT	
+nlcs	open_ground	surface=concrete	shape	VH/GESLOTENVERHARDING_BETON	
+nlcs	open_ground	surface=block_paving	shape	VH/OPENVERHARDING_BETONSTRAATSTEEN	
+nlcs	open_ground	surface=tiles	shape	VH/OPENVERHARDING_TEGEL	
+nlcs	open_ground	surface=brick	shape	VH/OPENVERHARDING_STRAATBAKSTEEN	
+nlcs	open_ground	surface=natural_stone	shape	VH/OPENVERHARDING_NATUURSTEEN	
+nlcs	open_ground	surface=gravel	shape	VH/HALFVERHARDING_GRIND	
+nlcs	open_ground	surface=crushed_brick	shape	VH/HALFVERHARDING_GRAVEL	
+nlcs	open_ground	surface=semi_paved	shape	VH/HALFVERHARDING	
+nlcs	open_ground	surface=unpaved	shape	VH/ONVERHARD	
+nlcs	open_ground	surface=paved	shape	VH/GESLOTENVERHARDING	
+nlcs	open_ground	surface=unit_paving	shape	VH/OPENVERHARDING	
+nlcs	open_ground	surface=concrete_elements	shape	VH/OPENVERHARDING_BETONELEMENT	
+nlcs	open_ground	surface=decorative_paving	shape	VH/OPENVERHARDING_SIERBESTRATING	
+nlcs	open_ground	surface=grass_pavers	shape	VH/HALFVERHARDING_GRASBETONSTEEN	
+nlcs	open_ground	surface=shells	shape	VH/HALFVERHARDING_SCHELP	
+nlcs	open_ground	surface=rubble	shape	VH/HALFVERHARDING_PUIN	
+nlcs	open_ground	surface=bark	shape	VH/ONVERHARD_BOOMSCHORS	
+nlcs	open_ground	surface=sand	shape	VH/ONVERHARD_ZAND	
+nlcs	open_ground	surface=synthetic	shape	VH/GESLOTENVERHARDING_KUNSTSTOF	
+nlcs	open_ground		shape	OG/TERREIN_ONBEGROEID	
 nlcs	water_course	water_type=ditch	shape	OG/WATER_SLOOT	
 nlcs	water_course	water_type=canal	shape	OG/WATER_KANAAL	
 nlcs	water_course	water_type=river	shape	OG/WATER_RIVIER	
@@ -81,7 +151,7 @@ nlcs	water_body	water_type=ditch	shape	OG/WATER_SLOOT
 nlcs	water_body	water_type=stream	shape	OG/WATER_BEEK	
 nlcs	water_body	water_type=harbour	shape	OG/WATER_HAVEN	
 nlcs	water_body		shape	OG/WATER	
-nlcs	water_body		hatch	OG/WATER	2.0
+nlcs	water_body		hatch		2.0
 nlcs	water_body		label	OG/WATER	1.8
 nlcs	bank		shape	GW/TALUD	
 nlcs	bank		hatch	GW/TALUDARCERING	3.0
@@ -143,14 +213,24 @@ nlcs	green_area	cover=shrubs	shape	GR/BEPLANTING_CULTUUR_HEESTERS
 nlcs	green_area	cover=flower_bed	shape	GR/PERK	
 nlcs	green_area	cover=woodland	shape	GR/BEPLANTING_NATUUR_BOS	
 nlcs	green_area		shape	GR/GROENVOORZIENING	
-nlcs	green_area		hatch	GR/GROENVOORZIENING	3.0
+nlcs	green_area		hatch		3.0
+nlcs	fence	fence_type=mesh	shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK_RASTER	
+nlcs	fence	fence_type=wildlife	shape	FV/GELEIDING_WILDRASTER	
 nlcs	fence		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK	
 nlcs	wall	wall_type=retaining	shape	GK/KEERWAND	
 nlcs	wall	wall_type=sheet_pile	shape	GK/KEERWAND_DAMWAND	
 nlcs	wall	wall_type=noise_barrier	shape	KW/KUNSTWERK_GELUIDSWERING_SCHERM	
+nlcs	wall	wall_type=quay	shape	GK/KADEMUUR	
+nlcs	wall	wall_type=bank_protection	shape	GK/BESCHOEIING	
 nlcs	wall		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_MUUR	
+nlcs	wall_area	wall_type=retaining	shape	GK/KEERWAND	
+nlcs	wall_area	wall_type=sheet_pile	shape	GK/KEERWAND_DAMWAND	
+nlcs	wall_area	wall_type=noise_barrier	shape	KW/KUNSTWERK_GELUIDSWERING_SCHERM	
+nlcs	wall_area	wall_type=quay	shape	GK/KADEMUUR	
+nlcs	wall_area	wall_type=bank_protection	shape	GK/BESCHOEIING	
+nlcs	wall_area		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_MUUR	
 nlcs	bridge		shape	KW/KUNSTWERK_BRUG	
-nlcs	bridge		hatch	KW/KUNSTWERK_BRUG	2.0
+nlcs	bridge		hatch		2.0
 nlcs	bridge		label	KW/KUNSTWERK_BRUG	2.5
 nlcs	culvert		shape	KW/KUNSTWERK_DUIKER	
 nlcs	culvert		label	KW/KUNSTWERK_DUIKER	1.8
@@ -171,33 +251,24 @@ nlcs	boundary		shape	KG/GRENS
 nlcs	boundary		label	KG/GRENS	2.5
 nlcs	borehole		shape	MO/ONDERZOEK_BORING	
 nlcs	borehole		label	MO/ONDERZOEK_BORING	1.8
+nlcs	map_text	text_type=street_name	label	OG/BEBOUWING_STRAATNAAM	2.5
+nlcs	map_text	text_type=house_number	label	OG/BEBOUWING_HUISNUMMER	1.8
+nlcs	map_text		label	OG/BEBOUWING	1.8
+nlcs	map_text	text_type=street_name	shape	OG/BEBOUWING_STRAATNAAM	
+nlcs	map_text	text_type=house_number	shape	OG/BEBOUWING_HUISNUMMER	
+nlcs	map_text		shape	OG/BEBOUWING	
 neutral	parcel		shape	PARCEL		1	0.18	CONTINUOUS
 neutral	parcel		label	PARCEL	1.8	1	0.13	CONTINUOUS
-neutral	road_surface	surface=asphalt	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=concrete	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=block_paving	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=tiles	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=brick	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=natural_stone	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=gravel	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=semi_paved	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
-neutral	road_surface	surface=unpaved	shape	ROAD-SURFACE		8	0.18	CONTINUOUS
 neutral	road_surface		shape	ROAD-SURFACE		8	0.18	CONTINUOUS
 neutral	road_surface		hatch	ROAD-SURFACE	4.0	9	0.09	CONTINUOUS
 neutral	road_edge		shape	ROAD-EDGE		7	0.25	CONTINUOUS
+neutral	road_centreline		shape	ROAD-CENTRELINE		10	0.18	CONTINUOUS
+neutral	road_centreline		label	ROAD-CENTRELINE	1.8	10	0.13	CONTINUOUS
 neutral	kerb		shape	KERB		7	0.35	CONTINUOUS
 neutral	kerb		label	KERB	1.8	7	0.13	CONTINUOUS
-neutral	footway	surface=asphalt	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=concrete	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=block_paving	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=tiles	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=brick	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=natural_stone	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=gravel	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=semi_paved	shape	FOOTWAY		8	0.18	CONTINUOUS
-neutral	footway	surface=unpaved	shape	FOOTWAY		8	0.18	CONTINUOUS
 neutral	footway		shape	FOOTWAY		8	0.18	CONTINUOUS
 neutral	footway		hatch	FOOTWAY	2.0	9	0.09	CONTINUOUS
+neutral	open_ground		shape	OPEN-GROUND		33	0.18	CONTINUOUS
 neutral	water_course	water_type=ditch	shape	WATERCOURSE		5	0.25	CONTINUOUS
 neutral	water_course	water_type=canal	shape	WATERCOURSE		5	0.25	CONTINUOUS
 neutral	water_course	water_type=river	shape	WATERCOURSE		5	0.25	CONTINUOUS
@@ -281,6 +352,7 @@ neutral	wall	wall_type=retaining	shape	WALL		7	0.5	CONTINUOUS
 neutral	wall	wall_type=sheet_pile	shape	WALL		7	0.5	CONTINUOUS
 neutral	wall	wall_type=noise_barrier	shape	WALL		7	0.5	CONTINUOUS
 neutral	wall		shape	WALL		7	0.5	CONTINUOUS
+neutral	wall_area		shape	WALL		7	0.5	CONTINUOUS
 neutral	bridge		shape	BRIDGE		7	0.35	CONTINUOUS
 neutral	bridge		hatch	BRIDGE	2.0	8	0.09	CONTINUOUS
 neutral	bridge		label	BRIDGE	2.5	7	0.13	CONTINUOUS
@@ -303,6 +375,9 @@ neutral	boundary		shape	BOUNDARY		6	0.25	CONTINUOUS
 neutral	boundary		label	BOUNDARY	2.5	6	0.13	CONTINUOUS
 neutral	borehole		shape	BOREHOLE		1	0.25	CONTINUOUS
 neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
+neutral	map_text	text_type=street_name	label	MAP-TEXT	2.5	8	0.13	CONTINUOUS
+neutral	map_text		label	MAP-TEXT	1.8	8	0.13	CONTINUOUS
+neutral	map_text		shape	MAP-TEXT		8	0.13	CONTINUOUS
 nlcs	*		frame	AL/PROFIELBALK	2.0
 nlcs	*		cut	AL/VERWIJZING_DOORSNEDE	3.5
 nlcs	*		ground	GW/MAAIVELD	2.0

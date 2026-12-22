@@ -1,0 +1,193 @@
+{
+  "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlc",
+    "checked": "2026-12-22T11:32:47.250423728+01:00",
+    "digest": "2bd81b0ab5accff5",
+    "expect": {
+      "values": [
+        {
+          "equals": "woodland",
+          "id": "G0203.7c7b98d22bd8496ebd9011434f3e01f5",
+          "layer": "begroeidterreindeel",
+          "property": "cover"
+        },
+        {
+          "equals": "shrubs",
+          "id": "G0203.10e437f2c5c042eca034e3490bf12b62",
+          "layer": "begroeidterreindeel",
+          "property": "cover"
+        }
+      ]
+    },
+    "result": "10 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        168175.0,
+        462179.0,
+        168575.0,
+        462579.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-bgt-vegetation",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eind_registratie",
+          "op": "null"
+        },
+        {
+          "field": "fysiek_voorkomen",
+          "op": "in",
+          "value": [
+            "loofbos",
+            "gemengd bos",
+            "naaldbos",
+            "houtwal",
+            "struiken",
+            "rietland",
+            "grasland overig",
+            "heide",
+            "duin",
+            "moeras",
+            "kwelder"
+          ]
+        }
+      ],
+      "name": "begroeidterreindeel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "identity": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "kind": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Kleinste functioneel onafhankelijk stukje van een terrein dat er binnen het objecttype Terrein van NEN 3610 wordt onderscheiden, met aaneengesloten vegetatie."
+      },
+      "properties.cover": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Terreindeel met een vegetatie bestaande uit grassen en of grasachtigen, en met de in graslanden voorkomende kruiden, dat niet in gebruik is voor agrarische doeleinden."
+      },
+      "status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT bevat alleen die objecten die de bestaande situatie in de werkelijkheid representeren."
+      }
+    },
+    "identifier": [
+      "lokaal_id"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind_from": {
+      "field": "status",
+      "map": {
+        "bestaand": "green_area"
+      }
+    },
+    "properties": {
+      "cover": {
+        "from": "fysiek_voorkomen",
+        "map": {
+          "gemengd bos": "woodland",
+          "grasland overig": "grass",
+          "loofbos": "woodland",
+          "naaldbos": "woodland",
+          "rietland": "reed",
+          "struiken": "shrubs"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "De vermelde waarden voor kwaliteit zijn minimumwaarden."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Objecten met een lage positionele nauwkeurigheid: 40 cm x √2 = 56,6 cm, afgerond: 60 cm."
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "bestaand": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Woodland and other vegetation, not farmland (BGT begroeid terreindeel)",
+    "nl": "Bos en overige begroeiing, geen landbouwgrond (BGT)"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Basisregistratie Grootschalige Topografie (BGT)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bgt/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/ba8b66c9-5b11-4a15-90d6-73335029061d/formatters/xml",
+      "https://data.overheid.nl/dataset/84004-basisregistratie-grootschalige-topografie--bgt-",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bgt/ogc/v1"
+}

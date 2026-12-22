@@ -838,12 +838,9 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     let mut free = f64::NEG_INFINITY;
     for item in &items {
         let status = status_of(&item.shown.record);
-        let term = |p: &str| match item.shown.record.value(item.kind, p) {
-            Value::Text(t) => Some(t),
-            _ => None,
-        };
-        let look = looks.look(&item.kind.kind, View::Section, status, &term);
-        let label = looks.look(&item.kind.kind, View::Label, status, &term);
+        let said = |p: &str| Some(item.shown.record.value(item.kind, p));
+        let look = looks.look(&item.kind.kind, View::Section, status, &said);
+        let label = looks.look(&item.kind.kind, View::Label, status, &said);
         let id = item.shown.id;
         for m in &item.marks {
             match m {
@@ -856,7 +853,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
             }
         }
         if item.kind.plan.iter().any(|p| matches!(p, Plan::Hatch)) && !item.hatch.is_empty() {
-            let hatch = looks.look(&item.kind.kind, View::Hatch, status, &term);
+            let hatch = looks.look(&item.kind.kind, View::Hatch, status, &said);
             for outline in &item.hatch {
                 let ring: Vec<XY> = outline.iter().map(|q| pen.xy(*q)).collect();
                 let e = super::plan::hatch(&[ring], looks.paper(hatch.paper), &hatch.layer.name);

@@ -18,9 +18,9 @@ use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
 use crate::things::copies;
 use crate::things::ground::Ground;
-use crate::things::kinds::Kinds;
+use crate::things::kinds::{self, Kinds};
 use crate::things::place::VIEW_PATH;
-use crate::things::record::{self, Read, Record, Status};
+use crate::things::record::{self, Read, Record, Status, Value};
 use crate::things::shape::{Geometry, Ring};
 
 const TABLE: &str = include_str!("../../../assets/kinds/layers.tsv");
@@ -202,20 +202,45 @@ impl Looks {
         }
     }
 
-    pub fn look(&self, kind: &str, view: View, status: Status, term: &dyn Fn(&str) -> Option<String>) -> Look {
+    fn word(&self, kind: &str, property: &str, term: &str) -> Option<&'static str> {
+        rows().iter().find(|r| r.standard == self.standard.code() && r.view == "word" && (r.kind == kind || r.kind == "*") && r.when.as_ref().is_some_and(|(p, t)| p == property && t == term)).map(|r| r.layer.as_str())
+    }
+
+    fn layer_name(&self, kind: &str, template: &str, said: &dyn Fn(&str) -> Option<Value>) -> Option<String> {
+        if !template.contains('{') {
+            return Some(template.to_owned());
+        }
+        let mut name = template.to_owned();
+        for (property, unit) in kinds::placeholders(template).ok()? {
+            let (mark, text) = match (said(&property)?, unit.as_deref()) {
+                (Value::Text(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
+                (Value::Number(metres), Some("mm")) => (format!("{{{property}:mm}}"), format!("{:.0}", metres * 1000.0)),
+                _ => return None,
+            };
+            name = name.replace(&mark, &text);
+        }
+        let known = self.standard != Standard::Nlcs || name.split_once('/').is_some_and(|(group, object)| nlcs::object_by_name(group, object).is_some());
+        known.then_some(name)
+    }
+
+    pub fn look(&self, kind: &str, view: View, status: Status, said: &dyn Fn(&str) -> Option<Value>) -> Look {
         let name = kind.split('@').next().unwrap_or(kind);
-        let fits = |r: &&Row, v: View| {
-            r.standard == self.standard.code() && r.kind == name && r.view == v.code() && r.when.as_ref().is_none_or(|(p, t)| term(p).as_deref() == Some(t.as_str()))
-        };
-        let row = rows().iter().find(|r| fits(r, view)).or_else(|| rows().iter().find(|r| fits(r, View::Shape)));
+        let find = |v: View| rows().iter()
+            .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
+            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
+            .find_map(|r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)));
+        let shape = find(View::Shape);
+        let own = find(view);
+        let layer = own.iter().chain(&shape).map(|(_, layer)| layer.as_str()).find(|layer| !layer.is_empty());
+        let row = own.as_ref().or(shape.as_ref()).map(|(r, _)| *r);
         let (code, status_linetype) = self.status(status);
         let paper = row.and_then(|r| r.paper).unwrap_or(if view == View::Hatch { 2.5 } else { 1.8 });
-        let nlcs_object = row.filter(|_| self.standard == Standard::Nlcs).and_then(|r| r.layer.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
+        let nlcs_object = layer.filter(|_| self.standard == Standard::Nlcs).and_then(|l| l.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
             let discipline = crate::basisdata::NlcsOptions::default().discipline;
             return Look { layer: nlcs::layer(object, status, &discipline, view.element()), paper, listed: true, linetype: status_linetype };
         }
-        let base = row.filter(|_| self.standard == Standard::Neutral).map(|r| r.layer.clone()).unwrap_or_else(|| name.to_uppercase());
+        let base = layer.filter(|_| self.standard == Standard::Neutral).map_or_else(|| name.to_uppercase(), str::to_owned);
         let color = row.and_then(|r| r.color).unwrap_or(7);
         let drawn = self.status_row(status).filter(|_| matches!(view, View::Shape | View::Section));
         let linetype = drawn.map(|r| r.linetype.clone()).filter(|l| !l.is_empty()).or_else(|| row.map(|r| r.linetype.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| "CONTINUOUS".into());
@@ -522,21 +547,7 @@ pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType
 pub(super) type ViewPrint = (u64, u64, String);
 
 pub(super) fn view_print(e: &EntityType) -> ViewPrint {
-    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::{Left, Right}, TextVerticalAlignment::Middle};
-    let aligned = match e {
-        EntityType::Text(t) if matches!(t.vertical_alignment, Middle) && matches!(t.horizontal_alignment, Left | Right)
-            && crate::identity::view_record_of(e).is_some()
-            && crate::identity::view_of(e).is_some_and(|(_, role)| matches!(role.as_str(), "quantity" | "quantity-frame" | "quantity-total")) => {
-            t.alignment_point.map(|at| {
-                let mut text = t.clone();
-                text.insertion_point.x = at.x;
-                text.insertion_point.y = at.y;
-                EntityType::Text(text)
-            })
-        }
-        _ => None,
-    };
-    (bridge::geometry_print(aligned.as_ref().unwrap_or(e)), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
+    (bridge::geometry_print(e), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
 }
 
 fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn) -> bool {

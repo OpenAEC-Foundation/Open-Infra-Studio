@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
-use super::kinds::{Kind, Kinds};
+use super::kinds::{without_revision, Kind, Kinds};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
@@ -186,14 +186,10 @@ struct Here {
     contents: HashMap<(String, String, u64), Uuid>,
 }
 
-fn kind_name(kind: &str) -> String {
-    kind.split('@').next().unwrap_or(kind).to_string()
-}
-
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
         let o = t.record.origin.as_ref()?;
-        let kind = kind_name(&t.kind);
+        let kind = without_revision(&t.kind).to_string();
         match (&o.source, t.stable) {
             (Some(source), true) => self.ids.get(&(kind, o.layer.clone(), source.clone())).copied(),
             _ => self.contents.get(&(kind, o.layer.clone(), o.content)).copied(),
@@ -240,11 +236,7 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn shape_look(kind: &Kind, r: &Record, looks: &Looks) -> Look {
-    let term = |p: &str| match r.effective(p) {
-        Some(Value::Text(t)) => Some(t.clone()),
-        _ => None,
-    };
-    looks.look(&kind.kind, View::Shape, status_of(r), &term)
+    looks.look(&kind.kind, View::Shape, status_of(r), &|p| r.effective(p).cloned())
 }
 
 pub(crate) fn wear(e: &mut EntityType, look: &Look) {
@@ -264,7 +256,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -341,11 +333,12 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut used: BTreeMap<String, Kind> = BTreeMap::new();
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-    let called = request.form.name.get(language).or_else(|| request.form.name.get("en")).cloned().unwrap_or_else(|| request.form.id.clone());
+    let called = request.form.called(language).to_owned();
+    let together = fetch::Together::of(&request.layers);
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
+        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -353,6 +346,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let short: Vec<String> = delivery.short.iter().map(fetch::Short::says).collect();
         let mut report = json!({
             "layer": layer,
+            "called": request.form.layer(layer).and_then(|l| l.label.get(language).or_else(|| l.label.get("en"))),
             "delivered": delivery.features.len(),
             "count": delivery.count,
             "all_fetched": delivery.complete,
@@ -362,8 +356,14 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(missing) = delivery.companions_refused() {
+            report["companions_refused"] = json!(missing);
+        }
         if left_out > 0 {
             report["left_out"] = json!(left_out);
+        }
+        if let Some(why) = delivery.nothing_here() {
+            report["nothing_here"] = json!(why);
         }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
@@ -542,7 +542,7 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
     let mut found = Here::default();
     for e in doc.entities() {
         if let Some(Read::Thing(r)) = record::of(e) {
-            let kind = kind_name(&r.kind);
+            let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {
@@ -778,6 +778,27 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     Ok((report, drawn))
 }
 
+fn called(layer: &Json) -> &str {
+    layer["called"].as_str().or(layer["layer"].as_str()).unwrap_or_default()
+}
+
+fn distinct<'a>(said: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut told = HashSet::new();
+    said.filter(|text| told.insert(*text)).map(str::to_owned).collect()
+}
+
+pub fn nothing_here(report: &Json) -> Vec<String> {
+    let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
+    distinct(layers.iter().filter_map(|l| l["nothing_here"].as_str())).into_iter().map(|why| {
+        let names: Vec<&str> = layers.iter().filter(|l| l["nothing_here"] == *why).map(|l| called(l)).collect();
+        if layers.len() > 1 { format!("{}: {why}", names.join(", ")) } else { why }
+    }).collect()
+}
+
+pub fn companions_refused(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["companions_refused"].as_str()))
+}
+
 pub fn says(report: &Json) -> String {
     let n = |k: &str| report[k].as_u64().unwrap_or(0);
     let mut parts = vec![format!("{}: {} {}", report["form"].as_str().unwrap_or(""), n("placed"), tr("geplaatst", "placed"))];
@@ -801,45 +822,35 @@ pub fn says(report: &Json) -> String {
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
-    for layer in report["layers"].as_array().into_iter().flatten() {
+    parts.extend(nothing_here(report));
+    parts.extend(companions_refused(report));
+    let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
+    let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
+    let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
+    for layer in &layers {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
-        if let Some(n) = layer["left_out"].as_u64() {
-            parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
-        }
-        if layer["left_out_at_supplier"] == true {
-            parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
-        }
-        if let Some(n) = layer["copies"].as_u64() {
-            parts.push(format!("{n} {}", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
-        }
-        parts.extend(meaning::NoStart::ALL.into_iter().filter_map(|why| Some(why.says(layer[why.field()].as_u64()? as usize))));
-        if let Some(n) = layer["repeated_identifiers"].as_u64() {
-            parts.push(format!("{n} {}", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
-        }
-        if let Some(n) = layer["without_identifier"].as_u64() {
-            parts.push(format!("{n} {}", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
-        }
-        if let Some(answered) = layer["use_answered_by"].as_str() {
-            parts.push(answered.to_string());
-        }
-        if let Some(terms) = layer["terms"].as_str() {
-            parts.push(terms.to_string());
-        }
-        if let Some(unstated) = layer["status_unstated"].as_str() {
-            parts.push(unstated.to_string());
-        }
-        for s in layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str) {
-            parts.push(s.to_string());
-        }
-        if let Some(position) = layer["position"]["says"].as_str().filter(|_| layer["position"]["metres"] != 0.0) {
-            parts.push(position.to_string());
-        }
-        let datum = &layer["datum"];
-        if datum["differs"].as_u64().unwrap_or(0) + datum["missing"].as_u64().unwrap_or(0) > 0 {
-            parts.push(format!("{} {} {}, {} {}", tr("hoogtes:", "elevations:"), datum["differs"], tr("in een ander peil dan het project", "in another datum than the project's"), datum["missing"], tr("zonder peil", "without datum")));
-        }
+    }
+    let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
+    parts.extend(counted("left_out", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
+    if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
+        parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
+    }
+    parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
+    parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
+    parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
+    parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
+    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    for layer in &layers {
+        let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
+        parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
+    }
+    parts.extend(distinct(layers.iter().filter(|l| l["position"]["metres"] != 0.0).filter_map(|l| l["position"]["says"].as_str())));
+    let elevations = |key: &str| layers.iter().filter_map(|l| l["datum"][key].as_u64()).sum::<u64>();
+    let (differs, missing) = (elevations("differs"), elevations("missing"));
+    if differs + missing > 0 {
+        parts.push(format!("{} {differs} {}, {missing} {}", tr("hoogtes:", "elevations:"), tr("in een ander peil dan het project", "in another datum than the project's"), tr("zonder peil", "without datum")));
     }
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::record::{Record, Value};
 use crate::lang::tr;
 
 const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
@@ -465,6 +466,16 @@ pub struct Kind {
     pub geometry_defined: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_at_area: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
+}
+
+pub fn everyday(kind: &str, language: &str) -> impl Iterator<Item = &'static str> {
+    let row = include_str!("../../assets/kinds/words.tsv").lines().skip(1).filter_map(|line| {
+        let mut cells = line.split('\t');
+        Some((cells.next()?, cells.next()?, cells.next()?))
+    }).find(|(of, spoken, _)| *of == kind && *spoken == language);
+    row.into_iter().flat_map(|(_, _, words)| words.split(';'))
 }
 
 pub fn token(text: &str) -> bool {
@@ -519,6 +530,19 @@ impl Kind {
         self.property(name).map_or_else(|| called(&BTreeMap::new(), name, language), |p| p.called(name, language))
     }
 
+    pub fn holds(&self, name: &str, value: &Value) -> bool {
+        match (self.property(name), value) {
+            (_, Value::Unknown(_)) => true,
+            (Some(p), Value::Text(term)) if p.value_type() == ValueType::Term => p.terms.contains(term),
+            (p, _) => p.is_some(),
+        }
+    }
+
+    pub fn describes(&self, record: &Record) -> bool {
+        record.properties.iter().all(|(name, values)| values.iter().all(|(_, value)| self.holds(name, value)))
+            && record.relations.iter().all(|(role, _)| self.relations.contains_key(role))
+    }
+
     fn quantity(&self, name: &str) -> Option<Quantity> {
         self.property(name).and_then(|p| p.quantity)
     }
@@ -563,6 +587,9 @@ impl Kind {
         }
         if self.cut_at_area && (self.shape == Shape::Point || self.has_ends()) {
             return Err(fail(&id, tr("Een punt, of een lijn met een begin en een eind, wordt niet afgesneden (cut_at_area).", "A point, or a line with a start and an end, is not cut (cut_at_area).")));
+        }
+        if self.text_only && (self.shape != Shape::Point || !self.plan.iter().any(|p| matches!(p, Plan::Label { .. }))) {
+            return Err(fail(&id, tr("Alleen een punt met een opschrift is enkel tekst (text_only).", "Only a point with a label is text alone (text_only).")));
         }
         if self.has_ends() && self.shape != Shape::Line {
             return Err(fail(&id, tr("Alleen een lijn heeft een begin en een eind (end).", "Only a line has a start and an end (end).")));
@@ -889,6 +916,10 @@ impl Kind {
 
 #[derive(Clone, Debug, Default)]
 pub struct Kinds(Vec<Kind>);
+
+pub fn without_revision(kind: &str) -> &str {
+    kind.split('@').next().unwrap_or(kind)
+}
 
 impl Kinds {
     pub fn shipped() -> Result<Kinds, String> {

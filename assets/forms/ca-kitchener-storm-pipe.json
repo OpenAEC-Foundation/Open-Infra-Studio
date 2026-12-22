@@ -1,0 +1,379 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence - The Corporation of the City of Kitchener.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-sanitary",
+    "checked": "2026-12-22T12:31:59.355143286+01:00",
+    "digest": "d615df99cd7c2cc1",
+    "expect": {
+      "values": [
+        {
+          "equals": 326.41,
+          "id": "206209",
+          "property": "invert_start",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 326.307,
+          "id": "206209",
+          "property": "invert_end",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.6,
+          "id": "206209",
+          "property": "inside_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 325.91,
+          "id": "206379",
+          "property": "invert_start",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 324.728,
+          "id": "206379",
+          "property": "invert_end",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 1.8,
+          "id": "206379",
+          "property": "inside_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 332.937,
+          "id": "3052598",
+          "property": "invert_start",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 332.786,
+          "id": "3052598",
+          "property": "invert_end",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.6,
+          "id": "3052598",
+          "property": "inside_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.6,
+          "id": "206209",
+          "property": "diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 1.8,
+          "id": "206379",
+          "property": "diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.6,
+          "id": "3052598",
+          "property": "diameter",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "137 objects, 22 pieces of evidence found",
+    "sample": {
+      "area": [
+        -80.492,
+        43.449,
+        -80.486,
+        43.453
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "coverage": {
+    "box": [
+      -80.59,
+      43.34,
+      -80.37,
+      43.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-kitchener-storm-pipe",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "PIPE_SHAPE",
+          "op": "=",
+          "value": "ROUND"
+        },
+        {
+          "field": "SUBCATEGORY",
+          "op": "=",
+          "value": "PIPE"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Database maintained field that permanently"
+      },
+      "kind": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Inventory of underground pipes draining surface water"
+      },
+      "properties.diameter": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Inside cross-sectional width of the"
+      },
+      "properties.diameter.missing": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "width was not given or is unknown."
+      },
+      "properties.diameter.unit": {
+        "at": "field WIDTH_MM",
+        "says": "WIDTH_MM"
+      },
+      "properties.flow": {
+        "at": "field CATEGORY",
+        "says": "GRAVITY"
+      },
+      "properties.inside_diameter": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Inside cross-sectional width of the"
+      },
+      "properties.inside_diameter.defined": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Inside cross-sectional width of the"
+      },
+      "properties.inside_diameter.missing": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "width was not given or is unknown."
+      },
+      "properties.inside_diameter.unit": {
+        "at": "field WIDTH_MM",
+        "says": "WIDTH_MM"
+      },
+      "properties.invert_end": {
+        "at": "field DN_INVERT_M",
+        "says": "DN_INVERT_M"
+      },
+      "properties.invert_end.missing": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "invert was not given or is"
+      },
+      "properties.invert_end.unit": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Elevation in metres of the"
+      },
+      "properties.invert_start": {
+        "at": "field UP_INVERT_M",
+        "says": "UP_INVERT_M"
+      },
+      "properties.invert_start.missing": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "invert was not given or is"
+      },
+      "properties.invert_start.unit": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Elevation in metres of the"
+      },
+      "properties.material": {
+        "at": "page https://services1.arcgis.com/qAo1OsXi67t7XgmS/arcgis/rest/services/Storm_Pipes/FeatureServer/0?f=json",
+        "says": "PVC - POLYVINYL CHLORIDE"
+      },
+      "properties.material.missing": {
+        "at": "page https://services1.arcgis.com/qAo1OsXi67t7XgmS/arcgis/rest/services/Storm_Pipes/FeatureServer/0?f=json",
+        "says": "XXX - UNKNOWN"
+      },
+      "properties.system": {
+        "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+        "says": "Inventory of underground pipes draining surface water"
+      },
+      "start": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://services1.arcgis.com/qAo1OsXi67t7XgmS/arcgis/rest/services/Storm_Manholes/FeatureServer/0"
+            },
+            "by": "agent-north-america",
+            "objects": 132,
+            "on": "2026-12-22",
+            "result": "Of 140 pipes in the sample, 132 have both named manholes in the City's manhole layer; for all 132 the first vertex lies at the manhole of UP_STMMANHOLEID and the last at that of DN_STMMANHOLEID, for none the other way round.",
+            "sample": {
+              "area": [
+                -80.492,
+                43.449,
+                -80.486,
+                43.453
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services1.arcgis.com/qAo1OsXi67t7XgmS/arcgis/rest/services/Storm_Manholes/FeatureServer/0"
+            },
+            "by": "checker-pipes",
+            "objects": 79,
+            "on": "2026-12-22",
+            "result": "Of 82 pipes in the area, 73 have both named manholes in the City's manhole layer: for 72 the first vertex lies at the manhole of UP_STMMANHOLEID and the last at that of DN_STMMANHOLEID (within 1 m), for none the other way round; pipe 204432 lies 0.5 m from both either way and decides nothing. Of 7 pipes with one named manhole all 7 agree; 2 name none. City-wide, of 567 pipes with an id divisible by 37, 526 of the 526 that name a manhole agree. Of the 76 pipes in the area with two valid inverts 73 fall from UP to DN, 2 are level, 1 rises.",
+            "sample": {
+              "area": [
+                -80.452,
+                43.398,
+                -80.44,
+                43.406
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "field STATUS",
+        "says": "ACTIVE"
+      }
+    },
+    "identifier": [
+      "STMPIPEID"
+    ],
+    "identity": "unknown",
+    "kind": "sewer_pipe",
+    "properties": {
+      "diameter": {
+        "from": "WIDTH_MM",
+        "missing": [
+          -2
+        ],
+        "unit": "mm"
+      },
+      "flow": {
+        "from": "CATEGORY",
+        "map": {
+          "FORCEMAIN": "pressure",
+          "GRAVITY": "gravity"
+        }
+      },
+      "inside_diameter": {
+        "from": "WIDTH_MM",
+        "missing": [
+          -2
+        ],
+        "unit": "mm"
+      },
+      "invert_end": {
+        "from": "DN_INVERT_M",
+        "missing": [
+          -2
+        ],
+        "range": [
+          260,
+          450
+        ],
+        "unit": "m"
+      },
+      "invert_start": {
+        "from": "UP_INVERT_M",
+        "missing": [
+          -2
+        ],
+        "range": [
+          260,
+          450
+        ],
+        "unit": "m"
+      },
+      "material": {
+        "from": "MATERIAL",
+        "map": {
+          "AC": "asbestos_cement",
+          "CP": "concrete",
+          "CSB": "concrete",
+          "CSP": "steel",
+          "CSU": "concrete",
+          "HDPE": "pe",
+          "PE": "pe",
+          "PP": "pp",
+          "PVC": "pvc",
+          "RCP": "reinforced_concrete",
+          "VCP": "vitrified_clay"
+        },
+        "missing": [
+          "XXX"
+        ]
+      },
+      "system": {
+        "value": "storm"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf",
+          "says": "+/- 1m"
+        }
+      ]
+    },
+    "start": "first_vertex",
+    "status": {
+      "field": "STATUS",
+      "map": {
+        "ACTIVE": "existing",
+        "PLANNED": "planned"
+      }
+    }
+  },
+  "label": {"nl": "Ronde regenwaterriolen (Kitchener)"},
+  "countries": ["CA"],
+  "name": {
+    "en": "Round storm sewer pipes, Kitchener"
+  },
+  "provider": "City of Kitchener",
+  "request_crs": "EPSG:26917",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/bf6cef787e894d1eaadac498a206ae52?f=json",
+        "says": "The information provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the information, including for commercial purposes, subject to the terms below."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/bf6cef787e894d1eaadac498a206ae52?f=json",
+        "says": "The information provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/bf6cef787e894d1eaadac498a206ae52?f=json",
+        "says": "modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/bf6cef787e894d1eaadac498a206ae52?f=json",
+        "says": "modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/bf6cef787e894d1eaadac498a206ae52?f=json",
+      "https://app2.kitchener.ca/appdocs/GISImages/GIS_Web_External/GIS_Metadata_Open_Data/IndividualReports/Storm_Pipes.pdf"
+    ]
+  },
+  "url": "https://services1.arcgis.com/qAo1OsXi67t7XgmS/arcgis/rest/services/Storm_Pipes/FeatureServer"
+}

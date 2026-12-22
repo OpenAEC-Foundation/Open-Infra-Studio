@@ -119,6 +119,7 @@
   },
   "crs": "EPSG:2056",
   "cell": 0.5,
+  "countries": ["CH"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

@@ -150,6 +150,9 @@ pub fn reconcile_only(doc: &CadDocument, checkpoint: &Checkpoint, binds: &HashMa
         };
         let now = fp(&members);
         let fp_ok = record.as_ref().is_some_and(|r| r.fp == now);
+        if !matches!(state, State::Copy(_)) {
+            present.insert(object);
+        }
         if let State::Copy(from) = state {
             let has_body = parts.iter().any(|p| !matches!(p.ring, Some(Ring::Hole(_))));
             if !has_body {
@@ -163,7 +166,6 @@ pub fn reconcile_only(doc: &CadDocument, checkpoint: &Checkpoint, binds: &HashMa
                 findings.push(Finding::Split { from });
             }
         } else if let Some(r) = &record {
-            present.insert(object);
             match checkpoint.things.get(&object) {
                 Some((rev, _)) if r.rev > *rev => findings.push(Finding::Unfinished { rev: r.rev, checkpoint: *rev }),
                 Some((rev, _)) if r.rev < *rev => findings.push(Finding::Behind { rev: r.rev, checkpoint: *rev }),

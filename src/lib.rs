@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "plugin"), allow(dead_code))]
-
 pub mod agent;
 pub mod bridge;
 pub mod commands;
@@ -29,6 +27,7 @@ pub mod riolering;
 mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
+mod pointing;
 mod project;
 pub mod nlcs;
 mod object_data;
@@ -37,11 +36,14 @@ pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
+mod parallel;
 pub mod xmldoc;
 pub mod ui;
 pub mod sources;
 pub(crate) mod memory;
 mod panel;
+
+pub use ocs_plugin_api;
 
 use std::sync::OnceLock;
 
@@ -599,7 +601,7 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     format!("{} {msg}", lang::tr("interne fout:", "internal error:"))
 }
 
-struct OpenInfra;
+pub struct OpenInfra;
 
 fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     if require_site(host).is_none() {
@@ -852,7 +854,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             let path = if geojson {
-                output::write(&path, geoexport::geojson(&feats, &site, &styles)?)?
+                let mut out = output::create(&path)?;
+                geoexport::geojson(&feats, &site, &styles, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.finish()?
             } else {
                 geoexport::geopackage(&feats, &site, &path, &styles)?;
                 path
@@ -995,6 +999,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     } else {
         format!("{b:.5} N {a:.5} E")
     };
+    let typed: Vec<String> = args.iter().map(|w| w.to_string()).collect();
     bridge::spawn_command(move || {
         let placed = if rd && site.crs == RD_NEW {
             site.set_origin(a, b).and_then(|()| site.reproject_origin()).and_then(|()| site.set_origin(a, b))
@@ -1005,13 +1010,33 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
         }
+        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd) {
+            return bridge::error(&swapped);
+        }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
         save_site_reply(site)
     });
 }
 
+fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool) -> Option<String> {
+    let typed_in = if in_rd { RD_NEW } else { &site.crs };
+    let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
+    let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
+    let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]);
+    let mut meant = typed.to_vec();
+    let first = usize::from(in_rd);
+    meant.swap(first, first + 1);
+    let way_out = if in_rd { String::new() } else {
+        let kept: Vec<&str> = typed.iter().map(String::as_str).filter(|w| !w.to_ascii_uppercase().starts_with("EPSG:")).collect();
+        format!(". {} GIS_SITE {} EPSG:<code>", lang::tr("Klopt de plek wel, geef dan ook de EPSG-code van het stelsel daar:", "If the place is right, give the EPSG code of the system there as well:"), kept.join(" "))
+    };
+    swapped.then(|| format!("GIS_SITE {}: {} {}{way_out}", typed.join(" "), lang::tr(
+        "de twee getallen lijken verwisseld; niets is veranderd. Bedoeld is waarschijnlijk GIS_SITE",
+        "the two numbers look swapped; nothing was changed. You probably mean GIS_SITE"), meant.join(" ")))
+}
+
 fn say_with_caution(site: &Site, stored: String) {
-    bridge::info(&[Some(stored), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" "));
+    bridge::info(&[Some(stored), site.outside_caution(), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" "));
 }
 
 fn save_site_reply(site: Site) {
@@ -1274,6 +1299,19 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
     match cmd.split_whitespace().nth(1).map(str::to_owned) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
         Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        Some(word) if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
+            Ok(0) => bridge::info(&lang::tr_format!(
+                "Open Infra vond in deze tekening geen mapnamen van geïmporteerde bestanden. {}",
+                "Open Infra found no folder names of imported files in this drawing. {}",
+                linked_files_note(),
+            )),
+            Ok(n) => bridge::info(&lang::tr_format!(
+                "De mapnamen van geïmporteerde bestanden zijn weggehaald (plaatsen: {n}); de bestandsnamen staan er nog. {} Sla de tekening op.",
+                "The folder names of imported files were taken out (places: {n}); the file names are still there. {} Save the drawing.",
+                linked_files_note(),
+            )),
+            Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
+        }),
         Some(id) => bridge::spawn_command(move || {
             let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
             match import {
@@ -1285,6 +1323,13 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
             }
         }),
     }
+}
+
+fn linked_files_note() -> &'static str {
+    lang::tr(
+        "Gekoppelde afbeeldingen, puntenwolken en tekeningen houden hun map; anders vindt Open CAD Studio ze niet.",
+        "Linked images, point clouds and drawings keep their folder; without it Open CAD Studio cannot find them.",
+    )
 }
 
 struct ImportPickCmd;
@@ -1317,7 +1362,8 @@ impl InteractiveCommand for ImportPickCmd {
 fn import_list() -> String {
     let all = bridge::ImportRecord::all();
     if all.is_empty() {
-        return lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").into();
+        return std::iter::once(lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").to_owned())
+            .chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
     }
     let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
     for import in &all {
@@ -1328,9 +1374,10 @@ fn import_list() -> String {
         lines.push(lang::tr_format!(
             "{}  {}, {count} elementen, laaggroep {}, {when}",
             "{}  {}, {count} elements, layer group {}, {when}",
-            import.id, import.label, import.group,
+            import.id, import.name(), import.group,
         ));
     }
+    lines.extend(bridge::folders_still_inside());
     lines.join("\n")
 }
 
@@ -1341,7 +1388,7 @@ fn import_remove_report(import: &bridge::ImportRecord) {
             let mut message = lang::tr_format!(
                 "Import {} ({}): {count} elementen verwijderd. Ander werk op dezelfde lagen blijft staan.",
                 "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
-                import.label, import.id,
+                import.name(), import.id,
             );
             if !removal.layers.is_empty() {
                 message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
@@ -1690,7 +1737,7 @@ impl OpenInfra {
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=description], \
                  GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
-                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
+                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),
@@ -1701,38 +1748,6 @@ impl OpenInfra {
             },
         }
         true
-    }
-}
-
-#[cfg(all(feature = "plugin", not(target_os = "macos")))]
-ocs_plugin_api::export_plugin!(OpenInfra);
-
-#[cfg(all(feature = "plugin", target_os = "macos"))]
-mod macos_plugin {
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_api_version() -> u32 {
-        ocs_plugin_api::API_VERSION
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_run(socket: *const std::os::raw::c_char) -> i32 {
-        if socket.is_null() {
-            return 2;
-        }
-        let socket = unsafe { std::ffi::CStr::from_ptr(socket) }.to_string_lossy().into_owned();
-        match std::panic::catch_unwind(|| crate::ui::run_macos_plugin(socket)) {
-            Ok(Ok(())) => 0,
-            Ok(Err(e)) => {
-                eprintln!("[plugin] {e}");
-                1
-            }
-            Err(_) => 2,
-        }
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_register() -> *mut Box<dyn ocs_plugin_api::host::BuiltinPlugin> {
-        Box::into_raw(Box::new(Box::new(super::OpenInfra)))
     }
 }
 

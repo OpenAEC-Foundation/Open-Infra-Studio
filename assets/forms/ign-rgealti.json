@@ -922,6 +922,7 @@
   },
   "crs": "EPSG:2154",
   "cell": 1.0,
+  "countries": ["FR"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

@@ -13,11 +13,14 @@ use crate::bridge::{self, Target};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Request};
-use crate::sources::form::{Form, Op};
-use crate::sources::store;
+use crate::sources::form::{Delivery, Form, Op};
+use crate::sources::store::{self, Kept};
+use crate::sources::{heights, image};
 use crate::things::kinds::Kind;
 use crate::things::record::Reason;
 use crate::things::{self, copies, place, present};
+
+const RESOLUTIONS: [f64; 10] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asking {
@@ -48,7 +51,7 @@ pub fn shown(panel: &Panel) -> Vec<usize> {
         let said = format!("{} {}", k.name.to_lowercase(), k.words);
         words.iter().all(|w| said.contains(w.as_str()))
             && subject.is_none_or(|s| k.subject == Some(s))
-            && (panel.covering == 0 || covers(k.coverage, panel.site))
+            && (panel.covering != 0 || covers(k.coverage, panel.site))
     }).map(|(i, _)| i).collect()
 }
 
@@ -109,7 +112,7 @@ fn left_out(form: &Form) -> Vec<String> {
 fn words(form: &Form) -> Words {
     let language = draft::language();
     let kind = form.layers.iter().find_map(|l| form.meaning(&l.name)).and_then(|m| m.kind.clone()).and_then(|k| kinds().get(&k).cloned());
-    Words { name: form.name.get(language).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone()), kind, left_out: left_out(form) }
+    Words { name: form.called(language).to_owned(), kind, left_out: left_out(form) }
 }
 
 pub fn refreshed() -> Result<(), String> {
@@ -131,6 +134,44 @@ pub fn refreshed() -> Result<(), String> {
     panel.present = list;
     panel.questions = questions;
     Ok(())
+}
+
+pub fn resolutions(panel: &Panel) -> Vec<f64> {
+    let finest = panel.detail.map_or(0.0, |d| d.finest);
+    let mut steps: Vec<f64> = RESOLUTIONS.into_iter().filter(|r| *r > finest * 1.01).collect();
+    if finest > 0.0 {
+        steps.insert(0, finest);
+    }
+    steps
+}
+
+fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
+    let asked = PANEL.lock().unwrap().resolution;
+    spawn(Some(host), tr("Vragen hoe fijn de bron is…", "Asking how fine the source is…").into(), move |_| {
+        let seen = store::open(&kept.id).and_then(|(form, _)| match kept.delivery {
+            Delivery::Heights => heights::detail(&form, &site, &area, asked).map(Some),
+            _ => image::detail(&form, &site, &area, asked),
+        });
+        Box::new(move |panel: &mut Panel| match seen {
+            Ok(Some(detail)) => {
+                panel.detail = Some(detail);
+                let gone = panel.resolution.is_some_and(|chosen| !resolutions(panel).contains(&chosen));
+                let then = if gone {
+                    panel.resolution = None;
+                    tr("je keuze bestaat hier niet en staat weer op passend", "your choice does not exist here and is back to what suits").to_owned()
+                } else {
+                    format!("{} {}", tr("dit gebied komt op", "this area comes at"), metres(detail.used))
+                };
+                panel.counted = Some((TextStyle::Normal, format!("{} {}, {then}.", tr("De bron is op zijn fijnst", "The source is at its finest"), metres(detail.finest))));
+            }
+            Ok(None) => panel.counted = Some((TextStyle::Muted, tr("Hoe fijn het beeld is, zegt deze bron niet.", "This source does not say how fine the image is.").into())),
+            Err(e) => panel.counted = Some((TextStyle::Warning, e)),
+        }) as Apply
+    });
+}
+
+pub fn metres(size: f64) -> String {
+    if size < 1.0 { format!("{} cm", (size * 1000.0).round() / 10.0) } else { format!("{} m", (size * 100.0).round() / 100.0) }
 }
 
 pub fn count_now(host: &mut dyn HostApi) {
@@ -155,25 +196,30 @@ pub fn count_now(host: &mut dyn HostApi) {
             return redraw(Some(host));
         }
     };
+    if kept.delivery != Delivery::Objects {
+        return see_detail(host, kept, site, area);
+    }
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total = Some(0u64);
+            let mut total: Option<fetch::Counted> = None;
             let mut failed = None;
-            for layer in layers_of(&form) {
-                match fetch::fetch(Request { form: &form, layer: &layer, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
-                    Ok(d) => total = total.zip(d.count).map(|(a, b)| a + b),
+            let layers = layers_of(&form);
+            let together = fetch::Together::of(&layers);
+            for layer in &layers {
+                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled }) {
+                    Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
                     Err(e) => failed = Some(e.message()),
                 }
             }
-            (total, failed, !left_out(&form).is_empty())
+            (total, failed)
         });
         Box::new(move |panel: &mut Panel| {
             panel.counted = Some(match counted {
-                Ok((_, Some(e), _)) | Err(e) => (TextStyle::Warning, e),
-                Ok((Some(n), None, filtered)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
-                    if filtered { tr(", vóór wat je weglaat", ", before what you leave out") } else { "" })),
-                Ok((None, None, _)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
+                Ok((_, Some(e))) | Err(e) => (TextStyle::Warning, e),
+                Ok((Some(fetch::Counted { objects: Some(n), before_filter }), None)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
+                    if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
+                Ok((_, None)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
             });
         }) as Apply
     });
@@ -233,11 +279,23 @@ pub fn place_now(host: &mut dyn HostApi) {
         redraw(Some(host));
     };
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return fail(host, no_site()) };
+    if kept.delivery != Delivery::Objects {
+        let resolution = PANEL.lock().unwrap().resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+        let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
+        return match asked {
+            Ok(Area { crs, bbox: [w, s, e, n] }) => {
+                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}", kept.id));
+                PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));
+                redraw(Some(host));
+            }
+            Err(e) => fail(host, e),
+        };
+    }
     let prepared = bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
         let area = area(at, &target, &site)?;
         let (form, finished) = store::open(&kept.id)?;
         if !finished {
-            return Err(tr("Deze bron is nog niet af. Maak hem eerst af en sla hem op.", "This source is not finished yet. Finish it and save it first.").to_string());
+            return Err(store::unfinished());
         }
         let layers = layers_of(&form);
         let words = words(&form);
@@ -394,6 +452,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
+    lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
@@ -416,6 +475,9 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     if noted("duplicates") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("duplicates"), tr("objecten kwamen dubbel binnen en staan er één keer in.", "objects arrived twice and are placed once."))));
+    }
+    if noted("taken-as-one") > 0 {
+        lines.push((TextStyle::Normal, format!("{} {}", noted("taken-as-one"), tr("objecten zijn op hun nummer na gelijk aan een ander en staan er één keer in.", "objects equal another one in all but their number and are placed once."))));
     }
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));

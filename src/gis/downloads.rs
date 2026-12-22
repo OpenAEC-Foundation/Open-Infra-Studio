@@ -1,8 +1,38 @@
+use std::cell::RefCell;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, PoisonError, Weak};
+use std::thread::JoinHandle;
 
 pub(crate) const CONNECTIONS: usize = 6;
+
+thread_local! { static RECEIVER: RefCell<Option<Weak<()>>> = const { RefCell::new(None) }; }
+
+pub(crate) struct Ahead<T> {
+    running: JoinHandle<Result<T, String>>,
+    _receiver: Arc<()>,
+}
+
+pub(crate) fn ahead<T: Send + 'static>(fetch: impl FnOnce() -> Result<T, String> + Send + 'static) -> Ahead<T> {
+    let receiver = Arc::new(());
+    let (fetch, watched) = (crate::bridge::carried(fetch), Arc::downgrade(&receiver));
+    let running = std::thread::spawn(move || {
+        RECEIVER.set(Some(watched));
+        fetch()
+    });
+    Ahead { running, _receiver: receiver }
+}
+
+impl<T> Ahead<T> {
+    pub(crate) fn wait(self) -> Result<T, String> {
+        self.running.join().unwrap_or_else(|panic| resume_unwind(panic))
+    }
+}
+
+pub(crate) fn still_wanted() -> Result<(), String> {
+    let gone = RECEIVER.with_borrow(|receiver| receiver.as_ref().is_some_and(|r| r.strong_count() == 0));
+    if gone { Err("nobody waits for this download any more".into()) } else { Ok(()) }
+}
 
 pub(crate) fn side_by_side<Job: Send, Answer: Send, Error>(
     connections: usize,

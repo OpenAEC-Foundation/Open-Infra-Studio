@@ -6,7 +6,7 @@ use super::review::{self, Group};
 use super::{chosen, home, Panel, Part, ID};
 use crate::lang::tr;
 use crate::sources::draft;
-use crate::sources::form::Subject;
+use crate::sources::form::{Delivery, Subject};
 use crate::sources::store;
 
 const CONFLICTS_SHOWN: usize = 20;
@@ -316,7 +316,7 @@ fn filters(panel: &Panel, out: &mut Out) {
         out.controls.push(choice("subject", tr("Onderwerp", "Subject"), options, panel.subject));
     }
     if panel.site.is_some() {
-        let options = vec![tr("Overal", "Anywhere").to_owned(), tr("Bij de projectlocatie", "At the project location").to_owned()];
+        let options = vec![tr("Bij de projectlocatie", "At the project location").to_owned(), tr("Overal", "Anywhere").to_owned()];
         out.controls.push(choice("where", tr("Plaats", "Place"), options, panel.covering));
         out.tooltips.insert("where".into(), tr("Alleen bronnen waarvan het gebied de projectlocatie raakt.", "Only sources whose area touches the project location.").into());
     }
@@ -329,26 +329,20 @@ fn home(panel: &Panel, out: &mut Out) {
     let kept = home::chosen(panel);
     let first = panel.present.is_empty();
     out.controls.push(heading(tr("Uit een bron plaatsen", "Place from a source")));
-    if mine.is_empty() {
+    if first {
         out.controls.push(said(TextStyle::Muted, tr(
-            "Nog geen eigen bronnen. Een bron is een kaartdienst op internet, bijvoorbeeld de bomen van een stad. Een agent beschrijft hem met de GIS_FORM-commando's, iemand anders controleert hem, en daarna staat hij hier om te plaatsen.",
-            "No own sources yet. A source is a map service on the internet, for instance a city's trees. An agent describes it with the GIS_FORM commands, somebody else checks it, and then it stands here to be placed.")));
-    } else {
-        if first {
-            out.controls.push(said(TextStyle::Muted, tr(
-                "Kies een bron en zet hem in de tekening. Elk object krijgt mee wat de leverancier erover zegt; wat hij niet aantoonbaar zegt, blijft onbekend.",
-                "Choose a source and put it in the drawing. Each object takes along what the supplier says about it; what it does not demonstrably say stays unknown.")));
-        }
-        if mine.len() > 1 {
-            filters(panel, out);
-        }
-        let mut options = vec![match shown.len() {
-            0 => tr("— geen bron past bij het zoeken —", "— no source fits the search —").to_owned(),
-            _ => tr("— kies een bron —", "— choose a source —").to_owned(),
-        }];
-        options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
-        out.controls.push(choice("mine", tr("Bron", "Source"), options, panel.picked));
+            "Kies een bron en zet hem in de tekening. Elk object krijgt mee wat de leverancier erover zegt; wat hij niet aantoonbaar zegt, blijft onbekend.",
+            "Choose a source and put it in the drawing. Each object takes along what the supplier says about it; what it does not demonstrably say stays unknown.")));
     }
+    if mine.len() > 1 {
+        filters(panel, out);
+    }
+    let mut options = vec![match shown.len() {
+        0 => tr("— geen bron past bij het zoeken —", "— no source fits the search —").to_owned(),
+        _ => tr("— kies een bron —", "— choose a source —").to_owned(),
+    }];
+    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
+    out.controls.push(choice("mine", tr("Bron", "Source"), options, panel.picked));
     if let Some(kept) = kept.as_ref() {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
         if !about.is_empty() {
@@ -372,6 +366,14 @@ fn home(panel: &Panel, out: &mut Out) {
             out.controls.push(choice("area", tr("Gebied", "Area"), options, panel.area));
             if !panel.view_known {
                 out.tooltips.insert("area".into(), tr("Wat in beeld is, kan pas gekozen worden als Open CAD Studio de tekening getoond heeft.", "What is in view can be chosen only once Open CAD Studio has shown the drawing.").into());
+            }
+            if kept.delivery != Delivery::Objects {
+                let steps = home::resolutions(panel);
+                let mut options = vec![tr("Passend bij bron en gebied", "To suit source and area").to_owned()];
+                options.extend(steps.iter().map(|m| home::metres(*m)));
+                let at = panel.resolution.and_then(|r| steps.iter().position(|s| *s == r)).map_or(0, |i| i + 1);
+                out.controls.push(choice("resolution", tr("Fijnheid", "Detail"), options, at));
+                out.tooltips.insert("resolution".into(), tr("De maat van een pixel van het beeld, of de afstand tussen de hoogtepunten.", "The size of a pixel of the image, or the distance between the height points.").into());
             }
             if let Some((style, line)) = &panel.counted {
                 out.controls.push(said(*style, line.clone()));
@@ -405,9 +407,11 @@ fn home(panel: &Panel, out: &mut Out) {
                 button("key_save", tr("Sleutel vervangen", "Replace the key"), false),
             ]));
         }
-        out.controls.push(button("delete", tr("Uit eigen bronnen verwijderen", "Delete from own sources"), false));
-        if busy_now {
-            out.disabled.push("delete".into());
+        if kept.own {
+            out.controls.push(button("delete", tr("Uit eigen bronnen verwijderen", "Delete from own sources"), false));
+            if busy_now {
+                out.disabled.push("delete".into());
+            }
         }
     } else {
         busy(panel, out, Part::Home);

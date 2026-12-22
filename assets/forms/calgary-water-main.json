@@ -1,0 +1,167 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – City of Calgary.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-calgary",
+    "checked": "2026-12-22T12:05:01.190994529+01:00",
+    "digest": "8c0378d48e70f161",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.1,
+          "id": "b48d94c7-e36f-4415-8c89-9430705600d6",
+          "property": "diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": {
+            "unknown": "unmapped"
+          },
+          "id": "b48d94c7-e36f-4415-8c89-9430705600d6",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": "2003",
+          "id": "b48d94c7-e36f-4415-8c89-9430705600d6",
+          "property": "installed",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "31 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        -114.079,
+        51.041,
+        -114.074,
+        51.044
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "coverage": {
+    "box": [
+      -114.32,
+      50.84,
+      -113.85,
+      51.22
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "calgary-water-main",
+  "layers": [
+    {
+      "name": "w6h9-w33i"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field globalid",
+        "says": "Global Unique identifier"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Water main assets owned and operated by the City of Calgary for the distribution of drinking water."
+      },
+      "properties.diameter": {
+        "at": "field diam",
+        "says": "diameter of water main in mm"
+      },
+      "properties.diameter.defined": {
+        "at": "field diam",
+        "says": "diameter of water main in mm"
+      },
+      "properties.diameter.unit": {
+        "at": "field diam",
+        "says": "diameter of water main in mm"
+      },
+      "properties.installed": {
+        "at": "field year",
+        "says": "install year"
+      },
+      "properties.material": {
+        "at": "field material",
+        "says": "material of water main"
+      },
+      "status": {
+        "at": "field status_ind",
+        "says": "status of asset"
+      }
+    },
+    "identifier": [
+      "globalid"
+    ],
+    "identity": "unknown",
+    "kind": "water_main",
+    "properties": {
+      "diameter": {
+        "from": "diam",
+        "unit": "mm"
+      },
+      "installed": {
+        "from": "year"
+      },
+      "material": {
+        "from": "material",
+        "map": {
+          "PE": "pe",
+          "PVC": "pvc"
+        }
+      }
+    },
+    "status": {
+      "field": "status_ind",
+      "map": {
+        "ACTIVE": "existing",
+        "INACTIVE": "disused",
+        "PLANNED": "planned"
+      }
+    }
+  },
+  "label": {"nl": "Waterleidingen (Calgary)"},
+  "countries": ["CA"],
+  "name": {
+    "en": "Water mains, Calgary"
+  },
+  "provider": "The City of Calgary, Water Services",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "socrata",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.calgary.ca/api/views/w6h9-w33i.json",
+        "says": "See Terms of Use"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "public_sample": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.calgary.ca/api/views/w6h9-w33i.json",
+      "https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa"
+    ]
+  },
+  "url": "https://data.calgary.ca"
+}

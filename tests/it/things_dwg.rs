@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
+use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
@@ -281,4 +282,21 @@ fn a_drawing_with_packed_records_keeps_every_thing_and_value() {
         assert_eq!(open_infra::things::record::of(&again), read, "written again in the form of now");
         assert!(again.common().extended_data.get_record("OPENINFRA_THING").is_none(), "the packed record makes way");
     }
+}
+
+#[test]
+fn things_that_cannot_be_read_are_still_in_the_drawing() {
+    let mut doc = CadDocument::new();
+    let drawn = draw(&mut doc);
+    for e in doc.entities_mut() {
+        let data = &mut e.common_mut().extended_data;
+        if let Some(mut record) = data.remove_record(open_infra::things::record::APP) {
+            record.values = vec![XDataValue::String(r#"{"subject":{"attributes":{"openaec::infra::kind":9}}}"#.into())];
+            data.add_record(record);
+        }
+    }
+    let back = save_and_read(&doc, DxfVersion::AC1032, "unreadable");
+    let report = reconcile(&back, &drawn.journal.checkpoint, &HashMap::new(), &HashSet::from([drawn.delivery]));
+    assert_eq!(report.counts, BTreeMap::from([("broken".to_string(), drawn.things.len())]));
+    assert_eq!((report.things.len(), report.asks), (drawn.things.len(), 0));
 }

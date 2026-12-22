@@ -1,0 +1,2648 @@
+{
+  "attribution": "City of New York, Office of Technology and Innovation (OTI), NYC Open Data",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-review-nyc",
+    "checked": "2026-12-22T14:56:29.832300847+01:00",
+    "digest": "a609a82f6a4aebb4",
+    "expect": {
+      "count": [
+        86,
+        86
+      ],
+      "values": [
+        {
+          "equals": 105.7656,
+          "id": "416984",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 5.4864,
+          "id": "416984",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "existing",
+          "id": "416984",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "981363.9835 195887.0473",
+          "id": "682283",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "981125.7234 195657.2639",
+          "id": "376162",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "981345.2456 196106.7820",
+          "id": "843842",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "980886.9900 196572.2398",
+          "id": "527010",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 20.979,
+          "id": "682283",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 19.559,
+          "id": "497248",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 3.342,
+          "id": "497248",
+          "property": "ground_level",
+          "tolerance": 0.1524
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 7.353,
+          "id": "740191",
+          "property": "ground_level",
+          "tolerance": 0.1524
+        },
+        {
+          "equals": 16.217,
+          "id": "497248",
+          "property": "roof_height",
+          "tolerance": 0.1524
+        },
+        {
+          "equals": 14.995,
+          "id": "843842",
+          "property": "roof_height",
+          "tolerance": 0.1524
+        },
+        {
+          "equals": "existing",
+          "id": "527010",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "86 objects, 16 pieces of evidence found",
+    "sample": {
+      "area": [
+        980800,
+        195600,
+        981900,
+        196670
+      ],
+      "crs": "EPSG:2263"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -74.26,
+      40.49,
+      -73.69,
+      40.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "OpenAI GPT-6",
+  "form": 1,
+  "id": "nyc-buildings",
+  "label": {
+    "nl": "Gebouwen (New York)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "feature_code",
+          "op": "in",
+          "value": [
+            2100,
+            1006,
+            5100,
+            5110
+          ]
+        },
+        {
+          "field": "last_status_type",
+          "op": "!=",
+          "value": "Demolition"
+        }
+      ],
+      "name": "5zhs-2jue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field doitt_id",
+        "says": "Consistent unique identifier assigned by OTI (formerly DOITT)."
+      },
+      "identity": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Use DOITT_ID instead for a consistent key identifying a building."
+      },
+      "kind": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Building footprints represent the full perimeter outline of each building as viewed from directly above."
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.05,
+          "first": {
+            "against": {
+              "address": "https://s-media.nyc.gov/agencies/oti/DA_WISE_GML.zip",
+              "said": {
+                "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+                "says": "New York State Plane Coordinates, Long Island East Zone, NAD83, US foot"
+              }
+            },
+            "by": "lead",
+            "expect": [
+              0.0,
+              0.05
+            ],
+            "objects": 30,
+            "on": "2026-12-16",
+            "points": [
+              {
+                "id": "1003510",
+                "reference": [
+                  1037459.819,
+                  183028.77
+                ],
+                "value": [
+                  -73.808192079327,
+                  40.668896748499
+                ]
+              },
+              {
+                "id": "100426",
+                "reference": [
+                  1031376.74,
+                  177307.359
+                ],
+                "value": [
+                  -73.830160132358,
+                  40.65322723416
+                ]
+              },
+              {
+                "id": "1037113",
+                "reference": [
+                  1039689.788,
+                  175667.981
+                ],
+                "value": [
+                  -73.800214090096,
+                  40.648679365604
+                ]
+              },
+              {
+                "id": "1089977",
+                "reference": [
+                  1042218.369,
+                  184176.315
+                ],
+                "value": [
+                  -73.791028777511,
+                  40.67201661564
+                ]
+              },
+              {
+                "id": "1107008",
+                "reference": [
+                  1035240.821,
+                  182561.282
+                ],
+                "value": [
+                  -73.816194579093,
+                  40.667626659144
+                ]
+              },
+              {
+                "id": "1107291",
+                "reference": [
+                  1030877.411,
+                  176848.916
+                ],
+                "value": [
+                  -73.831962842492,
+                  40.651971553348
+                ]
+              },
+              {
+                "id": "1115020",
+                "reference": [
+                  1025540.193,
+                  181565.763
+                ],
+                "value": [
+                  -73.851168502374,
+                  40.664944737553
+                ]
+              },
+              {
+                "id": "1154461",
+                "reference": [
+                  1034261.127,
+                  182992.686
+                ],
+                "value": [
+                  -73.819722877344,
+                  40.668816351003
+                ]
+              },
+              {
+                "id": "1174698",
+                "reference": [
+                  1029402.326,
+                  183274.054
+                ],
+                "value": [
+                  -73.837235803791,
+                  40.669614757303
+                ]
+              },
+              {
+                "id": "1174709",
+                "reference": [
+                  1034094.561,
+                  183749.973
+                ],
+                "value": [
+                  -73.820317707957,
+                  40.670895871415
+                ]
+              },
+              {
+                "id": "1176356",
+                "reference": [
+                  1033878.541,
+                  184008.012
+                ],
+                "value": [
+                  -73.821082530283,
+                  40.671628601343
+                ]
+              },
+              {
+                "id": "1179093",
+                "reference": [
+                  1033740.48,
+                  184515.571
+                ],
+                "value": [
+                  -73.821588501003,
+                  40.672999248482
+                ]
+              },
+              {
+                "id": "1194848",
+                "reference": [
+                  1032729.86,
+                  182590.741
+                ],
+                "value": [
+                  -73.825245615654,
+                  40.667721623376
+                ]
+              },
+              {
+                "id": "1203407",
+                "reference": [
+                  1041050.32,
+                  184523.46
+                ],
+                "value": [
+                  -73.79523658743,
+                  40.672977020344
+                ]
+              },
+              {
+                "id": "1203641",
+                "reference": [
+                  1030181.888,
+                  179302.095
+                ],
+                "value": [
+                  -73.834452695968,
+                  40.658708616574
+                ]
+              },
+              {
+                "id": "1208068",
+                "reference": [
+                  1038344.778,
+                  183797.399
+                ],
+                "value": [
+                  -73.804995847647,
+                  40.67100109398
+                ]
+              },
+              {
+                "id": "1213052",
+                "reference": [
+                  1033170.967,
+                  184384.035
+                ],
+                "value": [
+                  -73.823642542761,
+                  40.672641379132
+                ]
+              },
+              {
+                "id": "1217524",
+                "reference": [
+                  1032801.833,
+                  184990.492
+                ],
+                "value": [
+                  -73.824968889151,
+                  40.67430799591
+                ]
+              },
+              {
+                "id": "1219201",
+                "reference": [
+                  1025452.64,
+                  184506.13
+                ],
+                "value": [
+                  -73.851466120288,
+                  40.673015786182
+                ]
+              },
+              {
+                "id": "1233378",
+                "reference": [
+                  1038853.744,
+                  184492.374
+                ],
+                "value": [
+                  -73.803155455822,
+                  40.67290551561
+                ]
+              },
+              {
+                "id": "1235318",
+                "reference": [
+                  1033321.18,
+                  183874.638
+                ],
+                "value": [
+                  -73.823104739677,
+                  40.671242369018
+                ]
+              },
+              {
+                "id": "1238010",
+                "reference": [
+                  1033522.977,
+                  184746.985
+                ],
+                "value": [
+                  -73.822364127926,
+                  40.673634306414
+                ]
+              },
+              {
+                "id": "124144",
+                "reference": [
+                  1027936.936,
+                  179860.25
+                ],
+                "value": [
+                  -73.842540368211,
+                  40.660251986683
+                ]
+              },
+              {
+                "id": "1246382",
+                "reference": [
+                  1042006.85,
+                  183740.15
+                ],
+                "value": [
+                  -73.79179502669,
+                  40.670820826525
+                ]
+              },
+              {
+                "id": "1255927",
+                "reference": [
+                  1025772.963,
+                  178636.641
+                ],
+                "value": [
+                  -73.850347507497,
+                  40.656903865011
+                ]
+              },
+              {
+                "id": "132913",
+                "reference": [
+                  1033367.76,
+                  184836.972
+                ],
+                "value": [
+                  -73.822929810445,
+                  40.673883495081
+                ]
+              },
+              {
+                "id": "13329",
+                "reference": [
+                  1029455.405,
+                  181359.097
+                ],
+                "value": [
+                  -73.837057306151,
+                  40.664358362368
+                ]
+              },
+              {
+                "id": "152420",
+                "reference": [
+                  1028401.389,
+                  180514.411
+                ],
+                "value": [
+                  -73.840862059784,
+                  40.662045209171
+                ]
+              },
+              {
+                "id": "156000",
+                "reference": [
+                  1030626.152,
+                  176826.46
+                ],
+                "value": [
+                  -73.832868497846,
+                  40.651911235109
+                ]
+              },
+              {
+                "id": "187953",
+                "reference": [
+                  1034036.417,
+                  184793.581
+                ],
+                "value": [
+                  -73.820519599994,
+                  40.673760661671
+                ]
+              }
+            ],
+            "result": "Of 30 footprints in delivery area 4 of the city's CityGML (south-east Queens), the first portal vertex lies within 5 cm of the city's own ground vertex for 28 after undoing Esri 108190 (median 0.1 mm), and for 0 under a plain conversion (median 0.92 m). The same comparison over 4,342 vertices in delivery area 4 and 10,603 in delivery area 13 gave 4,281 and 10,462 within 1 cm.",
+            "sample": {
+              "area": [
+                -73.8525,
+                40.6477,
+                -73.79,
+                40.6753
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://s-media.nyc.gov/agencies/oti/DA_WISE_GML.zip",
+              "said": {
+                "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+                "says": "New York State Plane Coordinates, Long Island East Zone, NAD83, US foot"
+              }
+            },
+            "by": "checker-nyc",
+            "expect": [
+              0.0,
+              0.05
+            ],
+            "objects": 60,
+            "on": "2026-12-16",
+            "points": [
+              {
+                "id": "998061",
+                "reference": [
+                  1054402.87,
+                  162231.895
+                ],
+                "value": [
+                  -73.747332749092,
+                  40.611695967494
+                ]
+              },
+              {
+                "id": "420554",
+                "reference": [
+                  1024863.69,
+                  150506.49
+                ],
+                "value": [
+                  -73.853793850048,
+                  40.579696758673
+                ]
+              },
+              {
+                "id": "1202190",
+                "reference": [
+                  1025834.999,
+                  150411.489
+                ],
+                "value": [
+                  -73.850297770286,
+                  40.579431495802
+                ]
+              },
+              {
+                "id": "624606",
+                "reference": [
+                  1055542.945,
+                  158873.799
+                ],
+                "value": [
+                  -73.743262025322,
+                  40.602469619348
+                ]
+              },
+              {
+                "id": "1061784",
+                "reference": [
+                  1036225.68,
+                  153507.659
+                ],
+                "value": [
+                  -73.812868193251,
+                  40.587875022167
+                ]
+              },
+              {
+                "id": "1230445",
+                "reference": [
+                  1051138.546,
+                  157650.283
+                ],
+                "value": [
+                  -73.759135133959,
+                  40.599145665549
+                ]
+              },
+              {
+                "id": "998457",
+                "reference": [
+                  1044338.447,
+                  155528.078
+                ],
+                "value": [
+                  -73.783641127418,
+                  40.593369370334
+                ]
+              },
+              {
+                "id": "873080",
+                "reference": [
+                  1052067.523,
+                  158640.038
+                ],
+                "value": [
+                  -73.755779958862,
+                  40.601855271271
+                ]
+              },
+              {
+                "id": "86938",
+                "reference": [
+                  1052152.873,
+                  157389.6
+                ],
+                "value": [
+                  -73.755485173892,
+                  40.59842243212
+                ]
+              },
+              {
+                "id": "794134",
+                "reference": [
+                  1015234.053,
+                  145713.912
+                ],
+                "value": [
+                  -73.88848206152,
+                  40.566580962331
+                ]
+              },
+              {
+                "id": "407600",
+                "reference": [
+                  1024448.498,
+                  148400.893
+                ],
+                "value": [
+                  -73.855301043675,
+                  40.573919207543
+                ]
+              },
+              {
+                "id": "1205723",
+                "reference": [
+                  1025290.812,
+                  149651.876
+                ],
+                "value": [
+                  -73.8522614197,
+                  40.577349046307
+                ]
+              },
+              {
+                "id": "146665",
+                "reference": [
+                  1026391.65,
+                  149591.93
+                ],
+                "value": [
+                  -73.848298970755,
+                  40.577179342884
+                ]
+              },
+              {
+                "id": "272060",
+                "reference": [
+                  1046532.476,
+                  157330.56
+                ],
+                "value": [
+                  -73.775724510027,
+                  40.598301658264
+                ]
+              },
+              {
+                "id": "216380",
+                "reference": [
+                  1055078.808,
+                  156992.516
+                ],
+                "value": [
+                  -73.744953188389,
+                  40.597309621223
+                ]
+              },
+              {
+                "id": "667950",
+                "reference": [
+                  1006224.135,
+                  142926.109
+                ],
+                "value": [
+                  -73.920920053562,
+                  40.558955888261
+                ]
+              },
+              {
+                "id": "806962",
+                "reference": [
+                  1047799.544,
+                  162204.124
+                ],
+                "value": [
+                  -73.771116011226,
+                  40.611669561513
+                ]
+              },
+              {
+                "id": "1175544",
+                "reference": [
+                  1052256.627,
+                  160364.967
+                ],
+                "value": [
+                  -73.755081603211,
+                  40.606588383115
+                ]
+              },
+              {
+                "id": "681865",
+                "reference": [
+                  1024191.807,
+                  149609.837
+                ],
+                "value": [
+                  -73.856217895227,
+                  40.57723867718
+                ]
+              },
+              {
+                "id": "898557",
+                "reference": [
+                  1050917.182,
+                  156926.433
+                ],
+                "value": [
+                  -73.759939409729,
+                  40.5971605188
+                ]
+              },
+              {
+                "id": "208057",
+                "reference": [
+                  1005803.955,
+                  142448.486
+                ],
+                "value": [
+                  -73.922433736077,
+                  40.557645937072
+                ]
+              },
+              {
+                "id": "942764",
+                "reference": [
+                  1040643.143,
+                  156269.137
+                ],
+                "value": [
+                  -73.796940562812,
+                  40.595427704361
+                ]
+              },
+              {
+                "id": "1101580",
+                "reference": [
+                  1040328.617,
+                  153375.901
+                ],
+                "value": [
+                  -73.79809711837,
+                  40.587488366367
+                ]
+              },
+              {
+                "id": "25163",
+                "reference": [
+                  1004497.132,
+                  141391.965
+                ],
+                "value": [
+                  -73.927139849632,
+                  40.554749070072
+                ]
+              },
+              {
+                "id": "341832",
+                "reference": [
+                  1023927.164,
+                  148327.82
+                ],
+                "value": [
+                  -73.857178086034,
+                  40.573720985034
+                ]
+              },
+              {
+                "id": "720023",
+                "reference": [
+                  1027335.78,
+                  150885.252
+                ],
+                "value": [
+                  -73.844892034629,
+                  40.580724714452
+                ]
+              },
+              {
+                "id": "461146",
+                "reference": [
+                  1026067.56,
+                  150145.72
+                ],
+                "value": [
+                  -73.849454702103,
+                  40.578703434116
+                ]
+              },
+              {
+                "id": "304699",
+                "reference": [
+                  1048056.578,
+                  156748.429
+                ],
+                "value": [
+                  -73.770241796225,
+                  40.5966929906
+                ]
+              },
+              {
+                "id": "687984",
+                "reference": [
+                  1039101.617,
+                  154665.785
+                ],
+                "value": [
+                  -73.802504300708,
+                  40.591036509259
+                ]
+              },
+              {
+                "id": "1159407",
+                "reference": [
+                  1047885.003,
+                  156058.362
+                ],
+                "value": [
+                  -73.770869438531,
+                  40.594799731749
+                ]
+              },
+              {
+                "id": "909549",
+                "reference": [
+                  1021186.373,
+                  203962.815
+                ],
+                "value": [
+                  -73.86673926495,
+                  40.726438617607
+                ]
+              },
+              {
+                "id": "416748",
+                "reference": [
+                  1024269.206,
+                  201997.579
+                ],
+                "value": [
+                  -73.855628464171,
+                  40.721031117909
+                ]
+              },
+              {
+                "id": "1242989",
+                "reference": [
+                  1032315.296,
+                  209229.792
+                ],
+                "value": [
+                  -73.826549858324,
+                  40.740841677213
+                ]
+              },
+              {
+                "id": "553410",
+                "reference": [
+                  1013509.038,
+                  207161.27
+                ],
+                "value": [
+                  -73.894424269282,
+                  40.735246314094
+                ]
+              },
+              {
+                "id": "1169146",
+                "reference": [
+                  1026164.681,
+                  198695.968
+                ],
+                "value": [
+                  -73.848810933908,
+                  40.71196021959
+                ]
+              },
+              {
+                "id": "959626",
+                "reference": [
+                  1020219.71,
+                  209611.17
+                ],
+                "value": [
+                  -73.870196672151,
+                  40.741945930486
+                ]
+              },
+              {
+                "id": "782535",
+                "reference": [
+                  1029057.422,
+                  200124.164
+                ],
+                "value": [
+                  -73.838367040721,
+                  40.715866094216
+                ]
+              },
+              {
+                "id": "24180",
+                "reference": [
+                  1013019.08,
+                  209339.921
+                ],
+                "value": [
+                  -73.896182894,
+                  40.741227773244
+                ]
+              },
+              {
+                "id": "676027",
+                "reference": [
+                  1022615.096,
+                  214367.456
+                ],
+                "value": [
+                  -73.861525262826,
+                  40.754990658015
+                ]
+              },
+              {
+                "id": "390803",
+                "reference": [
+                  1019918.977,
+                  208290.688
+                ],
+                "value": [
+                  -73.871288933631,
+                  40.738322757782
+                ]
+              },
+              {
+                "id": "1230597",
+                "reference": [
+                  1020799.056,
+                  201736.381
+                ],
+                "value": [
+                  -73.868148749074,
+                  40.720329210219
+                ]
+              },
+              {
+                "id": "53382",
+                "reference": [
+                  1031755.7,
+                  208066.45
+                ],
+                "value": [
+                  -73.828577463383,
+                  40.737651622499
+                ]
+              },
+              {
+                "id": "197574",
+                "reference": [
+                  1020594.801,
+                  202127.836
+                ],
+                "value": [
+                  -73.868883495809,
+                  40.721404499165
+                ]
+              },
+              {
+                "id": "141642",
+                "reference": [
+                  1020032.42,
+                  202088.56
+                ],
+                "value": [
+                  -73.870912553436,
+                  40.721298989115
+                ]
+              },
+              {
+                "id": "570905",
+                "reference": [
+                  1021921.492,
+                  197956.686
+                ],
+                "value": [
+                  -73.864120658401,
+                  40.709950152724
+                ]
+              },
+              {
+                "id": "676356",
+                "reference": [
+                  1016716.491,
+                  203194.923
+                ],
+                "value": [
+                  -73.882869766758,
+                  40.724348475277
+                ]
+              },
+              {
+                "id": "1196655",
+                "reference": [
+                  1015016.55,
+                  200982.02
+                ],
+                "value": [
+                  -73.889012875499,
+                  40.718280670645
+                ]
+              },
+              {
+                "id": "581393",
+                "reference": [
+                  1016659.61,
+                  199619.125
+                ],
+                "value": [
+                  -73.883092198681,
+                  40.714533987666
+                ]
+              },
+              {
+                "id": "809026",
+                "reference": [
+                  1023012.964,
+                  204183.336
+                ],
+                "value": [
+                  -73.860147876183,
+                  40.727036076716
+                ]
+              },
+              {
+                "id": "130009",
+                "reference": [
+                  1024458.929,
+                  212331.029
+                ],
+                "value": [
+                  -73.854882265215,
+                  40.749392994735
+                ]
+              },
+              {
+                "id": "831581",
+                "reference": [
+                  1020878.86,
+                  211974.94
+                ],
+                "value": [
+                  -73.867805111158,
+                  40.748431175294
+                ]
+              },
+              {
+                "id": "1237682",
+                "reference": [
+                  1017436.08,
+                  211456.91
+                ],
+                "value": [
+                  -73.880232906155,
+                  40.747022904854
+                ]
+              },
+              {
+                "id": "15510",
+                "reference": [
+                  1019201.114,
+                  198208.694
+                ],
+                "value": [
+                  -73.873931717183,
+                  40.710653017394
+                ]
+              },
+              {
+                "id": "310668",
+                "reference": [
+                  1017452.853,
+                  212984.076
+                ],
+                "value": [
+                  -73.880164686058,
+                  40.75121450755
+                ]
+              },
+              {
+                "id": "630512",
+                "reference": [
+                  1023190.773,
+                  210813.911
+                ],
+                "value": [
+                  -73.859467976458,
+                  40.745234568653
+                ]
+              },
+              {
+                "id": "447487",
+                "reference": [
+                  1014274.21,
+                  204278.47
+                ],
+                "value": [
+                  -73.891676116919,
+                  40.727331173943
+                ]
+              },
+              {
+                "id": "223485",
+                "reference": [
+                  1028506.986,
+                  199400.364
+                ],
+                "value": [
+                  -73.840357388177,
+                  40.713882210405
+                ]
+              },
+              {
+                "id": "588385",
+                "reference": [
+                  1019976.33,
+                  207923.27
+                ],
+                "value": [
+                  -73.871083925539,
+                  40.73731405422
+                ]
+              },
+              {
+                "id": "1190654",
+                "reference": [
+                  1017922.454,
+                  211177.339
+                ],
+                "value": [
+                  -73.878478983323,
+                  40.746253712942
+                ]
+              },
+              {
+                "id": "84971",
+                "reference": [
+                  1019861.256,
+                  214939.26
+                ],
+                "value": [
+                  -73.871462018555,
+                  40.756571632596
+                ]
+              }
+            ],
+            "result": "Random footprints from delivery areas 1 and 9 of the city CityGML, matched on DOITT_ID. Of 60 points (30 per area) the first portal vertex lies within 5 cm of the city ground vertex for 58 after undoing Esri 108190 and for 0 under a plain conversion. Of all 390 matched footprints: 383 and 0 within 5 cm; median under plain conversion 0.92 m.",
+            "sample": {
+              "area": [
+                -73.9281,
+                40.5537,
+                -73.7423,
+                40.7576
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.ground_level": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Lowest elevation at the building ground level, in feet."
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "when collected photogrammetrically or from modern sources this value is based on the North American Vertical Datum of 1988"
+      },
+      "properties.ground_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://epqs.nationalmap.gov/v1/json",
+              "datum": "EPSG:5703",
+              "said": {
+                "at": "page https://www.usgs.gov/faqs/what-are-projection-horizontal-and-vertical-datum-and-resolution-3d-elevation-program-3dep",
+                "says": "Typically the North American Vertical Datum of 1988 (NAVD88)"
+              },
+              "unit": "m"
+            },
+            "by": "checker-nyc",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 120,
+            "on": "2026-12-16",
+            "result": "All 198 footprints whose ground_elevation is 0 and 400 random others, against USGS 3DEP terrain at each footprint's centroid: of the 198 zeros, 135 lie on terrain above 10 ft, 74 above 50 ft and 36 above 100 ft (up to 360 ft); the 400 others differ from the terrain by a median of -0.02 ft. The rows are 60 zeros and 60 others drawn at random from these.",
+            "rows": [
+              {
+                "id": "945053",
+                "reference": 9.75,
+                "value": 0.0
+              },
+              {
+                "id": "1087042",
+                "reference": 5.82,
+                "value": 0.0
+              },
+              {
+                "id": "404770",
+                "reference": 42.01,
+                "value": 0.0
+              },
+              {
+                "id": "1117035",
+                "reference": 26.48,
+                "value": 0.0
+              },
+              {
+                "id": "1116865",
+                "reference": 5.7,
+                "value": 0.0
+              },
+              {
+                "id": "1118511",
+                "reference": 43.689,
+                "value": 0.0
+              },
+              {
+                "id": "1264340",
+                "reference": 3.2,
+                "value": 0.0
+              },
+              {
+                "id": "313939",
+                "reference": 0.15,
+                "value": 0.0
+              },
+              {
+                "id": "652534",
+                "reference": 106.64,
+                "value": 0.0
+              },
+              {
+                "id": "1255929",
+                "reference": 0.17,
+                "value": 0.0
+              },
+              {
+                "id": "1263004",
+                "reference": 4.21,
+                "value": 0.0
+              },
+              {
+                "id": "382639",
+                "reference": 25.63,
+                "value": 0.0
+              },
+              {
+                "id": "1262342",
+                "reference": 26.17,
+                "value": 0.0
+              },
+              {
+                "id": "841595",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1266753",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1116903",
+                "reference": 16.92,
+                "value": 0.0
+              },
+              {
+                "id": "852037",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1262043",
+                "reference": 16.2,
+                "value": 0.0
+              },
+              {
+                "id": "1262341",
+                "reference": 26.45,
+                "value": 0.0
+              },
+              {
+                "id": "1254471",
+                "reference": 16.2,
+                "value": 0.0
+              },
+              {
+                "id": "1262345",
+                "reference": 26.2,
+                "value": 0.0
+              },
+              {
+                "id": "1264287",
+                "reference": 18.59,
+                "value": 0.0
+              },
+              {
+                "id": "904186",
+                "reference": 22.4,
+                "value": 0.0
+              },
+              {
+                "id": "873810",
+                "reference": 5.73,
+                "value": 0.0
+              },
+              {
+                "id": "436085",
+                "reference": 100.53,
+                "value": 0.0
+              },
+              {
+                "id": "1268081",
+                "reference": 6.03,
+                "value": 0.0
+              },
+              {
+                "id": "90998",
+                "reference": 26.94,
+                "value": 0.0
+              },
+              {
+                "id": "928751",
+                "reference": 5.08,
+                "value": 0.0
+              },
+              {
+                "id": "1271115",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "618850",
+                "reference": 0.528,
+                "value": 0.0
+              },
+              {
+                "id": "1207080",
+                "reference": 1.02,
+                "value": 0.0
+              },
+              {
+                "id": "168598",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1303195",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1303194",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1190395",
+                "reference": 2.184,
+                "value": 0.0
+              },
+              {
+                "id": "727988",
+                "reference": 2.395,
+                "value": 0.0
+              },
+              {
+                "id": "1254413",
+                "reference": 5.57,
+                "value": 0.0
+              },
+              {
+                "id": "1117196",
+                "reference": 7.1,
+                "value": 0.0
+              },
+              {
+                "id": "54322",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "250955",
+                "reference": 102.19,
+                "value": 0.0
+              },
+              {
+                "id": "1119455",
+                "reference": 5.44,
+                "value": 0.0
+              },
+              {
+                "id": "1117299",
+                "reference": 44.036,
+                "value": 0.0
+              },
+              {
+                "id": "1116877",
+                "reference": 9.0,
+                "value": 0.0
+              },
+              {
+                "id": "806171",
+                "reference": -0.01,
+                "value": 0.0
+              },
+              {
+                "id": "1117727",
+                "reference": 5.85,
+                "value": 0.0
+              },
+              {
+                "id": "1257121",
+                "reference": 16.08,
+                "value": 0.0
+              },
+              {
+                "id": "972597",
+                "reference": 43.609,
+                "value": 0.0
+              },
+              {
+                "id": "1264316",
+                "reference": 16.59,
+                "value": 0.0
+              },
+              {
+                "id": "1307503",
+                "reference": 8.05,
+                "value": 0.0
+              },
+              {
+                "id": "1262667",
+                "reference": 13.2,
+                "value": 0.0
+              },
+              {
+                "id": "1119604",
+                "reference": 104.36,
+                "value": 0.0
+              },
+              {
+                "id": "855581",
+                "reference": 7.76,
+                "value": 0.0
+              },
+              {
+                "id": "972971",
+                "reference": 16.54,
+                "value": 0.0
+              },
+              {
+                "id": "12180",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1261134",
+                "reference": 3.16,
+                "value": 0.0
+              },
+              {
+                "id": "814486",
+                "reference": 0.32,
+                "value": 0.0
+              },
+              {
+                "id": "839709",
+                "reference": 22.03,
+                "value": 0.0
+              },
+              {
+                "id": "597163",
+                "reference": 10.58,
+                "value": 0.0
+              },
+              {
+                "id": "93690",
+                "reference": 56.41,
+                "value": 0.0
+              },
+              {
+                "id": "1264125",
+                "reference": 1.29,
+                "value": 0.0
+              },
+              {
+                "id": "800330",
+                "reference": 10.95,
+                "value": 36.0
+              },
+              {
+                "id": "819881",
+                "reference": 33.64,
+                "value": 110.0
+              },
+              {
+                "id": "941274",
+                "reference": 6.92,
+                "value": 23.0
+              },
+              {
+                "id": "551020",
+                "reference": 4.9,
+                "value": 16.0
+              },
+              {
+                "id": "1222634",
+                "reference": 21.951,
+                "value": 72.0
+              },
+              {
+                "id": "252365",
+                "reference": 10.01,
+                "value": 36.0
+              },
+              {
+                "id": "57775",
+                "reference": 26.78,
+                "value": 88.0
+              },
+              {
+                "id": "828005",
+                "reference": 62.57,
+                "value": 205.0
+              },
+              {
+                "id": "38091",
+                "reference": 2.44,
+                "value": 8.0
+              },
+              {
+                "id": "1104321",
+                "reference": 10.79,
+                "value": 35.0
+              },
+              {
+                "id": "1255730",
+                "reference": 32.67,
+                "value": 104.0
+              },
+              {
+                "id": "1159860",
+                "reference": 19.43,
+                "value": 64.0
+              },
+              {
+                "id": "1222196",
+                "reference": 10.725,
+                "value": 35.0
+              },
+              {
+                "id": "994257",
+                "reference": 17.193,
+                "value": 56.0
+              },
+              {
+                "id": "222889",
+                "reference": 37.73,
+                "value": 120.0
+              },
+              {
+                "id": "463643",
+                "reference": 4.58,
+                "value": 15.0
+              },
+              {
+                "id": "287155",
+                "reference": 5.79,
+                "value": 19.0
+              },
+              {
+                "id": "878734",
+                "reference": 25.45,
+                "value": 85.0
+              },
+              {
+                "id": "839790",
+                "reference": 25.1,
+                "value": 81.0
+              },
+              {
+                "id": "1079578",
+                "reference": 9.32,
+                "value": 30.0
+              },
+              {
+                "id": "460510",
+                "reference": 17.53,
+                "value": 57.0
+              },
+              {
+                "id": "1113014",
+                "reference": 21.27,
+                "value": 69.0
+              },
+              {
+                "id": "1204654",
+                "reference": 4.32,
+                "value": 14.0
+              },
+              {
+                "id": "536020",
+                "reference": 21.79,
+                "value": 68.0
+              },
+              {
+                "id": "83023",
+                "reference": 10.204,
+                "value": 34.0
+              },
+              {
+                "id": "570259",
+                "reference": 25.9,
+                "value": 85.0
+              },
+              {
+                "id": "437809",
+                "reference": 4.11,
+                "value": 10.0
+              },
+              {
+                "id": "40859",
+                "reference": 2.58,
+                "value": 9.0
+              },
+              {
+                "id": "937544",
+                "reference": 14.73,
+                "value": 48.0
+              },
+              {
+                "id": "313447",
+                "reference": 47.14,
+                "value": 154.0
+              },
+              {
+                "id": "35299",
+                "reference": 19.87,
+                "value": 65.0
+              },
+              {
+                "id": "171663",
+                "reference": 38.58,
+                "value": 128.0
+              },
+              {
+                "id": "511908",
+                "reference": 18.88,
+                "value": 65.0
+              },
+              {
+                "id": "58708",
+                "reference": 7.06,
+                "value": 23.0
+              },
+              {
+                "id": "645468",
+                "reference": 18.2,
+                "value": 59.0
+              },
+              {
+                "id": "1239024",
+                "reference": 34.86,
+                "value": 114.0
+              },
+              {
+                "id": "441889",
+                "reference": 2.99,
+                "value": 10.0
+              },
+              {
+                "id": "39227",
+                "reference": 25.49,
+                "value": 81.0
+              },
+              {
+                "id": "168901",
+                "reference": 21.73,
+                "value": 69.0
+              },
+              {
+                "id": "383691",
+                "reference": 4.07,
+                "value": 13.0
+              },
+              {
+                "id": "504657",
+                "reference": 2.08,
+                "value": 7.0
+              },
+              {
+                "id": "127216",
+                "reference": 15.69,
+                "value": 51.0
+              },
+              {
+                "id": "882122",
+                "reference": 11.77,
+                "value": 38.0
+              },
+              {
+                "id": "72241",
+                "reference": 17.84,
+                "value": 59.0
+              },
+              {
+                "id": "1230611",
+                "reference": 30.0,
+                "value": 98.0
+              },
+              {
+                "id": "903329",
+                "reference": 8.672,
+                "value": 29.0
+              },
+              {
+                "id": "317296",
+                "reference": 35.95,
+                "value": 118.0
+              },
+              {
+                "id": "1115318",
+                "reference": 33.03,
+                "value": 108.0
+              },
+              {
+                "id": "1062598",
+                "reference": 8.69,
+                "value": 29.0
+              },
+              {
+                "id": "732996",
+                "reference": 2.42,
+                "value": 8.0
+              },
+              {
+                "id": "923708",
+                "reference": 3.64,
+                "value": 12.0
+              },
+              {
+                "id": "318735",
+                "reference": 8.86,
+                "value": 29.0
+              },
+              {
+                "id": "873752",
+                "reference": 22.49,
+                "value": 74.0
+              },
+              {
+                "id": "323899",
+                "reference": 22.36,
+                "value": 73.0
+              },
+              {
+                "id": "567167",
+                "reference": 8.13,
+                "value": 27.0
+              },
+              {
+                "id": "654296",
+                "reference": 14.56,
+                "value": 47.0
+              },
+              {
+                "id": "1107526",
+                "reference": 3.83,
+                "value": 12.0
+              },
+              {
+                "id": "174032",
+                "reference": 2.78,
+                "value": 9.0
+              },
+              {
+                "id": "564211",
+                "reference": 29.38,
+                "value": 100.0
+              },
+              {
+                "id": "301708",
+                "reference": 19.79,
+                "value": 66.0
+              }
+            ],
+            "sample": {
+              "area": [
+                -74.26,
+                40.49,
+                -73.7,
+                40.92
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://epqs.nationalmap.gov/v1/json",
+              "datum": "EPSG:5703",
+              "said": {
+                "at": "page https://www.usgs.gov/faqs/what-are-projection-horizontal-and-vertical-datum-and-resolution-3d-elevation-program-3dep",
+                "says": "Typically the North American Vertical Datum of 1988 (NAVD88)"
+              },
+              "unit": "m"
+            },
+            "by": "lead",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 120,
+            "on": "2026-12-16",
+            "result": "60 other footprints with ground_elevation 0 and 60 other non-zero ones, against the same USGS terrain in metres: 18% of the zeros and 100% of the others lie within 1.5 m of it.",
+            "rows": [
+              {
+                "id": "1267806",
+                "reference": 3.45,
+                "value": 0.0
+              },
+              {
+                "id": "1264289",
+                "reference": 5.48,
+                "value": 0.0
+              },
+              {
+                "id": "268062",
+                "reference": -0.7,
+                "value": 0.0
+              },
+              {
+                "id": "457676",
+                "reference": 0.04,
+                "value": 0.0
+              },
+              {
+                "id": "571320",
+                "reference": -0.07,
+                "value": 0.0
+              },
+              {
+                "id": "1256077",
+                "reference": 2.699,
+                "value": 0.0
+              },
+              {
+                "id": "1208448",
+                "reference": 2.073,
+                "value": 0.0
+              },
+              {
+                "id": "70237",
+                "reference": 108.86,
+                "value": 0.0
+              },
+              {
+                "id": "1118580",
+                "reference": 7.57,
+                "value": 0.0
+              },
+              {
+                "id": "1119487",
+                "reference": 103.53,
+                "value": 0.0
+              },
+              {
+                "id": "1119517",
+                "reference": 100.87,
+                "value": 0.0
+              },
+              {
+                "id": "1263914",
+                "reference": 4.34,
+                "value": 0.0
+              },
+              {
+                "id": "1117353",
+                "reference": 30.35,
+                "value": 0.0
+              },
+              {
+                "id": "1117308",
+                "reference": 10.38,
+                "value": 0.0
+              },
+              {
+                "id": "1118303",
+                "reference": 16.52,
+                "value": 0.0
+              },
+              {
+                "id": "1262490",
+                "reference": 6.22,
+                "value": 0.0
+              },
+              {
+                "id": "1118194",
+                "reference": 22.38,
+                "value": 0.0
+              },
+              {
+                "id": "1266436",
+                "reference": 3.45,
+                "value": 0.0
+              },
+              {
+                "id": "251807",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "428032",
+                "reference": -1.16,
+                "value": 0.0
+              },
+              {
+                "id": "753984",
+                "reference": 17.26,
+                "value": 0.0
+              },
+              {
+                "id": "1119459",
+                "reference": 104.86,
+                "value": 0.0
+              },
+              {
+                "id": "843932",
+                "reference": -0.36,
+                "value": 0.0
+              },
+              {
+                "id": "749169",
+                "reference": -0.63,
+                "value": 0.0
+              },
+              {
+                "id": "679980",
+                "reference": 105.86,
+                "value": 0.0
+              },
+              {
+                "id": "1117704",
+                "reference": 52.246,
+                "value": 0.0
+              },
+              {
+                "id": "1106852",
+                "reference": -0.639,
+                "value": 0.0
+              },
+              {
+                "id": "1114833",
+                "reference": 1.97,
+                "value": 0.0
+              },
+              {
+                "id": "1260814",
+                "reference": 13.57,
+                "value": 0.0
+              },
+              {
+                "id": "1254234",
+                "reference": 1.07,
+                "value": 0.0
+              },
+              {
+                "id": "1264278",
+                "reference": 25.22,
+                "value": 0.0
+              },
+              {
+                "id": "1261700",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1118651",
+                "reference": 7.32,
+                "value": 0.0
+              },
+              {
+                "id": "1259810",
+                "reference": 4.47,
+                "value": 0.0
+              },
+              {
+                "id": "201309",
+                "reference": 100.64,
+                "value": 0.0
+              },
+              {
+                "id": "291575",
+                "reference": -1.38,
+                "value": 0.0
+              },
+              {
+                "id": "1298457",
+                "reference": 9.654,
+                "value": 0.0
+              },
+              {
+                "id": "1118092",
+                "reference": 14.64,
+                "value": 0.0
+              },
+              {
+                "id": "555816",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1119617",
+                "reference": 103.26,
+                "value": 0.0
+              },
+              {
+                "id": "1250490",
+                "reference": 95.79,
+                "value": 0.0
+              },
+              {
+                "id": "1271843",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "528716",
+                "reference": 4.36,
+                "value": 0.0
+              },
+              {
+                "id": "1263006",
+                "reference": 4.56,
+                "value": 0.0
+              },
+              {
+                "id": "1119503",
+                "reference": 106.35,
+                "value": 0.0
+              },
+              {
+                "id": "369852",
+                "reference": 0.788,
+                "value": 0.0
+              },
+              {
+                "id": "1261940",
+                "reference": 44.603,
+                "value": 0.0
+              },
+              {
+                "id": "1256485",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "717915",
+                "reference": 17.59,
+                "value": 0.0
+              },
+              {
+                "id": "149124",
+                "reference": 0.28,
+                "value": 0.0
+              },
+              {
+                "id": "1303196",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "1224763",
+                "reference": 2.538,
+                "value": 0.0
+              },
+              {
+                "id": "1119505",
+                "reference": 108.76,
+                "value": 0.0
+              },
+              {
+                "id": "553482",
+                "reference": 9.18,
+                "value": 0.0
+              },
+              {
+                "id": "1262645",
+                "reference": 13.3,
+                "value": 0.0
+              },
+              {
+                "id": "151629",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "991951",
+                "reference": 8.75,
+                "value": 0.0
+              },
+              {
+                "id": "1264275",
+                "reference": 6.89,
+                "value": 0.0
+              },
+              {
+                "id": "1264276",
+                "reference": 3.764,
+                "value": 0.0
+              },
+              {
+                "id": "956476",
+                "reference": 14.75,
+                "value": 0.0
+              },
+              {
+                "id": "766906",
+                "reference": 18.68,
+                "value": 62.0
+              },
+              {
+                "id": "1017041",
+                "reference": 8.26,
+                "value": 32.0
+              },
+              {
+                "id": "697340",
+                "reference": 23.35,
+                "value": 79.0
+              },
+              {
+                "id": "708287",
+                "reference": 3.56,
+                "value": 12.0
+              },
+              {
+                "id": "711179",
+                "reference": 22.28,
+                "value": 73.0
+              },
+              {
+                "id": "1295186",
+                "reference": 2.87,
+                "value": 10.0
+              },
+              {
+                "id": "156133",
+                "reference": 25.38,
+                "value": 83.0
+              },
+              {
+                "id": "841770",
+                "reference": 26.561,
+                "value": 87.0
+              },
+              {
+                "id": "1257674",
+                "reference": 4.04,
+                "value": 13.0
+              },
+              {
+                "id": "114062",
+                "reference": 5.09,
+                "value": 17.0
+              },
+              {
+                "id": "325588",
+                "reference": 21.57,
+                "value": 71.0
+              },
+              {
+                "id": "123637",
+                "reference": 14.23,
+                "value": 47.0
+              },
+              {
+                "id": "376999",
+                "reference": 35.53,
+                "value": 117.0
+              },
+              {
+                "id": "758650",
+                "reference": 6.01,
+                "value": 20.0
+              },
+              {
+                "id": "271698",
+                "reference": 11.7,
+                "value": 39.0
+              },
+              {
+                "id": "168992",
+                "reference": 13.83,
+                "value": 45.0
+              },
+              {
+                "id": "603850",
+                "reference": 33.8,
+                "value": 111.0
+              },
+              {
+                "id": "105654",
+                "reference": 22.9,
+                "value": 75.0
+              },
+              {
+                "id": "1228058",
+                "reference": 9.92,
+                "value": 32.0
+              },
+              {
+                "id": "2242",
+                "reference": 7.37,
+                "value": 22.0
+              },
+              {
+                "id": "1097873",
+                "reference": 22.5,
+                "value": 74.0
+              },
+              {
+                "id": "245568",
+                "reference": 23.32,
+                "value": 77.0
+              },
+              {
+                "id": "956732",
+                "reference": 4.7,
+                "value": 16.0
+              },
+              {
+                "id": "151910",
+                "reference": 12.12,
+                "value": 40.0
+              },
+              {
+                "id": "654002",
+                "reference": 4.07,
+                "value": 14.0
+              },
+              {
+                "id": "77489",
+                "reference": 11.64,
+                "value": 36.0
+              },
+              {
+                "id": "136315",
+                "reference": 17.27,
+                "value": 57.0
+              },
+              {
+                "id": "1183567",
+                "reference": 15.93,
+                "value": 52.0
+              },
+              {
+                "id": "683650",
+                "reference": 30.01,
+                "value": 98.0
+              },
+              {
+                "id": "1099046",
+                "reference": 4.57,
+                "value": 15.0
+              },
+              {
+                "id": "446232",
+                "reference": 11.75,
+                "value": 39.0
+              },
+              {
+                "id": "614589",
+                "reference": 7.86,
+                "value": 22.0
+              },
+              {
+                "id": "995646",
+                "reference": 5.66,
+                "value": 21.0
+              },
+              {
+                "id": "837836",
+                "reference": 5.89,
+                "value": 20.0
+              },
+              {
+                "id": "181928",
+                "reference": 15.22,
+                "value": 50.0
+              },
+              {
+                "id": "176290",
+                "reference": 9.66,
+                "value": 32.0
+              },
+              {
+                "id": "842310",
+                "reference": 14.43,
+                "value": 48.0
+              },
+              {
+                "id": "826530",
+                "reference": 18.372,
+                "value": 60.0
+              },
+              {
+                "id": "840297",
+                "reference": 7.98,
+                "value": 27.0
+              },
+              {
+                "id": "1227970",
+                "reference": 23.521,
+                "value": 77.0
+              },
+              {
+                "id": "255060",
+                "reference": 19.2,
+                "value": 63.0
+              },
+              {
+                "id": "90609",
+                "reference": 15.77,
+                "value": 51.0
+              },
+              {
+                "id": "977985",
+                "reference": 20.1,
+                "value": 70.0
+              },
+              {
+                "id": "1153895",
+                "reference": 5.25,
+                "value": 17.0
+              },
+              {
+                "id": "662658",
+                "reference": 52.87,
+                "value": 174.0
+              },
+              {
+                "id": "293012",
+                "reference": 3.556,
+                "value": 12.0
+              },
+              {
+                "id": "657977",
+                "reference": 22.77,
+                "value": 75.0
+              },
+              {
+                "id": "187616",
+                "reference": 3.68,
+                "value": 12.0
+              },
+              {
+                "id": "430373",
+                "reference": 47.476,
+                "value": 156.0
+              },
+              {
+                "id": "728529",
+                "reference": 8.81,
+                "value": 29.0
+              },
+              {
+                "id": "938535",
+                "reference": 9.42,
+                "value": 28.0
+              },
+              {
+                "id": "139718",
+                "reference": 4.7,
+                "value": 16.0
+              },
+              {
+                "id": "457615",
+                "reference": 20.95,
+                "value": 69.0
+              },
+              {
+                "id": "38659",
+                "reference": 15.7,
+                "value": 50.0
+              },
+              {
+                "id": "1116928",
+                "reference": 20.25,
+                "value": 67.0
+              },
+              {
+                "id": "475508",
+                "reference": 8.016,
+                "value": 27.0
+              },
+              {
+                "id": "316986",
+                "reference": 21.79,
+                "value": 71.0
+              },
+              {
+                "id": "904967",
+                "reference": 24.32,
+                "value": 77.0
+              },
+              {
+                "id": "1298350",
+                "reference": 70.095,
+                "value": 231.0
+              },
+              {
+                "id": "485247",
+                "reference": 16.07,
+                "value": 51.0
+              }
+            ],
+            "sample": {
+              "area": [
+                -74.26,
+                40.49,
+                -73.7,
+                40.92
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Lowest elevation at the building ground level, in feet."
+      },
+      "properties.roof_height": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Roof height above ground elevation, in feet (not above sea level)."
+      },
+      "properties.roof_height.missing": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Records where this is zero or NULL mean that this information was not available."
+      },
+      "properties.roof_height.unit": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Roof height above ground elevation, in feet (not above sea level)."
+      },
+      "quality": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "(those with GEOM_SOURCE = Photogrammetric)"
+      },
+      "status.feature_code": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "5100 = Building Under Construction"
+      },
+      "status.last_status_type": {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Feature last status type (Demolition, Alteration, Geometry, Initialization, Correction, Marked for Construction, Marked For Demolition, Constructed)"
+      }
+    },
+    "identifier": [
+      "doitt_id"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "building",
+    "position": {
+      "kept_in": "EPSG:2263",
+      "published_by": "ESRI:108190"
+    },
+    "properties": {
+      "ground_level": {
+        "datum": "EPSG:5703",
+        "from": "ground_elevation",
+        "missing": [
+          0
+        ],
+        "unit": "ft"
+      },
+      "roof_height": {
+        "from": "height_roof",
+        "missing": [
+          0
+        ],
+        "unit": "ft"
+      }
+    },
+    "quality": {
+      "from": "geom_source",
+      "says": [
+        {
+          "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+          "says": "Estimated positional accuracy for photogrammetrically updated features (those with GEOM_SOURCE = Photogrammetric) is +/- 2 feet and meets ASPRS Class 1 horizontal mapping standards and ASPRS vertical Class 2 accuracy specifications."
+        },
+        {
+          "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+          "says": "Features with GEOM_SOURCE = Other (Manual) are captured by heads-up digitizing using the most current orthophotography available. These will be somewhat less accurate than the photogrammetrically updated features."
+        }
+      ]
+    },
+    "status": [
+      {
+        "field": "last_status_type",
+        "map": {
+          "Marked For Demolition": "removed",
+          "Marked for Demolition": "removed"
+        },
+        "optional": true
+      },
+      {
+        "field": "feature_code",
+        "map": {
+          "5100": "under_construction"
+        }
+      },
+      {
+        "field": "last_status_type",
+        "map": {
+          "Alteration": "existing",
+          "Constructed": "existing",
+          "Correction": "existing",
+          "Geometry": "existing",
+          "Initialization": "existing",
+          "Marked for Construction": "planned"
+        },
+        "optional": true
+      }
+    ]
+  },
+  "name": {
+    "en": "Building footprints, New York City"
+  },
+  "provider": "City of New York, Office of Technology and Innovation (OTI)",
+  "revision": 4,
+  "subject": "buildings",
+  "technique": "socrata",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.cityofnewyork.us/api/views/5zhs-2jue.json",
+        "says": "Please see the following link for additional documentation: https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md"
+      },
+      {
+        "at": "page https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+        "says": "Open Data policies and restrictions apply. See Terms of Use"
+      },
+      {
+        "at": "page https://opendata.cityofnewyork.us/overview/#termsofuse",
+        "says": "New York City’s Open Data Law requires that data created by government agencies be ‘open by default.’"
+      },
+      {
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs",
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs",
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data."
+      },
+      "commercial": {
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs",
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data."
+      },
+      "copies": {
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs",
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data."
+      },
+      "public_sample": {
+        "at": "page https://www.nyc.gov/opendata/get-started/FAQs",
+        "says": "Open Data belongs to all New Yorkers. There are no restrictions on the use of Open Data."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.cityofnewyork.us/api/views/5zhs-2jue.json",
+      "https://github.com/CityOfNewYork/nyc-geo-metadata/blob/master/Metadata/Metadata_BuildingFootprints.md",
+      "https://opendata.cityofnewyork.us/overview/#termsofuse",
+      "https://www.nyc.gov/opendata/get-started/FAQs"
+    ]
+  },
+  "url": "https://data.cityofnewyork.us"
+}

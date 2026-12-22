@@ -1,0 +1,947 @@
+use super::*;
+use crate::gis::vector::{clip_area, clip_line};
+use std::mem::Discriminant;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Service {
+    #[default]
+    Only,
+    Named(String),
+    File,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Delivery {
+    pub(crate) service: Service,
+    pub(crate) asked: Vec<String>,
+    pub(crate) complete: bool,
+    pub(crate) labels: bool,
+    pub(crate) area: Option<Rect>,
+    pub(crate) clipped: bool,
+    pub(crate) one_object_around: Option<Rect>,
+}
+
+impl Default for Delivery {
+    fn default() -> Self {
+        Self { service: Service::Only, asked: Vec::new(), complete: true, labels: true, area: None, clipped: false, one_object_around: None }
+    }
+}
+
+pub(crate) const EVERYTHING: &str = "*";
+const ASKED_SEPARATOR: &str = "|";
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Origin {
+    pub(super) service: Option<String>,
+    pub(super) asked: Option<String>,
+}
+
+const TOPICS: [&str; 3] = ["objecttype", "imro_type", "thema"];
+const KINDS: [&str; 2] = ["objecttype", "imro_type"];
+const IDS: [&str; 6] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId"];
+
+fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
+    let values = &entity.common().extended_data.get_record(XDATA_APP)?.values;
+    wanted.iter().find_map(|wanted| values.iter().find_map(|value| match value {
+        XDataValue::String(pair) => pair.split_once('=').filter(|(key, value)| key == wanted && !value.is_empty()).map(|(_, value)| value.to_owned()),
+        _ => None,
+    }))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Look {
+    pen: String,
+    scale: f64,
+}
+
+impl Look {
+    pub(super) fn of(entity: &EntityType) -> Self {
+        let common = entity.common();
+        let linetype = match common.linetype.trim() {
+            "" => "BYLAYER".to_owned(),
+            name => name.to_uppercase(),
+        };
+        Self { pen: format!("{:?} {:?} {linetype}", common.color, common.line_weight), scale: common.linetype_scale }
+    }
+
+    pub(super) fn written(&self) -> String {
+        format!("{} @{}", self.pen, self.scale)
+    }
+
+    fn read(written: &str) -> Option<Self> {
+        let (pen, scale) = written.rsplit_once(" @")?;
+        Some(Self { pen: pen.to_owned(), scale: scale.parse().ok()? })
+    }
+
+    fn same_scale(&self, other: &Look) -> bool {
+        (self.scale - other.scale).abs() <= 1e-9 * self.scale.abs().max(other.scale.abs())
+    }
+
+    fn matches(&self, other: &Look) -> bool {
+        self.pen == other.pen && self.same_scale(other)
+    }
+
+    fn put_on(entity: &mut EntityType, from: &EntityType) {
+        let (from, common) = (from.common(), entity.common_mut());
+        common.color = from.color;
+        common.line_weight = from.line_weight;
+        common.linetype.clone_from(&from.linetype);
+        common.linetype_handle = from.linetype_handle;
+        common.linetype_scale = from.linetype_scale;
+    }
+}
+
+struct Piece {
+    print: u64,
+    shape: u64,
+    form: Discriminant<EntityType>,
+    kind: Option<String>,
+    id: Option<String>,
+    text: Option<String>,
+    layer: String,
+    look: Look,
+}
+
+impl Piece {
+    fn of(entity: &EntityType) -> Self {
+        let print = geometry_print(entity);
+        Self {
+            print,
+            shape: shape(entity).unwrap_or(print),
+            form: std::mem::discriminant(entity),
+            kind: value_of(entity, &KINDS),
+            id: value_of(entity, &IDS),
+            text: match entity {
+                EntityType::Text(text) => Some(text.value.clone()),
+                EntityType::MText(text) => Some(text.value.clone()),
+                _ => None,
+            },
+            layer: normalize_name(&entity.common().layer),
+            look: Look::of(entity),
+        }
+    }
+
+    fn may_be(&self, other: &Piece) -> bool {
+        fn agree(a: &Option<String>, b: &Option<String>) -> bool {
+            a.is_none() || b.is_none() || a == b
+        }
+        agree(&self.kind, &other.kind) && agree(&self.id, &other.id)
+    }
+
+    fn same_object(&self, other: &Piece) -> bool {
+        self.id.is_some() && self.id == other.id && self.may_be(other)
+    }
+}
+
+fn shape(entity: &EntityType) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+
+    let mm = |at: f64| (at * 1e3).round() as i64;
+    let mut hash = std::hash::DefaultHasher::new();
+    match entity {
+        EntityType::Circle(circle) => ("circle", mm(circle.center.x), mm(circle.center.y)).hash(&mut hash),
+        EntityType::Text(text) => {
+            let at = crate::emit::text_anchor(text);
+            ("text", &text.value, mm(at.x), mm(at.y)).hash(&mut hash);
+        }
+        EntityType::MText(text) => ("text", &text.value, mm(text.insertion_point.x), mm(text.insertion_point.y)).hash(&mut hash),
+        EntityType::RasterImage(image) => ("image", outline(entity)?.iter().map(|p| [mm(p[0]), mm(p[1])]).collect::<Vec<_>>(), image.insertion_point.z.to_bits()).hash(&mut hash),
+        EntityType::Hatch(_) => {
+            let rounded: Vec<[i64; 2]> = outline(entity)?.iter().map(|p| [mm(p[0]), mm(p[1])]).collect();
+            ("hatch", rounded).hash(&mut hash);
+        }
+        _ => return None,
+    }
+    Some(hash.finish())
+}
+
+fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
+    use ocs_plugin_api::host::codec::entities::BoundaryEdge;
+
+    let points = match entity {
+        EntityType::Line(line) => vec![[line.start.x, line.start.y], [line.end.x, line.end.y]],
+        EntityType::LwPolyline(line) => line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        EntityType::Circle(circle) => vec![[circle.center.x, circle.center.y]],
+        EntityType::Text(text) => {
+            let at = crate::emit::text_anchor(text);
+            vec![[at.x, at.y]]
+        }
+        EntityType::MText(text) => vec![[text.insertion_point.x, text.insertion_point.y]],
+        EntityType::RasterImage(image) => {
+            let (at, across, up) = (image.insertion_point, image.u_vector * image.size.x, image.v_vector * image.size.y);
+            vec![[at.x, at.y], [at.x + across.x, at.y + across.y], [at.x + across.x + up.x, at.y + across.y + up.y], [at.x + up.x, at.y + up.y]]
+        }
+        EntityType::Hatch(hatch) => {
+            let mut points = Vec::new();
+            for edge in hatch.paths.iter().flat_map(|path| &path.edges) {
+                match edge {
+                    BoundaryEdge::Polyline(line) => points.extend(line.vertices.iter().map(|v| [v.x, v.y])),
+                    BoundaryEdge::Line(line) => points.extend([[line.start.x, line.start.y], [line.end.x, line.end.y]]),
+                    _ => return None,
+                }
+            }
+            points
+        }
+        _ => return None,
+    };
+    (!points.is_empty()).then_some(points)
+}
+
+pub(super) fn extent(entity: &EntityType) -> Option<Rect> {
+    outline(entity)?.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
+}
+
+pub(super) fn union(a: Rect, b: Rect) -> Rect {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    Inside,
+    Across,
+    Outside,
+}
+
+fn span(area: Rect) -> f64 {
+    (area[2] - area[0]).max(area[3] - area[1])
+}
+
+fn grown(area: Rect, by: f64) -> Rect {
+    [area[0] - by, area[1] - by, area[2] + by, area[3] + by]
+}
+
+fn near(area: Rect) -> f64 {
+    1e-6 * span(area)
+}
+
+fn reach(entity: &EntityType, area: Rect) -> Reach {
+    let Some(points) = outline(entity) else { return Reach::Across };
+    let image = matches!(entity, EntityType::RasterImage(_));
+    let around = grown(area, if image { 0.01 * span(area) } else { near(area) });
+    if points.iter().all(|p| inside(*p, around)) {
+        return Reach::Inside;
+    }
+    let closed = image || matches!(entity, EntityType::Hatch(_)) || matches!(entity, EntityType::LwPolyline(line) if line.is_closed);
+    match points.len() == 1 || cut(&points, closed, area).is_empty() {
+        true => Reach::Outside,
+        false => Reach::Across,
+    }
+}
+
+fn cut(points: &[[f64; 2]], closed: bool, area: Rect) -> Vec<Vec<[f64; 2]>> {
+    let mut pieces = match closed {
+        true => clip_area(std::slice::from_ref(&points.to_vec()), area),
+        false => clip_line(points, area),
+    };
+    pieces.retain(|piece| {
+        let around = piece.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union).unwrap_or_default();
+        let (wide, high) = (around[2] - around[0] > near(area), around[3] - around[1] > near(area));
+        if closed { wide && high } else { wide || high }
+    });
+    pieces
+}
+
+fn same_points(a: &[[f64; 2]], b: &[[f64; 2]], slack: f64) -> bool {
+    let within = |a: &[[f64; 2]], b: &[[f64; 2]]| a.iter().all(|p| b.iter().any(|q| (p[0] - q[0]).abs() <= slack && (p[1] - q[1]).abs() <= slack));
+    a.len() == b.len() && within(a, b) && within(b, a)
+}
+
+struct Earlier {
+    record: usize,
+    print: u64,
+    drawn_on: Option<String>,
+    drawn_as: Option<Look>,
+    asked: Option<Vec<String>>,
+    now: EntityType,
+    piece: Piece,
+    mine: bool,
+}
+
+impl Earlier {
+    fn all(imports: &[ImportRecord]) -> Result<Vec<Self>, String> {
+        let mut recorded = Vec::new();
+        for (record, import) in imports.iter().enumerate() {
+            let (layers, looks, asked) = (by_handle(&import.layers), by_handle(&import.looks), by_handle(&import.asked));
+            recorded.extend(import.elements().into_iter().filter_map(|(handle, print)| {
+                let (print, size) = print?;
+                let layer = layers.get(&handle).map(|layer| normalize_name(layer));
+                let look = looks.get(&handle).and_then(|look| Look::read(look));
+                let asked = asked.get(&handle).map(|asked| asked.split(ASKED_SEPARATOR).map(str::to_owned).collect());
+                Some((record, handle, print, size, layer, look, asked))
+            }));
+        }
+        let sized: Vec<(Handle, usize)> = recorded.iter().map(|recorded| (recorded.1, recorded.3)).collect();
+        let now = entities_bounded(&sized)?;
+        let pieces = crate::parallel::map(&now, |now| now.as_ref().map(Piece::of));
+        Ok(recorded.into_iter().zip(now.into_iter().zip(pieces)).filter_map(|((record, _, print, _, drawn_on, drawn_as, asked), (now, piece))| {
+            let (now, piece) = (now?, piece?);
+            let mine = piece.print != print
+                || drawn_on.as_ref().is_some_and(|layer| *layer != piece.layer)
+                || drawn_as.as_ref().is_some_and(|look| !look.matches(&piece.look));
+            Some(Self { record, print, drawn_on, drawn_as, asked, now, piece, mine })
+        }).collect())
+    }
+
+    fn handle(&self) -> Handle {
+        self.now.common().handle
+    }
+
+    fn was_asked(&self, now: &[String]) -> Option<bool> {
+        if now.is_empty() {
+            return Some(true);
+        }
+        let before = self.asked.as_ref()?;
+        let everything = |asked: &[String]| asked.iter().any(|topic| topic == EVERYTHING);
+        if everything(now) {
+            return Some(true);
+        }
+        let own = TOPICS.iter().filter_map(|key| value_of(&self.now, &[key])).find(|topic| everything(before) || before.contains(topic));
+        if let Some(topic) = own {
+            return Some(now.contains(&topic));
+        }
+        let again = before.iter().filter(|topic| now.contains(topic)).count();
+        match again {
+            0 if !everything(before) => Some(false),
+            n if n == before.len() => Some(true),
+            _ => None,
+        }
+    }
+}
+
+fn by_handle(listed: &BTreeMap<String, String>) -> HashMap<Handle, &str> {
+    listed.iter().flat_map(|(what, handles)| handles_of(handles).into_iter().map(move |handle| (handle, what.as_str()))).collect()
+}
+
+fn claim_older_looks(earlier: &mut [Earlier], arriving: &[Piece], delivery: &Delivery) {
+    const UNSCALED: f64 = 1.0;
+    let mixes_scales = delivery.one_object_around.is_some();
+    let pens: HashSet<(Discriminant<EntityType>, &str)> = arriving.iter().map(|piece| (piece.form, piece.look.pen.as_str())).collect();
+    let mut scales: HashMap<(usize, Discriminant<EntityType>), HashMap<u64, usize>> = HashMap::new();
+    for old in earlier.iter().filter(|old| old.drawn_as.is_none()) {
+        *scales.entry((old.record, old.piece.form)).or_default().entry(old.piece.look.scale.to_bits()).or_default() += 1;
+    }
+    let usual: HashMap<(usize, Discriminant<EntityType>), u64> = scales.into_iter()
+        .filter_map(|(key, counted)| Some((key, counted.into_iter().max_by_key(|(scale, n)| (*n, *scale))?.0)))
+        .collect();
+    let forms: HashSet<Discriminant<EntityType>> = arriving.iter().map(|piece| piece.form).collect();
+    for old in earlier.iter_mut().filter(|old| old.drawn_as.is_none()) {
+        let own_pen = forms.contains(&old.piece.form) && !pens.contains(&(old.piece.form, old.piece.look.pen.as_str()));
+        let own_scale = usual.get(&(old.record, old.piece.form)).is_some_and(|scale| *scale != old.piece.look.scale.to_bits())
+            && !(mixes_scales && old.piece.look.scale == UNSCALED);
+        old.mine |= own_pen || own_scale;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Relation {
+    Same,
+    Unknown,
+    Other,
+}
+
+struct Relations {
+    of_record: Vec<Relation>,
+    whole: Vec<bool>,
+    service: Option<String>,
+}
+
+fn corners(rect: Rect) -> String {
+    rect.map(|at| format!("{at:.3}")).join(" ")
+}
+
+fn corners_read(written: &str) -> Option<Rect> {
+    written.split(' ').map(|at| at.parse().ok()).collect::<Option<Vec<f64>>>()?.try_into().ok()
+}
+
+fn centre(rect: Rect) -> [f64; 2] {
+    [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
+}
+
+fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect) -> Relations {
+    let mut of_record = vec![Relation::Same; imports.len()];
+    let mut whole = vec![false; imports.len()];
+    for (at, import) in imports.iter().enumerate() {
+        match import.service.as_deref().and_then(corners_read) {
+            Some(before) => {
+                whole[at] = inside(centre(before), around) && inside(centre(around), before);
+                of_record[at] = if whole[at] { Relation::Same } else { Relation::Other };
+            }
+            None => {
+                let [x, y] = centre(around);
+                whole[at] = earlier.iter().filter(|old| old.record == at).filter_map(|old| extent(&old.now)).any(|rect| {
+                    let middle = centre(rect);
+                    rect[0] < rect[2] && rect[1] < rect[3] && (middle[0] - x).abs() <= near(rect) && (middle[1] - y).abs() <= near(rect)
+                });
+            }
+        }
+    }
+    Relations { of_record, whole, service: Some(corners(around)) }
+}
+
+fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
+    if let Some(around) = delivery.one_object_around {
+        return object_relations(imports, earlier, around);
+    }
+    let whole = vec![false; imports.len()];
+    let service = match &delivery.service {
+        Service::Only => return Relations { of_record: vec![Relation::Same; imports.len()], whole, service: None },
+        Service::Named(service) => service,
+        Service::File => return file_relations(imports, earlier, arriving, delivery),
+    };
+    let of_record = imports.iter().map(|import| match import.service() {
+        Some(known) if known == service => Relation::Same,
+        Some(_) => Relation::Other,
+        None => Relation::Unknown,
+    }).collect();
+    Relations { of_record, whole, service: Some(service.clone()) }
+}
+
+fn file_relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
+    let known = |import: &ImportRecord| import.service.clone().unwrap_or_else(|| import.id.clone());
+    let prints: HashSet<u64> = arriving.iter().map(|piece| piece.print).collect();
+    let shapes: HashSet<u64> = arriving.iter().map(|piece| piece.shape).collect();
+    let objects: HashSet<(&Option<String>, &str)> = arriving.iter().filter_map(|piece| Some((&piece.kind, piece.id.as_deref()?))).collect();
+    let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for old in earlier {
+        if delivery.area.filter(|_| delivery.clipped).is_some_and(|area| reach(&old.now, area) != Reach::Inside) {
+            continue;
+        }
+        let again = prints.contains(&old.print)
+            || shapes.contains(&old.piece.shape)
+            || old.piece.id.as_deref().is_some_and(|id| objects.contains(&(&old.piece.kind, id)));
+        let count = found.entry(known(&imports[old.record])).or_default();
+        let whole = again && matches!(old.now, EntityType::RasterImage(_));
+        count.0 += if whole { earlier.len() } else { usize::from(again) };
+        count.1 += 1;
+    }
+    found.retain(|_, (again, all)| 2 * *again >= *all);
+    Relations {
+        of_record: imports.iter().map(|import| if found.contains_key(&known(import)) { Relation::Same } else { Relation::Unknown }).collect(),
+        whole: vec![false; imports.len()],
+        service: found.into_iter().max_by_key(|(_, (again, _))| *again).map(|(service, _)| service),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Old {
+    Open,
+    Left,
+    Updated(usize),
+    Yours,
+    Replaced,
+    Gone,
+    Uncertain,
+    Aside,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum New {
+    Open,
+    Drawn,
+    Stands,
+}
+
+impl Old {
+    fn leaves(&self) -> bool {
+        matches!(self, Old::Replaced | Old::Gone)
+    }
+}
+
+struct Decision {
+    old: Vec<Old>,
+    new: Vec<New>,
+    kept_for_incomplete: bool,
+}
+
+struct Rule<'a> {
+    earlier: &'a mut [Earlier],
+    relation: Vec<Relation>,
+    whole: Vec<bool>,
+    source: &'a str,
+    entities: &'a [EntityType],
+    arriving: &'a [Piece],
+    delivery: &'a Delivery,
+    varieties: HashSet<(Discriminant<EntityType>, Option<&'a str>, &'a str)>,
+    old: Vec<Old>,
+    new: Vec<New>,
+}
+
+impl<'a> Rule<'a> {
+    fn decide(earlier: &'a mut [Earlier], relations: &Relations, source: &'a str, entities: &'a [EntityType], arriving: &'a [Piece], delivery: &'a Delivery) -> Decision {
+        let mut rule = Rule {
+            relation: earlier.iter().map(|old| relations.of_record[old.record]).collect(),
+            whole: earlier.iter().map(|old| relations.whole[old.record]).collect(),
+            old: vec![Old::Open; earlier.len()],
+            new: vec![New::Open; arriving.len()],
+            varieties: arriving.iter().map(|piece| (piece.form, piece.kind.as_deref(), piece.layer.as_str())).collect(),
+            earlier, source, entities, arriving, delivery,
+        };
+        rule.identical();
+        rule.beyond_the_area();
+        rule.same_shape();
+        rule.same_object();
+        let kept_for_incomplete = rule.not_delivered();
+        Decision { old: rule.old, new: rule.new, kept_for_incomplete }
+    }
+
+    fn open(&self, relation: Relation) -> Vec<usize> {
+        (0..self.old.len()).filter(|&at| self.old[at] == Old::Open && self.relation[at] == relation).collect()
+    }
+
+    fn identical(&mut self) {
+        let mut by_print: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (at, piece) in self.arriving.iter().enumerate() {
+            by_print.entry(piece.print).or_default().push(at);
+        }
+        for relation in [Relation::Same, Relation::Unknown, Relation::Other] {
+            for closeness in 0..3 {
+                let mut open = self.open(relation);
+                open.sort_by_key(|&at| self.earlier[at].mine);
+                for at in open {
+                    let old = &self.earlier[at];
+                    let layer = old.drawn_on.as_ref().unwrap_or(&old.piece.layer);
+                    let found = by_print.get(&old.print).into_iter().flatten().copied().find(|&new| {
+                        let piece = &self.arriving[new];
+                        let exact = old.piece.id == piece.id && old.piece.kind == piece.kind;
+                        self.new[new] == New::Open && match closeness {
+                            0 => exact && *layer == piece.layer,
+                            1 => exact,
+                            _ => old.piece.may_be(piece),
+                        } && self.same_question(at, new)
+                    });
+                    if let Some(new) = found {
+                        self.pair_identical(at, new);
+                    }
+                }
+            }
+        }
+    }
+
+    fn same_question(&self, at: usize, new: usize) -> bool {
+        let (old, piece) = (&self.earlier[at], &self.arriving[new]);
+        old.piece.same_object(piece) || match &old.drawn_on {
+            Some(layer) => *layer == piece.layer || old.was_asked(&self.delivery.asked) == Some(true),
+            None => old.piece.layer == piece.layer || !old.piece.layer.starts_with(&format!("{}-", normalize_name(self.source))),
+        }
+    }
+
+    fn may_be(&self, at: usize, new: usize) -> bool {
+        let old = &self.earlier[at].piece;
+        old.form == self.arriving[new].form && old.may_be(&self.arriving[new]) && self.same_question(at, new)
+    }
+
+    fn same_older_map(&self, at: usize, new: usize) -> bool {
+        fn picture(entity: &EntityType) -> Option<&str> {
+            let EntityType::RasterImage(image) = entity else { return None };
+            let name = image.file_path.rsplit(['/', '\\']).next()?;
+            Some(name.rsplit_once('_')?.0)
+        }
+        let old = &self.earlier[at];
+        matches!(self.delivery.service, Service::Named(_))
+            && old.piece.layer == self.arriving[new].layer
+            && picture(&old.now).is_some_and(|name| picture(&self.entities[new]) == Some(name))
+    }
+
+    fn pair_identical(&mut self, at: usize, new: usize) {
+        let (old, piece) = (&mut self.earlier[at], &self.arriving[new]);
+        old.mine |= old.drawn_on.is_none() && old.piece.layer != piece.layer;
+        let moved_by_source = old.piece.layer != piece.layer;
+        (self.old[at], self.new[new]) = if old.mine {
+            (Old::Yours, New::Stands)
+        } else if self.relation[at] != Relation::Same {
+            (Old::Left, New::Stands)
+        } else if moved_by_source {
+            (Old::Replaced, New::Drawn)
+        } else {
+            (self.left_or_updated(at, new), New::Stands)
+        };
+    }
+
+    fn left_or_updated(&self, at: usize, new: usize) -> Old {
+        match brought_up_to_date(&self.earlier[at].now, &self.entities[new]) {
+            Some(_) => Old::Updated(new),
+            None => Old::Left,
+        }
+    }
+
+    fn beyond_the_area(&mut self) {
+        let Some(area) = self.delivery.area.filter(|_| self.delivery.clipped) else { return };
+        for at in self.open(Relation::Same) {
+            let mine = self.earlier[at].mine;
+            self.old[at] = match reach(&self.earlier[at].now, area) {
+                Reach::Inside => continue,
+                Reach::Outside => Old::Aside,
+                Reach::Across => match self.stands_for_its_cut(at, area) {
+                    Some(_) if mine => Old::Yours,
+                    Some(new) => self.left_or_updated(at, new),
+                    None if self.compares(at) => Old::Uncertain,
+                    None => Old::Aside,
+                },
+            };
+        }
+    }
+
+    fn stands_for_its_cut(&mut self, at: usize, area: Rect) -> Option<usize> {
+        let old = &self.earlier[at];
+        let EntityType::LwPolyline(line) = &old.now else { return None };
+        let points = outline(&old.now).unwrap_or_default();
+        let pieces = cut(&points, line.is_closed, area);
+        let mut found = Vec::new();
+        for piece in &pieces {
+            let same = (0..self.new.len()).find(|&new| {
+                self.new[new] == New::Open && !found.contains(&new) && self.may_be(at, new)
+                    && outline(&self.entities[new]).is_some_and(|points| same_points(&points, piece, near(area)))
+            });
+            match same {
+                Some(new) => found.push(new),
+                None => return None,
+            }
+        }
+        for new in &found {
+            self.new[*new] = New::Stands;
+        }
+        found.first().copied()
+    }
+
+    fn settle(&mut self, at: usize, new: usize) {
+        (self.old[at], self.new[new]) = match self.earlier[at].mine {
+            true => (Old::Yours, New::Stands),
+            false => (Old::Replaced, New::Drawn),
+        };
+    }
+
+    fn same_shape(&mut self) {
+        let mut by_shape: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (at, piece) in self.arriving.iter().enumerate() {
+            by_shape.entry(piece.shape).or_default().push(at);
+        }
+        for at in self.open(Relation::Same).into_iter().chain(self.open(Relation::Unknown)) {
+            let old = &self.earlier[at];
+            let same = self.relation[at] == Relation::Same;
+            if !self.delivery.complete && matches!(old.now, EntityType::RasterImage(_)) {
+                continue;
+            }
+            let found = by_shape.get(&old.piece.shape).into_iter().flatten().copied()
+                .find(|&new| self.new[new] == New::Open && self.may_be(at, new) && (same || self.same_older_map(at, new)));
+            if let Some(new) = found {
+                self.settle(at, new);
+            }
+        }
+    }
+
+    fn same_object(&mut self) {
+        let mut arriving: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (at, piece) in self.arriving.iter().enumerate() {
+            if let Some(id) = &piece.id {
+                arriving.entry(id).or_default().push(at);
+            }
+        }
+        let mut objects: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for at in self.open(Relation::Same) {
+            if let Some(id) = self.earlier[at].piece.id.as_ref().filter(|id| arriving.contains_key(id.as_str())) {
+                objects.entry(id.clone()).or_default().push(at);
+            }
+        }
+        let mut standing: HashMap<&str, Vec<usize>> = HashMap::new();
+        let left: Vec<(usize, String)> = (0..self.old.len())
+            .filter(|&at| matches!(self.old[at], Old::Left | Old::Updated(_)) && self.relation[at] == Relation::Same)
+            .filter_map(|at| Some((at, self.earlier[at].piece.id.clone()?)))
+            .collect();
+        for (at, id) in &left {
+            standing.entry(id).or_default().push(*at);
+        }
+        for (id, olds) in &objects {
+            let news = &arriving[id.as_str()];
+            for &at in olds {
+                if self.earlier[at].piece.text.is_none() {
+                    continue;
+                }
+                let found = news.iter().copied().find(|&new| self.fits(at, new) && self.arriving[new].text == self.earlier[at].piece.text);
+                if let Some(new) = found {
+                    self.settle(at, new);
+                }
+            }
+            for &at in olds {
+                if !self.earlier[at].mine || self.old[at] != Old::Open {
+                    continue;
+                }
+                let fitting: Vec<usize> = news.iter().copied().filter(|&new| self.fits(at, new)).collect();
+                let rival = olds.iter().any(|&other| self.old[other] == Old::Open && !self.earlier[other].mine && self.earlier[other].piece.form == self.earlier[at].piece.form);
+                match fitting.as_slice() {
+                    [new] if !rival => self.settle(at, *new),
+                    _ => self.old[at] = Old::Uncertain,
+                }
+            }
+            for &at in olds {
+                if self.old[at] != Old::Open {
+                    continue;
+                }
+                let piece = &self.earlier[at].piece;
+                let takes_over = news.iter().any(|&new| self.new[new] != New::Stands && self.arriving[new].form == piece.form && piece.same_object(&self.arriving[new]))
+                    || standing.get(id.as_str()).into_iter().flatten().any(|&other| self.earlier[other].piece.form == piece.form && piece.same_object(&self.earlier[other].piece));
+                if takes_over {
+                    self.old[at] = Old::Replaced;
+                } else if news.iter().any(|&new| piece.same_object(&self.arriving[new])) {
+                    self.old[at] = if self.silent_label(at) { Old::Aside } else { Old::Uncertain };
+                }
+            }
+        }
+    }
+
+    fn fits(&self, at: usize, new: usize) -> bool {
+        let piece = &self.earlier[at].piece;
+        self.old[at] == Old::Open && self.new[new] == New::Open && self.arriving[new].form == piece.form && piece.same_object(&self.arriving[new])
+    }
+
+    fn silent_label(&self, at: usize) -> bool {
+        !self.delivery.labels && self.earlier[at].piece.text.is_some()
+    }
+
+    fn compares(&self, at: usize) -> bool {
+        let old = &self.earlier[at];
+        let asked = old.was_asked(&self.delivery.asked);
+        let answered = self.relation[at] == Relation::Same && match (asked, &self.delivery.service) {
+            (Some(true), Service::Only) => !self.delivery.asked.is_empty(),
+            (Some(true), _) | (None, Service::File) => true,
+            _ => false,
+        };
+        asked != Some(false) && !self.silent_label(at) && (answered || self.varieties.iter().any(|(form, kind, layer)| {
+            *form == old.piece.form && (kind.is_none() || old.piece.kind.is_none() || *kind == old.piece.kind.as_deref())
+                && (asked.is_some() && self.relation[at] == Relation::Same || *layer == old.piece.layer)
+        }))
+    }
+
+    fn not_delivered(&mut self) -> bool {
+        let kinds: HashSet<(&Option<String>, Discriminant<EntityType>)> = self.arriving.iter().map(|piece| (&piece.kind, piece.form)).collect();
+        let mut kept_for_incomplete = false;
+        for at in 0..self.old.len() {
+            if self.old[at] != Old::Open {
+                continue;
+            }
+            let old = &self.earlier[at];
+            if self.whole[at] {
+                self.old[at] = if old.mine { Old::Yours } else { Old::Replaced };
+                continue;
+            }
+            let reached = self.delivery.area.map_or(Reach::Inside, |area| reach(&old.now, area));
+            self.old[at] = if self.relation[at] == Relation::Other || reached == Reach::Outside || !self.compares(at) {
+                Old::Aside
+            } else if self.relation[at] == Relation::Unknown {
+                Old::Uncertain
+            } else if old.mine {
+                Old::Yours
+            } else if reached == Reach::Inside && old.was_asked(&self.delivery.asked) == Some(true) && kinds.contains(&(&old.piece.kind, old.piece.form)) {
+                if self.delivery.complete {
+                    Old::Gone
+                } else {
+                    kept_for_incomplete = true;
+                    Old::Uncertain
+                }
+            } else {
+                Old::Uncertain
+            };
+        }
+        kept_for_incomplete
+    }
+}
+
+fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
+    let values = arriving.common().extended_data.get_record(XDATA_APP);
+    let present = now.common().extended_data.get_record(XDATA_APP);
+    let new_values = values.filter(|values| present.is_none_or(|present| present.values != values.values));
+    let new_look = !Look::of(now).matches(&Look::of(arriving));
+    if new_values.is_none() && !new_look {
+        return None;
+    }
+    let mut updated = now.clone();
+    if let Some(values) = new_values {
+        updated.common_mut().extended_data.upsert_record(values.clone());
+    }
+    if new_look {
+        Look::put_on(&mut updated, arriving);
+    }
+    Some(updated)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Refreshed {
+    pub(crate) drawn: Vec<Handle>,
+    pub(crate) unchanged: usize,
+    pub(crate) updated: usize,
+    pub(crate) replaced: usize,
+    pub(crate) gone: usize,
+    pub(crate) yours: usize,
+    pub(crate) uncertain: BTreeMap<String, usize>,
+    pub(crate) incomplete: bool,
+    pub(crate) older_maps: usize,
+}
+
+impl Refreshed {
+    pub(crate) fn in_drawing(&self) -> usize {
+        self.drawn.len() + self.unchanged + self.updated
+    }
+
+    pub(crate) fn include(&mut self, other: Refreshed) {
+        self.drawn.extend(other.drawn);
+        self.unchanged += other.unchanged;
+        self.updated += other.updated;
+        self.replaced += other.replaced;
+        self.gone += other.gone;
+        self.yours += other.yours;
+        self.incomplete |= other.incomplete;
+        self.older_maps += other.older_maps;
+        for (layer, count) in other.uncertain {
+            *self.uncertain.entry(layer).or_default() += count;
+        }
+    }
+
+    pub(crate) fn tell(&self, message: String) -> String {
+        use crate::lang::{tr, tr_format};
+
+        let uncertain: usize = self.uncertain.values().sum();
+        let counted = [
+            (self.replaced, tr("vervangen", "replaced")),
+            (self.gone, tr("weggehaald omdat de bron ze niet meer levert", "removed because the source no longer has them")),
+            (self.updated, tr("bijgewerkt", "brought up to date")),
+            (self.unchanged, tr("ongewijzigd", "unchanged")),
+            (self.yours, tr("van u behouden", "of yours kept")),
+            (uncertain, tr("onzeker en blijven staan", "uncertain and left in place")),
+        ];
+        let parts: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        if parts.is_empty() {
+            return message;
+        }
+        let mut told = format!("{message} {} {}.", tr("Stond hier al:", "Already here:"), parts.join(", "));
+        if uncertain > 0 {
+            const NAMED: usize = 3;
+            let mut layers: Vec<(&String, &usize)> = self.uncertain.iter().collect();
+            layers.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+            let names = layers.iter().take(NAMED).map(|(layer, _)| layer.as_str()).collect::<Vec<_>>().join(", ");
+            told.push(' ');
+            told.push_str(&match layers.len().saturating_sub(NAMED) {
+                0 => tr_format!("De onzekere staan op {names}.", "The uncertain ones are on {names}."),
+                more => tr_format!("De onzekere staan op {names} en nog {more} lagen.", "The uncertain ones are on {names} and {more} more layers."),
+            });
+        }
+        if self.older_maps > 0 {
+            told.push(' ');
+            told.push_str(tr(
+                "Er ligt nog een oudere kaart onder de nieuwe; haal die zelf weg als u hem niet meer nodig hebt.",
+                "An older map still lies under the new one; remove it yourself if you no longer need it.",
+            ));
+        }
+        if self.incomplete {
+            told.push(' ');
+            told.push_str(tr(
+                "De bron gaf niet alles; daarom is niets gewist dat ontbrak.",
+                "The source did not give everything, so nothing was erased for being absent.",
+            ));
+        }
+        told
+    }
+}
+
+struct Judged {
+    imports: Vec<ImportRecord>,
+    earlier: Vec<Earlier>,
+    relations: Relations,
+    decision: Decision,
+}
+
+impl Judged {
+    fn of(source: &str, entities: &[EntityType], delivery: &Delivery) -> Result<Self, String> {
+        let source = source.trim();
+        let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
+        let mut earlier = Earlier::all(&imports)?;
+        let arriving = crate::parallel::map(entities, Piece::of);
+        claim_older_looks(&mut earlier, &arriving, delivery);
+        let relations = relations(&imports, &earlier, &arriving, delivery);
+        let mut decision = Rule::decide(&mut earlier, &relations, source, entities, &arriving, delivery);
+        let leaving: Vec<_> = earlier.iter().zip(&decision.old).filter(|(_, fate)| fate.leaves()).map(|(old, _)| ((old.handle(), (old.print, 0)), Links::of(&old.now))).collect();
+        let linked = linked_elements(&leaving)?;
+        if !linked.is_empty() {
+            earlier.iter_mut().filter(|old| linked.contains(&old.handle())).for_each(|old| old.mine = true);
+            decision = Rule::decide(&mut earlier, &relations, source, entities, &arriving, delivery);
+        }
+        Ok(Self { imports, earlier, relations, decision })
+    }
+
+    fn counted(&self) -> (Refreshed, Vec<(&EntityType, usize)>) {
+        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, ..Refreshed::default() };
+        let mut updates = Vec::new();
+        for (old, fate) in self.earlier.iter().zip(&self.decision.old) {
+            match fate {
+                Old::Left => refreshed.unchanged += 1,
+                Old::Updated(new) => updates.push((&old.now, *new)),
+                Old::Yours => refreshed.yours += 1,
+                Old::Replaced => refreshed.replaced += 1,
+                Old::Gone => refreshed.gone += 1,
+                Old::Uncertain => {
+                    *refreshed.uncertain.entry(old.now.common().layer.clone()).or_default() += 1;
+                    refreshed.older_maps += usize::from(matches!(old.now, EntityType::RasterImage(_)));
+                }
+                Old::Open | Old::Aside => {}
+            }
+        }
+        (refreshed, updates)
+    }
+}
+
+pub(crate) fn refresh_import(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
+    if entities.is_empty() {
+        return Ok(Judged::of(group, &entities, delivery)?.counted().0);
+    }
+    with_import_layers(label, Some(group), |layers| layers.refresh_entities(entities, delivery, None))
+}
+
+pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
+    with_layer_writes(label, false, Locks::Open, Some(group), |layers| layers.refresh_entities(entities, delivery, Some(label)))
+}
+
+pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
+    with_import_layers(label, Some(group), |layers| {
+        let refreshed = layers.refresh_map_entities(entities, delivery)?;
+        image_to_back(&refreshed.drawn, layers)?;
+        Ok(refreshed)
+    })
+}
+
+impl ImportLayers {
+    pub(crate) fn asks(&mut self, asked: &[String]) {
+        self.origin.asked = (!asked.is_empty()).then(|| asked.join(ASKED_SEPARATOR));
+    }
+
+    pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
+        let area = entities.iter().filter_map(extent).reduce(union);
+        self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
+    }
+
+    fn refresh_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery, rollback_label: Option<&str>) -> Result<Refreshed, String> {
+        let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
+        let judged = Judged::of(&source, &entities, delivery)?;
+        let (mut refreshed, updates) = judged.counted();
+        let updates: Vec<EntityType> = updates.into_iter().filter_map(|(old, new)| brought_up_to_date(old, &entities[new])).collect();
+        let Judged { mut imports, earlier, relations, decision } = judged;
+        let originals: Vec<(Handle, String)> = earlier.iter().zip(&decision.old).filter(|(_, fate)| fate.leaves())
+            .map(|(old, _)| (old.handle(), old.now.common().layer.clone())).collect();
+        self.asks(&delivery.asked);
+        self.origin.service = relations.service;
+        let new: Vec<EntityType> = entities.into_iter().zip(&decision.new).filter(|(_, new)| **new != New::Stands).map(|(entity, _)| entity).collect();
+        if !new.is_empty() || !originals.is_empty() {
+            refreshed.drawn = self.replace_originals(&originals, |layers| layers.write_entities_inner(new, rollback_label))?;
+        }
+        refreshed.updated = updates.len();
+        let looks: HashMap<Handle, String> = updates.iter().map(|entity| (entity.common().handle, Look::of(entity).written())).collect();
+        if !updates.is_empty() {
+            self.unlock(updates.iter().map(|entity| entity.common().layer.clone()))?;
+            let label = self.label.clone();
+            entity_batches(updates, |chunk| update_entities(&label, chunk).map(|_| ()))?;
+        }
+        let gone: HashSet<Handle> = originals.into_iter().map(|(handle, _)| handle).collect();
+        for import in &mut imports {
+            import.drawn_as(&looks, &gone);
+        }
+        self.origin = Origin::default();
+        Ok(refreshed)
+    }
+}
