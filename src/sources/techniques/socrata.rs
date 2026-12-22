@@ -4,7 +4,8 @@ use serde_json::Value as Json;
 
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::form::Filter;
+use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
 use crate::sources::meaning;
 
 pub struct Reader;
@@ -128,8 +129,8 @@ impl Dataset<'_> {
         }
     }
 
-    fn query(&self, bbox: [f64; 4]) -> String {
-        match &self.filter {
+    fn query(&self, bbox: [f64; 4], filter: Option<&str>) -> String {
+        match filter {
             Some(filter) => format!("{} AND ({filter})", self.within(bbox)),
             None => self.within(bbox),
         }
@@ -234,12 +235,16 @@ impl Session for Dataset<'_> {
         false
     }
 
-    fn filtered_there(&self) -> bool {
-        self.filter.is_some()
+    fn filtered_there(&self) -> Vec<&Filter> {
+        askable(&self.server.filters())
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        self.count(&self.query(bbox, condition(filters).as_deref())).ok()
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
-        let filter = self.query(bbox);
+        let filter = self.query(bbox, self.filter.as_deref());
         let matched = match self.count(&filter) {
             Ok(n) => n,
             Err(fault) => return Part { end: fault.into(), ..Part::default() },

@@ -38,6 +38,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-wall-area",
+  "label": {
+    "en": "Walls and quays as an area",
+    "nl": "Muren en kades als vlak"
+  },
   "layers": [
     {
       "filter": [

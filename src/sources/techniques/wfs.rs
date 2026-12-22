@@ -6,8 +6,8 @@ use serde_json::Value as Json;
 use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, may_be_cut_off};
-use crate::sources::form::{AxisOrder, Filter, Op};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, askable, may_be_cut_off, with_one_for_any};
+use crate::sources::form::{self, AxisOrder, Filter, Op};
 use crate::sources::{gml, meaning};
 use crate::things::kinds::Shape;
 
@@ -68,6 +68,7 @@ struct Features<'a> {
     counts: bool,
     table: bool,
     settled: bool,
+    listed: Vec<String>,
 }
 
 fn endpoint(address: &str) -> Option<(String, Option<String>)> {
@@ -243,6 +244,16 @@ fn geojson_format(formats: &[String]) -> Option<String> {
         .cloned()
 }
 
+fn written_like(listed: &str, want: &str) -> Option<String> {
+    let number = crs::normalize(want).strip_prefix("EPSG:")?.to_owned();
+    let before = listed.trim_end_matches(|c: char| c.is_ascii_digit());
+    (before.len() < listed.len() && crs::normalize(listed).starts_with("EPSG:")).then(|| format!("{before}{number}"))
+}
+
+fn not_delivered(want: &str, listed: &[String]) -> String {
+    format!("{want} · {} {}", tr("levert deze WFS-laag niet; hij biedt", "is not delivered by this WFS layer; it offers"), listed.join(", "))
+}
+
 fn names_axis_order(srs: &str) -> bool {
     let srs = srs.trim().to_ascii_lowercase();
     srs.starts_with("urn:") || srs.contains("opengis.net/def/crs/")
@@ -278,25 +289,27 @@ impl Fes {
         format!("<f:{op}><f:{r}>{}</f:{r}><f:Literal>{}</f:Literal></f:{op}>", escaped(field), literal(value), r = self.reference)
     }
 
-    fn condition(&self, filter: &Filter) -> String {
+    fn condition(&self, filter: &Filter) -> Option<String> {
         let value = filter.value.clone().unwrap_or(Json::Null);
         let null = format!("<f:PropertyIsNull><f:{r}>{}</f:{r}></f:PropertyIsNull>", escaped(&filter.field), r = self.reference);
-        match filter.op {
+        let any_of = |each: Vec<String>| if each.len() == 1 { each[0].clone() } else { format!("<f:Or>{}</f:Or>", each.concat()) };
+        Some(match filter.op {
             Op::Equal => self.compare("PropertyIsEqualTo", &filter.field, &value),
             Op::NotEqual => format!("<f:Or>{}{null}</f:Or>", self.compare("PropertyIsNotEqualTo", &filter.field, &value)),
             Op::Less => self.compare("PropertyIsLessThan", &filter.field, &value),
             Op::Greater => self.compare("PropertyIsGreaterThan", &filter.field, &value),
-            Op::In => {
-                let each: Vec<String> = value.as_array().into_iter().flatten().map(|v| self.compare("PropertyIsEqualTo", &filter.field, v)).collect();
-                if each.len() == 1 { each[0].clone() } else { format!("<f:Or>{}</f:Or>", each.concat()) }
-            }
+            Op::In => any_of(filter.accepted().map(|v| self.compare("PropertyIsEqualTo", &filter.field, v)).chain(filter.accepts_null().then(|| null.clone())).collect()),
             Op::Null => null,
             Op::NotNull => format!("<f:Not>{null}</f:Not>"),
-        }
+            Op::StartsWith => any_of(filter.beginnings().into_iter().map(|b| format!(
+                "<f:PropertyIsLike wildCard=\"*\" singleChar=\"#\" escapeChar=\"!\"><f:{r}>{}</f:{r}><f:Literal>{}*</f:Literal></f:PropertyIsLike>",
+                escaped(&filter.field), escaped(&with_one_for_any(b, &['*', '#', '!'], '#')), r = self.reference)).collect()),
+            Op::NotStartsWith => return None,
+        })
     }
 
     fn filter(&self, filters: &[&Filter], area: Option<(&str, [f64; 4], &str)>) -> String {
-        let mut parts: Vec<String> = filters.iter().map(|f| self.condition(f)).collect();
+        let mut parts: Vec<String> = filters.iter().filter_map(|f| self.condition(f)).collect();
         if let Some((geometry, b, srs)) = area {
             parts.insert(0, format!("<f:BBOX><f:{r}>{}</f:{r}><g:Envelope srsName=\"{}\"><g:lowerCorner>{} {}</g:lowerCorner><g:upperCorner>{} {}</g:upperCorner></g:Envelope></f:BBOX>",
                 escaped(geometry), escaped(srs), b[0], b[1], b[2], b[3], r = self.reference));
@@ -324,6 +337,15 @@ fn within(p: [f64; 2], b: [f64; 4]) -> bool {
 }
 
 impl Features<'_> {
+    fn ordered(&self, b: [f64; 4]) -> [f64; 4] {
+        if self.area_north_first { [b[1], b[0], b[3], b[2]] } else { b }
+    }
+
+    fn filter_in(&self, filters: &[&Filter], geometry: &str, bbox: Option<[f64; 4]>) -> String {
+        let fes = Fes::of(&self.version).expect("filters are kept only where FES is known");
+        fes.filter(filters, bbox.map(|b| (geometry, self.ordered(b), self.answer.srs.as_str())))
+    }
+
     fn params(&self, bbox: Option<[f64; 4]>, count: Option<u64>, start: u64, hits: bool, sorted: bool) -> Vec<(&'static str, String)> {
         let v2 = self.version.starts_with('2');
         let mut params = vec![
@@ -347,14 +369,10 @@ impl Features<'_> {
         if let Some(sort) = self.sort.as_ref().filter(|_| sorted) {
             params.push(("SORTBY", format!("{sort} ASC")));
         }
-        let ordered = |b: [f64; 4]| if self.area_north_first { [b[1], b[0], b[3], b[2]] } else { b };
         match (&self.filter, bbox) {
-            (Some((filters, geometry)), b) => {
-                let fes = Fes::of(&self.version).expect("filters are kept only where FES is known");
-                params.push(("FILTER", fes.filter(filters, b.map(|b| (geometry.as_str(), ordered(b), self.answer.srs.as_str())))));
-            }
+            (Some((filters, geometry)), b) => params.push(("FILTER", self.filter_in(filters, geometry, b))),
             (_, Some(b)) => {
-                let [a, b2, c, d] = ordered(b);
+                let [a, b2, c, d] = self.ordered(b);
                 let suffix = if self.version.starts_with("1.0") { String::new() } else { format!(",{}", self.answer.srs) };
                 params.push(("BBOX", format!("{a},{b2},{c},{d}{suffix}")));
             }
@@ -419,6 +437,7 @@ impl Features<'_> {
         let said = self.server.north_first(false);
         let mut seen = None;
         let mut refused = None;
+        let mut elsewhere = false;
         for area_north_first in if stated { vec![said] } else { vec![self.table, !self.table] } {
             self.area_north_first = area_north_first;
             let found = match self.first(bbox) {
@@ -430,6 +449,7 @@ impl Features<'_> {
                 other => other?,
             };
             let Some(feature) = found.first() else { continue };
+            elsewhere = true;
             let m = (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]) * 0.01;
             let near = [bbox[0] - m, bbox[1] - m, bbox[2] + m, bbox[3] + m];
             let mut raw = Vec::new();
@@ -444,6 +464,9 @@ impl Features<'_> {
         }
         if let Some(refused) = refused {
             return Err(refused);
+        }
+        if seen.is_none() && elsewhere && !self.listed.contains(&self.answer.srs) {
+            return Err(End::Failed(Fault::Failed(not_delivered(&self.answer.code, &self.listed))));
         }
         match (seen, stated) {
             (Some(north_first), true) if north_first != said || self.area_north_first != said => {
@@ -462,7 +485,11 @@ impl Features<'_> {
     }
 
     fn hits(&self, bbox: [f64; 4]) -> Option<u64> {
-        let fetched = self.server.get(&self.url(&self.params(Some(bbox), None, 0, true, true))).ok()?;
+        self.counted(&self.params(Some(bbox), None, 0, true, true))
+    }
+
+    fn counted(&self, params: &[(&'static str, String)]) -> Option<u64> {
+        let fetched = self.server.get(&self.url(params)).ok()?;
         let page = gml::read(&http::decode_text(fetched.body), &*self.metres, None).ok()?;
         page.matched.or(page.counted)
     }
@@ -520,7 +547,7 @@ impl Technique for Reader {
         let version = caps.version.clone();
         let srs = match &server.form.request_crs {
             Some(want) => t.crs.iter().find(|c| crs::normalize(c) == crs::normalize(want)).cloned()
-                .ok_or_else(|| format!("{want} · {} {}", tr("biedt deze WFS-laag niet aan; hij biedt", "is not offered by this WFS layer; it offers"), t.crs.join(", ")))?,
+                .or_else(|| written_like(t.crs.first()?, want)).ok_or_else(|| not_delivered(want, &t.crs))?,
             None => t.crs.first().cloned().ok_or_else(|| format!("{} · {}", t.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")))?,
         };
         let code = crs::normalize(&srs);
@@ -528,7 +555,7 @@ impl Technique for Reader {
         let schema = schema(server, &version, &t.name).ok();
         let table = !version.starts_with("1.0") && names_axis_order(&srs) && crs::northing_first(&code);
         let formats: Vec<String> = t.formats.iter().chain(&caps.formats).cloned().collect();
-        let identifier = server.form.meaning(&server.layer.name).and_then(|m| m.identifier.first().cloned());
+        let identifier = server.form.meaning(&server.layer.name).and_then(|m| m.identifier.first().cloned()).filter(|field| field != form::OWN_ID);
         let mut session = Features {
             server,
             version: version.clone(),
@@ -547,9 +574,10 @@ impl Technique for Reader {
             counts: true,
             table,
             settled: false,
+            listed: t.crs.clone(),
         };
         session.page = server.page(Some(caps.count_default.unwrap_or(u64::MAX).min(if session.format.is_some() { 5000 } else { 1000 })));
-        let filters = server.filters();
+        let filters = askable(&server.filters());
         if let (false, Some(geometry), Some(_)) = (filters.is_empty(), schema.as_ref().and_then(|s| s.geometry(server.shape()).cloned()), Fes::of(&version)) {
             session.filter = Some((filters, geometry));
         }
@@ -570,8 +598,15 @@ impl Session for Features<'_> {
         self.answer.north_first
     }
 
-    fn filtered_there(&self) -> bool {
-        self.filter.is_some()
+    fn filtered_there(&self) -> Vec<&Filter> {
+        self.filter.iter().flat_map(|(filters, _)| filters.iter().copied()).collect()
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        let (_, geometry) = self.filter.as_ref()?;
+        let mut params = self.params(Some(bbox), None, 0, true, true);
+        params.iter_mut().find(|(name, _)| *name == "FILTER")?.1 = self.filter_in(filters, geometry, Some(bbox));
+        self.counted(&params)
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
@@ -606,7 +641,7 @@ impl Session for Features<'_> {
                 self.counts = hits.is_some();
                 part.matched = hits.filter(|m| !(cut_off && *m <= returned));
             }
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if returned > 0 && fresh == 0 {
                 self.paging = false;
                 return Part { end: End::Repeated, ..part };

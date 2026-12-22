@@ -78,6 +78,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "gsi-dem10b",
+  "label": {
+    "en": "Ground heights, 10 m",
+    "nl": "Maaiveldhoogte, 10 m"
+  },
   "layers": [
     {
       "meaning": {

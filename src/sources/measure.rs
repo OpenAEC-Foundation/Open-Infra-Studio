@@ -113,11 +113,17 @@ struct Convention {
 impl Convention {
     fn azimuth(self, value: f64) -> f64 {
         let degrees = (value * self.unit.to_si()).to_degrees();
-        match (self.direction, self.zero) {
-            (Direction::Cw, Zero::North) => degrees,
-            (Direction::Cw, Zero::East) => degrees + 90.0,
-            (Direction::Ccw, Zero::North) => -degrees,
-            (Direction::Ccw, Zero::East) => 90.0 - degrees,
+        let north_of_zero = 90.0 - self.zero.from_east().to_degrees();
+        match self.direction {
+            Direction::Cw => north_of_zero + degrees,
+            Direction::Ccw => north_of_zero - degrees,
+        }
+    }
+
+    fn told_apart_from(self) -> (&'static [Zero], f64) {
+        match self.zero {
+            Zero::North | Zero::East => (&[Zero::North, Zero::East], SYMMETRY_DEG),
+            Zero::South | Zero::West => (&Zero::ALL, 360.0),
         }
     }
 
@@ -126,9 +132,9 @@ impl Convention {
     }
 }
 
-fn turned(reference: f64, azimuth: f64) -> f64 {
-    let d = (reference - azimuth).rem_euclid(SYMMETRY_DEG);
-    if d > SYMMETRY_DEG / 2.0 { d - SYMMETRY_DEG } else { d }
+fn turned(reference: f64, azimuth: f64, turn: f64) -> f64 {
+    let d = (reference - azimuth).rem_euclid(turn);
+    if d > turn / 2.0 { d - turn } else { d }
 }
 
 fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
@@ -136,14 +142,15 @@ fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
         return Err(format!("{} {}; {}", m.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
     }
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let share = |c: Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value)))).count() as f64 / m.rows.len() as f64;
+    let (zeros, turn) = claimed.told_apart_from();
+    let share = |c: Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value), turn))).count() as f64 / m.rows.len() as f64;
     let fits = share(claimed);
     if fits < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]°", tr("maar", "only"), percent(fits), tr("van de rijen valt binnen", "of the rows fall within")));
     }
     for unit in ANGLES {
         for direction in [Direction::Cw, Direction::Ccw] {
-            for zero in [Zero::North, Zero::East] {
+            for &zero in zeros {
                 let other = Convention { unit, direction, zero };
                 if other != claimed && share(other) > fits * RULED_OUT {
                     return Err(format!("{} {} ({} {})", other.name(), tr("past ook", "fits too"), percent(share(other)), tr("van de rijen", "of the rows")));
@@ -151,7 +158,7 @@ fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
             }
         }
     }
-    let mut differences: Vec<f64> = m.rows.iter().map(|r| turned(r.reference, claimed.azimuth(r.value))).collect();
+    let mut differences: Vec<f64> = m.rows.iter().map(|r| turned(r.reference, claimed.azimuth(r.value), turn)).collect();
     differences.sort_by(f64::total_cmp);
     Ok(Fit { share: fits, median: differences[differences.len() / 2], resolution: (hi - lo) / 2.0, alike: None })
 }

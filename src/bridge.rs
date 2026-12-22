@@ -1174,6 +1174,19 @@ pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     Some(document_of(entities, &layers))
 }
 
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(crate) fn view_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
+    let since = std::time::Instant::now();
+    loop {
+        let seen = view();
+        if seen.is_some() || since.elapsed() > BUSY_WAIT {
+            return seen;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
 fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {

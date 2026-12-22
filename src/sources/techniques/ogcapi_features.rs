@@ -5,8 +5,8 @@ use serde_json::Value as Json;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, condition, may_be_cut_off};
-use crate::sources::form::AxisOrder;
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, askable, condition, may_be_cut_off};
+use crate::sources::form::{AxisOrder, Filter, Op};
 use crate::sources::meaning;
 
 pub struct Reader;
@@ -23,7 +23,7 @@ struct Collection<'a> {
     answer: Frame,
     area: Frame,
     stored: Option<String>,
-    filter: Option<String>,
+    filters: Vec<&'a Filter>,
     page: u64,
 }
 
@@ -183,6 +183,7 @@ impl Technique for Reader {
         let queryables = server.json(&format!("{at}/queryables")).unwrap_or_default();
         offered.said = [crate::sources::fetch::said(&collection), crate::sources::fetch::said(&queryables)].join("\n");
         if let Some(properties) = queryables["properties"].as_object() {
+            offered.identifier = properties.iter().find(|(_, p)| p["x-ogc-role"] == "id").map(|(name, _)| name.clone());
             offered.fields = properties.iter().filter(|(_, p)| p["format"].as_str().is_none_or(|f| !f.starts_with("geometry")) && !p["$ref"].as_str().is_some_and(|r| r.contains("geometry"))).map(|(name, p)| Field {
                 name: name.clone(),
                 alias: p["title"].as_str().filter(|t| t != name && Some(*t) != p["type"].as_str()).map(str::to_owned),
@@ -236,15 +237,33 @@ impl Technique for Reader {
             probed?;
         }
         let filters = server.filters();
-        let filter = if filters.is_empty() {
-            None
+        let filters = if filters.is_empty() {
+            Vec::new()
         } else {
             let conformance = server.json(&format!("{base}/conformance")).unwrap_or_default();
             let classes: Vec<&str> = conformance["conformsTo"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
-            let can = ["/conf/features-filter", "/conf/cql2-text"].iter().all(|c| classes.iter().any(|k| k.ends_with(c)));
-            if can { condition(&filters) } else { None }
+            let can = |class: &str| classes.iter().any(|k| k.ends_with(class));
+            let filters_there = can("/conf/features-filter") && can("/conf/cql2-text");
+            askable(&filters).into_iter().filter(|f| filters_there && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
         };
-        Ok(Box::new(Collection { server, items, answer, area, stored, filter, page: server.page(None) }))
+        Ok(Box::new(Collection { server, items, answer, area, stored, filters, page: server.page(None) }))
+    }
+}
+
+impl Collection<'_> {
+    fn params(&self, bbox: [f64; 4], limit: u64, filters: &[&Filter]) -> Vec<(&'static str, String)> {
+        let mut params = vec![("limit", limit.to_string()), ("bbox", bbox_param(bbox, self.area.north_first))];
+        if let Some(uri) = &self.area.uri {
+            params.push(("bbox-crs", uri.clone()));
+        }
+        if let Some(uri) = &self.answer.uri {
+            params.push(("crs", uri.clone()));
+        }
+        if let Some(filter) = condition(filters) {
+            params.push(("filter", filter));
+            params.push(("filter-lang", "cql2-text".into()));
+        }
+        params
     }
 }
 
@@ -265,24 +284,18 @@ impl Session for Collection<'_> {
         self.answer.north_first
     }
 
-    fn filtered_there(&self) -> bool {
-        self.filter.is_some()
+    fn filtered_there(&self) -> Vec<&Filter> {
+        self.filters.clone()
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        let page = self.server.json(&http::with_params(&self.items, &self.params(bbox, 1, filters))).ok()?;
+        page["numberMatched"].as_u64()
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
         let limit = self.page.min(room).max(1);
-        let mut params = vec![("limit", limit.to_string()), ("bbox", bbox_param(bbox, self.area.north_first))];
-        if let Some(uri) = &self.area.uri {
-            params.push(("bbox-crs", uri.clone()));
-        }
-        if let Some(uri) = &self.answer.uri {
-            params.push(("crs", uri.clone()));
-        }
-        if let Some(filter) = &self.filter {
-            params.push(("filter", filter.clone()));
-            params.push(("filter-lang", "cql2-text".into()));
-        }
-        let mut url = http::with_params(&self.items, &params);
+        let mut url = http::with_params(&self.items, &self.params(bbox, limit, &self.filters));
         let mut part = Part::default();
         let mut seen = BTreeSet::new();
         loop {
@@ -304,7 +317,7 @@ impl Session for Collection<'_> {
             };
             let returned = features.len() as u64;
             let cut_off = may_be_cut_off(returned, limit);
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if returned > 0 && fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }

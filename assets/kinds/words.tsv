@@ -109,6 +109,11 @@ road_edge	en	road edges;edge of pavement
 road_edge	fr	bords de route
 road_edge	de	Fahrbahnränder
 road_edge	es	bordes de calzada
+road_centreline	nl	wegassen;hartlijn weg;wegennet;wegvak;wegen
+road_centreline	en	road centrelines;road centerline;road network;street network;roads
+road_centreline	fr	axes de route;réseau routier
+road_centreline	de	Straßenachsen;Straßennetz
+road_centreline	es	ejes de carretera;red viaria
 kerb	nl	trottoirbanden;stoepranden;opsluitbanden;banden
 kerb	en	kerbs;curb;curbs;kerbstone
 kerb	fr	bordures

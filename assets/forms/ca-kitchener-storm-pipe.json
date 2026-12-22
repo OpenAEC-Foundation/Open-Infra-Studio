@@ -335,7 +335,10 @@
       }
     }
   },
-  "label": {"nl": "Ronde regenwaterriolen (Kitchener)"},
+  "label": {
+    "en": "Storm sewers, round",
+    "nl": "Regenwaterriolen, rond"
+  },
   "countries": ["CA"],
   "name": {
     "en": "Round storm sewer pipes, Kitchener"

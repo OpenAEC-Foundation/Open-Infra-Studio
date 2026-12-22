@@ -96,7 +96,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Italië)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "countries": ["IT"],
   "name": {
     "en": "Cadastral parcels of Italy",

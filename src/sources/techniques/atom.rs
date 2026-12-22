@@ -1,7 +1,7 @@
 use roxmltree::{Document, Node};
 
 use super::file;
-use crate::gis::crs::{self, Transformer};
+use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Note, Offered, Part, Server, Session, Technique};
@@ -112,16 +112,6 @@ fn feed(server: &Server, url: &str) -> Result<Feed, Fault> {
     read_feed(&http::decode_text(fetched.body)).map_err(|e| Fault::Failed(format!("{url} · {e}")))
 }
 
-fn lonlat(area: &Area) -> Option<[f64; 4]> {
-    let t = Transformer::new(&area.crs, "EPSG:4326").ok()?;
-    let [w, s, e, n] = area.bbox;
-    let corners: Vec<[f64; 2]> = [[w, s], [e, s], [w, n], [e, n]].into_iter().filter_map(|p| t.probe(p).ok()).collect();
-    (corners.len() == 4).then(|| [
-        corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
-        corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
-    ])
-}
-
 fn walk(server: &Server, url: &str, area: Option<[f64; 4]>, depth: usize, first: bool, into: &mut Vec<Found>, said: &mut Vec<String>) -> Result<(), Fault> {
     let feed = feed(server, url)?;
     if depth == 0 {
@@ -182,7 +172,7 @@ fn chosen(server: &Server, found: Vec<Found>) -> Vec<Found> {
 
 fn first_file(server: &Server, here: Option<&Area>) -> Result<(Found, String), Fault> {
     let (mut found, mut said) = (Vec::new(), Vec::new());
-    walk(server, &server.form.url, here.and_then(lonlat), 0, true, &mut found, &mut said)?;
+    walk(server, &server.form.url, here.and_then(Area::lonlat), 0, true, &mut found, &mut said)?;
     let first = chosen(server, found).into_iter().next().ok_or_else(|| Fault::Failed(tr("deze feed noemt hier geen bestand", "this feed names no file here").into()))?;
     Ok((first, said.join("\n")))
 }
@@ -225,7 +215,7 @@ impl Technique for Reader {
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let area = server.area.as_ref().ok_or_else(|| tr("Een Atom-feed levert per gebied; geef een gebied.", "An Atom feed delivers per area; give an area."))?;
-        let around = lonlat(area).ok_or_else(|| format!("{} · {}", area.crs, tr("het gebied is niet in lengte en breedte om te zetten", "the area cannot be turned into longitude and latitude")))?;
+        let around = area.lonlat().ok_or_else(|| format!("{} · {}", area.crs, tr("het gebied is niet in lengte en breedte om te zetten", "the area cannot be turned into longitude and latitude")))?;
         let (mut found, mut said) = (Vec::new(), Vec::new());
         walk(server, &server.form.url, Some(around), 0, false, &mut found, &mut said)?;
         let found = chosen(server, found);
