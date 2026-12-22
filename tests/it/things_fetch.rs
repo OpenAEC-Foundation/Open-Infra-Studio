@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value as Json};
 
-use open_infra::gis::crs::{self, CrsInfo};
+use open_infra::gis::crs::{self, CrsInfo, Placement};
 use open_infra::gis::http::{self, Credential};
 use open_infra::gis::secret::Secret;
+use open_infra::gis::site::Site;
 use open_infra::sources::fetch::{self, Area, Delivery, Fault, Request};
+use open_infra::sources::image as picture;
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
 use open_infra::things::kinds::Kinds;
 
@@ -33,6 +35,7 @@ struct Quirks {
     geographic: bool,
     swapped: bool,
     key: bool,
+    short_addresses: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -257,8 +260,10 @@ impl Simulator {
             if self.quirks.ignore_filter || where_clause == "1=1" {
                 return true;
             }
-            let (field, value) = where_clause.split_once(" > ").unwrap();
-            r.served["attributes"][field].as_f64().is_some_and(|v| v > value.parse::<f64>().unwrap())
+            where_clause.split(" AND ").all(|condition| {
+                let Some((field, value)) = condition.split_once(" > ") else { return false };
+                r.served["attributes"][field].as_f64().is_some_and(|v| v > value.parse::<f64>().unwrap())
+            })
         };
         let b = numbers(param(query, "geometry").unwrap());
         let mut chosen: Vec<&Record> = self.records.iter().filter(|r| (self.quirks.ignore_bbox || meets(r.extent, b)) && field_test(r)).collect();
@@ -333,7 +338,10 @@ fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
                 let (k, v) = p.split_once('=').unwrap_or((p, ""));
                 (decode(k), decode(v))
             }).collect();
-            let (status, body, crs) = shared.answer(&decode(path), &query);
+            let (status, body, crs) = match shared.quirks.short_addresses && target.len() > 2048 {
+                true => (404, json!({}), None),
+                false => shared.answer(&decode(path), &query),
+            };
             let body = body.to_string();
             let crs = crs.map(|c| format!("Content-Crs: {c}\r\n")).unwrap_or_default();
             let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{crs}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -482,6 +490,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
         Case { name: "filter ignored", source: "invented-buildings", quirks: Quirks { ignore_filter: true, ..paged }, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &["filtered-here"] },
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "filter longer than the server takes in an address", source: "invented-buildings", quirks: Quirks { short_addresses: true, ..paged }, change: |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect(), most: None, complete: true, short: &[], notes: &[] },
         Case { name: "two objects share a number and arrive in different areas", source: "pipes-sharing-a-number", quirks: Quirks { cap: 10, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "area ignored and only a part sent", source: "invented-buildings", quirks: Quirks { cap: 20, count: true, ignore_bbox: true, silent: true, ..Quirks::default() }, change: none, most: None, complete: false, short: &["nothing-new", "fewer"], notes: &["split"] },
         Case { name: "limit", source: "invented-sewer-pipes", quirks: paged, change: none, most: Some(30), complete: false, short: &["limit", "fewer"], notes: &[] },
@@ -632,4 +641,45 @@ fn a_lake_drawn_in_pieces_keeps_its_island_and_two_layers_cost_one_request() {
     assert_eq!(corners(&lake[0]), set(&[[5.001, 52.001], [5.009, 52.001], [5.009, 52.006], [5.001, 52.006]]));
     assert_eq!(corners(&lake[1]), set(&[[5.003, 52.003], [5.005, 52.003], [5.005, 52.004], [5.003, 52.004]]));
     assert!(parts.iter().flat_map(|part| part.as_array().unwrap()).all(|ring| ring[0] == ring.as_array().unwrap()[ring.as_array().unwrap().len() - 1]));
+}
+
+fn tiles(visible: impl Fn(&str) -> bool + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let request = request_in(&mut stream);
+            let alpha = if visible(request.split_whitespace().nth(1).unwrap()) { 255 } else { 0 };
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(256, 256, image::Rgba([90, 120, 60, alpha])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let png = png.into_inner();
+            let _ = write!(stream, "HTTP/1.1 200 X\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len());
+            let _ = stream.write_all(&png);
+        }
+    });
+    host
+}
+
+#[test]
+fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
+    let notes = |host: String| {
+        let form = json!({
+            "form": 1, "id": "invented-tiles", "revision": 1, "name": {"en": "Invented tiles"}, "technique": "xyz", "delivery": "image",
+            "url": format!("http://{host}/{{z}}/{{x}}/{{y}}.png"), "layers": [{"name": "tiles"}], "tiles": {"max_zoom": 18}, "attribution": "Invented"
+        });
+        let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
+        let mut site = Site { crs: "EPSG:3857".into(), width: 400.0, height: 400.0, ..Site::default() };
+        site.set_origin(500_000.0, 6_800_000.0).unwrap();
+        let out = std::env::temp_dir().join(format!("ois-blank-{}-{}", std::process::id(), host.replace(':', "-")));
+        let never = || false;
+        let server = picture::server(&form, None, &never).unwrap();
+        let asked = picture::Asked { placement: &Placement::start(), site: &site, resolution: Some(1.0), out_dir: &out, progress: &|_| {} };
+        let pictured = picture::fetch(&server, &asked).unwrap();
+        let _ = std::fs::remove_dir_all(&out);
+        pictured.notes
+    };
+    assert!(notes(tiles(|_| false)).contains(&picture::Note::Blank));
+    let once = AtomicUsize::new(0);
+    assert!(!notes(tiles(move |_| once.fetch_add(1, Ordering::SeqCst) == 0)).contains(&picture::Note::Blank));
 }
