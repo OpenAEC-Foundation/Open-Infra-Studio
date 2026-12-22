@@ -463,7 +463,8 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Warning, format!("{says}.")));
     }
     let layers = report["layers"].as_array().cloned().unwrap_or_default();
-    let left: u64 = layers.iter().filter_map(|l| l["left_out"].as_u64()).sum();
+    let counts_untold: Vec<&Json> = layers.iter().filter(|l| l["nothing_here"].is_null()).collect();
+    let left: u64 = counts_untold.iter().filter_map(|l| l["left_out"].as_u64()).sum();
     if left > 0 {
         let what = words.kind.as_ref().map(|k| k.name.get(draft::language()).or_else(|| k.name.get("en")).cloned().unwrap_or_else(|| k.kind.clone()).to_lowercase());
         let why = match (what, words.left_out.is_empty()) {
@@ -472,9 +473,11 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         };
         lines.push((TextStyle::Normal, format!("{left} {} {why}.", tr("weggelaten,", "left out,"))));
     }
-    let noted = |which: &str| -> u64 { layers.iter().flat_map(|l| l["notes"].as_array().into_iter().flatten()).filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
-    if noted("outside") > 0 {
-        lines.push((TextStyle::Normal, format!("{} {}", noted("outside"), tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
+    let dropped = |layer: &Json, which: &str| -> u64 { layer["notes"].as_array().into_iter().flatten().filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
+    let noted = |which: &str| -> u64 { layers.iter().map(|l| dropped(l, which)).sum() };
+    let outside: u64 = counts_untold.iter().map(|l| dropped(l, "outside")).sum();
+    if outside > 0 {
+        lines.push((TextStyle::Normal, format!("{outside} {}", tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
     }
     if noted("duplicates") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("duplicates"), tr("objecten kwamen dubbel binnen en staan er één keer in.", "objects arrived twice and are placed once."))));

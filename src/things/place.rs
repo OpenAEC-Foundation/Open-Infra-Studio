@@ -845,7 +845,7 @@ pub fn says(report: &Json) -> String {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
-        if let Some(n) = layer["left_out"].as_u64() {
+        if let Some(n) = layer["left_out"].as_u64().filter(|_| layer["nothing_here"].is_null()) {
             parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
         }
         if layer["left_out_at_supplier"] == true {
