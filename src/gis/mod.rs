@@ -22,6 +22,7 @@ pub mod mvt;
 pub mod ogcapi;
 pub mod openfreemap;
 pub mod osm;
+mod copc;
 pub mod pointcloud;
 pub mod planning;
 pub mod qgis;

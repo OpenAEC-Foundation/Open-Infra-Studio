@@ -3,9 +3,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use copc_rs::{BoundsSelection, CopcReader, LodSelection, Vector};
-
-use super::http;
+use super::{copc, downloads, http};
 use crate::cores;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
@@ -210,11 +208,11 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
         progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
-        let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
+        let Some(tile) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
         };
-        stream_tile(OpenTile { copc, fallback }, (k, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
+        stream_tile(&tile, (k, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
@@ -224,7 +222,8 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
 }
 
 struct OpenTile {
-    copc: CopcReader<RangeReader>,
+    url: String,
+    index: copc::Index,
     fallback: bool,
 }
 
@@ -235,7 +234,7 @@ fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<st
     for (k, (tx, ty)) in tiles.iter().enumerate() {
         progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
         match open_tile(edition, *tx, *ty, fetched)? {
-            Some((copc, fallback)) => open.push(OpenTile { copc, fallback }),
+            Some(tile) => open.push(tile),
             None => missing += 1,
         }
     }
@@ -248,7 +247,7 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
         progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
-        stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
+        stream_tile(&tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
@@ -258,40 +257,75 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
+fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
     pass.tiles += 1;
     if tile.fallback {
         pass.fallback_tiles += 1;
     }
-    let lod = if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
-    let points = tile.copc.points(lod, BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        for p in points {
-            let p = p.map_err(|e| e.to_string())?;
-            pass.read += 1;
-            let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-            if !visit(&s) {
-                pass.stopped = true;
-                break;
-            }
-            if pass.read.is_multiple_of(250_000) {
-                progress(format!(
-                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
-                    edition.short(),
-                    at.0 + 1,
-                    at.1,
-                    pass.read,
-                    fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
-                ));
-            }
+    let area = ahn_bounds(bbox);
+    let detail = if spacing > 0.0 { spacing.max(0.05) } else { 0.0 };
+    let nodes = tile.index.nodes(levels_for(tile.index.spacing, detail), Some(&area));
+    let fetch = || |from: u64, bytes: u64| -> Result<Vec<u8>, String> {
+        let part = http::get_range(&tile.url, from, from + bytes - 1).map_err(|e| e.to_string())?;
+        fetched.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(part)
+    };
+    let mut read = pass.read;
+    let whole = read_nodes(&tile.index, &nodes, Some(&area), 1.0, downloads::CONNECTIONS, fetch, |s| {
+        read += 1;
+        if !visit(&s) {
+            return false;
         }
-        Ok::<(), String>(())
-    }));
-    match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
-        Err(_) => Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
-    }
+        if read.is_multiple_of(250_000) {
+            progress(format!(
+                "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                edition.short(),
+                at.0 + 1,
+                at.1,
+                read,
+                fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
+            ));
+        }
+        true
+    });
+    pass.read = read;
+    pass.stopped = !whole.map_err(|e| format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read")))?;
+    Ok(())
+}
+
+fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
+    index: &copc::Index,
+    nodes: &[copc::Node],
+    area: Option<&las::Bounds>,
+    height_unit: f64,
+    workers: usize,
+    source: impl Fn() -> Fetch + Sync,
+    mut each: impl FnMut(Sample) -> bool,
+) -> Result<bool, String> {
+    let runs = copc::runs(nodes, BLOCK);
+    let unpack = || {
+        let mut fetch = source();
+        let runs = &runs;
+        move |run: usize| -> Result<Vec<Sample>, String> {
+            let nodes = &nodes[runs[run].clone()];
+            let (first, last) = (nodes[0], nodes[nodes.len() - 1]);
+            let packed = fetch(first.offset, last.offset + last.bytes - first.offset)?;
+            let mut samples = Vec::new();
+            for node in nodes {
+                let start = (node.offset - first.offset) as usize;
+                let part = packed.get(start..start + node.bytes as usize).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof).to_string())?;
+                let points = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| index.points(node, part, area, |p| las_sample(p, height_unit))));
+                samples.extend(points.map_err(|_| crate::lang::tr("de COPC-puntenwolk is onleesbaar", "the COPC point cloud is unreadable"))??);
+            }
+            Ok(samples)
+        }
+    };
+    let mut result: Result<bool, String> = Ok(true);
+    cores::in_order(runs.len(), workers, unpack, |samples: Result<Vec<Sample>, String>| {
+        result = samples.map(|samples| samples.into_iter().all(&mut each));
+        matches!(result, Ok(true))
+    });
+    result
 }
 
 fn ahn_tiles(bbox: [f64; 4], max_tiles: usize) -> Result<Vec<(i64, i64)>, String> {
@@ -305,20 +339,21 @@ fn ahn_tiles(bbox: [f64; 4], max_tiles: usize) -> Result<Vec<(i64, i64)>, String
     Ok(tiles)
 }
 
-fn ahn_bounds(bbox: [f64; 4]) -> copc_rs::Bounds {
-    copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
+fn ahn_bounds(bbox: [f64; 4]) -> las::Bounds {
+    las::Bounds { min: las::Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: las::Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
 }
 
-fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<(CopcReader<RangeReader>, bool)>, String> {
+fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<OpenTile>, String> {
     let mut editions = vec![edition];
     if edition == Edition::Ahn5 {
         editions.push(Edition::Ahn4);
     }
     for (i, ed) in editions.iter().enumerate() {
-        match RangeReader::open(&ed.tile_url(tx, ty), fetched.clone()) {
-            Ok(r) => {
-                let copc = CopcReader::new(r).map_err(|e| format!("{}: {e}", edition.short()))?;
-                return Ok(Some((copc, i > 0)));
+        let url = ed.tile_url(tx, ty);
+        match RangeReader::open(&url, fetched.clone()) {
+            Ok(mut r) => {
+                let index = copc::Index::read(&mut r).map_err(|e| format!("{}: {e}", edition.short()))?;
+                return Ok(Some(OpenTile { url, index, fallback: i > 0 }));
             }
             Err(e) if matches!(e.status, Some(403 | 404)) => continue,
             Err(e) => return Err(e.into()),
@@ -346,26 +381,19 @@ fn ahn_index(tiles: Vec<TileLevels>, missing: usize) -> Result<AhnIndex, String>
     Ok(AhnIndex { tiles, missing })
 }
 
-const MAX_LEVEL: i32 = 24;
-
 pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (mut tiles, missing) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
-    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, edition)).collect::<Result<Vec<_>, _>>()?;
-    ahn_index(levels, missing)
+    let (tiles, missing) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
+    ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)
 }
 
-fn levels_of(copc: &mut CopcReader<RangeReader>, bbox: [f64; 4], edition: Edition) -> Result<TileLevels, String> {
-    let copc_spacing = copc.copc_info().spacing;
-    let mut per_level = Vec::new();
-    for level in 0..=MAX_LEVEL {
-        let n = copc.points(LodSelection::Level(level), BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?.size_hint().0;
-        per_level.push(n as u64);
+fn levels_of(index: &copc::Index, bbox: [f64; 4]) -> TileLevels {
+    let nodes = index.nodes(usize::MAX, Some(&ahn_bounds(bbox)));
+    let mut per_level = vec![0; nodes.iter().map(|node| node.level + 1).max().unwrap_or(0)];
+    for node in nodes {
+        per_level[node.level] += node.points;
     }
-    while per_level.last() == Some(&0) {
-        per_level.pop();
-    }
-    Ok(TileLevels { copc_spacing, per_level })
+    TileLevels { copc_spacing: index.spacing, per_level }
 }
 
 pub fn levels_for(copc_spacing: f64, spacing: f64) -> usize {
@@ -421,9 +449,8 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (mut tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
-    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, opt.edition)).collect::<Result<Vec<_>, _>>()?;
-    let index = ahn_index(levels, missing)?;
+    let (tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
+    let index = ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
     let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, opt.edition, p.spacing, &fetched, progress, visit))?;
     cloud.spacing = p.spacing;
@@ -483,7 +510,7 @@ pub fn txt_is_points(path: &Path) -> bool {
 
 pub fn is_copc(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    (ext == "las" || ext == "laz") && CopcReader::from_path(path).is_ok()
+    (ext == "las" || ext == "laz") && copc_index(path).is_ok()
 }
 
 pub fn file_crs(path: &Path) -> Option<String> {
@@ -537,33 +564,37 @@ fn separate_block(reader: &mut las::Reader) -> Option<u64> {
 }
 
 fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut dyn FnMut(Sample) -> bool) -> Result<(), String> {
-    let blocks = total.div_ceil(block);
-    let readers = blocks.min(cores::count() as u64);
-    std::thread::scope(|scope| {
-        let lanes: Vec<_> = (0..readers).map(|lane| {
-            let (send, receive) = std::sync::mpsc::sync_channel(1);
-            scope.spawn(move || {
-                let mut reader = las::Reader::from_path(path).map_err(|e| e.to_string());
-                for start in (lane * block..total).step_by((readers * block) as usize) {
-                    let samples = reader.as_mut().map_err(|e| e.clone()).and_then(|reader| {
-                        reader.seek(start).map_err(|e| e.to_string())?;
-                        Ok((0..block).map_while(|_| reader.read_point().transpose()).flatten().map(|p| las_sample(p, height_unit)).collect::<Vec<_>>())
-                    });
-                    if send.send(samples).is_err() {
-                        return;
-                    }
-                }
-            });
-            receive
-        }).collect();
-        for (_, lane) in (0..blocks).zip(lanes.iter().cycle()) {
-            let Ok(samples) = lane.recv() else { break };
-            if !samples?.into_iter().all(&mut *each) {
-                break;
-            }
+    let mut result = Ok(());
+    let worker = || {
+        let mut reader = las::Reader::from_path(path).map_err(|e| e.to_string());
+        move |n: usize| -> Result<Vec<Sample>, String> {
+            let reader = reader.as_mut().map_err(|e| e.clone())?;
+            reader.seek(n as u64 * block).map_err(|e| e.to_string())?;
+            Ok((0..block).map_while(|_| reader.read_point().transpose()).flatten().map(|p| las_sample(p, height_unit)).collect())
         }
-        Ok(())
-    })
+    };
+    cores::in_order(total.div_ceil(block) as usize, cores::count(), worker, |samples: Result<Vec<Sample>, String>| match samples {
+        Ok(samples) => samples.into_iter().all(&mut *each),
+        Err(e) => {
+            result = Err(e);
+            false
+        }
+    });
+    result
+}
+
+fn copc_index(path: &Path) -> Result<copc::Index, String> {
+    copc::Index::read(&mut std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?))
+}
+
+fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> {
+    let mut file = std::fs::File::open(path);
+    move |from, bytes| {
+        let mut part = Vec::new();
+        let file = file.as_mut().map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(from)).and_then(|_| file.take(bytes).read_to_end(&mut part)).map_err(|e| e.to_string())?;
+        Ok(part)
+    }
 }
 
 pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
@@ -573,42 +604,25 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
     if ext == "las" || ext == "laz" {
         let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
         let height_unit = height_unit_in_metres(reader.header());
-        if let Ok(mut copc) = CopcReader::from_path(path) {
-            let lod = if spacing > 0.0 { LodSelection::Resolution(spacing) } else { LodSelection::All };
-            let sel = match bbox {
-                Some(b) => BoundsSelection::Within(copc_rs::Bounds { min: Vector { x: b[0], y: b[1], z: -1.0e6 }, max: Vector { x: b[2], y: b[3], z: 1.0e6 } }),
-                None => BoundsSelection::All,
-            };
-            let points = copc.points(lod, sel).map_err(|e| format!("{name}: {e}"))?;
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                for p in points {
-                    let p = p.map_err(|e| e.to_string())?;
-                    pass.read += 1;
-                    if !visit(&las_sample(p, height_unit)) {
-                        pass.stopped = true;
-                        break;
-                    }
-                    if pass.read.is_multiple_of(1_000_000) {
-                        progress(format!("{name}: {}…", pass.read));
-                    }
-                }
-                Ok::<(), String>(())
-            }));
-            return match result {
-                Ok(Ok(())) => Ok(pass),
-                Ok(Err(e)) => Err(format!("{name}: {e}")),
-                Err(_) => Err(format!("{name}: {}", crate::lang::tr("de COPC-puntenwolk is onleesbaar", "the COPC point cloud is unreadable"))),
-            };
-        }
         let total = reader.header().number_of_points();
+        let index = copc_index(path).ok();
         let mut each = |s: Sample| {
             pass.read += 1;
             pass.stopped = !visit(&s);
             if !pass.stopped && pass.read.is_multiple_of(1_000_000) {
-                progress(format!("{name}: {} / {total}…", pass.read));
+                progress(match index {
+                    Some(_) => format!("{name}: {}…", pass.read),
+                    None => format!("{name}: {} / {total}…", pass.read),
+                });
             }
             !pass.stopped
         };
+        if let Some(index) = &index {
+            let area = bbox.map(|b| las::Bounds { min: las::Vector { x: b[0], y: b[1], z: -1.0e6 }, max: las::Vector { x: b[2], y: b[3], z: 1.0e6 } });
+            let nodes = index.nodes(levels_for(index.spacing, spacing), area.as_ref());
+            read_nodes(index, &nodes, area.as_ref(), height_unit, cores::count(), || part_of_file(path), each).map_err(|e| format!("{name}: {e}"))?;
+            return Ok(pass);
+        }
         match separate_block(&mut reader) {
             Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(|e| format!("{name}: {e}"))?,
             None => {

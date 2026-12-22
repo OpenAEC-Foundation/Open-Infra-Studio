@@ -19,3 +19,26 @@ pub(crate) fn map<R: Send>(items: usize, work: impl Fn(usize) -> R + Sync) -> Ve
         all
     })
 }
+
+pub(crate) fn in_order<T: Send, Work: FnMut(usize) -> T>(jobs: usize, workers: usize, worker: impl Fn() -> Work + Sync, mut each: impl FnMut(T) -> bool) {
+    let workers = workers.min(jobs);
+    let worker = &worker;
+    std::thread::scope(|scope| {
+        let lanes: Vec<_> = (0..workers)
+            .map(|lane| {
+                let (send, receive) = std::sync::mpsc::sync_channel(1);
+                scope.spawn(move || {
+                    let mut work = worker();
+                    (lane..jobs).step_by(workers).all(|job| send.send(work(job)).is_ok());
+                });
+                receive
+            })
+            .collect();
+        for (_, lane) in (0..jobs).zip(lanes.iter().cycle()) {
+            let Ok(done) = lane.recv() else { break };
+            if !each(done) {
+                break;
+            }
+        }
+    });
+}

@@ -55,17 +55,15 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # AHN: height grids (WCS GeoTIFF float32) and point clouds (COPC)
 tiff = "0.11"
 lerc-rs = "0.8"
-# copc-rs from git: the released 0.5 does not build against las 0.9.11 and
-# laz 0.12, which pointcloud-core needs (fixed upstream, not yet released).
-copc-rs = { git = "https://github.com/pka/copc-rs", rev = "1cff2a6be1f4d9a421610c22268af2a920cee1c8" }
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
 shapefile = "0.9"
 encoding_rs = "0.8"
 unicode-width = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
-# Point cloud files (LAS/LAZ) and their CRS: the versions copc-rs uses
+# Point cloud files (LAS/LAZ/COPC) and their CRS
 las = { version = "0.9.5", features = ["laz"] }
+laz = "0.12"
 las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
