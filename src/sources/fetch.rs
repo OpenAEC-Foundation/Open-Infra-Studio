@@ -106,6 +106,7 @@ impl Short {
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
             Short::NeverSent => tr("De server telt meer objecten dan hij stuurt, ook voor kleine stukken van het gebied. Wat hij niet stuurt, ontbreekt.", "The server counts more objects than it sends, also for small parts of the area. What it does not send is missing.").to_owned(),
+            Short::Failed { error: Fault::Axes(says) } => says.clone(),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -555,6 +556,15 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
+    pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
+        Server { caller: self.caller.clone(), ..Server::new(form, layer, None, self.cancelled).within(Some(area)) }
+    }
+
+    pub fn heard_from(&self, other: &Server) {
+        self.requests.set(self.requests.get() + other.requests.get());
+        self.urls.borrow_mut().extend(other.urls.borrow().iter().cloned());
+    }
+
     pub fn sharing(self, together: &'a Together) -> Self {
         Server { together: Some(together), ..self }
     }
@@ -631,6 +641,7 @@ impl<'a> Server<'a> {
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some()),
+            ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("cell", form.cell.is_some()),
             ("limits.max_pixels", form.limits.max_pixels.is_some()),

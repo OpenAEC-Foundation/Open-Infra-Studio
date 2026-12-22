@@ -670,7 +670,7 @@ pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Resu
         [x.min(y), x.max(y)]
     };
     let at = |range| scaled_map_resolution(site.size_in_metres(), range, &fits, &pitch).map(|res| res / unit);
-    let names: Vec<&str> = layer.name.split(',').map(str::trim).collect();
+    let names = caps.names(&layer.name);
     match at(caps.scale_range(&layer.name)) {
         Err(_) if names.len() > 1 => {
             let ranges: Vec<[f64; 2]> = names.iter().map(|name| caps.scale_range(name)).collect();
