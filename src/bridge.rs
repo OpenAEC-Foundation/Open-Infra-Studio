@@ -13,6 +13,7 @@ use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Site};
+use crate::gis::vector::{inside, Rect};
 
 #[derive(Clone)]
 pub struct Target {
@@ -566,6 +567,7 @@ pub fn held() -> Option<HostNotification> {
 }
 
 pub fn handle_document_notification(notification: &HostNotification) {
+    crate::pointing::notice(notification);
     if let HostNotification::DocumentChangedDelta { tab_id, .. } | HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
         forget_reads(*tab_id);
     }
@@ -1247,7 +1249,7 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
     }
 }
 
-fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
+pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
         other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
@@ -2730,6 +2732,8 @@ pub(crate) struct ImportRecord {
     handles: String,
     #[serde(default)]
     prints: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    layers: BTreeMap<String, String>,
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
@@ -2764,6 +2768,10 @@ impl ImportRecord {
             Some((print, size)) => format!("{print:X}.{size:X}"),
             None => "-".to_owned(),
         }).collect::<Vec<_>>().join(" ");
+    }
+
+    fn drawn_layers(&self) -> HashMap<Handle, String> {
+        self.layers.iter().flat_map(|(layer, handles)| handles_of(handles).into_iter().map(|handle| (handle, normalize_name(layer)))).collect()
     }
 
     fn write(&self) -> Result<(), String> {
@@ -2947,14 +2955,7 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
         let elements: Vec<(Handle, Option<(u64, usize)>)> = unique.iter().filter_map(|handle| Some((*handle, *prints.get(handle)?))).collect();
         let erased = erase_unchanged(None, &elements)?;
         let gone: HashSet<Handle> = erased.removed.iter().map(|(handle, _)| *handle).collect();
-        for mut import in imports {
-            let elements = import.elements();
-            if elements.iter().any(|(handle, _)| gone.contains(handle)) {
-                let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
-                import.set_elements(&rest);
-                let _ = if rest.is_empty() { import.delete() } else { import.write() };
-            }
-        }
+        forget_removed(imports, &gone);
         Ok(Replaced {
             removed: erased.removed.len(),
             changed: erased.changed,
@@ -2962,6 +2963,186 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
             kept: erased.linked.into_iter().chain(erased.refused).map(|(handle, _)| handle).collect(),
         })
     })
+}
+
+fn forget_removed(imports: Vec<ImportRecord>, gone: &HashSet<Handle>) {
+    for mut import in imports {
+        let elements = import.elements();
+        if elements.iter().any(|(handle, _)| gone.contains(handle)) {
+            let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
+            import.set_elements(&rest);
+            let _ = if rest.is_empty() { import.delete() } else { import.write() };
+        }
+    }
+}
+
+struct EarlierElement {
+    print: (u64, usize),
+    drawn_on: String,
+    now: EntityType,
+}
+
+impl EarlierElement {
+    fn of(imports: &[ImportRecord]) -> Result<Vec<Self>, String> {
+        let mut recorded = Vec::new();
+        for import in imports {
+            let layers = import.drawn_layers();
+            recorded.extend(import.elements().into_iter().filter_map(|(handle, print)| Some((handle, print?, layers.get(&handle).cloned()))));
+        }
+        let sized: Vec<(Handle, usize)> = recorded.iter().map(|(handle, (_, size), _)| (*handle, *size)).collect();
+        let now = entities_bounded(&sized)?;
+        Ok(recorded.into_iter().zip(now).filter_map(|((_, print, layer), now)| {
+            let now = now?;
+            Some(Self { print, drawn_on: layer.unwrap_or_else(|| normalize_name(&now.common().layer)), now })
+        }).collect())
+    }
+
+    fn changed_by_user(&self) -> bool {
+        geometry_print(&self.now) != self.print.0 || normalize_name(&self.now.common().layer) != self.drawn_on
+    }
+
+    fn subject(&self) -> Subject {
+        Subject::of(&self.now, self.drawn_on.clone())
+    }
+
+    fn with_values_of(&self, arriving: &EntityType) -> Option<EntityType> {
+        let values = arriving.common().extended_data.get_record(XDATA_APP)?;
+        if self.now.common().extended_data.get_record(XDATA_APP).is_some_and(|present| present.values == values.values) {
+            return None;
+        }
+        let mut updated = self.now.clone();
+        updated.common_mut().extended_data.upsert_record(values.clone());
+        Some(updated)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Subject {
+    layer: String,
+    kind: Option<String>,
+    id: Option<String>,
+}
+
+impl Subject {
+    const IDS: [&str; 4] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId"];
+
+    fn of(entity: &EntityType, layer: String) -> Self {
+        let value = |wanted: &str| entity.common().extended_data.get_record(XDATA_APP)?.values.iter().find_map(|value| match value {
+            XDataValue::String(pair) => pair.split_once('=').filter(|(key, _)| *key == wanted).map(|(_, value)| value.to_owned()),
+            _ => None,
+        });
+        Self { layer, kind: value("objecttype"), id: Self::IDS.iter().find_map(|key| value(key)) }
+    }
+}
+
+struct Arriving {
+    entities: Vec<Option<EntityType>>,
+    subjects: HashMap<Subject, Vec<usize>>,
+    identical: HashMap<(u64, Subject), Vec<usize>>,
+    kinds: HashSet<(String, Option<String>)>,
+}
+
+impl Arriving {
+    fn new(entities: Vec<EntityType>) -> Self {
+        let mut arriving = Self { entities: Vec::new(), subjects: HashMap::new(), identical: HashMap::new(), kinds: HashSet::new() };
+        for (at, entity) in entities.iter().enumerate().rev() {
+            let subject = Subject::of(entity, normalize_name(&entity.common().layer));
+            arriving.kinds.insert((subject.layer.clone(), subject.kind.clone()));
+            arriving.identical.entry((geometry_print(entity), subject.clone())).or_default().push(at);
+            arriving.subjects.entry(subject).or_default().push(at);
+        }
+        arriving.entities = entities.into_iter().map(Some).collect();
+        arriving
+    }
+
+    fn take_identical(&mut self, earlier: &EarlierElement) -> Option<EntityType> {
+        let at = self.identical.get_mut(&(earlier.print.0, earlier.subject()))?.pop()?;
+        self.entities[at].take()
+    }
+
+    fn take_same_object(&mut self, earlier: &EarlierElement) {
+        let subject = earlier.subject();
+        if subject.id.is_none() {
+            return;
+        }
+        if let Some(at) = self.subjects.get(&subject).and_then(|all| all.iter().rev().find(|at| self.entities[**at].is_some())) {
+            self.entities[*at] = None;
+        }
+    }
+
+    fn supersedes(&self, earlier: &EarlierElement, area: Option<Rect>) -> bool {
+        let Subject { layer, kind, .. } = earlier.subject();
+        self.kinds.contains(&(layer, kind)) && area.zip(extent(&earlier.now)).is_some_and(|(area, extent)| belongs_to(area, extent))
+    }
+}
+
+fn extent(entity: &EntityType) -> Option<Rect> {
+    let around = |points: &[[f64; 2]]| points.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union);
+    match entity {
+        EntityType::Line(line) => around(&[[line.start.x, line.start.y], [line.end.x, line.end.y]]),
+        EntityType::LwPolyline(line) => around(&line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect::<Vec<_>>()),
+        EntityType::Circle(circle) => around(&[[circle.center.x, circle.center.y]]),
+        EntityType::Text(text) => {
+            let at = text.alignment_point.unwrap_or(text.insertion_point);
+            around(&[[at.x, at.y]])
+        }
+        EntityType::RasterImage(image) => {
+            let (at, across, up) = (image.insertion_point, image.u_vector * image.size.x, image.v_vector * image.size.y);
+            around(&[[at.x, at.y], [at.x + across.x + up.x, at.y + across.y + up.y]])
+        }
+        _ => None,
+    }
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+fn belongs_to(area: Rect, extent: Rect) -> bool {
+    let slack = 0.01 * (area[2] - area[0]).max(area[3] - area[1]);
+    let around = [area[0] - slack, area[1] - slack, area[2] + slack, area[3] + slack];
+    inside([(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0], area)
+        && inside([extent[0], extent[1]], around)
+        && inside([extent[2], extent[3]], around)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Refreshed {
+    pub(crate) drawn: Vec<Handle>,
+    unchanged: usize,
+    updated: usize,
+    removed: usize,
+    yours: usize,
+}
+
+impl Refreshed {
+    pub(crate) fn in_drawing(&self) -> usize {
+        self.drawn.len() + self.unchanged + self.updated
+    }
+
+    pub(crate) fn include(&mut self, other: Refreshed) {
+        self.drawn.extend(other.drawn);
+        self.unchanged += other.unchanged;
+        self.updated += other.updated;
+        self.removed += other.removed;
+        self.yours += other.yours;
+    }
+
+    pub(crate) fn tell(&self, message: String) -> String {
+        use crate::lang::tr;
+        if self.unchanged + self.updated + self.removed + self.yours == 0 {
+            return message;
+        }
+        let counted = [
+            (self.drawn.len(), tr("nieuw getekend", "newly drawn")),
+            (self.removed, tr("oude weggehaald", "old ones removed")),
+            (self.updated, tr("met nieuwe gegevens", "with new data")),
+            (self.unchanged, tr("ongewijzigd gebleven", "left as they were")),
+            (self.yours, tr("met eigen wijzigingen bewaard", "with your own changes kept")),
+        ];
+        let parts: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        format!("{message} {} {}.", tr("Stond hier al:", "Already here:"), parts.join(", "))
+    }
 }
 
 fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> Result<HashSet<Handle>, String> {
@@ -3103,6 +3284,7 @@ struct SourceWrite {
     label: String,
     layers: BTreeMap<String, (String, Handle)>,
     drawn: Vec<(Handle, usize)>,
+    drawn_on: BTreeMap<String, Vec<Handle>>,
     credits: Vec<String>,
 }
 
@@ -3115,6 +3297,7 @@ impl StepImports {
         write.layers.entry(normalize_name(layer)).or_insert_with(|| (layer.to_owned(), handle));
         if new {
             write.drawn.push((handle, size));
+            write.drawn_on.entry(layer.to_owned()).or_default().push(handle);
             CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
                 credited.held_by_import = true;
                 if !credited.credits.iter().all(|credit| write.credits.contains(credit)) {
@@ -3155,6 +3338,7 @@ impl StepImports {
                     label: write.label,
                     at,
                     credits: write.credits,
+                    layers: write.drawn_on.iter().map(|(layer, handles)| (layer.clone(), listed(handles.iter()))).collect(),
                     ..ImportRecord::default()
                 };
                 import.set_elements(&drawn_prints(&write.drawn));
@@ -3420,7 +3604,7 @@ pub(crate) fn run_quiet(line: String) -> Result<(), String> {
 }
 
 pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities, false)
+    write_import(label, group, entities)
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
@@ -3498,24 +3682,83 @@ fn confirmed_entities(handles: Vec<Handle>) -> Result<Vec<Handle>, String> {
     Ok(handles)
 }
 
-pub(crate) fn add_imported_map(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities, true)
-}
-
-fn write_import(label: &str, group: &str, entities: Vec<EntityType>, map: bool) -> Result<Vec<Handle>, String> {
+fn write_import(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
+    with_import_layers(label, Some(group), |layers| layers.write_entities(entities))
+}
+
+pub(crate) fn refresh_import(label: &str, group: &str, entities: Vec<EntityType>, area: Option<Rect>) -> Result<Refreshed, String> {
+    if entities.is_empty() {
+        return Ok(Refreshed::default());
+    }
+    with_import_layers(label, Some(group), |layers| layers.refresh_entities(entities, area))
+}
+
+pub(crate) fn refresh_whole(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Refreshed, String> {
+    with_import_layers(label, Some(group), |layers| layers.refresh_map_entities(entities))
+}
+
+pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
-        let handles = layers.write_entities(entities)?;
-        if map {
-            image_to_back(&handles, layers)?;
-        }
-        Ok(handles)
+        let refreshed = layers.refresh_map_entities(entities)?;
+        image_to_back(&refreshed.drawn, layers)?;
+        Ok(refreshed)
     })
 }
 
 impl ImportLayers {
+    pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>) -> Result<Refreshed, String> {
+        let area = entities.iter().filter_map(extent).reduce(union);
+        self.refresh_entities(entities, area)
+    }
+
+    pub(crate) fn refresh_entities(&mut self, entities: Vec<EntityType>, area: Option<Rect>) -> Result<Refreshed, String> {
+        let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
+        let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
+        let earlier = EarlierElement::of(&imports)?;
+        if earlier.is_empty() {
+            return Ok(Refreshed { drawn: self.write_entities(entities)?, ..Refreshed::default() });
+        }
+        let mut arriving = Arriving::new(entities);
+        let mut refreshed = Refreshed::default();
+        let mut updated = Vec::new();
+        let mut unmatched = Vec::new();
+        for element in earlier {
+            match arriving.take_identical(&element) {
+                Some(_) if element.changed_by_user() => refreshed.yours += 1,
+                Some(new) => match element.with_values_of(&new) {
+                    Some(entity) => updated.push(entity),
+                    None => refreshed.unchanged += 1,
+                },
+                None => unmatched.push(element),
+            }
+        }
+        let (yours, outdated): (Vec<_>, Vec<_>) = unmatched.into_iter()
+            .filter(|element| arriving.supersedes(element, area))
+            .partition(EarlierElement::changed_by_user);
+        yours.iter().for_each(|element| arriving.take_same_object(element));
+        let outdated: Vec<_> = outdated.into_iter().map(|element| (element.now.common().handle, Some(element.print), element.now)).collect();
+        let linked = linked_elements(&outdated)?;
+        refreshed.yours += yours.len() + linked.len();
+        let originals: Vec<(Handle, String)> = outdated.into_iter()
+            .filter(|(handle, ..)| !linked.contains(handle))
+            .map(|(handle, _, entity)| (handle, entity.common().layer.clone()))
+            .collect();
+        refreshed.removed = originals.len();
+        if !updated.is_empty() {
+            self.unlock(updated.iter().map(|entity| entity.common().layer.clone()))?;
+            refreshed.updated = update_entities(&self.label, updated)?;
+        }
+        let new: Vec<EntityType> = arriving.entities.into_iter().flatten().collect();
+        if !new.is_empty() || !originals.is_empty() {
+            refreshed.drawn = self.replace_originals(&originals, |layers| layers.write_entities(new))?;
+            forget_removed(imports, &originals.into_iter().map(|(handle, _)| handle).collect());
+        }
+        Ok(refreshed)
+    }
+
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.replace_originals(originals, |_| Ok(()))
     }
@@ -3577,7 +3820,7 @@ impl ImportLayers {
     }
 }
 
-const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
+pub(crate) const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
 const SCRIPT_COMMANDS_OFF: &str = "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1";
 
 fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static str>, String> {
@@ -3728,22 +3971,30 @@ fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
 }
 
 fn run_on_target(line: &str) -> Result<(), String> {
-    run_request(|line| CommandRequest::Run { line }, line)
+    run_whole(line, CommandRequest::Run { line: line.into() })
 }
 
-fn run_request(run: fn(String) -> CommandRequest, line: &str) -> Result<(), String> {
-    match request(PluginRequest::RunCommand { request: run(line.to_owned()) })? {
+pub(crate) fn run_unseen(line: &str) -> Result<(), String> {
+    run_whole(line, CommandRequest::RunQuiet { line: line.into() })
+}
+
+fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
+    match command_step(step)?.as_str() {
+        "completed" => Ok(()),
+        _ => Err(format!("Open CAD Studio heeft '{line}' niet voltooid")),
+    }
+}
+
+pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
+    match request(PluginRequest::RunCommand { request: step.clone() })? {
         PluginResponse::CommandResult(result) => {
             let result = result?;
-            if let Some(error) = result.error {
-                return Err(error);
+            match result.error {
+                Some(error) => Err(error),
+                None => Ok(result.status),
             }
-            if result.status != "completed" {
-                return Err(format!("Open CAD Studio heeft '{line}' niet voltooid"));
-            }
-            Ok(())
         }
-        other => Err(format!("onverwacht antwoord op '{line}': {other:?}")),
+        other => Err(format!("onverwacht antwoord op {step:?}: {other:?}")),
     }
 }
 
@@ -3874,39 +4125,7 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
     false
 }
 
-static OWN_COMMANDS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
-
-pub fn own_commands(host: &dyn HostApi) -> Vec<String> {
-    if OWN_COMMANDS.lock().unwrap().is_empty() {
-        return Vec::new();
-    }
-    take_own_commands(host.tab_id())
-}
-
-fn take_own_commands(tab: u64) -> Vec<String> {
-    let mut waiting = OWN_COMMANDS.lock().unwrap();
-    let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut *waiting).into_iter().partition(|(of, _)| *of == tab);
-    *waiting = later;
-    now.into_iter().map(|(_, command)| command).collect()
-}
-
-fn execute_own(command: &str) -> Result<(), String> {
-    let tab = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
-    let notify_us = || run_request(|line| CommandRequest::RunQuiet { line }, "REDRAW");
-    if notify_us().is_err_and(|error| error == COMMAND_ACTIVE) {
-        request(PluginRequest::RunCommand { request: CommandRequest::Cancel })?;
-    }
-    OWN_COMMANDS.lock().unwrap().push((tab, command.to_owned()));
-    match notify_us() {
-        Err(error) if !take_own_commands(tab).is_empty() => Err(error),
-        _ => Ok(()),
-    }
-}
-
 pub fn execute(command: &str) -> Result<(), String> {
-    if crate::commands::normalise(command).starts_with("GIS_") {
-        return execute_own(command);
-    }
     match request(PluginRequest::ExecuteCommand(command.into()))? {
         PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
         _ => Ok(()),
@@ -5672,6 +5891,84 @@ mod layer_group_tests {
             let entity = back.get_entity(*handle).unwrap_or_else(|| panic!("{handle:?} not read back"));
             assert_eq!(geometry_print(entity), print, "{entity:?}");
         }
+    }
+
+    #[test]
+    fn a_centred_text_the_host_realigned_on_saving_leaves_with_its_import() {
+        in_drawing(143_017, |drawing| {
+            ensure_layer("GIS-PERCEEL", Color::from_index(3));
+            let parcel = |at| crate::emit::text(at, "1032", 1.0, 0.3, "GIS-PERCEEL", None);
+            let handles = add_imported_entities("Percelen", "WFS-Perceel", vec![parcel([10.0, 20.0]), parcel([30.0, 20.0])]).unwrap();
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                for (handle, moved) in handles.iter().zip([0.0, 4.0]) {
+                    let Some(EntityType::Text(text)) = doc.get_entity_mut(*handle) else { panic!("{handle:?}") };
+                    let at = text.alignment_point.as_mut().unwrap();
+                    at.x += moved;
+                    let at = *at;
+                    text.insertion_point.x = at.x - 1.1;
+                    text.insertion_point.y = at.y - 0.5;
+                }
+            }
+            let removal = remove_import(&ImportRecord::all()[0]).unwrap();
+            assert_eq!((removal.removed, removal.changed), (1, vec![handles[1]]));
+        });
+    }
+
+    #[test]
+    fn a_source_placed_again_replaces_its_own_work_and_keeps_yours() {
+        in_drawing(143_018, |drawing| {
+            let site = |x: f64| -> Rect { [x, 0.0, x + 100.0, 100.0] };
+            let line = |x: f64, layer: &str| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, layer, 1.0, None);
+            for layer in ["GIS-PAND", "MINE"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let place = |xs: &[f64], area| {
+                refresh_import("Panden", "WFS-pand", xs.iter().map(|x| line(*x, "GIS-PAND")).collect(), area).unwrap()
+            };
+            let first = place(&[10.0, 20.0, 30.0, 40.0, 50.0], Some(site(0.0))).drawn;
+            let elsewhere = place(&[210.0], Some(site(200.0))).drawn;
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                let Some(EntityType::LwPolyline(moved)) = doc.get_entity_mut(first[1]) else { panic!() };
+                moved.vertices[1].location.y = 14.0;
+                doc.get_entity_mut(first[2]).unwrap().common_mut().layer = "MINE".into();
+            }
+            let cut_off = place(&[10.0, 20.0, 30.0], None);
+            assert!(cut_off.drawn.is_empty());
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 6);
+
+            let again = place(&[10.0, 20.0, 30.0, 40.0, 55.0], Some(site(0.0)));
+            assert_eq!((again.drawn.len(), again.unchanged, again.removed, again.yours), (1, 2, 1, 2));
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().count(), 6);
+            assert!(doc.get_entity(first[4]).is_none());
+            assert!(first[..4].iter().chain(&elsewhere).all(|handle| doc.get_entity(*handle).is_some()));
+        });
+    }
+
+    #[test]
+    fn a_source_with_ids_brings_its_new_values_and_leaves_your_version_single() {
+        in_drawing(143_019, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let building = |id: &str, year: &str, y: f64| {
+                let data = object_data([("identificatie", id.to_owned()), ("bouwjaar", year.to_owned())]);
+                crate::emit::polyline(&[[10.0, y], [15.0, y]], false, false, "GIS-PAND", 1.0, Some(&data))
+            };
+            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, Some([0.0, 0.0, 100.0, 100.0])).unwrap();
+            let first = place(vec![building("a", "1976", 10.0), building("b", "1980", 20.0)]).drawn;
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                let Some(EntityType::LwPolyline(mine)) = doc.get_entity_mut(first[1]) else { panic!() };
+                mine.vertices[1].location.y = 24.0;
+            }
+            let again = place(vec![building("a", "1977", 10.0), building("b", "1980", 21.0)]);
+            assert_eq!((again.drawn.len(), again.updated, again.removed, again.yours), (0, 1, 0, 1));
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().count(), 2);
+            let data = doc.get_entity(first[0]).unwrap().common().extended_data.get_record(XDATA_APP).unwrap();
+            assert!(data.values.contains(&XDataValue::String("bouwjaar=1977".into())), "{data:?}");
+        });
     }
 
     #[test]

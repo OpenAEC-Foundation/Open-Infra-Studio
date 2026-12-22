@@ -259,12 +259,13 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let group = bridge::file_source(path);
             let layer = bridge::gis_layer("GIS", &name);
             let label = format!("Raster {name}");
-            let n = bridge::with_import_undo(&label, || {
+            let refreshed = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                Ok(bridge::add_imported_entities(&label, &group, emit::images(site, &[placed], &layer, f, 0))?.len())
+                bridge::refresh_whole(&label, &group, emit::images(site, &[placed], &layer, f, 0))
             })?;
+            let n = refreshed.in_drawing();
             let summary = format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height());
-            Ok(crate::import::with_note(summary, &placement, site))
+            Ok(crate::import::with_note(refreshed.tell(summary), &placement, site))
         }
         Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &bridge::file_source(path), &dir, f, progress),
     }
@@ -316,11 +317,12 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
         }
     }
     let label = format!("Hoogtemodel {name}");
-    let n = bridge::with_import_undo(&label, || {
+    let refreshed = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        Ok(bridge::add_imported_entities(&label, &group, ents)?.len())
+        bridge::refresh_whole(&label, &group, ents)
     })?;
+    let n = refreshed.in_drawing();
     let summary = format!(
         "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
         grid.w,
@@ -330,7 +332,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
         crate::hoogte::nap(hi, 2),
         format!("{interval}").replace('.', ",")
     );
-    Ok(crate::import::with_note(summary, &placement, site))
+    Ok(crate::import::with_note(refreshed.tell(summary), &placement, site))
 }
 
 const MAX_SCAN_POINTS: usize = 30_000_000;

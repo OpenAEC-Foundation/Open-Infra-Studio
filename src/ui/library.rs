@@ -3,7 +3,7 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
 use crate::bridge;
 use crate::lang::{self, tr, Lang};
 use crate::library::draw::{self, View};
-use crate::library::{self, Vehicle};
+use crate::library::{self, place, Vehicle};
 
 const ACCENT: Color32 = Color32::from_rgb(33, 150, 220);
 
@@ -32,9 +32,9 @@ fn matches(v: &Vehicle, q: &str) -> bool {
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
-fn run(cmd: String) {
-    crate::bridge::spawn_command(move || {
-        if let Err(e) = bridge::execute(&cmd) {
+fn run(place: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    bridge::spawn_command(move || {
+        if let Err(e) = place() {
             bridge::error(&e);
         }
     });
@@ -187,18 +187,23 @@ impl LibraryPage {
                 ui.horizontal_wrapped(|ui| {
                     let primary = |t: &str| egui::Button::new(RichText::new(t.to_string()).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
                     if ui.add(primary(tr("Invoegen in tekening", "Insert into drawing"))).on_hover_text(tr("Wijs in Open CAD Studio de voorkant en de rijrichting aan.", "Pick the front and the driving direction in Open CAD Studio.")).clicked() {
-                        let side = if self.view == View::Side { " SIDE" } else { "" };
-                        run(format!("GIS_VEHICLE {}{side}", v.id));
-                        self.message = Some((true, tr("Wijs in de tekening de voorkant van het voertuig aan.", "Pick the front of the vehicle in the drawing.").into()));
+                        let view = self.view;
+                        run(move || place::place_by_hand(v, view));
+                        self.message = Some((true, match view {
+                            View::Top => tr("Klik in de tekening waar de voorkant komt en daarna de rijrichting. Met Enter blijft de rijrichting naar rechts.", "Click where the front goes in the drawing, then the driving direction. Enter keeps it driving to the right."),
+                            View::Side => tr("Klik in de tekening waar de voorkant van het voertuig komt.", "Click where the front of the vehicle goes in the drawing."),
+                        }.into()));
                     }
-                    let side = if self.view == View::Side { " SIDE" } else { "" };
+                    let mut catalogue = |list: Vec<&'static Vehicle>| {
+                        let view = self.view;
+                        run(move || place::catalogue_by_hand(&list, view));
+                        self.message = Some((true, tr("Klik in de tekening waar de linkeronderhoek van het overzicht komt.", "Click where the lower-left corner of the catalogue goes in the drawing.").into()));
+                    };
                     if ui.button(tr("Overzicht van deze categorie", "Catalogue of this category")).clicked() {
-                        run(format!("GIS_VEHICLE_CATALOG {}{side}", v.category));
-                        self.message = Some((true, tr("Wijs in de tekening de linkeronderhoek van het overzicht aan.", "Pick the lower-left corner of the catalogue in the drawing.").into()));
+                        catalogue(library::vehicles().iter().filter(|other| other.category == v.category).collect());
                     }
                     if ui.button(tr("Overzicht van alle voertuigen", "Catalogue of all vehicles")).clicked() {
-                        run(format!("GIS_VEHICLE_CATALOG{side}"));
-                        self.message = Some((true, tr("Wijs in de tekening de linkeronderhoek van het overzicht aan.", "Pick the lower-left corner of the catalogue in the drawing.").into()));
+                        catalogue(library::vehicles().iter().collect());
                     }
                 });
                 if let Some((ok, m)) = &self.message {

@@ -2,8 +2,9 @@ use super::{host, Link, Placement};
 use crate::{
     bridge,
     civiel::api::{self, Args},
+    pointing,
 };
-use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire};
+use ocs_plugin_api::host::{codec::EntityType, CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use std::collections::BTreeMap;
 
 fn unique() -> String {
@@ -127,61 +128,68 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
             let objects = host::inspect(&doc, a.str("INSTANCE"), units)?;
             Ok(serde_json::json!({"objects":objects}))
         }),
-        "GIS_INFRA_UPDATE" => {
-            worker(move || {
-                let instance = a.str("INSTANCE").ok_or("INSTANCE ontbreekt")?;
-                let doc = bridge::snapshot()?;
-                let scene = host::scene(&doc)?;
-                let p = scene
-                    .iter()
-                    .find(|p| p.instance == instance)
-                    .ok_or("instantie niet gevonden")?;
-                let item = super::find(&p.item)?;
-                let mut values = BTreeMap::new();
-                for key in a.keys() {
-                    if key == "INSTANCE" || key == "PATH" {
-                        continue;
-                    }
-                    let param = item
-                        .parameters
-                        .iter()
-                        .find(|p| p.key.to_uppercase() == key)
-                        .ok_or_else(|| format!("onbekende parameter {key}"))?;
-                    values.insert(param.key.clone(), a.f64(key)?.ok_or("waarde")?);
-                }
-                host::update(instance, values, a.points("PATH")?)
-            });
-        }
-        _ => match parse(text) {
-            Ok(p) => {
-                let item = super::find(&p.item).expect("validated item");
-                if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
-                    let e=format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters",item.name());
-                    host_api.push_error(&e);
-                    bridge::reply(false, &e);
-                    return;
-                }
-                if !item.conflicts.is_empty()
-                    && item.parameters.iter().any(|v| v.key == "slope")
-                    && a.str("SLOPE").is_none()
-                {
-                    let e="bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot";
-                    host_api.push_error(e);
-                    bridge::reply(false, e);
-                    return;
-                }
-                if a.str("AT").is_some() || a.str("PATH").is_some() || p.link.is_some() {
-                    worker(move || host::place(p));
-                } else {
-                    crate::bridge::start_interactive(host_api, Box::new(Insert::new(p)));
-                }
-            }
+        "GIS_INFRA_UPDATE" => update(a),
+        _ => match place(text) {
+            Ok(None) => {}
+            Ok(Some(insert)) => bridge::start_interactive(host_api, Box::new(insert)),
             Err(e) => {
                 host_api.push_error(&e);
                 bridge::reply(false, &e);
             }
         },
     }
+}
+
+pub fn update(a: Args) {
+    worker(move || {
+        let instance = a.str("INSTANCE").ok_or("INSTANCE ontbreekt")?;
+        let doc = bridge::snapshot()?;
+        let scene = host::scene(&doc)?;
+        let p = scene
+            .iter()
+            .find(|p| p.instance == instance)
+            .ok_or("instantie niet gevonden")?;
+        let item = super::find(&p.item)?;
+        let mut values = BTreeMap::new();
+        for key in a.keys() {
+            if key == "INSTANCE" || key == "PATH" {
+                continue;
+            }
+            let param = item
+                .parameters
+                .iter()
+                .find(|p| p.key.to_uppercase() == key)
+                .ok_or_else(|| format!("onbekende parameter {key}"))?;
+            values.insert(param.key.clone(), a.f64(key)?.ok_or("waarde")?);
+        }
+        host::update(instance, values, a.points("PATH")?)
+    });
+}
+
+fn place(text: &str) -> Result<Option<Insert>, String> {
+    let a = Args::parse(text);
+    let p = parse(text)?;
+    let item = super::find(&p.item)?;
+    if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
+        return Err(format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters", item.name()));
+    }
+    if !item.conflicts.is_empty() && item.parameters.iter().any(|v| v.key == "slope") && a.str("SLOPE").is_none() {
+        return Err("bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot".into());
+    }
+    if a.str("AT").is_some() || a.str("PATH").is_some() || p.link.is_some() {
+        worker(move || host::place(p));
+        return Ok(None);
+    }
+    Ok(Some(Insert::new(p)))
+}
+
+pub fn place_by_hand(text: &str) -> Result<(), String> {
+    let Some(mut insert) = place(text)? else { return Ok(()) };
+    if let Some(EntityType::LwPolyline(drawn)) = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE")? {
+        insert.points = drawn.vertices.iter().map(|v| insert.project([v.location.x, v.location.y, 0.])).collect();
+        insert.finish();
+    }
+    Ok(())
 }
 
 pub struct Insert {

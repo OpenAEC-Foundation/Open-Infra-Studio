@@ -73,9 +73,9 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
     let destination = wms_destination(server, layer);
     let label = format!("GIS WMS {}", layer.title);
-    let layer_name = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
+    let (layer_name, refreshed) = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
     bridge::zoom_extents();
-    let summary = map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result));
+    let summary = refreshed.tell(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)));
     Ok(with_note(summary, &placement, site))
 }
 
@@ -108,9 +108,9 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let t = target()?;
     let placement = crs::Placement::start();
     let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, &bridge::image_dir(), progress)?.images;
-    let layer_name = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
+    let (layer_name, refreshed) = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
-    Ok(with_note(xyz_summary(site, server, &layer_name, &placed), &placement, site))
+    Ok(with_note(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)), &placement, site))
 }
 
 pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
@@ -129,18 +129,18 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
-    let layer = bridge::with_import_undo(&label, || {
+    let (layer, refreshed) = bridge::with_import_undo(&label, || {
         destination.reserve()?;
         let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
         let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
         entities.push(emit::text(at, &form.attribution, text_m * t.unit_factor, 0.0, &destination.layer, None));
-        bridge::add_imported_map(&label, &destination.group, entities)?;
-        Ok(destination.layer.clone())
+        let refreshed = bridge::refresh_map(&label, &destination.group, entities)?;
+        Ok((destination.layer.clone(), refreshed))
     })?;
     bridge::zoom_extents();
     let rest = format!("{name} {} {layer} ({}).", crate::lang::tr("op laag", "on layer"), form.attribution);
-    Ok(with_note(map_summary(site, false, first, &rest), placement, site))
+    Ok(with_note(refreshed.tell(map_summary(site, false, first, &rest)), placement, site))
 }
 
 pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site) -> String {
@@ -173,17 +173,17 @@ pub struct VectorStyle {
     pub clip: bool,
 }
 
-fn place_map(site: &Site, images: &[raster::PlacedImage], mut destination: MapDestination, unit_factor: f64, fade: u8, label: &str) -> Result<String, String> {
+fn place_map(site: &Site, images: &[raster::PlacedImage], mut destination: MapDestination, unit_factor: f64, fade: u8, label: &str) -> Result<(String, bridge::Refreshed), String> {
     bridge::with_import_undo(label, || {
         destination.reserve()?;
         let entities = emit::images(site, images, &destination.layer, unit_factor, fade);
-        bridge::add_imported_map(label, &destination.group, entities)?;
-        Ok(destination.layer)
+        let refreshed = bridge::refresh_map(label, &destination.group, entities)?;
+        Ok((destination.layer, refreshed))
     })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool) -> Result<usize, String> {
+fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool, complete: bool) -> Result<bridge::Refreshed, String> {
     let t = target()?;
     let to_site = vector::data_to_site_in(placement, site, data_crs, features)?;
     let text_h = style.text_m * t.unit_factor;
@@ -211,11 +211,11 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
     polylines.append(&mut markers);
     polylines.append(&mut labels);
     if polylines.is_empty() {
-        return Ok(0);
+        return Ok(bridge::Refreshed::default());
     }
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(style.aci));
-        Ok(bridge::add_imported_entities(label, group, polylines)?.len())
+        bridge::refresh_import(label, group, polylines, complete.then(|| site.drawing_rect(t.unit_factor)))
     })
 }
 
@@ -233,8 +233,9 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
-    let n = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true)?;
-    Ok(with_note(format!("{n} objecten van {} op laag {layer}.", ft.title), &result.placement, site))
+    let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, !result.truncated)?;
+    let message = refreshed.tell(format!("{} objecten van {} op laag {layer}.", refreshed.in_drawing(), ft.title));
+    Ok(with_note(message, &result.placement, site))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -302,18 +303,20 @@ pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(
 pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels: bool, text_m: f64, clip: bool) -> Result<String, String> {
     target()?;
     let placement = crs::Placement::start();
-    let summary = bridge::with_import_undo("OpenStreetMap", || {
+    let (summary, placed) = bridge::with_import_undo("OpenStreetMap", || {
         let mut summary = Vec::new();
+        let mut placed = bridge::Refreshed::default();
         for (id, features) in theme_ids.iter().zip(&fetched.per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
-            let n = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false)?;
-            summary.push(format!("{}: {n}", crate::lang::tr(theme.label, theme.label_en)));
+            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, true)?;
+            summary.push(format!("{}: {}", crate::lang::tr(theme.label, theme.label_en), refreshed.in_drawing()));
+            placed.include(refreshed);
         }
-        Ok(summary)
+        Ok((summary, placed))
     })?;
     bridge::zoom_extents();
-    Ok(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current())))
+    Ok(placed.tell(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current()))))
 }
 
 pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: bool, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -395,10 +398,11 @@ impl PreparedDataset {
                 }
                 let entities = emit::images(site, &images, &destination.layer, target()?.unit_factor, 0);
                 let other = layers.group.replace(destination.group);
-                let written = layers.write_entities(entities);
+                let refreshed = layers.refresh_map_entities(entities);
                 layers.group = other;
-                rasters.extend(written?);
-                Ok(summary)
+                let refreshed = refreshed?;
+                rasters.extend(refreshed.drawn.iter().copied());
+                Ok(refreshed.tell(summary))
             }
             Self::Vector { features, feature_type, style } => write_wfs(site, &feature_type, &features, &style),
         }
@@ -570,6 +574,7 @@ mod import_layer_tests {
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
+                Q::ListXRecords { .. } => A::XRecordNames(Ok(Vec::new())),
                 Q::UpdateXRecord { .. } => A::XRecordUpdateResult(Ok(Handle::new(1002))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
                 Q::CloseDocumentViewV4 { .. } => A::Ok,
@@ -588,7 +593,7 @@ mod import_layer_tests {
         let site = Site::default();
         let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
         let style = VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false };
-        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false)
+        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, true).map(|placed| placed.in_drawing())
     }
 
     #[test]

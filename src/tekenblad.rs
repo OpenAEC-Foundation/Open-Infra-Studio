@@ -559,19 +559,22 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
 
     let label = "NLCS-tekenblad";
-    let n = bridge::with_import_undo(label, || {
+    let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
+    let refreshed = bridge::with_import_undo(label, || {
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::append_entities(label, Some("Tekenblad"), entities, &[]).map(|handles| handles.len())
+        bridge::refresh_import(label, "Tekenblad", entities, Some([x0, y0, x1, y1]))
     })?;
+    let n = refreshed.in_drawing();
     let mut msg = if shown < total {
         format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", opt.scale)
     } else {
         format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", opt.scale)
     };
+    msg = refreshed.tell(msg);
     if let Some(note) = drawn.note {
         msg.push(' ');
         msg.push_str(&note);

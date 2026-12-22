@@ -522,5 +522,5 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             },
         );
     }
-    Ok(bridge::add_imported_entities("IMRO-plangegevens", group, entities)?.len())
+    Ok(bridge::refresh_import("IMRO-plangegevens", group, entities, None)?.in_drawing())
 }

@@ -28,6 +28,7 @@ pub mod riolering;
 mod settings;
 pub mod bgt_mutatie;
 pub mod planning_commands;
+mod pointing;
 pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
@@ -1395,9 +1396,6 @@ impl BuiltinPlugin for OpenInfra {
         }
         panel::notify(host, &notification);
         answer_held(host);
-        for command in bridge::own_commands(host) {
-            self.dispatch(host, &command);
-        }
     }
 
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {

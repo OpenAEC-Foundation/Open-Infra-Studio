@@ -56,11 +56,17 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    pub(crate) fn write(self, label: &str, group: &str, credit: String) -> Result<(usize, usize), String> {
+    fn refresh(self, label: &str, group: &str, credit: String, area: Option<vector::Rect>) -> Result<(bridge::Refreshed, usize), String> {
         if self.entities.is_empty() {
-            return Ok((0, 0));
+            return Ok((bridge::Refreshed::default(), 0));
         }
-        self.write_with(label, group, credit, |_| Ok(()))
+        let refreshed = bridge::credited(label, [credit], || bridge::with_import_undo(label, || {
+            for spec in self.layers.values() {
+                bridge::ensure_nlcs_layer(spec);
+            }
+            bridge::refresh_import(label, group, self.entities, area)
+        }))?;
+        Ok((refreshed, self.layers.len()))
     }
 
     pub(crate) fn write_with(self, label: &str, group: &str, credit: String, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
@@ -105,15 +111,49 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 }
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
-    bgt_place_with(site, data, opt, |_, _| Ok(()))
+    let drawn = bgt_draw(site, data, opt)?;
+    let area = site.drawing_rect(target()?.unit_factor);
+    let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), opt.object_data.then_some(area))?;
+    Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
+}
+
+const BGT_LABEL: &str = "BGT (NLCS)";
+const BGT_GROUP: &str = "BGT";
+const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
+
+fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
+    let total: usize = data.iter().map(|(_, v)| v.len()).sum();
+    let mut msg = format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen.");
+    if unmapped > 0 {
+        msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
+    }
+    msg
+}
+
+pub(crate) type BgtKey = (String, String);
+
+struct BgtDrawn {
+    batch: Batch,
+    prepared: std::collections::HashSet<BgtKey>,
+    unmapped: usize,
 }
 
 pub(crate) fn bgt_place_with(
     site: &Site,
     data: &[(String, Vec<Feature>)],
     opt: &NlcsOptions,
-    finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<&str>) -> Result<(), String>,
+    finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
+    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt)?;
+    let (n, layers) = if batch.entities.is_empty() {
+        (0, 0)
+    } else {
+        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), |layers| finish(layers, &prepared))?
+    };
+    Ok(bgt_summary(data, n, layers, unmapped))
+}
+
+fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
@@ -164,22 +204,12 @@ pub(crate) fn bgt_place_with(
             }
             if batch.entities.len() > before {
                 if let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) {
-                    prepared.insert(id);
+                    prepared.insert((collection.clone(), id.to_owned()));
                 }
             }
         }
     }
-    let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    let (n, layers) = if batch.entities.is_empty() {
-        (0, 0)
-    } else {
-        batch.write_with("BGT (NLCS)", "BGT", "BGT (PDOK, CC0)".into(), |layers| finish(layers, &prepared))?
-    };
-    let mut msg = format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.");
-    if unmapped > 0 {
-        msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
-    }
-    Ok(msg)
+    Ok(BgtDrawn { batch, prepared, unmapped })
 }
 
 pub const BRK_API: &str = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1";
@@ -241,8 +271,8 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into())?;
-    Ok(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({n} elementen) op {}.", data.boundaries.len(), data.parcels.len(), line_spec.name))
+    let (refreshed, _) = batch.refresh("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), Some(site.drawing_rect(f)))?;
+    Ok(refreshed.tell(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 
 fn data_pairs(on: bool, pairs: &[(&str, String)]) -> Option<ExtendedDataRecord> {
@@ -337,7 +367,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
     drawn += ev + details;
-    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer))?;
+    let (refreshed, layers) = batch.refresh(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer), None)?;
     let mut extra = String::new();
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
@@ -345,7 +375,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
-    Ok(format!("KLIC {}: {drawn} objecten → {n} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", lev.meldnummer, lev.operators.len()))
+    Ok(refreshed.tell(format!("KLIC {}: {drawn} objecten → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }
 
 fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch) -> (usize, usize) {
