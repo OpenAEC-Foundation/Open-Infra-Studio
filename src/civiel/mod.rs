@@ -466,8 +466,9 @@ impl Hoogtebron {
         }
     }
 
-    pub(crate) fn load_project(&mut self, with_surface: bool) {
+    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
         const SMALLEST_TILE: f64 = 500.0;
+        const MOST_TILES: usize = 25;
         let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
         let beside = SMOOTHED_OVER_M / crs::plane_unit_in_metres(&self.src.crs);
         let along = |from: f64, to: f64| {
@@ -475,7 +476,10 @@ impl Hoogtebron {
             let steps = ((to - from) / SMALLEST_TILE).ceil().max(1.0) as usize;
             (0..=steps).map(move |i| from + (to - from) * i as f64 / steps as f64)
         };
-        let spots: Vec<XY> = along(south, north).flat_map(|y| along(west, east).map(move |x| [x, y])).collect();
+        let spots: Vec<XY> = along(south, north).flat_map(|y| along(west, east).map(move |x| [x, y])).take(MOST_TILES + 1).collect();
+        if spots.len() > MOST_TILES {
+            return;
+        }
         let load = &|heights: &mut crate::gis::terrain::Sampler| {
             for [x, y] in &spots {
                 heights.height(*x, *y);
