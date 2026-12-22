@@ -774,10 +774,11 @@ impl<'a> Server<'a> {
         if url.len() <= LONGEST_ADDRESS {
             return self.json(url);
         }
-        match self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")])) {
-            Ok(fetched) => self.readable(url, fetched),
-            Err(Fault::Answered { status: 403..=405 | 411 | 501, .. }) => self.json(url),
-            Err(fault) => Err(fault),
+        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")]));
+        match posted.and_then(|fetched| self.readable(url, fetched)) {
+            Ok(json) if json.get("error").is_none() => Ok(json),
+            Err(fault @ (Fault::Cancelled | Fault::Answered { status: 429, .. })) => Err(fault),
+            _ => self.json(url),
         }
     }
 

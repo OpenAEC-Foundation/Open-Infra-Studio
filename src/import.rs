@@ -114,7 +114,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
             tr("Let op, WMS-delen ontbreken na opnieuw proberen:", "Warning, WMS parts are missing after retrying:")
         ));
     }
-    if result.image.blank {
+    if result.image.blank && result.missing.is_empty() {
         message.push_str(&format!(" {}", raster::blank_says()));
     }
     message

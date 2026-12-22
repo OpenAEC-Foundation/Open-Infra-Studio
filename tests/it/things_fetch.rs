@@ -36,6 +36,7 @@ struct Quirks {
     swapped: bool,
     key: bool,
     short_addresses: bool,
+    refuses_post: Option<u16>,
     withholds: bool,
 }
 
@@ -346,15 +347,17 @@ fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
             let text = request_in(&mut stream);
             let body = text.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
             let target = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
+            let posted = text.starts_with("POST");
             shared.requests.lock().unwrap().push(text);
             let (path, raw) = target.split_once('?').unwrap_or((&target, ""));
             let query: Vec<(String, String)> = raw.split('&').chain(body.split('&')).filter(|p| !p.is_empty()).map(|p| {
                 let (k, v) = p.split_once('=').unwrap_or((p, ""));
                 (decode(k), decode(v))
             }).collect();
-            let (status, body, crs) = match shared.quirks.short_addresses && target.len() > 2048 {
-                true => (404, json!({}), None),
-                false => shared.answer(&decode(path), &query),
+            let (status, body, crs) = match shared.quirks.refuses_post.filter(|_| posted) {
+                Some(status) => (status, json!({"error": {"code": 405, "message": "Method Not Allowed"}}), None),
+                None if shared.quirks.short_addresses && target.len() > 2048 => (404, json!({}), None),
+                None => shared.answer(&decode(path), &query),
             };
             let body = body.to_string();
             let crs = crs.map(|c| format!("Content-Crs: {c}\r\n")).unwrap_or_default();
@@ -486,6 +489,7 @@ fn a_tree(record: &Json) -> bool {
 #[test]
 fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() {
     register_gda2020();
+    let long_filter: fn(&mut Form) = |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect();
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let none = |_: &mut Form| {};
     let cases = [
@@ -504,7 +508,9 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
         Case { name: "filter ignored", source: "invented-buildings", quirks: Quirks { ignore_filter: true, ..paged }, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &["filtered-here"] },
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
-        Case { name: "filter longer than the server takes in an address", source: "invented-buildings", quirks: Quirks { short_addresses: true, ..paged }, change: |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect(), most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "filter longer than the server takes in an address", source: "invented-buildings", quirks: Quirks { short_addresses: true, ..paged }, change: long_filter, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "long filter at a server that locks POST", source: "invented-buildings", quirks: Quirks { refuses_post: Some(403), ..paged }, change: long_filter, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "long filter at a server that refuses POST inside its answer", source: "invented-buildings", quirks: Quirks { refuses_post: Some(200), ..paged }, change: long_filter, most: None, complete: true, short: &[], notes: &[] },
         Case { name: "two objects share a number and arrive in different areas", source: "pipes-sharing-a-number", quirks: Quirks { cap: 10, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "area ignored and only a part sent", source: "invented-buildings", quirks: Quirks { cap: 20, count: true, ignore_bbox: true, silent: true, ..Quirks::default() }, change: none, most: None, complete: false, short: &["never-sent", "fewer"], notes: &["split"] },
         Case { name: "one corner counts objects that are never sent", source: "invented-buildings", quirks: Quirks { cap: 10, count: true, silent: true, withholds: true, ..Quirks::default() }, change: none, most: None, complete: false, short: &["never-sent", "fewer"], notes: &["split"] },
