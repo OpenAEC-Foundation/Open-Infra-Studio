@@ -1,0 +1,179 @@
+{
+  "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east4",
+    "checked": "2026-12-22T19:36:48.257732359+01:00",
+    "digest": "c956980ed9bc7766",
+    "expect": {
+      "values": [
+        {
+          "equals": 336.0,
+          "id": "DEBBAL540001ujZXFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 1730.0,
+          "id": "DEBBAL010007pXgFFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "325/1",
+          "id": "DEBBAL540001ujZXFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "1341",
+          "id": "DEBBAL010007pXgFFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "367017.404 5807179.562",
+          "id": "DEBBAL540001ujZXFL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "16 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        367000,
+        5807000,
+        367150,
+        5807150
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      11.13,
+      51.24,
+      15.03,
+      53.63
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-bb-alkis-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Brandenburg, ALKIS)"
+  },
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksnummer - Zähler"
+      },
+      "properties.official_area": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "template": "{gemarkung}[, Flur {flur}]"
+      },
+      "number": {
+        "template": "{flstnrzae}[/{flstnrnen}]"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Brandenburg, ALKIS)",
+    "en": "Cadastral parcels (Brandenburg, ALKIS)"
+  },
+  "provider": "Landesvermessung und Geobasisinformation Brandenburg (LGB)",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs"
+}

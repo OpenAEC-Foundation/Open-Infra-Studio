@@ -1,0 +1,133 @@
+{
+  "attribution": "Administrația Națională Apele Române, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-grro",
+    "checked": "2026-12-22T19:16:36.815249280+01:00",
+    "digest": "78031b5c8b73c972",
+    "expect": {
+      "values": [
+        {
+          "equals": "Obretinul Mare",
+          "id": "RO14_01_L22",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Babinții Mari",
+          "id": "RO14_01_L23",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "48 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        826000,
+        380000,
+        866000,
+        420000
+      ],
+      "crs": "EPSG:3844"
+    }
+  },
+  "countries": [
+    "RO"
+  ],
+  "coverage": {
+    "box": [
+      20.2,
+      43.5,
+      30.0,
+      48.3
+    ]
+  },
+  "crs": "EPSG:3844",
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ro-rowater-lake",
+  "label": {
+    "nl": "Natuurlijke meren (Roemenië)"
+  },
+  "layers": [
+    {
+      "name": "LacuriNaturale.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cod_lac_in",
+        "says": "cod_lac_in"
+      },
+      "kind": {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Setul de date Lacuri naturale reprezintă formatul digital, de tip poligon, al lacurilor naturale din România"
+      },
+      "properties.name": {
+        "at": "field denumire",
+        "says": "denumire"
+      },
+      "status": {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Setul de date Lacuri naturale reprezintă formatul digital, de tip poligon, al lacurilor naturale din România"
+      }
+    },
+    "identifier": [
+      "cod_lac_in"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "properties": {
+      "name": {
+        "from": "denumire"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Natural lakes (Romania)",
+    "ro": "Lacuri naturale (România)"
+  },
+  "provider": "Administrația Națională Apele Române",
+  "revision": 1,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.gov.ro/dataset/99886f1e-a89e-4d65-9a6c-2fd64a2d1713/resource/a3e316f7-2392-41e4-9b85-1bf679835a11/download/lacurinaturale.zip"
+}

@@ -30,6 +30,7 @@ pub mod rdnap;
 pub mod rasterbestand;
 pub mod secret;
 pub mod servers;
+pub(crate) mod shapefile_text;
 pub mod shiftgrid;
 pub mod site;
 pub mod terrain;
