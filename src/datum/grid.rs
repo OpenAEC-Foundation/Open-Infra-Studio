@@ -14,8 +14,9 @@ use crate::lang::tr;
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 const RASTER_TYPE_KEY: u64 = 1025;
 const PIXEL_IS_POINT: u64 = 2;
+const GDAL_METADATA: u16 = 42112;
 
-struct Piece {
+pub struct Grid {
     west: f64,
     north: f64,
     step: XY,
@@ -23,68 +24,57 @@ struct Piece {
     values: Vec<f32>,
 }
 
-impl Piece {
+impl Grid {
     fn at(&self, [lon, lat]: XY) -> Option<f64> {
-        let turned = [lon, lon + 360.0, lon - 360.0].into_iter().map(|l| (l - self.west) / self.step[0]).find(|x| (0.0..=(self.size[0] - 1) as f64).contains(x))?;
+        let across = [lon, lon + 360.0, lon - 360.0].into_iter().map(|l| (l - self.west) / self.step[0]).find(|x| (0.0..=(self.size[0] - 1) as f64).contains(x))?;
         let down = (self.north - lat) / self.step[1];
         if !(0.0..=(self.size[1] - 1) as f64).contains(&down) {
             return None;
         }
-        let (column, row) = ((turned as usize).min(self.size[0].saturating_sub(2)), (down as usize).min(self.size[1].saturating_sub(2)));
-        let (x, y) = (turned - column as f64, down - row as f64);
-        let mut sum = 0.0;
+        let (column, row) = ((across as usize).min(self.size[0].saturating_sub(2)), (down as usize).min(self.size[1].saturating_sub(2)));
+        let (x, y) = (across - column as f64, down - row as f64);
+        let (mut sum, mut known) = (0.0, 0.0);
         for (dx, dy, weight) in [(0, 0, (1.0 - x) * (1.0 - y)), (1, 0, x * (1.0 - y)), (0, 1, (1.0 - x) * y), (1, 1, x * y)] {
-            if weight > 0.0 {
-                sum += weight * f64::from(*self.values.get((row + dy) * self.size[0] + column + dx)?);
+            let corner = self.values.get((row + dy) * self.size[0] + column + dx).copied().filter(|v| v.is_finite());
+            if let Some(value) = corner {
+                sum += weight * f64::from(value);
+                known += weight;
             }
         }
-        sum.is_finite().then_some(sum)
+        (known > 0.0).then(|| sum / known)
     }
-}
 
-pub struct Grid(Vec<Piece>);
-
-impl Grid {
     fn read(bytes: &[u8]) -> Result<Grid, String> {
         let failed = |e: tiff::TiffError| e.to_string();
         let mut file = Decoder::new(Cursor::new(bytes)).map_err(failed)?.with_limits(Limits::unlimited());
-        let mut pieces = Vec::new();
-        loop {
-            let (width, height) = file.dimensions().map_err(failed)?;
-            let number = |file: &mut Decoder<_>, tag: u16| file.get_tag_ascii_string(Tag::Unknown(tag)).ok().and_then(|s| s.trim_matches(['\0', ' ']).parse::<f64>().ok());
-            let empty = number(&mut file, 42113);
-            let step = file.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(failed)?;
-            let tie = file.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(failed)?;
-            let keys = file.get_tag_u64_vec(Tag::GeoKeyDirectoryTag).map_err(failed)?;
-            let centred = keys.chunks_exact(4).any(|k| k[0] == RASTER_TYPE_KEY && k[3] == PIXEL_IS_POINT);
-            let edge = if centred { 0.0 } else { 0.5 };
-            let values = match file.read_image().map_err(failed)? {
-                DecodingResult::F32(v) => v,
-                DecodingResult::F64(v) => v.into_iter().map(|v| v as f32).collect(),
-                _ => return Err(tr("geen raster met kommagetallen", "not a grid of decimals").into()),
-            };
-            let size = [width as usize, height as usize];
-            let bands = values.len() / (size[0] * size[1]).max(1);
-            if step.len() < 2 || tie.len() < 5 || bands == 0 {
-                return Err(tr("zonder plaats", "without a position").into());
-            }
-            let known = |v: &f32| if empty.is_some_and(|e| e as f32 == *v) { f32::NAN } else { *v };
-            pieces.push(Piece {
-                west: tie[3] + (edge - tie[0]) * step[0],
-                north: tie[4] - (edge - tie[1]) * step[1],
-                step: [step[0], step[1]],
-                size,
-                values: values.iter().step_by(bands).map(known).collect(),
-            });
-            if !file.more_images() {
-                return Ok(Grid(pieces));
-            }
-            file.next_image().map_err(failed)?;
+        let (width, height) = file.dimensions().map_err(failed)?;
+        let size = [width as usize, height as usize];
+        let empty: Option<f64> = file.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim_matches(['\0', ' ']).parse().ok());
+        let described = file.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
+        let scale = described.split("role=\"scale\">").nth(1).and_then(|rest| rest.split('<').next()?.trim().parse().ok()).unwrap_or(1.0);
+        let step = file.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(failed)?;
+        let tie = file.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(failed)?;
+        let keys = file.get_tag_u64_vec(Tag::GeoKeyDirectoryTag).map_err(failed)?;
+        let edge = if keys.chunks_exact(4).any(|k| k[0] == RASTER_TYPE_KEY && k[3] == PIXEL_IS_POINT) { 0.0 } else { 0.5 };
+        let raw: Vec<f64> = match file.read_image().map_err(failed)? {
+            DecodingResult::F32(v) => v.into_iter().map(f64::from).collect(),
+            DecodingResult::F64(v) => v,
+            DecodingResult::I32(v) => v.into_iter().map(f64::from).collect(),
+            DecodingResult::I16(v) => v.into_iter().map(f64::from).collect(),
+            _ => return Err(tr("onbekend soort getallen", "unknown kind of numbers").into()),
+        };
+        let bands = raw.len() / (size[0] * size[1]).max(1);
+        if step.len() < 2 || tie.len() < 5 || bands == 0 {
+            return Err(tr("zonder plaats", "without a position").into());
         }
-    }
-
-    fn at(&self, place: XY) -> Option<f64> {
-        self.0.iter().rev().find_map(|p| p.at(place))
+        let metres = |v: &f64| if empty == Some(*v) { f32::NAN } else { (v * scale) as f32 };
+        Ok(Grid {
+            west: tie[3] + (edge - tie[0]) * step[0],
+            north: tie[4] - (edge - tie[1]) * step[1],
+            step: [step[0], step[1]],
+            size,
+            values: raw.iter().step_by(bands).map(metres).collect(),
+        })
     }
 }
 
