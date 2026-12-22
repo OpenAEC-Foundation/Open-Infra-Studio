@@ -241,6 +241,15 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
             }
         }
     }
+    if bridge::view().is_none() {
+        for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
+            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
+                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                    bridge::adopt(&mut out, e);
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -324,7 +333,11 @@ impl Out {
 
     fn into_entities(self) -> Vec<EntityType> {
         self.layers.into_iter().flat_map(|(spec, entities)| {
-            bridge::ensure_nlcs_layer(&spec);
+            if spec.object_id != 0 {
+                bridge::ensure_nlcs_layer(&spec);
+            } else {
+                bridge::ensure_styled_layer(&spec);
+            }
             entities
         }).collect()
     }

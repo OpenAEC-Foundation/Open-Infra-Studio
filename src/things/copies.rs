@@ -49,6 +49,10 @@ pub fn kinds() -> Result<Kinds, String> {
     kinds_of(bridge::xrecords_list(&path(KIND_PATH))?)
 }
 
+pub fn kinds_or_shipped() -> Kinds {
+    kinds().or_else(|_| Kinds::shipped()).unwrap_or_default()
+}
+
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok()).collect()
 }
