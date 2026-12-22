@@ -54,6 +54,13 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {
+    kind.plan.iter().find_map(|p| match p {
+        Plan::Label { text: template, .. } => Some(text(kind, template, value, language)),
+        _ => None,
+    }).unwrap_or_default()
+}
+
 fn angle(value: Value) -> Option<f64> {
     match value {
         Value::Number(a) => Some(a),

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::record::{Record, Value};
 use crate::lang::tr;
 
 const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
@@ -523,6 +524,19 @@ impl Kind {
 
     pub fn property_name(&self, name: &str, language: &str) -> String {
         self.property(name).map_or_else(|| called(&BTreeMap::new(), name, language), |p| p.called(name, language))
+    }
+
+    pub fn holds(&self, name: &str, value: &Value) -> bool {
+        match (self.property(name), value) {
+            (_, Value::Unknown(_)) => true,
+            (Some(p), Value::Term(term)) => p.terms.contains(term),
+            (p, _) => p.is_some(),
+        }
+    }
+
+    pub fn describes(&self, record: &Record) -> bool {
+        record.properties.iter().all(|(name, values)| values.iter().all(|(_, value)| self.holds(name, value)))
+            && record.relations.iter().all(|(role, _)| self.relations.contains_key(role))
     }
 
     fn quantity(&self, name: &str) -> Option<Quantity> {
