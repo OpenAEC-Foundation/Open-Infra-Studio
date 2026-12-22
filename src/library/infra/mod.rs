@@ -3,6 +3,7 @@ pub mod connect;
 pub mod geometry;
 pub mod host;
 
+use crate::gis::site::Metric;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -143,6 +144,32 @@ pub struct Placement {
     pub instance: String,
     pub item: String,
 }
+
+pub(crate) fn metric(at: [f64; 3]) -> [f64; 3] {
+    let [x, y] = plane_metric([at[0], at[1]]).metres();
+    [x, y, at[2]]
+}
+
+pub(crate) fn plane_metric(coordinates: [f64; 2]) -> Metric {
+    crate::bridge::site().map_or(Metric::from_metres(coordinates), |s| s.metric(coordinates))
+}
+
+pub(crate) fn coordinates(at: [f64; 3]) -> [f64; 3] {
+    let place = Metric::from_metres([at[0], at[1]]);
+    let [x, y] = crate::bridge::site().map_or(place.metres(), |s| s.coordinates(place));
+    [x, y, at[2]]
+}
+
+impl Placement {
+    pub(crate) fn stored(&self) -> Placement {
+        Placement { at: coordinates(self.at), ..self.clone() }
+    }
+
+    pub(crate) fn from_stored(self) -> Placement {
+        Placement { at: metric(self.at), ..self }
+    }
+}
+
 impl Default for Placement {
     fn default() -> Self {
         Self {

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     bridge,
+    gis::site::Metric,
     nlcs::{self, Element, LayerName, LayerSpec},
     object_data,
 };
@@ -385,7 +386,7 @@ fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
     ] {
         json.get(key)?;
     }
-    let mut placement: Placement = serde_json::from_value(json).ok()?;
+    let mut placement = serde_json::from_value::<Placement>(json).ok()?.from_stored();
     if placement.instance != *instance || placement.item != item.id || placement.path.len() > 4096 {
         return None;
     }
@@ -445,7 +446,7 @@ fn drawing_entity(geometry: Primitive, u: f64, group: &str, layer: &str) -> Enti
     let v3 = |v: [f64; 3]| {
         let xy = site
             .as_ref()
-            .map(|s| s.to_drawing([v[0], v[1]], u))
+            .map(|s| s.to_drawing(s.coordinates(Metric::from_metres([v[0], v[1]])), u))
             .unwrap_or([v[0] * u, v[1] * u]);
         Vector3::new(xy[0], xy[1], v[2] * u)
     };
@@ -529,7 +530,7 @@ pub fn entities(
         return Err("ongeldige tekeningeenheid".into());
     }
     let built = geometry::build(item, p)?;
-    let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
+    let encoded = chunks(&serde_json::to_string(&p.stored()).map_err(|e| e.to_string())?);
     let status = nlcs::Status::from_code(&p.status).ok_or("status")?;
     let mut layers = vec![];
     let mut out = vec![];
@@ -617,9 +618,11 @@ pub fn result(item: &Item, p: &Placement, handles: &[Handle]) -> Result<serde_js
 }
 
 fn description(p: &Placement, built: &geometry::Built, handles: &[Handle]) -> serde_json::Value {
+    let ports: Vec<_> = built.ports.iter().map(|port| geometry::Port { at: super::coordinates(port.at), ..port.clone() }).collect();
+    let boundary: Vec<_> = built.boundary.iter().map(|at| super::coordinates(*at)).collect();
     serde_json::json!({
-        "instance": p.instance, "item": p.item, "placement": p,
-        "ports": built.ports, "boundary": built.boundary, "quantity": built.quantity,
+        "instance": p.instance, "item": p.item, "placement": p.stored(),
+        "ports": ports, "boundary": boundary, "quantity": built.quantity,
         "unit": built.unit, "warnings": built.warnings,
         "handles": handles.iter().map(|h|crate::civiel::api::handle_text(*h)).collect::<Vec<_>>(),
     })
@@ -822,6 +825,7 @@ pub fn update(
         target.path = path
             .into_iter()
             .map(|v| {
+                let v = super::plane_metric(v);
                 let (x, y) = (v[0] - target.at[0], v[1] - target.at[1]);
                 [c * x + s * y, -s * x + c * y]
             })
@@ -897,6 +901,6 @@ pub fn update(
     }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(
-        serde_json::json!({"updated":instance,"instances":affected.len(),"objects":solved.iter().filter(|p|affected.contains_key(p.instance.as_str())).collect::<Vec<_>>()}),
+        serde_json::json!({"updated":instance,"instances":affected.len(),"objects":solved.iter().filter(|p|affected.contains_key(p.instance.as_str())).map(Placement::stored).collect::<Vec<_>>()}),
     )
 }

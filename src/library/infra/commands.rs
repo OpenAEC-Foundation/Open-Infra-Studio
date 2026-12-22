@@ -2,6 +2,7 @@ use super::{host, Link, Placement};
 use crate::{
     bridge,
     civiel::api::{self, Args},
+    gis::site::Metric,
 };
 use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use std::collections::BTreeMap;
@@ -37,7 +38,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
         if !(2..=3).contains(&nums.len()) {
             return Err("AT=x,y[,z]".into());
         }
-        p.at = [nums[0], nums[1], *nums.get(2).unwrap_or(&0.)];
+        p.at = super::metric([nums[0], nums[1], *nums.get(2).unwrap_or(&0.)]);
         p.elevation_known = nums.len() == 3;
     }
     p.rotation = a.f64("ROTATION")?.unwrap_or(0.).to_radians();
@@ -73,6 +74,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
         p.path = path
             .into_iter()
             .map(|v| {
+                let v = super::plane_metric(v);
                 let (x, y) = (v[0] - p.at[0], v[1] - p.at[1]);
                 [c * x + s * y, -s * x + c * y]
             })
@@ -205,7 +207,7 @@ impl Insert {
     fn project(&self, pt: [f64; 3]) -> [f64; 2] {
         let u = bridge::target().map(|t| t.unit_factor).unwrap_or(1.);
         bridge::site()
-            .map(|s| s.from_drawing([pt[0], pt[1]], u))
+            .map(|s| s.metric(s.from_drawing([pt[0], pt[1]], u)).metres())
             .unwrap_or([pt[0] / u, pt[1] / u])
     }
     fn finish(&self) -> CommandStep {
@@ -280,7 +282,7 @@ impl InteractiveCommand for Insert {
             .map(|p| {
                 let v = site
                     .as_ref()
-                    .map(|s| s.to_drawing(*p, u))
+                    .map(|s| s.to_drawing(s.coordinates(Metric::from_metres(*p)), u))
                     .unwrap_or([p[0] * u, p[1] * u]);
                 [v[0], v[1], 0.]
             })

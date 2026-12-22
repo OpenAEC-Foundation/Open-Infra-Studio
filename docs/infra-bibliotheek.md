@@ -26,7 +26,7 @@ De verbindingsstructuur is een gerichte boom: elk onderdeel heeft maximaal één
 
 ## Commando's
 
-Alle coördinaten zijn **projectcoördinaten in meters**. Bij een relatieve tekenoorsprong wordt deze vóór de omzetting naar tekeningeenheden afgetrokken. `ROTATION` is in graden. Een `PATH` bevat absolute project-XY-punten; de opgeslagen vorm gebruikt lokale meters. `SCALE` is de noemer van de plotschaal en beïnvloedt annotatie/lijntypes, niet de werkelijke objectmaten.
+Alle coördinaten zijn **projectcoördinaten in de eenheid van het projectstelsel** (bij RD: meters); objectmaten en hoogtes zijn altijd in meters. Bij een relatieve tekenoorsprong wordt deze vóór de omzetting naar tekeningeenheden afgetrokken. `ROTATION` is in graden. Een `PATH` bevat absolute project-XY-punten; de opgeslagen vorm gebruikt lokale meters. `SCALE` is de noemer van de plotschaal en beïnvloedt annotatie/lijntypes, niet de werkelijke objectmaten.
 
 | Commando | Invoer en resultaat |
 |---|---|
@@ -62,7 +62,7 @@ GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=vak AT=0,20,9 PATH=0,20;8,20;8,2
 GIS_INFRA_PLACE ITEM=opsluitband-150x250 INSTANCE=band CONNECT=vak PORT=edge-0 OWN=in
 ```
 
-Wanneer `PATH` is opgegeven bepaalt dat pad de vorm; `LENGTH`/`WIDTH` wijzigen dan niet het bestaande pad. Wijzig het tracé met `GIS_INFRA_UPDATE INSTANCE=... PATH=x,y;x,y;...` of `infra_update(instance=..., path=[[x,y],...])`, met absolute projectmeters. Aangesloten kinderen worden herberekend. Voor een rechthoek die met lengte/breedte moet meegroeien laat je `PATH` weg. Bij een getekend pad is `SLOPE` wel wijzigbaar. Bij een gekoppelde vlakrand bepaalt de rand de lengte van de band; wijzig daarvoor het bovenliggende vlak.
+Wanneer `PATH` is opgegeven bepaalt dat pad de vorm; `LENGTH`/`WIDTH` wijzigen dan niet het bestaande pad. Wijzig het tracé met `GIS_INFRA_UPDATE INSTANCE=... PATH=x,y;x,y;...` of `infra_update(instance=..., path=[[x,y],...])`, met absolute projectcoördinaten. Aangesloten kinderen worden herberekend. Voor een rechthoek die met lengte/breedte moet meegroeien laat je `PATH` weg. Bij een getekend pad is `SLOPE` wel wijzigbaar. Bij een gekoppelde vlakrand bepaalt de rand de lengte van de band; wijzig daarvoor het bovenliggende vlak.
 
 ## Bronnen, hoogten en hoeveelheden
 
