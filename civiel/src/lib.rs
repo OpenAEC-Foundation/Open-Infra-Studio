@@ -1473,7 +1473,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     let named = args.str("BRON").unwrap_or_default();
                     let (form, layer) = named.split_once('#').map_or((named, None), |(f, l)| (f, Some(l.to_string())));
                     let form = open_infra::sources::heights::named(form)?.ok_or_else(|| format!("BRON={named}: AHN, SELECTIE, PUNTEN, PUNTENWOLK, AUTO, een hoogteformulier (id of bestand) of LAAG=<laagnaam>"))?;
-                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None }))
+                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None, resolution: Some(o.ahn_spacing) }))
                 }
                 None | Some(_) if args.str("LAAG").is_some() => terrein::TinSource::Layer(args.str("LAAG").unwrap().to_string()),
                 None if args.str("BESTAND").is_some() => terrein::TinSource::Puntenwolk(civiel::puntenwolk::TinVraag::from_args(args)?),
@@ -1557,6 +1557,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let mut o = opt(&own)?;
             o.puntenwolk = civiel::puntenwolk::Grondbron::from_args(args)?;
+            o.grond = civiel::GivenGround::from_args(args);
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
                 job(host, "Lengteprofiel", id, move |p| as_profiel::length_profile(&o, h, at, p));
@@ -1716,7 +1717,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 None => open_infra::gis::bag3d::Lod::L22,
             };
             let max = args.f64("MAX")?.map(|m| m as usize).unwrap_or(25_000);
-            job(host, "3D BAG", id, move |p| civiel::model3d::bag3d(&o, lod, max, real, windows, p));
+            let wanted = civiel::model3d::Buildings { lod, max, style: real, with_windows: windows };
+            job(host, "3D BAG", id, move |p| civiel::model3d::bag3d(&o, wanted, p));
         }
         "CIV_SEE_THROUGH" => {
             let off = args.words.iter().any(|w| w.eq_ignore_ascii_case("UIT") || w.eq_ignore_ascii_case("OFF"));
@@ -1760,7 +1762,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 None => civiel::model3d::default_groups().into_iter().map(str::to_string).collect(),
             };
             let panden = !matches!(args.str("PANDEN").map(|s| s.to_ascii_lowercase()).as_deref(), Some("nee" | "no" | "0" | "false"));
-            job(host, "BGT naar 3D", id, move |p| civiel::model3d::bgt3d(&o, &groups, panden, real, p));
+            job(host, "BGT naar 3D", id, move |p| civiel::model3d::bgt3d(&o, &civiel::model3d::Bgt3d::of(&groups, panden, real)?, p));
         }
         "CIV_3DMODEL" => {
             let o = opt(&["LOD", "MAX", "KLEUR", "STIJL", "RAMEN"])?;
@@ -1772,12 +1774,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             };
             let max = args.f64("MAX")?.map(|m| m as usize).unwrap_or(25_000);
             let cell = args.f64("CEL")?;
+            let buildings = civiel::model3d::Buildings { lod, max, style: real, with_windows: windows };
             job(host, "3D-model", id, move |p| {
-                let mut parts = vec![civiel::model3d::photo_terrain(&o, cell, None, p)?];
                 let groups: Vec<String> = civiel::model3d::default_groups().into_iter().map(str::to_string).collect();
-                parts.push(civiel::model3d::bgt3d(&o, &groups, false, real != civiel::model3d::BagStyle::Nlcs, p)?);
-                parts.push(civiel::model3d::bag3d(&o, lod, max, real, windows, p)?);
-                Ok(parts.join(" | "))
+                let bgt = civiel::model3d::Bgt3d::of(&groups, false, real != civiel::model3d::BagStyle::Nlcs)?;
+                civiel::model3d::everything(&o, cell, bgt, buildings, p)
             });
         }
         "CIV_CODES_APPLY" => {
@@ -2055,7 +2056,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 if !scripted && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
                     return Ok(());
                 }
-                return Err(tr("geef de andere versie: CIV_COMPARE MET=<tekening.dwg | .dxf | GWSW .ttl>", "give the other version: CIV_COMPARE MET=<drawing.dwg | .dxf | GWSW .ttl>").into());
+                return Err(tr("geef de andere versie: CIV_COMPARE MET=<tekening | GWSW .ttl>", "give the other version: CIV_COMPARE MET=<drawing | GWSW .ttl>").into());
             };
             if id.is_none() && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
                 open_infra::ui::send(open_infra::ui::UiMsg::Compare { path: std::path::PathBuf::from(&file), draw });

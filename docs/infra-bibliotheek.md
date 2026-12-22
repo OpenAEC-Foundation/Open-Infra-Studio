@@ -91,4 +91,4 @@ python tools/build_infra.py
 
 Gebruik een Rust-toolchain die de MSRV van de bestaande UI-afhankelijkheden ondersteunt. Voor deze uitbreiding is Rust 1.99.1 gebruikt.
 
-Voer de tests en builds van de twee plugins afzonderlijk uit: een gezamenlijke workspace-test verenigt de plugin-features en veroorzaakt dubbele host-exportsymbolen. Dit volgt uit de bestaande crate-opzet.
+De twee plugins delen één engine en kunnen samen worden gebouwd en getest.

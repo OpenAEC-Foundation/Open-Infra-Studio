@@ -1,0 +1,169 @@
+{
+  "attribution": "Basisregistratie Adressen en Gebouwen (BAG), Kadaster (LV-BAG), via PDOK",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-last",
+    "checked": "2026-12-22T11:07:34.545931507+01:00",
+    "digest": "f991232dfbafe949",
+    "expect": {
+      "values": [
+        {
+          "equals": "existing",
+          "id": "0503100000001819",
+          "layer": "pand",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "61 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892.0,
+        448119.0,
+        84092.0,
+        448319.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "countries": ["NL"],
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-bag-pand",
+  "label": {
+    "en": "Buildings",
+    "nl": "Panden"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "!=",
+          "value": "Niet gerealiseerd pand"
+        },
+        {
+          "field": "status",
+          "op": "!=",
+          "value": "Pand ten onrechte opgevoerd"
+        },
+        {
+          "field": "status",
+          "op": "!=",
+          "value": "Pand gesloopt"
+        }
+      ],
+      "name": "pand"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://catalogus.kadaster.nl/bag/nl/page/Identificatie",
+        "says": "Een identificatie is de unieke aanduiding van een object (uniek objectnummer)."
+      },
+      "identity": {
+        "at": "page https://catalogus.kadaster.nl/bag/nl/page/Identificatie",
+        "says": "Een identificatie is de unieke aanduiding van een object (uniek objectnummer)."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Pand"
+      },
+      "status": {
+        "at": "page https://imbag.github.io/catalogus/hoofdstukken/domeinwaarden",
+        "says": "Een pand waarvoor een sloopvergunning is verleend. Pand gesloopt Een pand waarvan de aanvrager van de sloopvergunning heeft gemeld dat de sloop is voltooid"
+      }
+    },
+    "identifier": [
+      "identificatie"
+    ],
+    "identity": "unique_in_delivery",
+    "kind": "building",
+    "quality": {
+      "says": [
+        {
+          "at": "page https://imbag.github.io/catalogus/hoofdstukken/gegevenskwaliteit",
+          "says": "De relatieve puntprecisie bedraagt 30 cm (oftewel een afronding naar boven van de absolute puntprecisie van 20 cm)"
+        },
+        {
+          "at": "page https://imbag.github.io/catalogus/hoofdstukken/gegevenskwaliteit",
+          "says": "De relatieve puntprecisie 2 bedraagt 300 cm (oftewel een afronding naar boven van de absolute puntprecisie van 200 cm)"
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "Bouw gestart": "under_construction",
+        "Bouwvergunning verleend": "planned",
+        "Pand buiten gebruik": "disused",
+        "Pand in gebruik": "existing",
+        "Pand in gebruik (niet ingemeten)": "existing",
+        "Sloopvergunning verleend": "removed",
+        "Verbouwing pand": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Buildings (BAG pand)",
+    "nl": "Panden (BAG)"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 3,
+  "subject": "buildings",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://api.pdok.nl/kadaster/bag/ogc/v2?f=json",
+        "says": "Public Domain Mark 1.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bag/ogc/v2?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/aa3b5e6e-7baa-40c0-8972-3353e927ec2f/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/5c075a13-9194-4ad3-bf37-e46a0f4727bc/formatters/xml",
+      "https://creativecommons.org/publicdomain/mark/1.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bag/ogc/v2"
+}

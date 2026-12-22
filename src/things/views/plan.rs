@@ -3,13 +3,14 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{Looks, View};
+use super::{Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::things::kinds::{Footprint, Kind, Plan, Unit};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
+use ocs_plugin_api::host::codec::types::Transparency;
 use ocs_plugin_api::host::codec::Handle;
 
 pub enum Placed {
@@ -52,6 +53,13 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {
+    kind.plan.iter().find_map(|p| match p {
+        Plan::Label { text: template, .. } => Some(text(kind, template, value, language)),
+        _ => None,
+    }).unwrap_or_default()
 }
 
 fn angle(value: Value) -> Option<f64> {
@@ -158,6 +166,15 @@ pub(crate) fn hatch(rings: &[Vec<XY>], spacing: f64, layer: &str) -> EntityType 
     e
 }
 
+const SEEN_THROUGH_FILL: f64 = 0.8;
+
+fn fill(rings: &[Vec<XY>], layer: &str) -> EntityType {
+    let mut e = EntityType::Hatch(Box::new(crate::plannen::hatch(rings, false, 1.0)));
+    e.common_mut().layer = layer.into();
+    e.common_mut().transparency = Transparency::from_percent(SEEN_THROUGH_FILL);
+    e
+}
+
 const OUTLINE: &str = "outline";
 
 pub fn followed(tag: &str) -> bool {
@@ -165,15 +182,12 @@ pub fn followed(tag: &str) -> bool {
 }
 
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
-    let term = |p: &str| match value(p) {
-        Value::Term(t) => Some(t),
-        _ => None,
-    };
+    let said = |p: &str| Some(value(p));
     let mut out = Vec::new();
     for recipe in &kind.plan {
         match recipe {
             Plan::Label { text, rotation } => {
-                let look = looks.look(&kind.kind, View::Label, status, &term);
+                let look = looks.look(&kind.kind, View::Label, status, &said);
                 let height = looks.paper(look.paper);
                 if let Some(mut e) = label(kind, text, rotation.as_deref(), looks, placed, &look.layer, height, value, status) {
                     let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
@@ -183,7 +197,7 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
             }
             Plan::Outline => {
                 let (Placed::Point { at, .. }, Some(footprint)) = (placed, kind.footprint(value)) else { continue };
-                let look = looks.look(&kind.kind, View::Shape, status, &term);
+                let look = looks.look(&kind.kind, View::Shape, status, &said);
                 let f = looks.unit_factor;
                 let mut e = match footprint {
                     Footprint::Round { diameter } => crate::emit::marker(*at, &look.layer.name, diameter / 2.0 * f, None),
@@ -194,10 +208,12 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
             }
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
-                let look = looks.look(&kind.kind, View::Hatch, status, &term);
-                let spacing = looks.paper(look.paper);
+                let look = looks.look(&kind.kind, View::Hatch, status, &said);
                 for rings in polygons {
-                    let mut e = hatch(rings, spacing, &look.layer.name);
+                    let mut e = match looks.standard {
+                        Standard::Neutral => fill(rings, &look.layer.name),
+                        Standard::Nlcs => hatch(rings, looks.paper(look.paper), &look.layer.name),
+                    };
                     e.common_mut().extended_data.add_record(crate::identity::thing_view(id, "hatch", record));
                     out.push(Drawn { layer: look.layer.clone(), entity: e });
                 }
@@ -248,6 +264,11 @@ pub(super) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
     let layer = n.common().layer.clone();
     *n.common_mut() = old.common().clone();
     n.common_mut().layer = layer;
+    if let (EntityType::Hatch(new), EntityType::Hatch(before)) = (made, old) {
+        if new.is_solid != before.is_solid {
+            n.common_mut().transparency = made.common().transparency;
+        }
+    }
     crate::identity::dress_as_view(&mut n, made);
     n
 }

@@ -1,0 +1,100 @@
+{
+  "attribution": "Lähde: Helsingin ortoilmakuvat. Helsingin kaupunkiympäristön toimiala / Kaupunkimittauspalvelut, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:17:48.341137128+01:00",
+    "digest": "ae07df6b4acacada",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://kartta.hel.fi/ws/geoserver/avoindata/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=avoindata:Ortoilmakuva_2026_5cm&STYLES=&CRS=EPSG:3879&BBOX=6675500,25497500,6675628,25497628&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "25497500 6675500 25497628 6675628",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        25497500,
+        6675500,
+        25497628,
+        6675628
+      ],
+      "crs": "EPSG:3879"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.81,
+      60.12,
+      25.28,
+      60.31
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fi-helsinki-ortho-2026",
+  "label": {
+    "en": "Aerial photo, 5 cm",
+    "nl": "Luchtfoto, 5 cm"
+  },
+  "layers": [
+    {
+      "name": "avoindata:Ortoilmakuva_2026_5cm"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Helsinki orthophoto 5 cm (2026)",
+    "fi": "Helsingin ortoilmakuva 5 cm (2026)"
+  },
+  "provider": "City of Helsinki",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/api/3/action/package_show?id=helsingin-ortoilmakuvat",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/api/3/action/package_show?id=helsingin-ortoilmakuvat",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wms"
+}

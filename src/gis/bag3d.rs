@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::downloads::{side_by_side, CONNECTIONS};
+use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 
 pub const API: &str = "https://api.3dbag.nl/collections/pand/items";
 const OBJECTS_PER_PAGE: usize = 100;
@@ -141,6 +141,7 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
     let mut pages = BTreeMap::new();
     let (mut found, mut asked, mut offered) = (0, 1, 1);
     side_by_side(CONNECTIONS, vec![0], |&index| page(index), |index, answer| {
+        still_wanted()?;
         let (buildings, next, objects) = answer?;
         found += buildings.len();
         pages.insert(index, buildings);

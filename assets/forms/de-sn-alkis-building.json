@@ -1,0 +1,125 @@
+{
+  "attribution": "GeoSN, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:29:51.867157592+01:00",
+    "digest": "661fba6c223b6140",
+    "expect": {
+      "values": [
+        {
+          "equals": "411673.593 5655544.489",
+          "id": "DESNALK0q80045SxBL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "23 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        411500,
+        5655500,
+        411700,
+        5655700
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "coverage": {
+    "box": [
+      11.8,
+      50.1,
+      15.1,
+      51.7
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-sn-alkis-building",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gebnutzbez",
+          "op": "=",
+          "value": "Gebäude"
+        }
+      ],
+      "name": "ave:GebaeudeBauwerk"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "GebaeudeBauwerk: OID des ALKIS-Gebäudes/Bauwerks + Suffix „BL“"
+      },
+      "kind": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
+      },
+      "status": {
+        "at": "page https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
+  "name": {
+    "de": "Gebäude (Sachsen, ALKIS)",
+    "en": "Buildings (Saxony, ALKIS)"
+  },
+  "provider": "Landesamt für Geobasisinformation Sachsen (GeoSN)",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.landesvermessung.sachsen.de/allgemeine-nutzungsbedingungen-8954.html",
+        "says": "Die Erlaubnis entspricht dem Lizenzmuster der Datenlizenz Deutschland"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.landesvermessung.sachsen.de/allgemeine-nutzungsbedingungen-8954.html",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs"
+}

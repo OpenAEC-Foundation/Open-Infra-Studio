@@ -42,8 +42,10 @@ use kinds::{Kind, Kinds};
 
 use reconcile::Binding;
 
+pub const VERBS: &[&str] = &["GIS_SOURCE", "GIS_UPDATE", "GIS_THING", "GIS_CHANGES", "GIS_ISSUE", "GIS_THINGS_INSPECT", "GIS_THINGS_EDIT", "GIS_THINGS_SECTION", "GIS_THINGS_QUANTITIES", "GIS_THINGS_VIEW"];
+
 pub fn handles(verb: &str) -> bool {
-    (verb.starts_with("GIS_THINGS_") || matches!(verb, "GIS_SOURCE" | "GIS_THING" | "GIS_CHANGES" | "GIS_ISSUE" | "GIS_UPDATE")) && crate::settings::things()
+    VERBS.contains(&verb) && crate::settings::things()
 }
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -196,12 +198,11 @@ fn yes(a: &Args, key: &str) -> bool {
 }
 
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
-    let Some(text) = a.str("AREA") else { return Ok(Area { crs: site.crs.clone(), bbox: site.bbox() }) };
-    let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
-    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
-    let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
-    let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-    Ok(Area { crs: parts.get(4).map_or_else(|| site.crs.clone(), |c| c.to_ascii_uppercase()), bbox: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)] })
+    let here = Area { crs: site.crs.clone(), bbox: site.bbox() };
+    match a.str("AREA") {
+        Some(text) => Area::given(text, Some(&here)),
+        None => Ok(here),
+    }
 }
 
 fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
@@ -217,7 +218,7 @@ fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
 }
 
 fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
-    let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een formulier in deze tekening", "FORM missing: a form file or the id of a form in this drawing").to_string())?;
+    let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een bron (GIS_FORM_LIST noemt ze)", "FORM missing: a form file or the id of a source (GIS_FORM_LIST names them)").to_string())?;
     let file = Path::new(named);
     let (form, kinds) = if file.is_file() {
         let kinds = kinds_beside(file, copies::kinds()?)?;
@@ -225,7 +226,13 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
         (Form::parse(&text, &kinds)?, kinds)
     } else {
         let kinds = copies::kinds()?;
-        let form = copies::form_here(named, &kinds)?.ok_or_else(|| format!("{named} · {}", tr("geen formulierbestand en geen formulier in deze tekening", "no form file and no form in this drawing")))?;
+        let form = match copies::form_here(named, &kinds)? {
+            Some(form) => form,
+            None => match crate::sources::store::open(named)? {
+                (form, true) => form,
+                (_, false) => return Err(crate::sources::store::unfinished()),
+            },
+        };
         (form, kinds)
     };
     let layers: Vec<String> = match a.str("LAYER") {
@@ -455,7 +462,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let originals_wanted = yes(a, "ORIGINALS");
         let mut rows: HashMap<(Uuid, u32), Vec<XRecordEntry>> = HashMap::new();
         let source = a.str("SOURCE");
-        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).is_some_and(|o| o.source.as_deref() == Some(s)));
+        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {

@@ -70,6 +70,11 @@ impl Ground {
         self.surface.borrow_mut().sample(p).map(|(_, z)| z / self.unit)
     }
 
+    pub fn lay(&self, t: [XY; 3]) -> Option<Vec<[[f64; 3]; 3]>> {
+        let pieces = self.surface.borrow_mut().lay(t)?;
+        Some(pieces.into_iter().map(|piece| piece.map(|p| [p[0], p[1], p[2] / self.unit])).collect())
+    }
+
     pub fn level(&self, datum: Option<u32>) -> Level {
         match (self.datum, datum) {
             (None, _) => Level::Unreferenced,
@@ -143,7 +148,7 @@ fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
     })
 }
 
-fn epsg(r: &HeightReference) -> Option<u32> {
+pub(crate) fn epsg(r: &HeightReference) -> Option<u32> {
     let named = [r.datum.trim(), r.system.trim()];
     for text in named {
         let upper = text.to_ascii_uppercase();
@@ -208,6 +213,16 @@ pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, ba
             Some((b, level)) if base.is_none() => Lacking::Property(b.to_string(), level),
             _ => Lacking::Ground(Level::Unknown),
         }),
+    }
+}
+
+pub fn laid(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, t: [XY; 3]) -> Result<Vec<[[f64; 3]; 3]>, Lacking> {
+    match (base, ground) {
+        (Some(_), Some(g)) => match g.level(datum) {
+            Level::At(_) => g.lay(t).ok_or(Lacking::Ground(Level::Unknown)),
+            other => Err(Lacking::Ground(other)),
+        },
+        _ => Err(Lacking::Ground(Level::Unknown)),
     }
 }
 

@@ -6,10 +6,11 @@ use uuid::Uuid;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
-use crate::things::kinds::{Footprint, Kind, Kinds, Quantity, Section, Shape};
+use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shape};
 use crate::things::originals;
 use crate::things::record::{self, Cell, Layer, Read, Reason, Record, Status, Value};
 use crate::things::shape::Ring;
+use super::quantity::Rule;
 use crate::things::copies;
 use crate::things::store::{self, Store};
 
@@ -72,6 +73,7 @@ pub enum Solid {
     Disk { path: Vec<[f64; 3]>, radius: f64 },
     Cylinder { at: [f64; 3], height: f64, radius: f64 },
     Crown { at: [f64; 3], shape: super::Crown },
+    Surface { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +98,7 @@ pub struct Element {
     pub pset: String,
     pub values: Vec<Property>,
     pub source: Vec<Property>,
+    pub quantities: Vec<Property>,
     pub in_datum: bool,
 }
 
@@ -111,6 +114,7 @@ pub struct Context<'a> {
     pub to_map: &'a dyn Fn(f64, f64) -> [f64; 2],
     pub datum: Option<u32>,
     pub language: &'a str,
+    pub unit_factor: f64,
     pub deliveries: &'a BTreeMap<Uuid, Delivery>,
     pub ground: Option<&'a Ground>,
     pub said: &'a BTreeMap<Uuid, BTreeMap<String, String>>,
@@ -329,6 +333,22 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
     })
 }
 
+fn quantities(kind: &Kind, shapes: &[&EntityType], unit_factor: f64) -> Vec<Property> {
+    let parts: Vec<_> = shapes.iter().map(|e| (crate::identity::part_of(e).map_or(0, |p| p.1), crate::identity::ring_of(e), *e)).collect();
+    let (length, area) = super::amounts(&parts);
+    super::quantity::rules(kind)
+        .into_iter()
+        .filter_map(|rule| {
+            let (name, value) = match rule {
+                Rule::Length => ("Length", Measure::Length(length / unit_factor)),
+                Rule::Area => ("NetArea", Measure::Area(area / unit_factor / unit_factor)),
+                Rule::Count => return None,
+            };
+            Some(Property { name: name.into(), value: Some(value), note: String::new() })
+        })
+        .collect()
+}
+
 pub struct Missing {
     what: String,
     needed: String,
@@ -410,6 +430,13 @@ fn standing(kind: &Kind, r: &Record, section: &Section) -> Option<Vec<Solid>> {
 }
 
 fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Result<Vec<Solid>, Missing>, Option<Foot>) {
+    match (solid(kind, r, shapes, cx), kind.section.as_ref()) {
+        ((Err(why), _), Some(Section::AreaExtrusion { base: base @ Some(Base::UnderExistingGround), .. })) if kind.shape == Shape::Area => (lying(kind, r, None, *base, shapes, cx).map_err(|_| why), None),
+        (made, _) => made,
+    }
+}
+
+fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Result<Vec<Solid>, Missing>, Option<Foot>) {
     let Some(section) = kind.section.as_ref() else {
         return (Err(missing(tr("de soort heeft geen doorsnede", "the kind has no section").into(), tr("een doorsnede in de soort", "a section in the kind").into())), None);
     };
@@ -480,7 +507,7 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                 }
                 let w = match width {
                     Some(w) => known(kind, w, language, known_length(kind, r, w))?,
-                    None => return Ok(Vec::new()),
+                    None => return Err(missing(tr("de soort geeft geen breedte", "the kind gives no width").into(), tr("een breedte in de soort", "a width in the kind").into())),
                 };
                 let fractions: Vec<f64> = super::fractions(&drawn).concat();
                 let segment_ends: Vec<usize> = drawn.iter().scan(0, |start, part| {
@@ -535,7 +562,11 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
             })();
             (solids, None)
         }
-        Section::Mark { .. } => (Ok(Vec::new()), None),
+        Section::Mark { level, base } => match kind.shape {
+            _ if kind.ifc.as_ref().is_some_and(|i| i.class == "IfcAnnotation") => (Ok(Vec::new()), None),
+            Shape::Area => (lying(kind, r, level.as_ref(), *base, shapes, cx), None),
+            _ => (Err(missing(tr("de bron geeft geen hoogte", "the source gives no height").into(), tr("een hoogte", "a height").into())), None),
+        },
         Section::PointVertical { top, bottom, crown, base, .. } => {
             let foot = match foot(kind, r, bottom.as_ref(), Some(top), *base, shapes, cx) {
                 Ok(f) => f,
@@ -559,6 +590,50 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
             (solids, Some(foot))
         }
     }
+}
+
+fn lying(kind: &Kind, r: &Record, level: Option<&String>, base: Option<Base>, shapes: &[&EntityType], cx: &Context) -> Result<Vec<Solid>, Missing> {
+    let language = cx.language;
+    let polygons = rings(shapes, &|x, y| [x, y]);
+    if polygons.is_empty() {
+        return Err(missing(tr("geen gesloten omtrek", "no closed outline").into(), tr("een gesloten omtrek", "a closed outline").into()));
+    }
+    let flat = level.and_then(|l| known_level(kind, r, l, cx.datum).ok());
+    let mut out = Vec::new();
+    for (outer, holes) in polygons {
+        let origin = outer[0];
+        let corners: Vec<[f64; 2]> = std::iter::once(&outer).chain(holes.iter()).flatten().copied().collect();
+        let mut starts = Vec::new();
+        holes.iter().fold(outer.len(), |at, hole| {
+            starts.push(at);
+            at + hole.len()
+        });
+        let plane: Vec<f64> = corners.iter().flat_map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect();
+        let ears = earcutr::earcut(&plane, &starts, 2).unwrap_or_default();
+        if ears.is_empty() {
+            return Err(missing(tr("een omtrek die zichzelf snijdt", "an outline that crosses itself").into(), tr("een enkelvoudige omtrek", "a simple outline").into()));
+        }
+        let (mut points, mut triangles, mut seen) = (Vec::new(), Vec::new(), std::collections::HashMap::new());
+        for ear in ears.chunks_exact(3) {
+            let t = [corners[ear[0]], corners[ear[1]], corners[ear[2]]];
+            let pieces = match flat {
+                Some(z) => vec![t.map(|p| [p[0], p[1], z])],
+                None => ground::laid(base, cx.ground, cx.datum, t).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, base, language)))?,
+            };
+            for piece in pieces {
+                triangles.push(piece.map(|p| {
+                    let key = [(p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64];
+                    *seen.entry(key).or_insert_with(|| {
+                        let at = (cx.to_map)(p[0], p[1]);
+                        points.push([at[0], at[1], p[2]]);
+                        points.len() - 1
+                    })
+                }));
+            }
+        }
+        out.push(Solid::Surface { points, triangles });
+    }
+    Ok(out)
 }
 
 fn plan(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> Plan {
@@ -643,6 +718,7 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         _ => shown.clone(),
     };
     let (body, foot) = body(kind, r, &thing.shapes, cx);
+    let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
     let body = body.map_err(|m| {
         format!(
             "{}: {}, {} {}; {} {}",
@@ -670,9 +746,10 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         body,
         pset: pset_name(kind),
         values,
+        quantities: quantities(kind, &thing.shapes, cx.unit_factor),
         source: source(r, kind, cx, foot, standing.is_some()),
         standing,
-        in_datum: matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        in_datum: lies || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
         foot,
     })
 }

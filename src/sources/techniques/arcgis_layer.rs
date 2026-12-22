@@ -1,11 +1,12 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as Json};
 
 use crate::gis::{crs, http};
 use crate::lang::tr;
-use crate::sources::fetch::{condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
-use crate::sources::form;
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, askable, condition, may_be_cut_off};
+use crate::sources::form::{self, Filter};
 use crate::sources::meaning::text;
 
 pub struct Reader;
@@ -41,9 +42,10 @@ impl Domains {
     }
 
     fn name(&self, properties: &mut serde_json::Map<String, Json>) {
-        let subtype = self.subtype_field.as_ref().and_then(|f| text(&properties[f.as_str()])).and_then(|code| self.subtypes.get(&code));
+        let subtype_field = self.subtype_field.as_ref().and_then(|wanted| properties.keys().find(|k| k.eq_ignore_ascii_case(wanted)).cloned());
+        let subtype = subtype_field.as_ref().and_then(|f| text(&properties[f.as_str()])).and_then(|code| self.subtypes.get(&code));
         let mut named = Vec::new();
-        if let (Some(field), Some((name, _))) = (&self.subtype_field, subtype) {
+        if let (Some(field), Some((name, _))) = (&subtype_field, subtype) {
             named.push((field.clone(), name.clone()));
         }
         for (field, value) in properties.iter() {
@@ -55,6 +57,12 @@ impl Domains {
         for (field, name) in named {
             properties.insert(format!("{field}{NAMED}"), Json::String(name));
         }
+    }
+
+    fn said(&self) -> String {
+        let coded = self.shared.iter().chain(self.subtypes.values().flat_map(|(_, domains)| domains));
+        let lines: BTreeSet<String> = coded.flat_map(|(field, codes)| codes.iter().map(move |(code, name)| format!("{field}: {code} = {name}"))).collect();
+        lines.into_iter().collect::<Vec<_>>().join("\n")
     }
 
     fn fields(&self) -> Vec<Field> {
@@ -87,7 +95,8 @@ struct Layer<'a> {
     paging: bool,
     ordered: bool,
     z: bool,
-    condition: String,
+    condition: Option<String>,
+    wants_a_condition: Cell<Option<bool>>,
     updated: Option<String>,
 }
 
@@ -95,7 +104,7 @@ fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
         Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
-        Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
+        Some(error) => Err(Fault::Refused(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         None => Ok(json),
     }
 }
@@ -130,6 +139,8 @@ fn wkid_of(layer: &Json) -> Option<u32> {
         other => u32::try_from(other).ok(),
     }
 }
+
+const LONLAT: u64 = 4326;
 
 fn lonlat_extent(layer: &Json) -> Option<[f64; 4]> {
     let e = &layer["extent"];
@@ -181,6 +192,10 @@ impl Technique for Reader {
         }
     }
 
+    fn owner_says(&self, form: &crate::sources::form::Form, caller: &http::Caller) -> OwnerSays {
+        super::arcgis::owner_says(form, caller)
+    }
+
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let root = answer(server, &http::with_params(&server.form.url, &[("f", "json".into())]))?;
         let mut offered: Vec<Offered> = root["layers"].as_array().into_iter().flatten()
@@ -211,7 +226,8 @@ impl Technique for Reader {
                     name,
                 })
             }).collect();
-        fields.extend(Domains::of(&layer).fields());
+        let domains = Domains::of(&layer);
+        fields.extend(domains.fields());
         Ok(Offered {
             name: server.layer.name.clone(),
             title: layer["name"].as_str().unwrap_or_default().to_owned(),
@@ -223,7 +239,7 @@ impl Technique for Reader {
             identifier: layer["objectIdField"].as_str().map(str::to_owned),
             count: None,
             size: None,
-            said: crate::sources::fetch::said(&layer),
+            said: format!("{}\n{}", crate::sources::fetch::said(&layer), domains.said()),
         })
     }
 
@@ -249,9 +265,10 @@ impl Technique for Reader {
         if let Some(unknown) = filters.iter().find(|f| !names.contains(&f.field.as_str())) {
             return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")).into());
         }
-        let reference = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
-            .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
-        let area_wkid = match reference {
+        let references = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]];
+        let numbered = references.into_iter().find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
+        let only_described = references.into_iter().any(|sr| sr["wkt"].is_string() || sr["wkt2"].is_string());
+        let area_wkid = match numbered.or(only_described.then_some(LONLAT)) {
             Some(102100 | 102113) => 3857,
             Some(wkid) => u32::try_from(wkid).map_err(|e| e.to_string())?,
             None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")).into()),
@@ -278,7 +295,8 @@ impl Technique for Reader {
             paging: abilities["supportsPagination"] == true,
             ordered: abilities["supportsOrderBy"] == true,
             z: layer["hasZ"] == true,
-            condition: condition(&filters).unwrap_or_else(|| "1=1".into()),
+            condition: condition(&filters),
+            wants_a_condition: Cell::new(None),
             updated,
         }))
     }
@@ -356,14 +374,31 @@ fn feature(raw: &Json, oid: &str, domains: &Domains) -> Json {
 
 impl Layer<'_> {
     fn ask(&self, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
+        if let Some(condition) = &self.condition {
+            return self.ask_where(Some(condition), bbox, more);
+        }
+        let every = Some("1=1");
+        if let Some(wanted) = self.wants_a_condition.get() {
+            return self.ask_where(every.filter(|_| wanted), bbox, more);
+        }
+        let (answer, wanted) = match self.ask_where(None, bbox, more) {
+            Ok(answer) => (answer, false),
+            Err(fault @ (Fault::Refused(_) | Fault::Answered { .. })) => (self.ask_where(every, bbox, more).map_err(|_| fault)?, true),
+            Err(fault) => return Err(fault),
+        };
+        self.wants_a_condition.set(Some(wanted));
+        Ok(answer)
+    }
+
+    fn ask_where(&self, condition: Option<&str>, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
         let mut params = vec![
             ("f", "json".to_owned()),
-            ("where", self.condition.clone()),
             ("geometry", format!("{},{},{},{}", bbox[0], bbox[1], bbox[2], bbox[3])),
             ("geometryType", "esriGeometryEnvelope".into()),
             ("inSR", self.area_wkid.to_string()),
             ("spatialRel", "esriSpatialRelIntersects".into()),
         ];
+        params.extend(condition.map(|c| ("where", c.to_owned())));
         params.extend(more.iter().cloned());
         answer(self.server, &http::with_params(&self.query, &params))
     }
@@ -403,6 +438,10 @@ impl Session for Layer<'_> {
         &self.crs
     }
 
+    fn stored(&self) -> Option<&str> {
+        Some(&self.area)
+    }
+
     fn area_crs(&self) -> &str {
         &self.area
     }
@@ -411,8 +450,12 @@ impl Session for Layer<'_> {
         self.server.north_first(false)
     }
 
-    fn filtered_there(&self) -> bool {
-        self.condition != "1=1"
+    fn filtered_there(&self) -> Vec<&Filter> {
+        askable(&self.server.filters())
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        self.ask_where(Some(&condition(filters)?), bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
     }
 
     fn updated(&self) -> Option<String> {
@@ -436,7 +479,8 @@ impl Session for Layer<'_> {
             return self.by_ids(bbox, room, &out, count).unwrap_or_else(|| match self.ask(bbox, &out) {
                 Ok(page) => {
                     part.features = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
-                    Part { end: if exceeded(&page) { End::Capped } else { End::All }, ..part }
+                    let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(part.features.len() as u64, self.page);
+                    Part { end: if cut_off { End::Capped } else { End::All }, ..part }
                 }
                 Err(fault) => Part { end: fault.into(), ..part },
             });
@@ -445,25 +489,32 @@ impl Session for Layer<'_> {
             out.push(("orderByFields", self.oid.clone()));
         }
         let mut seen = BTreeSet::new();
+        let (mut from, mut used_up) = (0, 0);
         loop {
-            let got = part.features.len() as u64;
-            let size = self.page.min(room.saturating_sub(got)).max(1);
+            let size = self.page.min(room.saturating_sub(part.features.len() as u64)).max(1);
             let mut ask = out.clone();
-            ask.extend([("resultOffset", got.to_string()), ("resultRecordCount", size.to_string())]);
+            ask.extend([("resultOffset", from.to_string()), ("resultRecordCount", size.to_string())]);
             let page = match self.ask(bbox, &ask) {
                 Ok(page) => page,
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
             let features: Vec<Json> = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
+            if fresh == 0 && from < used_up {
+                from = used_up;
+                continue;
+            }
             if features.is_empty() {
                 return part;
             }
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }
+            let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(features.len() as u64, size);
+            used_up = used_up.max(from + size);
+            from += features.len() as u64;
             part.features.extend(features);
-            if !exceeded(&page) {
+            if !cut_off {
                 return part;
             }
             if part.features.len() as u64 >= room {

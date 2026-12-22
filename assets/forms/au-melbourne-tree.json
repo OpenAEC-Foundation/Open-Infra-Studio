@@ -1,0 +1,155 @@
+{
+  "attribution": "City of Melbourne Open Data (CC BY)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:11:44.246893666+01:00",
+    "digest": "56303269911b1689",
+    "expect": {
+      "values": [
+        {
+          "equals": "Ulmus procera",
+          "id": "1038717",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "320439.88 5816631.75",
+          "id": "1038717",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "1804834",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "223 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        320421.6,
+        5816590.62,
+        320541.6,
+        5816710.62
+      ],
+      "crs": "EPSG:28355"
+    }
+  },
+  "countries": [
+    "AU"
+  ],
+  "coverage": {
+    "box": [
+      144.88,
+      -37.86,
+      145.0,
+      -37.77
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-s2",
+  "form": 1,
+  "id": "au-melbourne-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "name": "trees-with-species-and-dimensions-urban-forest"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field com_id",
+        "says": "City of Melbourne's unique asset ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "The City of Melbourne maintains more than 80,000 trees."
+      },
+      "position": {
+        "at": "field easting",
+        "says": "Easting Coordinate, please use MGA94-55"
+      },
+      "properties.species": {
+        "at": "field scientific_name",
+        "says": "Scientific Name"
+      },
+      "properties.species.missing": {
+        "at": "field scientific_name",
+        "says": "UNKNOWN"
+      },
+      "status": {
+        "at": "layer",
+        "says": "The City of Melbourne maintains more than 80,000 trees."
+      }
+    },
+    "identifier": [
+      "com_id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:28355",
+      "published_by": "none"
+    },
+    "properties": {
+      "species": {
+        "from": "scientific_name",
+        "missing": [
+          "UNKNOWN"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of the City of Melbourne"
+  },
+  "provider": "City of Melbourne",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest",
+        "says": "https://creativecommons.org/licenses/by/4.0/legalcode"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.melbourne.vic.gov.au"
+}

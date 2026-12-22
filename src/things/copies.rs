@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use ocs_plugin_api::host::XRecordEntry;
 
 use super::journal::Named;
@@ -25,6 +27,14 @@ pub fn kind(kind: &Kind) -> Result<Named, String> {
     Ok(named(kind.id(), &serde_json::to_string(kind).map_err(|e| e.to_string())?))
 }
 
+pub fn definitions(ids: &BTreeSet<&str>) -> Result<Vec<Named>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = kinds()?;
+    ids.iter().filter_map(|id| known.get(id)).map(kind).collect()
+}
+
 pub fn form(form: &Form) -> Result<Named, String> {
     Ok(named(format!("{}@{}", form.id, form.revision), &serde_json::to_string(form).map_err(|e| e.to_string())?))
 }
@@ -47,6 +57,10 @@ pub fn kinds_of(records: Vec<Named>) -> Result<Kinds, String> {
 
 pub fn kinds() -> Result<Kinds, String> {
     kinds_of(bridge::xrecords_list(&path(KIND_PATH))?)
+}
+
+pub fn kinds_or_shipped() -> Kinds {
+    kinds().or_else(|_| Kinds::shipped()).unwrap_or_default()
 }
 
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {

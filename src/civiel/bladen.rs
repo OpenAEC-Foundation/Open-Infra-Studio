@@ -5,13 +5,14 @@ use ocs_plugin_api::host::codec::{tables::Layer, EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, design_z, Alignment, Pvi, Seg};
 use super::{api, nice_step, record, station, CivielOptions, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{Element, LayerSpec};
-use crate::lang::tr;
+use crate::lang::{tr, DecimalMark};
 use crate::tekenblad::{self, SheetInfo};
 
 fn t2(nl: String, en: String) -> String {
@@ -577,6 +578,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let source = tekenblad::legend_source();
     bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
+    let sources = afgeleid::sources(&doc, &[Source::Axis(axis), Source::Profile(axis), Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 }]);
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
@@ -632,6 +634,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         views.push(view);
     }
     let handles = replace_model(out, &set, &t2(format!("Bladen {name}"), format!("Sheets {name}")), axis)?;
+    afgeleid::register(afgeleid::SHEETS, &format!("{} {set}", tr("Bladen", "Sheets")), handles.first(), &[], sources)?;
     for spec in [&grens, &grens_t] {
         let _ = bridge::request(PluginRequest::ModifyLayer(ocs_plugin_api::host::LayerConfig { name: spec.name.clone(), plottable: Some(false), ..Default::default() }));
     }
@@ -930,7 +933,7 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             let g = grade(&w[0], &w[1]);
             let (a, b) = (((w[0].s + w[0].l / 2.0) * f).max(view.s0), ((w[1].s - w[1].l / 2.0) * f).min(view.s1));
             if b - a > 14.0 * k {
-                let text = format!("{:+.2} %", g * 100.0).replace('.', ",");
+                let text = format!("{:+.2} %", g * 100.0).with_decimal_mark();
                 out.put(&frame_t, [ctx.text([gx((a + b) / 2.0), (hl_a + hl_b) / 2.0], &text, 1.8, 0.0, &frame_t, None)]);
                 let cx = gx((a + b) / 2.0) + 11.0 * k;
                 let dy = if g > 0.0 { 1.5 * k } else if g < 0.0 { -1.5 * k } else { 0.0 };
@@ -943,7 +946,7 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let (hs, vs) = (ctx.opt.nlcs.scale, (ctx.opt.nlcs.scale / v).round());
     let sub = t2(format!("horizontaal 1:{hs} · verticaal 1:{vs} (overhoging {v}×)"), format!("horizontal 1:{hs} · vertical 1:{vs} (exaggeration {v}×)"));
-    let t = ctx.text([x0, y1 + 4.0 * k], &sub.replace('.', ","), 1.8, 0.0, &frame_t, None);
+    let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     Ok(())
 }

@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::XY;
 use crate::gis::gml_curve::{self, CurveError};
 use crate::lang::tr;
+use crate::things::kinds::Shape;
 
 pub struct Page {
     pub features: Vec<Json>,
@@ -243,11 +244,23 @@ fn flatten_but(node: Node, at: String, into: &mut Map<String, Json>, shape: Opti
     }
 }
 
-fn feature(node: Node, reader: &Reader) -> Json {
+pub fn shape_named(name: &str) -> Option<Shape> {
+    let name = name.trim_start_matches("Multi").trim_start_matches("Composite");
+    match name {
+        n if n.starts_with("Point") => Some(Shape::Point),
+        n if n.starts_with("Curve") || n.starts_with("LineString") || n.starts_with("Orientable") => Some(Shape::Line),
+        n if n.starts_with("Surface") || n.starts_with("Polygon") || n.starts_with("Polyhedral") || n.starts_with("Triangulated") => Some(Shape::Area),
+        _ => None,
+    }
+}
+
+fn feature(node: Node, reader: &Reader, wanted: Option<Shape>) -> Json {
     let id = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| GML.contains(&ns))).or_else(|| node.attributes().find(|a| a.name() == "fid")).map(|a| a.value().to_owned());
     let mut properties = Map::new();
     let mut geometry = Json::Null;
     let mut more = 0;
+    let mut shapes = node.children().filter(|c| c.is_element() && !(gml(*c) && c.tag_name().name() == "boundedBy")).filter_map(|c| geometric(c).or_else(|| held(c)));
+    let fitting = wanted.and_then(|wanted| shapes.find(|s| shape_named(s.tag_name().name()) == Some(wanted)));
     for property in node.children().filter(|c| c.is_element()) {
         let name = property.tag_name().name().to_owned();
         if gml(property) && matches!(name.as_str(), "boundedBy" | "name" | "description" | "identifier") {
@@ -258,7 +271,7 @@ fn feature(node: Node, reader: &Reader) -> Json {
         }
         let direct = geometric(property);
         match direct.or_else(|| held(property)) {
-            Some(shape) if geometry.is_null() && !properties.contains_key(UNREAD) => {
+            Some(shape) if geometry.is_null() && !properties.contains_key(UNREAD) && fitting.is_none_or(|f| f == shape) => {
                 match reader.geometry(shape) {
                     Ok(read) => geometry = read,
                     Err(e) => {
@@ -287,7 +300,7 @@ fn count(root: Node, name: &str) -> Option<u64> {
     root.attribute(name).and_then(|n| n.trim().parse().ok())
 }
 
-pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>) -> Result<Page, String> {
+pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Option<Shape>) -> Result<Page, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     if root.tag_name().name().contains("Exception") {
@@ -312,7 +325,7 @@ pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>) -> Result<Pag
     let mixed = members.iter().any(|m| m.tag_name().name() != members[0].tag_name().name());
     Ok(Page {
         features: members.into_iter().map(|m| {
-            let mut read = feature(m, &reader);
+            let mut read = feature(m, &reader, wanted);
             if mixed {
                 read["properties"][TYPE] = Json::String(m.tag_name().name().to_owned());
             }

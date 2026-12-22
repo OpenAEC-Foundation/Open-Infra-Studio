@@ -1,5 +1,5 @@
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::Agent;
 
@@ -13,6 +13,9 @@ const USER_AGENT: &str = concat!(
 );
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
+
+const CONNECT_LIMIT: Duration = Duration::from_secs(12);
+const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(40);
 
 fn agent(timeout_s: u64) -> Agent {
     Agent::config_builder()
@@ -45,26 +48,42 @@ pub struct Error {
     pub status: Option<u16>,
     pub withheld: bool,
     pub unanswered: bool,
-    pub markup: bool,
+    pub retry_after: Option<u64>,
+    pub silence: Duration,
     said: String,
+    without_markup: Option<String>,
 }
 
 impl Error {
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, unanswered: true, markup: false, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, unanswered: true, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
-        let detail = service_error(body).unwrap_or_else(|| body.chars().take(160).collect());
-        let said = match detail.trim() {
+        let says = |detail: String| match detail.trim() {
             "" => format!("HTTP {status} van {}", host_of(url)),
             detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
         };
-        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), said }
+        let start = |text: &str| text.chars().take(160).collect::<String>();
+        let explained = service_error(body);
+        let markup = explained.is_none() && body.trim_start().starts_with('<');
+        Error {
+            status: Some(status),
+            withheld: false,
+            unanswered: false,
+            retry_after: None,
+            silence: Duration::ZERO,
+            without_markup: markup.then(|| says(start(&without_tags(body)))),
+            said: says(explained.unwrap_or_else(|| start(body))),
+        }
     }
 
-    pub fn told(self, change: impl FnOnce(&str) -> String) -> Error {
-        Error { said: change(&self.said), ..self }
+    pub fn told(self, change: impl Fn(&str) -> String) -> Error {
+        Error { said: change(&self.said), without_markup: self.without_markup.as_deref().map(&change), ..self }
+    }
+
+    pub fn in_plain_words(self) -> String {
+        self.without_markup.unwrap_or(self.said)
     }
 
     pub fn is_locked(&self) -> bool {
@@ -72,7 +91,7 @@ impl Error {
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.status == Some(403) && self.markup
+        self.status == Some(403) && self.without_markup.is_some()
     }
 
     pub fn is_refused(&self) -> bool {
@@ -98,7 +117,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, unanswered: false, markup: false, said }
+        Error { status: None, withheld: false, unanswered: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -166,6 +185,36 @@ fn said_in(response: &Response, name: &str) -> Option<String> {
 
 const HOPS: usize = 10;
 
+fn carrying<B>(request: ureq::RequestBuilder<B>, key: Option<(&str, &str)>) -> ureq::RequestBuilder<B> {
+    match key {
+        Some((name, value)) => request.header(name, value),
+        None => request,
+    }.config().max_redirects(0).build()
+}
+
+#[derive(Clone)]
+struct Silence(Duration);
+
+fn heard(send: impl FnOnce() -> Result<Response, ureq::Error>) -> Result<Response, (ureq::Error, Duration)> {
+    let asked = Instant::now();
+    let mut response = send().map_err(|e| (e, asked.elapsed()))?;
+    response.extensions_mut().insert(Silence(asked.elapsed()));
+    Ok(response)
+}
+
+struct Listening<R> {
+    from: R,
+    heard: Instant,
+}
+
+impl<R: std::io::Read> std::io::Read for Listening<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.from.read(into)?;
+        self.heard = Instant::now();
+        Ok(read)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Caller {
     credential: Option<Credential>,
@@ -195,39 +244,41 @@ impl Caller {
     }
 
     fn cleaned(&self, error: Error) -> Error {
-        Error { said: self.clean(&error.said), ..error }
+        error.told(|said| self.clean(said))
     }
 
     fn refused(&self, status: u16, url: &str, body: &str) -> Error {
         let error = Error::answered(status, url, &self.clean(body));
         let withheld = error.is_locked() && self.credential.as_ref().is_some_and(|c| !c.reaches(url));
-        let said = match withheld {
-            true => format!("{} · {} {}", error.said, tr("de sleutel is niet meegestuurd, want key.origins noemt deze host niet:", "the key was not sent, because key.origins does not name this host:"), host_of(url)),
-            false => error.said,
-        };
-        self.cleaned(Error { withheld, said, ..error })
+        self.cleaned(Error { withheld, ..error }).told(|said| match withheld {
+            true => format!("{said} · {} {}", tr("de sleutel is niet meegestuurd, want key.origins noemt deze host niet:", "the key was not sent, because key.origins does not name this host:"), host_of(url)),
+            false => said.to_owned(),
+        })
     }
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
-        let Some(credential) = &self.credential else {
-            return request(url).call().map_err(|e| Error::unanswered(url, e));
-        };
+        if self.credential.is_none() {
+            return heard(|| request(url).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
+        }
+        self.follow(url, |at, key| carrying(request(at), key).call())
+    }
+
+    fn follow(&self, url: &str, send: impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
         let unreadable = |at: &str| self.cleaned(Error::unanswered(at, tr("geen leesbaar adres", "not a readable address")));
         let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
         for _ in 0..=HOPS {
-            let asked = if !credential.reaches(&at) {
-                at = credential.taken_out_of(&at);
-                if credential.secret.is_in(&at) {
-                    let why = tr("dit adres bevat de sleutel, maar key.origins noemt deze host niet; niet opgevraagd", "this address holds the key, but key.origins does not name this host; not requested");
-                    return Err(self.cleaned(Error::unanswered(&at, why)));
-                }
-                request(&at)
-            } else if credential.in_query {
-                request(&with_params(&at, &[(&credential.name, credential.secret.value.clone())]))
-            } else {
-                request(&at).header(&credential.name, &credential.secret.value)
-            };
-            let response = asked.config().max_redirects(0).build().call().map_err(|e| self.cleaned(Error::unanswered(&at, e)))?;
+            let credential = self.credential.as_ref().filter(|c| c.reaches(&at));
+            at = if credential.is_some() { at } else { self.without_key(&at) };
+            if credential.is_none() && self.is_secret_in(&at) {
+                let why = tr("dit adres bevat de sleutel, maar key.origins noemt deze host niet; niet opgevraagd", "this address holds the key, but key.origins does not name this host; not requested");
+                return Err(self.cleaned(Error::unanswered(&at, why)));
+            }
+            let sent = heard(|| match credential {
+                Some(c) if c.in_query => send(&with_params(&at, &[(&c.name, c.secret.value.clone())]), None),
+                Some(c) => send(&at, Some((&c.name, &c.secret.value))),
+                None => send(&at, None),
+            });
+            let response = sent.map_err(|(e, silence)| self.cleaned(Error { silence, ..Error::unanswered(&at, e) }))?;
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
                 Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
@@ -253,9 +304,11 @@ impl Caller {
             Some(_) => self.reached(&response),
             None => url.to_owned(),
         };
+        let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
+        let silence = response.extensions().get::<Silence>().map_or(Duration::ZERO, |s| s.0);
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(self.refused(status, &at, &String::from_utf8_lossy(&body)))
+        Err(Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) })
     }
 
     fn finish(&self, url: &str, response: Response) -> Result<Fetched, Error> {
@@ -269,14 +322,11 @@ impl Caller {
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
         let reached = self.reached(&response);
         let body = response.body_mut().with_config();
-        let body = match most {
-            None => body.limit(MAX_BODY).read_to_vec().map_err(|e| self.cleaned(Error::unanswered(url, e)))?,
-            Some(most) => {
-                let mut start = Vec::new();
-                body.limit(u64::MAX).reader().take(most).read_to_end(&mut start).map_err(|e| self.cleaned(Error::unanswered(url, e)))?;
-                start
-            }
-        };
+        let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
+        let mut listening = Listening { from, heard: Instant::now() };
+        let mut body = Vec::new();
+        let read = listening.by_ref().take(most.unwrap_or(u64::MAX)).read_to_end(&mut body);
+        read.map_err(|e| self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(url, e) }))?;
         Ok(Fetched { content_type, content_crs, body, url: reached })
     }
 
@@ -288,8 +338,19 @@ impl Caller {
         self.finish(url, self.ask(url, headers)?)
     }
 
+    pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
+        let response = self.follow(url, |at, key| {
+            carrying(default_agent().post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
+        })?;
+        self.finish(url, response)
+    }
+
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        self.read(url, self.ask(url, headers)?, Some(most))
+        let response = self.call(url, |at| {
+            let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+            request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
+        })?;
+        self.read(url, response, Some(most))
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -524,6 +585,21 @@ pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<
     Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
 }
 
+fn without_tags(html: &str) -> String {
+    let mut words = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        words.push_str(&rest[..open]);
+        words.push(' ');
+        let tag = &rest[open..];
+        let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
+        let end = ["<style", "<script"].iter().find(|t| lower.starts_with(*t)).map_or(">", |t| if *t == "<style" { "</style>" } else { "</script>" });
+        rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
+    }
+    words.push_str(rest);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn service_error(text: &str) -> Option<String> {
     for tag in ["<ServiceException>", "<ServiceException ", ":ServiceException>", ":ServiceException ", ":ExceptionText>", "<ExceptionText>", ":rejectionReason>"] {
         let Some(open) = text.find(tag) else { continue };
@@ -562,6 +638,29 @@ pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
         .collect();
     kept.extend(params.iter().map(|(k, v)| format!("{k}={}", encode(v))));
     format!("{path}?{}", kept.join("&"))
+}
+
+pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
+    const EVERY_CALL: [&str; 12] = ["service", "version", "request", "typename", "typenames", "srsname", "bbox", "outputformat", "count", "maxfeatures", "startindex", "layers"];
+    const SECRET: [&str; 9] = ["key", "apikey", "api_key", "token", "access_token", "authkey", "auth", "user", "password"];
+    let (path, query) = url.trim().split_once('?').unwrap_or((url.trim(), ""));
+    let address = path.split_once("://").map_or(path, |(_, address)| address);
+    let (host, path) = address.split_once('/').unwrap_or((address, ""));
+    let host = host.rsplit('@').next().unwrap_or(host).to_lowercase();
+    let code = |text: &str| crate::bridge::coded("", text, crate::bridge::CODE_LEN);
+    let mut service = format!("{host}/{}", path.trim_end_matches('/'));
+    let mut narrowed = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = name.to_ascii_lowercase();
+        if name == "map" {
+            service.push_str(&code(value));
+        } else if !EVERY_CALL.contains(&name.as_str()) && !SECRET.contains(&name.as_str()) {
+            narrowed.push(format!("{name}={value}"));
+        }
+    }
+    narrowed.sort();
+    (service, (!narrowed.is_empty()).then(|| code(&narrowed.join("&"))))
 }
 
 pub fn clean_service_url(url: &str) -> String {

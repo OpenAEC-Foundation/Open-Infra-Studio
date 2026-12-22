@@ -1,0 +1,184 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east18",
+    "checked": "2026-12-22T20:33:20.336984792+01:00",
+    "digest": "348a3b1a7e8d2542",
+    "expect": {
+      "values": [
+        {
+          "equals": "527/2",
+          "id": "610003/2/527/2",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 3.0,
+          "id": "610003/2/527/2",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "527/1",
+          "id": "610003/2/527/1",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 309.0,
+          "id": "610003/2/527/1",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "-598220.090 -1160856.830",
+          "id": "610003/2/527/2",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "20 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598257,
+        -1160889,
+        -598175,
+        -1160807
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-ruian-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Tsjechië, RÚIAN)"
+  },
+  "layers": [
+    {
+      "name": "5"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cisloparcely",
+        "says": "cisloparcely"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Parcela"
+      },
+      "properties.district": {
+        "at": "field katastralniuzemi",
+        "says": "Nadřazené katastrální území"
+      },
+      "properties.number": {
+        "at": "field cisloparcely",
+        "says": "Číslo parcely"
+      },
+      "properties.official_area": {
+        "at": "field vymeraparcely",
+        "says": "Výměra parcely"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://cuzk.gov.cz/ruian/Poskytovani-udaju-ISUI-RUIAN-VDP/Vymenny-format-RUIAN-(VFR)/DL058RR2-v5-0-Struktura-a-popis-VFR_final.aspx",
+        "says": "Výměra parcely v m2"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://cuzk.gov.cz/ruian/Poskytovani-udaju-ISUI-RUIAN-VDP/Vymenny-format-RUIAN-(VFR)/DL058RR2-v5-0-Struktura-a-popis-VFR_final.aspx",
+        "says": "Výměra parcely v m2"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Parcela"
+      }
+    },
+    "identifier": [
+      "katastralniuzemi",
+      "druhcislovanikod",
+      "cisloparcely"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "katastralniuzemi"
+      },
+      "number": {
+        "from": "cisloparcely"
+      },
+      "official_area": {
+        "from": "vymeraparcely",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral parcels (Czechia, RÚIAN)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "data vedená v Registru územní identifikace, adres a nemovitostí (RÚIAN)"
+      },
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "bezúplatně na základě licence Creative Commons CC-BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/RUIAN/MapServer"
+}

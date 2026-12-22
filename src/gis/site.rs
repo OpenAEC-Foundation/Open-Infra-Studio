@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use super::crs::{self, XY};
 use crate::lang::tr;
 
+const SIZE_ERROR_AT_A_ZONE_EDGE: f64 = 0.001;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawingScale {
@@ -14,11 +16,15 @@ pub enum DrawingScale {
 #[serde(default)]
 pub struct Site {
     pub region: crate::localisation::Region,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub region_chosen: bool,
     pub label: String,
     pub lon: f64,
     pub lat: f64,
     #[serde(deserialize_with = "catalogue_code")]
     pub crs: String,
+    #[serde(default = "chosen_unless_it_says_otherwise")]
+    pub crs_chosen: bool,
     #[serde(default)]
     pub crs_proj4: String,
     #[serde(default)]
@@ -34,6 +40,15 @@ pub struct Site {
     pub absolute: bool,
     #[serde(default)]
     pub drawing_scale: Option<DrawingScale>,
+}
+
+fn chosen_unless_it_says_otherwise() -> bool {
+    true
+}
+
+pub enum Place<'a> {
+    Degrees { lon: f64, lat: f64, country: &'a str },
+    Coordinates(XY),
 }
 
 fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String, D::Error> {
@@ -80,11 +95,13 @@ impl Default for Site {
         let rd = crs::ensure("EPSG:28992").expect("RD New is built in");
         Site {
             region: crate::localisation::Region::Netherlands,
+            region_chosen: false,
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
             crs_frame: crs::known_frame(&rd.code).unwrap_or_default(),
             crs: rd.code,
+            crs_chosen: false,
             crs_proj4: rd.proj4,
             crs_name: rd.name,
             origin_e: 104_897.46,
@@ -134,6 +151,26 @@ impl Site {
         Ok(())
     }
 
+    pub fn outside_caution(&self) -> Option<String> {
+        if crs::reaches(&self.crs, self.lon, self.lat) {
+            return None;
+        }
+        let near = crs::comes_near(&self.crs, self.lon, self.lat);
+        if near && self.size_error().is_some_and(|error| error <= SIZE_ERROR_AT_A_ZONE_EDGE) {
+            return None;
+        }
+        let fitting = crs::suggest(self.lon, self.lat);
+        let advice = (!near || crs::known_frame(&self.crs) == crs::known_frame(&fitting)).then(|| format!(" {} {fitting}.", tr("Hier past", "What fits here is"))).unwrap_or_default();
+        Some(format!("{} {}: {}.{advice}",
+            tr("Let op: deze plek ligt buiten het gebied van", "Note: this place lies outside the area of"), self.crs,
+            tr("maten en ligging kunnen er afwijken", "sizes and positions can be off there")))
+    }
+
+    fn size_error(&self) -> Option<f64> {
+        let scale = super::terrain::scale_at(&self.crs, self.lon, self.lat)? * crs::metres_per_unit(&self.crs)?;
+        Some((scale - 1.0).abs())
+    }
+
     pub fn position_caution(&self, conversions: &crs::Placement) -> Option<String> {
         let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
             return conversions.shortfall(&self.crs);
@@ -165,11 +202,39 @@ impl Site {
         Ok(())
     }
 
-    pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
-        let mut next = Site { lon, lat, ..self.clone() };
-        next.reproject_origin()?;
+    pub fn choose_crs(&mut self, code: &str) -> Result<(), String> {
+        self.use_crs(code)?;
+        self.crs_chosen = true;
+        Ok(())
+    }
+
+    pub fn place(&mut self, at: Place, still_open: bool) -> Result<(), String> {
+        let mut next = self.clone();
+        match at {
+            Place::Degrees { lon, lat, country } => {
+                (next.lon, next.lat, next.origin_given) = (lon, lat, false);
+                let code = if still_open && !next.crs_chosen { crs::suggest_for(country, lon, lat) } else { next.crs.clone() };
+                next.use_crs(&code)?;
+            }
+            Place::Coordinates([e, n]) => {
+                next.set_origin(e, n)?;
+                next.reproject_origin()?;
+                next.set_origin(e, n)?;
+            }
+        }
+        if still_open && !next.region_chosen {
+            next.region = crate::localisation::Region::at(next.lon, next.lat);
+        }
         *self = next;
         Ok(())
+    }
+
+    pub fn cut_to(&self, bbox: [f64; 4]) -> Result<Site, String> {
+        let mut part = self.clone();
+        part.set_origin((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)?;
+        part.width = bbox[2] - bbox[0];
+        part.height = bbox[3] - bbox[1];
+        Ok(part)
     }
 
     pub fn set_origin(&mut self, e: f64, n: f64) -> Result<(), String> {

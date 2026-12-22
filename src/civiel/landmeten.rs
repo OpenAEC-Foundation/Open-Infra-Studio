@@ -8,7 +8,7 @@ use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::nlcs::Element;
 use crate::object_data::DrawingPoint;
 
@@ -174,7 +174,7 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
         }
     }
     if rows.is_empty() {
-        return Err("geen punten gevonden (verwacht: puntnummer, X, Y, Z, code per regel)".into());
+        return Err(tr("geen punten gevonden (verwacht: puntnummer, X, Y, Z, code per regel)", "no points found (expected: point number, X, Y, Z, code per line)").into());
     }
     let named = rows.iter().filter(|r| r.0.is_some()).count() * 2 >= rows.len();
     let north_first = match format {
@@ -355,14 +355,15 @@ pub fn import_referenced(
         String::new()
     } else {
         let (lo, hi) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
-        format!(", {} tot {} m", nap(lo, 2), nap(hi, 2))
+        tr_format!(", {} tot {} m", ", {} to {} m", nap(lo, 2), nap(hi, 2))
     };
-    Ok(format!(
+    Ok(tr_format!(
         "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
+        "{n} points from {name} ({}{range}){}{} — {written} elements{}.{coded}",
         parsed.format.short(),
         if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
-        if parsed.skipped > 0 { format!(", {} regels overgeslagen", parsed.skipped) } else { String::new() },
-        if ctx.site.is_none() { "; zonder projectlocatie: coördinaten zoals ze zijn" } else { "" }
+        if parsed.skipped > 0 { tr_format!(", {} regels overgeslagen", ", {} lines skipped", parsed.skipped) } else { String::new() },
+        if ctx.site.is_none() { tr("; zonder projectlocatie: coördinaten zoals ze zijn", "; without a project location: coordinates as they are") } else { "" }
     ))
 }
 
@@ -384,7 +385,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
     let points = collect(&doc, &ctx, &sel);
     if points.is_empty() {
-        return Err("geen punten (POINT) in de tekening of de selectie".into());
+        return Err(tr("geen punten (POINT) in de tekening of de selectie", "no points (POINT) in the drawing or the selection").into());
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("punten.csv"));
     let format = if opt.format == Format::Auto { Format::Penzd } else { opt.format };
@@ -459,12 +460,12 @@ impl Placer {
         let mut out = Out::default();
         let origin = if z.is_none() && height.is_some() { source.as_str() } else { "CIV_POINT" };
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
-        let handles = out.append(&format!("Punt {}", p.name))?;
+        let handles = out.append(&tr_format!("Punt {}", "Point {}", p.name))?;
         index_points(&handles, 1);
         self.next = Some(next + 1);
         Ok(match height {
-            Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),
-            None => format!("Punt {}: geen hoogte op deze plek ({source}).", p.name),
+            Some(h) => tr_format!("Punt {}: {} m ({source}).", "Point {}: {} m ({source}).", p.name, nap(h, 2)),
+            None => tr_format!("Punt {}: geen hoogte op deze plek ({source}).", "Point {}: no height at this place ({source}).", p.name),
         })
     }
 }

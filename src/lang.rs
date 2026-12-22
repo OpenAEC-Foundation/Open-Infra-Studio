@@ -80,6 +80,16 @@ pub fn tr<'a>(nl: &'a str, en: &'a str) -> &'a str {
     }
 }
 
+pub trait DecimalMark {
+    fn with_decimal_mark(&self) -> String;
+}
+
+impl DecimalMark for str {
+    fn with_decimal_mark(&self) -> String {
+        self.replace('.', tr(",", "."))
+    }
+}
+
 macro_rules! tr_format {
     ($nl:literal, $en:literal $(, $args:expr)* $(,)?) => {
         match $crate::lang::current() {

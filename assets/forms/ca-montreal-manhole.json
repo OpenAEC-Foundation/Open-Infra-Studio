@@ -1,0 +1,165 @@
+{
+  "attribution": "Ville de Montréal, Regards d'égouts (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-canada",
+    "checked": "2026-12-22T11:42:22.937329501+01:00",
+    "digest": "d5d9e1216509ff82",
+    "expect": {
+      "values": [
+        {
+          "equals": "299399.201 5040308.51",
+          "id": "5092926",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "299676.841 5040092.971",
+          "id": "5092816",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "existing",
+          "id": "5092832",
+          "property": "status",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "31 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        299380,
+        5040040,
+        299700,
+        5040320
+      ],
+      "crs": "EPSG:32188"
+    }
+  },
+  "coverage": {
+    "box": [
+      -73.99,
+      45.39,
+      -73.46,
+      45.72
+    ]
+  },
+  "crs": "EPSG:32188",
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-montreal-manhole",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYPE_REGARD_EG",
+          "op": "in",
+          "value": [
+            "REGARD",
+            "REGARD-PUISARD"
+          ]
+        }
+      ],
+      "name": "ego_regard_p"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+        "says": "Identifiant unique se rapportant au regard."
+      },
+      "kind": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+        "says": "Ces regards sont des compartiments par lesquels on a accès aux égouts pour les nettoyer, les inspecter et les entretenir."
+      },
+      "quality": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+        "says": "Valeur qui informe sur la provenance et sur la précision de la donnée."
+      },
+      "status": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+        "says": "État physique du regard."
+      }
+    },
+    "identifier": [
+      "ID_REGARD"
+    ],
+    "identity": "unknown",
+    "kind": "manhole",
+    "properties": {},
+    "quality": {
+      "from": "PROVENANCE_DONNEE",
+      "says": [
+        {
+          "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+          "says": "Relevé terrain : +/- 10 cm"
+        },
+        {
+          "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+          "says": "Relevé photogrammétrique: +/- 30-40 cm"
+        },
+        {
+          "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+          "says": "Main levée ou calquée : Approximatif"
+        }
+      ]
+    },
+    "status": {
+      "field": "STATUT_ACTIF",
+      "map": {
+        "ABANDONNE": "disused",
+        "EXISTANT": "existing"
+      }
+    }
+  },
+  "label": {
+    "en": "Manholes",
+    "nl": "Rioolputten"
+  },
+  "countries": ["CA"],
+  "name": {
+    "en": "Sewer manholes, Montréal",
+    "fr": "Regards d'égouts, Montréal"
+  },
+  "provider": "Ville de Montréal, Service de l'eau",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+        "says": "Creative Commons Attribution 4.0 International"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://donnees.montreal.ca/api/3/action/package_show?id=regards-egouts",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://donnees.montreal.ca/dataset/353b6c56-7330-4713-91dd-2234945a46ce/resource/b9e0e26b-2f0f-4ab6-a170-449b0166bf6f/download/ego_regard_p.csv"
+}

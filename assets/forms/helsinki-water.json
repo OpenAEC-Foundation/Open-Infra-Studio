@@ -1,0 +1,151 @@
+{
+  "attribution": "City of Helsinki, Helsinki riverbeds, streams and ditches",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-last",
+    "checked": "2026-12-22T11:07:42.740038888+01:00",
+    "digest": "6dca92847c561c1a",
+    "expect": {
+      "count": [
+        13,
+        13
+      ],
+      "values": [
+        {
+          "equals": "ditch",
+          "id": "22755",
+          "layer": "avoindata:Avouomat",
+          "property": "water_type",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "13 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        25499041.807,
+        6682561.872,
+        25499241.807,
+        6682761.872
+      ],
+      "crs": "EPSG:3879"
+    }
+  },
+  "coverage": {
+    "box": [
+      24.76473294,
+      60.00801077,
+      25.28955872,
+      60.32245989
+    ]
+  },
+  "countries": ["FI"],
+  "delivery": "objects",
+  "filled_by": "agent-lyon",
+  "form": 1,
+  "id": "helsinki-water",
+  "layers": [
+    {
+      "name": "avoindata:Avouomat"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
+        "says": "the centreline has been digitized from the hydrograph map"
+      },
+      "identifier": {
+        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
+        "says": "Automatically generated unique identifier."
+      },
+      "kind": {
+        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
+        "says": "The dataset includes the water channels of Helsinki, i.e. rivers, streams, ditches, riverbeds and the pipelined sections of the biggest channels."
+      },
+      "properties.name": {
+        "at": "field nimi",
+        "says": "nimi"
+      },
+      "properties.name.missing": {
+        "at": "field nimi",
+        "says": "ei nimeä"
+      },
+      "properties.water_type": {
+        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
+        "says": "Type of river bed of the target."
+      },
+      "status": {
+        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
+        "says": "The dataset includes the water channels of Helsinki"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {
+      "name": {
+        "from": "nimi",
+        "missing": [
+          "ei nimeä"
+        ]
+      },
+      "water_type": {
+        "from": "uomatyyppi",
+        "map": {
+          "joki": "river",
+          "noro": "stream",
+          "oja": "ditch",
+          "puro": "stream"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Open water",
+    "nl": "Open water"
+  },
+  "name": {
+    "en": "Avouomat"
+  },
+  "request_crs": "EPSG:3879",
+  "revision": 1,
+  "subject": "water",
+  "technique": "ogcapi_features",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "in any medium or format for any purpose"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/en/dataset/helsingin-avouomat",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/ogc/features/v1"
+}

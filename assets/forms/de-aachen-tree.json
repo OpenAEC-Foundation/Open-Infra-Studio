@@ -1,0 +1,148 @@
+{
+  "attribution": "Stadt Aachen, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east16",
+    "checked": "2026-12-22T20:22:57.841918410+01:00",
+    "digest": "0bcdce716d78d6a2",
+    "expect": {
+      "values": [
+        {
+          "equals": "Ulmus glabra, Bergulme",
+          "id": "87375",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraxinus excelsior, Gemeine Esche",
+          "id": "82197",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "294241.992 5630177.914",
+          "id": "82197",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "668 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        294100,
+        5630150,
+        294250,
+        5630300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      5.97,
+      50.66,
+      6.22,
+      50.87
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-aachen-tree",
+  "label": {
+    "nl": "Gemeentelijke bomen (Aken)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gattung",
+          "op": "!=",
+          "value": "Leerstelle, Leerstelle"
+        }
+      ],
+      "name": "baumkataster:baumkataster"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "objectid"
+      },
+      "kind": {
+        "at": "page https://offenedaten.aachen.de/dataset/baumkataster-aachen",
+        "says": "Der überwiegende Teil der Bäume im öffentlichen Raum wird durch den Aachener Stadtbetrieb abgedeckt"
+      },
+      "properties.species": {
+        "at": "field gattung",
+        "says": "gattung"
+      },
+      "properties.species.missing": {
+        "at": "page https://geoserver.aachen.de/opendata/baumkataster/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=baumkataster:baumkataster&COUNT=1&outputFormat=application/json&CQL_FILTER=gattung='unbekannt'",
+        "says": "gattung unbekannt"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "gattung",
+        "missing": [
+          "unbekannt",
+          "species, Baum unbestimmt"
+        ]
+      }
+    }
+  },
+  "name": {
+    "de": "Baumkataster (Aachen)",
+    "en": "City trees (Aachen)"
+  },
+  "provider": "Stadt Aachen",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://offenedaten.aachen.de/api/3/action/package_show?id=baumkataster-aachen",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://offenedaten.aachen.de/api/3/action/package_show?id=baumkataster-aachen",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://geoserver.aachen.de/opendata/baumkataster/wfs"
+}

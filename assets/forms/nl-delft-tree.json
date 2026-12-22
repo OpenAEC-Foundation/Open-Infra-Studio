@@ -1,0 +1,910 @@
+{
+  "attribution": "Gemeente Delft (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:24:25.606595860+01:00",
+    "digest": "207d5515f6d20d2b",
+    "expect": {
+      "values": [
+        {
+          "equals": "Acer pseudoplatanus",
+          "id": "01.25.0007.bm230",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "82906.94 445061.11",
+          "id": "01.25.0007.bm230",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": "Acer pseudoplatanus",
+          "id": "01.25.0007.bm232",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "82922.55 445066.12",
+          "id": "01.25.0007.bm232",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": "Carpinus betulus",
+          "id": "01.25.0004.bm723",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "82837.24 445090.92",
+          "id": "01.25.0004.bm723",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "01.25.0004.bm161",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "01.25.0007.bm870",
+          "property": "species",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "234 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        82702,
+        444997,
+        82942,
+        445237
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      4.32,
+      51.96,
+      4.41,
+      52.04
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-delft-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "BOOMSTATUS",
+          "op": "!=",
+          "value": "Monumentaal (niet aanwezig)"
+        },
+        {
+          "field": "BOOMSORTIMENT",
+          "op": "!=",
+          "value": "Niet aanwezig"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field BEHEEROBJECTOMSCHRIJVING",
+        "says": "BEHEEROBJECTOMSCHRIJVING"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/d83a50486b384bfe8038c2d762f5e628?f=json",
+        "says": "Deze feature service bevat een overzicht van beheerde bomen in de gemeente Delft."
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.02,
+          "first": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/vegetatieobject_punt/items?bbox=82702,444997,82942,445237&bbox-crs=http://www.opengis.net/def/crs/EPSG/0/28992&crs=http://www.opengis.net/def/crs/EPSG/0/28992&limit=1000&f=json"
+            },
+            "by": "datum-audit",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "01.25.0007.bm230",
+                "reference": [
+                  4.3376116719,
+                  51.9892564868
+                ],
+                "value": [
+                  482860.7209729675,
+                  6798183.120834229
+                ]
+              },
+              {
+                "id": "01.25.0007.bm100",
+                "reference": [
+                  4.335547084,
+                  51.9889788119
+                ],
+                "value": [
+                  482630.89208168065,
+                  6798132.927481126
+                ]
+              },
+              {
+                "id": "01.25.0004.bm161",
+                "reference": [
+                  4.3368723154,
+                  51.9903250365
+                ],
+                "value": [
+                  482778.4178123748,
+                  6798376.284305906
+                ]
+              },
+              {
+                "id": "01.25.0004.bm622",
+                "reference": [
+                  4.3370680628,
+                  51.9903652921
+                ],
+                "value": [
+                  482800.20828490454,
+                  6798383.563078121
+                ]
+              },
+              {
+                "id": "01.25.0004.bm129",
+                "reference": [
+                  4.3355399363,
+                  51.9903580251
+                ],
+                "value": [
+                  482630.09804091224,
+                  6798382.247771284
+                ]
+              },
+              {
+                "id": "01.25.0007.bm235",
+                "reference": [
+                  4.3378902982,
+                  51.9892066929
+                ],
+                "value": [
+                  482891.73913927056,
+                  6798174.119649947
+                ]
+              },
+              {
+                "id": "01.25.0004.bm51",
+                "reference": [
+                  4.3346541537,
+                  51.9907055146
+                ],
+                "value": [
+                  482531.4915584454,
+                  6798445.065034529
+                ]
+              },
+              {
+                "id": "01.25.0004.bm69",
+                "reference": [
+                  4.3352977249,
+                  51.9901950402
+                ],
+                "value": [
+                  482603.1351930583,
+                  6798352.78441942
+                ]
+              },
+              {
+                "id": "01.25.0004.bm146",
+                "reference": [
+                  4.3378303068,
+                  51.9896762119
+                ],
+                "value": [
+                  482885.0609035597,
+                  6798258.996320828
+                ]
+              },
+              {
+                "id": "01.25.0004.bm58",
+                "reference": [
+                  4.3346787077,
+                  51.9901058719
+                ],
+                "value": [
+                  482534.2248923883,
+                  6798336.665175801
+                ]
+              },
+              {
+                "id": "01.25.0004.bm52",
+                "reference": [
+                  4.3347659331,
+                  51.9907556926
+                ],
+                "value": [
+                  482543.93638415623,
+                  6798454.137620058
+                ]
+              },
+              {
+                "id": "01.25.0004.bm154",
+                "reference": [
+                  4.336879921,
+                  51.9906238939
+                ],
+                "value": [
+                  482779.2644576062,
+                  6798430.310056695
+                ]
+              },
+              {
+                "id": "01.25.0004.bm188",
+                "reference": [
+                  4.3376242265,
+                  51.9898387169
+                ],
+                "value": [
+                  482862.1185264216,
+                  6798288.372560939
+                ]
+              },
+              {
+                "id": "01.25.0004.bm59",
+                "reference": [
+                  4.3347858138,
+                  51.9902962163
+                ],
+                "value": [
+                  482546.14789187687,
+                  6798371.074338037
+                ]
+              },
+              {
+                "id": "01.25.0004.bm120",
+                "reference": [
+                  4.335917413,
+                  51.9907085571
+                ],
+                "value": [
+                  482672.11856155866,
+                  6798445.615049582
+                ]
+              },
+              {
+                "id": "01.25.0007.bm238",
+                "reference": [
+                  4.3369099704,
+                  51.9891204527
+                ],
+                "value": [
+                  482782.6079001968,
+                  6798158.531697364
+                ]
+              },
+              {
+                "id": "01.25.0004.bm79",
+                "reference": [
+                  4.3354177969,
+                  51.9900697483
+                ],
+                "value": [
+                  482616.5015528051,
+                  6798330.135030533
+                ]
+              },
+              {
+                "id": "01.25.0004.bm189",
+                "reference": [
+                  4.3376152478,
+                  51.9899318512
+                ],
+                "value": [
+                  482861.12064483046,
+                  6798305.208657692
+                ]
+              },
+              {
+                "id": "01.25.0004.bm132",
+                "reference": [
+                  4.3357349559,
+                  51.9904280384
+                ],
+                "value": [
+                  482651.8058854754,
+                  6798394.905968923
+                ]
+              },
+              {
+                "id": "01.25.0004.bm115",
+                "reference": [
+                  4.3358629865,
+                  51.9903700538
+                ],
+                "value": [
+                  482666.05980724737,
+                  6798384.423884441
+                ]
+              },
+              {
+                "id": "01.25.0007.bm79",
+                "reference": [
+                  4.3347308039,
+                  51.9898458229
+                ],
+                "value": [
+                  482540.02581638587,
+                  6798289.657151262
+                ]
+              },
+              {
+                "id": "01.25.0007.bm34",
+                "reference": [
+                  4.3350354942,
+                  51.9886795831
+                ],
+                "value": [
+                  482573.94218885485,
+                  6798078.834956262
+                ]
+              },
+              {
+                "id": "01.25.0004.bm187",
+                "reference": [
+                  4.3369640165,
+                  51.9905096052
+                ],
+                "value": [
+                  482788.6259305207,
+                  6798409.649556093
+                ]
+              },
+              {
+                "id": "01.25.0004.bm165",
+                "reference": [
+                  4.3368401137,
+                  51.9904833843
+                ],
+                "value": [
+                  482774.8331061271,
+                  6798404.911109996
+                ]
+              },
+              {
+                "id": "01.25.0004.bm81",
+                "reference": [
+                  4.3355472905,
+                  51.9901598596
+                ],
+                "value": [
+                  482630.9150699658,
+                  6798346.426304384
+                ]
+              },
+              {
+                "id": "01.25.0004.bm160",
+                "reference": [
+                  4.3370967221,
+                  51.9903128192
+                ],
+                "value": [
+                  482803.39862837846,
+                  6798374.077366481
+                ]
+              },
+              {
+                "id": "01.25.0004.bm56",
+                "reference": [
+                  4.3346424731,
+                  51.9902942868
+                ],
+                "value": [
+                  482530.19290302054,
+                  6798370.725569367
+                ]
+              },
+              {
+                "id": "01.25.0004.bm71",
+                "reference": [
+                  4.3354280452,
+                  51.9907155993
+                ],
+                "value": [
+                  482617.64239000395,
+                  6798446.888116752
+                ]
+              },
+              {
+                "id": "01.25.0007.bm98",
+                "reference": [
+                  4.3357942216,
+                  51.9897960403
+                ],
+                "value": [
+                  482658.40492821106,
+                  6798280.657857431
+                ]
+              },
+              {
+                "id": "01.25.0007.bm78",
+                "reference": [
+                  4.3347208297,
+                  51.9899097703
+                ],
+                "value": [
+                  482538.9138940037,
+                  6798301.21539851
+                ]
+              }
+            ],
+            "result": "The municipality also delivers its trees to the national BGT, kept in RD (EPSG 28992). RD was brought to ETRS89 with the RDNAPTRANS grid. 169 of the 238 trees in this area have a BGT tree within 1.5 m; half of those lie within 0.001 m and nine in ten within 0.001 m of it. The published numbers are ETRS89, copied without a shift. The municipality keeps its data in RD, not in ETRS89: EPSG 4258 stands here for a step the program cannot name, from RD to WGS 84 through RDNAPTRANS.",
+            "sample": {
+              "area": [
+                82702.0,
+                444997.0,
+                82942.0,
+                445237.0
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/vegetatieobject_punt/items"
+            },
+            "by": "checker-datum",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "01.11.0006.bm256",
+                "reference": [
+                  4.3562163223,
+                  52.0089800236
+                ],
+                "value": [
+                  484931.7827876892,
+                  6801749.320727467
+                ]
+              },
+              {
+                "id": "01.13.0007.bm222",
+                "reference": [
+                  4.3537300507,
+                  52.0084241854
+                ],
+                "value": [
+                  484655.0106976011,
+                  6801648.796871875
+                ]
+              },
+              {
+                "id": "01.11.0006.bm18",
+                "reference": [
+                  4.357589682,
+                  52.0094937014
+                ],
+                "value": [
+                  485084.6628913714,
+                  6801842.217791017
+                ]
+              },
+              {
+                "id": "01.13.0007.bm266",
+                "reference": [
+                  4.3538819102,
+                  52.0084931776
+                ],
+                "value": [
+                  484671.91721986834,
+                  6801661.275535337
+                ]
+              },
+              {
+                "id": "01.11.0006.bm13",
+                "reference": [
+                  4.3572677914,
+                  52.0098573593
+                ],
+                "value": [
+                  485048.83016394766,
+                  6801907.987640683
+                ]
+              },
+              {
+                "id": "01.13.0007.bm291",
+                "reference": [
+                  4.3545141169,
+                  52.0087709523
+                ],
+                "value": [
+                  484742.2925496675,
+                  6801711.508810546
+                ]
+              },
+              {
+                "id": "01.11.0006.bm2",
+                "reference": [
+                  4.3563377891,
+                  52.0096183675
+                ],
+                "value": [
+                  484945.3028080068,
+                  6801864.763832222
+                ]
+              },
+              {
+                "id": "01.13.0007.bm625",
+                "reference": [
+                  4.3547794055,
+                  52.0074643635
+                ],
+                "value": [
+                  484771.8259424686,
+                  6801475.21959595
+                ]
+              },
+              {
+                "id": "01.11.0006.bm273",
+                "reference": [
+                  4.3573774291,
+                  52.0076739826
+                ],
+                "value": [
+                  485061.03659732,
+                  6801513.127828464
+                ]
+              },
+              {
+                "id": "01.25.0002.bm289",
+                "reference": [
+                  4.3468585319,
+                  52.0005306895
+                ],
+                "value": [
+                  483890.07832266414,
+                  6800221.410427643
+                ]
+              },
+              {
+                "id": "01.25.0002.bm283",
+                "reference": [
+                  4.3469929729,
+                  52.0002616732
+                ],
+                "value": [
+                  483905.04262288753,
+                  6800172.766766706
+                ]
+              },
+              {
+                "id": "01.14.0007.bm298",
+                "reference": [
+                  4.3441438729,
+                  52.0004421298
+                ],
+                "value": [
+                  483587.88385991275,
+                  6800205.397530524
+                ]
+              },
+              {
+                "id": "01.25.0002.bm202",
+                "reference": [
+                  4.3461338442,
+                  51.9997752946
+                ],
+                "value": [
+                  483809.404856618,
+                  6800084.823239445
+                ]
+              },
+              {
+                "id": "01.25.0002.bm21",
+                "reference": [
+                  4.3452463067,
+                  51.9985964278
+                ],
+                "value": [
+                  483710.606228919,
+                  6799871.674523803
+                ]
+              },
+              {
+                "id": "01.25.0002.bm179",
+                "reference": [
+                  4.3453894043,
+                  51.9986212454
+                ],
+                "value": [
+                  483726.53416900383,
+                  6799876.161706383
+                ]
+              },
+              {
+                "id": "01.25.0002.bm15",
+                "reference": [
+                  4.3440739699,
+                  51.9992778141
+                ],
+                "value": [
+                  483580.1007003446,
+                  6799994.873324162
+                ]
+              },
+              {
+                "id": "01.25.0002.bm206",
+                "reference": [
+                  4.3454336927,
+                  52.0000314023
+                ],
+                "value": [
+                  483731.464327307,
+                  6800131.132321917
+                ]
+              },
+              {
+                "id": "01.25.0002.bm50",
+                "reference": [
+                  4.3447437431,
+                  51.9999110086
+                ],
+                "value": [
+                  483654.6611139838,
+                  6800109.363627299
+                ]
+              },
+              {
+                "id": "01.28.0001.bm218",
+                "reference": [
+                  4.3727953725,
+                  52.0030473628
+                ],
+                "value": [
+                  486777.3525835005,
+                  6800676.475415846
+                ]
+              },
+              {
+                "id": "01.28.0001.bm632",
+                "reference": [
+                  4.3725446059,
+                  52.0030051023
+                ],
+                "value": [
+                  486749.43740672636,
+                  6800668.8320169095
+                ]
+              },
+              {
+                "id": "01.28.0001.bm577",
+                "reference": [
+                  4.3688780578,
+                  52.0029868474
+                ],
+                "value": [
+                  486341.2807510877,
+                  6800665.531104317
+                ]
+              },
+              {
+                "id": "01.28.0005.bm171",
+                "reference": [
+                  4.3691836096,
+                  52.0027623436
+                ],
+                "value": [
+                  486375.2946233583,
+                  6800624.935332696
+                ]
+              },
+              {
+                "id": "01.28.0001.bm584",
+                "reference": [
+                  4.3690139893,
+                  52.0029589896
+                ],
+                "value": [
+                  486356.4109596521,
+                  6800660.493695629
+                ]
+              },
+              {
+                "id": "01.28.0005.bm163",
+                "reference": [
+                  4.3684056,
+                  52.0025454803
+                ],
+                "value": [
+                  486288.6869704726,
+                  6800585.722969813
+                ]
+              },
+              {
+                "id": "01.28.0001.bm236",
+                "reference": [
+                  4.3722822914,
+                  52.0029119908
+                ],
+                "value": [
+                  486720.2366645979,
+                  6800651.996782213
+                ]
+              },
+              {
+                "id": "01.28.0001.bm370",
+                "reference": [
+                  4.3729337355,
+                  52.0029698674
+                ],
+                "value": [
+                  486792.7551085602,
+                  6800662.460670823
+                ]
+              },
+              {
+                "id": "01.28.0001.bm209",
+                "reference": [
+                  4.3721262586,
+                  52.0030545738
+                ],
+                "value": [
+                  486702.8671679595,
+                  6800677.779341904
+                ]
+              },
+              {
+                "id": "01.12.0000.bm2",
+                "reference": [
+                  4.3491003491,
+                  52.0208233564
+                ],
+                "value": [
+                  484139.6362674987,
+                  6803891.460373753
+                ]
+              },
+              {
+                "id": "01.12.0000.bm3",
+                "reference": [
+                  4.3491538161,
+                  52.0207669286
+                ],
+                "value": [
+                  484145.5865666661,
+                  6803881.252741819
+                ]
+              },
+              {
+                "id": "01.12.0000.bm26",
+                "reference": [
+                  4.349400497,
+                  52.0206027203
+                ],
+                "value": [
+                  484173.0485794726,
+                  6803851.548076395
+                ]
+              }
+            ],
+            "result": "Four other parts of Delft (around RD 84200 447200, 83400 446200, 85200 446400 and 83600 448400): 501 of 562 trees lie within 2 mm of a BGT tree. The other 61 have no common offset, but their position could not be tested to better than some decimetres. The position is right to read as ETRS89 (EPSG 4258): that is what was published. It does not say that the municipality keeps its own register in ETRS89; the match with the BGT shows a source in RD, brought over with RDNAPTRANS.",
+            "sample": {
+              "area": [
+                83229,
+                446029,
+                85371,
+                448571
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.species": {
+        "at": "field BOOMSORTIMENT",
+        "says": "BOOMSORTIMENT"
+      },
+      "properties.species.missing": {
+        "at": "field BOOMSORTIMENT",
+        "says": "Nader te bepalen"
+      },
+      "status": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/d83a50486b384bfe8038c2d762f5e628?f=json",
+        "says": "Deze feature service bevat een overzicht van beheerde bomen in de gemeente Delft."
+      }
+    },
+    "identifier": [
+      "BEHEEROBJECTOMSCHRIJVING"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:4258",
+      "published_by": "none"
+    },
+    "properties": {
+      "species": {
+        "from": "BOOMSORTIMENT",
+        "missing": [
+          "Nader te bepalen",
+          "Onbekend"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Delft",
+    "nl": "Bomen van Delft"
+  },
+  "provider": "Gemeente Delft",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/d83a50486b384bfe8038c2d762f5e628?f=json",
+        "says": "CC0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://creativecommons.org/publicdomain/zero/1.0/",
+      "https://www.arcgis.com/sharing/rest/content/items/d83a50486b384bfe8038c2d762f5e628?f=json"
+    ]
+  },
+  "url": "https://services3.arcgis.com/j07voPd56xoB4c87/arcgis/rest/services/Bomen%20in%20beheer%20door%20gemeente%20Delft/FeatureServer"
+}

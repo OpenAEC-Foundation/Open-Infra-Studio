@@ -1,3 +1,4 @@
+pub mod afgeleid;
 pub mod api;
 pub mod as_profiel;
 pub mod corridor;
@@ -37,6 +38,7 @@ use ocs_plugin_api::host::codec::{EntityType, Vector3};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::NlcsOptions;
+use crate::lang::{tr, tr_format, DecimalMark};
 use crate::bridge;
 use crate::gis::terrain::{Model, Source};
 use crate::gis::crs::{self, XY};
@@ -70,6 +72,7 @@ pub struct CivielOptions {
     pub corridor_every: f64,
     pub corridor_views: bool,
     pub puntenwolk: Option<puntenwolk::Grondbron>,
+    pub grond: Option<GivenGround>,
 }
 
 impl Default for CivielOptions {
@@ -100,6 +103,7 @@ impl Default for CivielOptions {
             corridor_every: 10.0,
             corridor_views: false,
             puntenwolk: None,
+            grond: None,
         }
     }
 }
@@ -126,7 +130,7 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(opt: &CivielOptions) -> Result<Ctx, String> {
-        let t = bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
+        let t = bridge::target().ok_or(tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing is active — click a button on the GIS tab in Open CAD Studio"))?;
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
     }
 
@@ -241,6 +245,15 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
             }
         }
     }
+    if bridge::view().is_none() {
+        for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
+            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
+                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                    bridge::adopt(&mut out, e);
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -265,6 +278,10 @@ impl Out {
 
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|(_, e)| e.is_empty())
+    }
+
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {
+        self.layers.iter().flat_map(|(_, e)| e)
     }
 
     pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
@@ -324,7 +341,11 @@ impl Out {
 
     fn into_entities(self) -> Vec<EntityType> {
         self.layers.into_iter().flat_map(|(spec, entities)| {
-            bridge::ensure_nlcs_layer(&spec);
+            if spec.object_id != 0 {
+                bridge::ensure_nlcs_layer(&spec);
+            } else {
+                bridge::ensure_styled_layer(&spec);
+            }
             entities
         }).collect()
     }
@@ -347,7 +368,7 @@ pub fn station(m: f64) -> String {
     let m = m.abs();
     let km = (m / 1000.0).floor();
     let rest = m - km * 1000.0;
-    let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).replace('.', ",") };
+    let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).with_decimal_mark() };
     let (km, rest_s) = if rest_s.starts_with("1000") { (km + 1.0, "000".to_string()) } else { (km, rest_s) };
     format!("{}{}+{}", if neg { "-" } else { "" }, km, rest_s)
 }
@@ -400,6 +421,8 @@ pub fn nice_step(v: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * p).find(|s| *s >= v * 0.999).unwrap_or(10.0 * p)
 }
 
+pub(crate) const SMOOTHED_OVER_M: f64 = 1.5;
+
 pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
@@ -409,8 +432,24 @@ pub struct Hoogtebron {
 }
 
 pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::for_site)
+}
+
+pub fn hoogtebron_ahn(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::ahn)
+}
+
+fn hoogtebron_in_reserve(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::in_reserve)
+}
+
+fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::ahn_recorded)
+}
+
+fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) -> Result<Hoogtebron, String> {
     let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
-    let src = Source::for_site(&site, Model::Ground)?;
+    let src = pick(&site, Model::Ground)?;
     let ground = src.sampler(1.0)?;
     let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
     Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
@@ -462,6 +501,33 @@ impl Hoogtebron {
             Some(s) => s.height(q[0], q[1]),
             None => self.ground.height(q[0], q[1]),
         }
+    }
+
+    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
+        const SMALLEST_TILE: f64 = 500.0;
+        const MOST_TILES: usize = 25;
+        let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
+        let beside = SMOOTHED_OVER_M / crs::plane_unit_in_metres(&self.src.crs);
+        let along = |from: f64, to: f64| {
+            let (from, to) = (from - beside, to + beside);
+            let steps = ((to - from) / SMALLEST_TILE).ceil().max(1.0) as usize;
+            (0..=steps).map(move |i| from + (to - from) * i as f64 / steps as f64)
+        };
+        let spots: Vec<XY> = along(south, north).flat_map(|y| along(west, east).map(move |x| [x, y])).take(MOST_TILES + 1).collect();
+        if spots.len() > MOST_TILES {
+            return;
+        }
+        let load = &|heights: &mut crate::gis::terrain::Sampler| {
+            for [x, y] in &spots {
+                heights.height(*x, *y);
+            }
+        };
+        std::thread::scope(|threads| {
+            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
+                threads.spawn(move || load(surface));
+            }
+            load(&mut self.ground);
+        });
     }
 
     pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<crate::gis::terrain::Grid, String> {
@@ -524,11 +590,16 @@ impl Hoogtebron {
         }
     }
 
+    pub fn described(&self) -> String {
+        self.src.claim().after(self.label())
+    }
+
     pub(crate) fn fetched(bron: &str) -> bool {
+        let bron = crate::gis::ground_claim::without_caveat(bron);
         const BEFORE_FORMS: [&str; 2] = ["AHN4 maaiveld (DTM)", "Terrain Tiles (SRTM/NASA, USGS 3DEP)"];
         let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
         let grid = BEFORE_FORMS.into_iter().any(|label| {
-            bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
+            bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ").or_else(|| r.strip_prefix(" every "))).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
         });
         let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
             [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
@@ -544,6 +615,23 @@ impl Hoogtebron {
 
     pub fn datum(&self) -> String {
         self.src.datum()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GivenGround {
+    Tin,
+    Ahn,
+}
+
+impl GivenGround {
+    pub fn from_args(args: &api::Args) -> Option<GivenGround> {
+        match args.str("BRON")?.to_ascii_uppercase().as_str() {
+            "TIN" => Some(GivenGround::Tin),
+            "AHN" => Some(GivenGround::Ahn),
+            _ => None,
+        }
     }
 }
 
@@ -566,8 +654,17 @@ impl Maaiveld {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
+        if ctx.opt.grond == Some(GivenGround::Ahn) {
+            return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
+        }
         let ground = levering::Ground::read(doc, &['B'])?;
-        if ground.is_empty() { Ok(Maaiveld::Bron(hoogtebron(ctx)?)) } else { Ok(Maaiveld::Tin(ground)) }
+        match ground.is_empty() {
+            false => Ok(Maaiveld::Tin(ground)),
+            true if ctx.opt.grond == Some(GivenGround::Tin) => {
+                Err(crate::lang::tr("geen TIN van het bestaande terrein in de tekening: maak er een (CIV_TIN) of laat BRON=TIN weg", "no TIN of the existing ground in the drawing: make one (CIV_TIN) or leave BRON=TIN out").into())
+            }
+            true => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
+        }
     }
 
     pub fn height(&mut self, p: XY, f: f64) -> Option<f64> {
@@ -581,7 +678,7 @@ impl Maaiveld {
     pub fn label(&self) -> String {
         match self {
             Maaiveld::Tin(g) => g.label(),
-            Maaiveld::Bron(b) => b.label().to_string(),
+            Maaiveld::Bron(b) => b.described(),
             Maaiveld::Puntenwolk(s) => s.label(),
         }
     }
@@ -691,15 +788,16 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
-    Ok(format!(
+    Ok(tr_format!(
         "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
         axes.len(),
         frames.len(),
         designs.len(),
         corridors.len(),
         points,
-        if existing.is_some() { "ja" } else { "nee" },
-        if design.is_some() { "ja" } else { "nee" }
+        if existing.is_some() { tr("ja", "yes") } else { tr("nee", "no") },
+        if design.is_some() { tr("ja", "yes") } else { tr("nee", "no") }
     ))
 }
 
@@ -708,10 +806,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stations_read_the_dutch_way() {
+    fn stations_are_kilometres_and_metres() {
         assert_eq!(station(0.0), "0+000");
         assert_eq!(station(120.0), "0+120");
-        assert_eq!(station(1045.5), "1+045,50");
+        assert_eq!(station(1045.5), tr("1+045,50", "1+045.50"));
         assert_eq!(station(999.999), "1+000");
         assert_eq!(station(-20.0), "-0+020");
         assert_eq!(nice_step(0.3), 0.5);

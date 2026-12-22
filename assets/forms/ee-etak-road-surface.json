@@ -1,0 +1,152 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-baltic",
+    "checked": "2026-12-22T11:29:33.446420733+01:00",
+    "digest": "b24a96ab8e3ac79f",
+    "expect": {
+      "values": [
+        {
+          "equals": "parking",
+          "id": "7406397",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "542001.54 6588019.805",
+          "id": "7406397",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "2 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        541900,
+        6587950,
+        542100,
+        6588150
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "countries": ["EE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "ee-etak-road-surface",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tyyp",
+          "op": "in",
+          "value": [
+            10,
+            20,
+            30,
+            997,
+            999
+          ]
+        }
+      ],
+      "name": "etak:e_501_tee_a"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_501_tee_a kood – 501 road"
+      },
+      "properties.function": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "10 – traffic/movement area 20 – parking area"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "Topograafiliste andmete hõive kord ja üldist tähtsust omavad topograafilised nähtused"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "road_surface",
+    "properties": {
+      "function": {
+        "from": "tyyp",
+        "map": {
+          "20": "parking"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Road surfaces",
+    "nl": "Wegvlakken"
+  },
+  "name": {
+    "en": "Road surfaces (Estonia, ETAK)",
+    "et": "Teed, pinnad (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

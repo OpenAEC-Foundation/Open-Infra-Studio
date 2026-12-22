@@ -1,0 +1,159 @@
+{
+  "attribution": "Geoloogiline baaskaart, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east20",
+    "checked": "2026-12-22T20:34:43.264490021+01:00",
+    "digest": "b8c1dc9c601cf9b8",
+    "expect": {
+      "values": [
+        {
+          "equals": 405,
+          "id": "PK_1219",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 75,
+          "id": "PK_70685",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 75,
+          "id": "PK_70672",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "662294.000 6471692.000",
+          "id": "PK_1219",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "35 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        661894,
+        6471291,
+        662694,
+        6472091
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.4,
+      28.5,
+      60.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-geology-well",
+  "label": {
+    "nl": "Geboorde putten (Estland)"
+  },
+  "layers": [
+    {
+      "name": "maaamet:geol_puurkaevud_wfs"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunktile antud unikaalne nimi"
+      },
+      "kind": {
+        "at": "field objekt_en",
+        "says": "Borewell"
+      },
+      "properties.depth": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "properties.depth.defined": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "properties.depth.unit": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "status": {
+        "at": "field objekt_en",
+        "says": "Borewell"
+      }
+    },
+    "identifier": [
+      "nimi"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "pa_d",
+        "unit": "m"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Drilled wells (Estonia)",
+    "et": "Puurkaevud (geoloogiline baaskaart)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gsavalik.envir.ee/geoserver/maaamet/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+        "says": "Kui konkreetse kihi juures ei ole märgitud teisiti, siis teenuse kaudu saadud andmetele kohaldub Maa-ameti avatud ruumiandmete litsents"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gsavalik.envir.ee/geoserver/maaamet/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/maaamet/wfs"
+}
