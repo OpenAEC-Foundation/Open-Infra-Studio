@@ -351,7 +351,7 @@ fn area(simulator: &Simulator, source: &str) -> Area {
     let b = served_box(simulator);
     match source {
         "lyon-trees" if simulator.quirks.geographic => Area { crs: "EPSG:4326".into(), bbox: b },
-        "lyon-trees" => Area { crs: "EPSG:2154".into(), bbox: b },
+        "lyon-trees" | "pipes-sharing-a-number" => Area { crs: "EPSG:2154".into(), bbox: b },
         "invented-buildings" => {
             let (lo, hi) = (lonlat_of([b[0], b[1]]), lonlat_of([b[2], b[3]]));
             Area { crs: "EPSG:4326".into(), bbox: [lo[0], lo[1], hi[0], hi[1]] }
@@ -448,6 +448,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
         Case { name: "filter ignored", source: "invented-buildings", quirks: Quirks { ignore_filter: true, ..paged }, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &["filtered-here"] },
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "two objects share a number and arrive in different areas", source: "pipes-sharing-a-number", quirks: Quirks { cap: 10, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "limit", source: "invented-sewer-pipes", quirks: paged, change: none, most: Some(30), complete: false, short: &["limit", "fewer"], notes: &[] },
         Case { name: "lat-first bbox, lon-first answer", source: "lyon-trees", quirks: Quirks { geographic: true, ..paged }, change: |f| f.request_crs = Some("EPSG:4326".into()), most: None, complete: true, short: &[], notes: &[] },
         Case { name: "key", source: "invented-buildings", quirks: Quirks { key: true, ..paged }, change: |f| f.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() }), most: None, complete: true, short: &[], notes: &[] },

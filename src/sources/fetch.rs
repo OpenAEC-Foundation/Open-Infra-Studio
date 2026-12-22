@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -114,15 +114,23 @@ pub enum Note {
     Copy { from: String, at: String, size: u64, fresh: bool },
     UpdatedUnread { error: Fault },
     PassingIds { example: String },
-    NothingHere { outside: Option<[f64; 4]> },
+    NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
 }
 
 impl Delivery {
     pub fn nothing_here(&self) -> Option<String> {
         self.notes.iter().find_map(|note| match note {
-            Note::NothingHere { outside: Some([w, s, e, n]) } => Some(format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
+            Note::NothingHere { beside: beside @ 1.., filtered: 0, .. } => Some(format!("{beside} {}",
+                tr("objecten stuurde de leverancier; ze liggen allemaal net buiten het gebied.", "objects came from the supplier; all of them lie just outside the area."))),
+            Note::NothingHere { beside: 0, filtered: filtered @ 1.., .. } => Some(format!("{filtered} {}",
+                tr("objecten stuurde de leverancier; geen ervan voldoet aan het filter van het formulier.", "objects came from the supplier; none of them passes the form's filter."))),
+            Note::NothingHere { beside: beside @ 1.., filtered, .. } => Some(format!("{} {}: {beside} {}, {filtered} {}.",
+                beside + filtered, tr("objecten stuurde de leverancier", "objects came from the supplier"),
+                tr("liggen net buiten het gebied", "lie just outside the area"),
+                tr("voldoen niet aan het filter van het formulier", "do not pass the form's filter"))),
+            Note::NothingHere { covers: Some([w, s, e, n]), .. } => Some(format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
                 tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees"))),
-            Note::NothingHere { outside: None } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
+            Note::NothingHere { covers: None, .. } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
             _ => None,
         })
     }
@@ -403,11 +411,11 @@ impl From<Fault> for String {
 impl From<http::Error> for Fault {
     fn from(error: http::Error) -> Fault {
         match error.status {
-            _ if error.withheld => Fault::Withheld(error.into()),
+            _ if error.withheld => Fault::Withheld(error.in_plain_words()),
             Some(_) if error.is_locked() => Fault::Locked,
-            Some(status) => Fault::Answered { status, says: error.into() },
-            None if error.unanswered => Fault::Unreachable(error.into()),
-            None => Fault::Failed(error.into()),
+            Some(status) => Fault::Answered { status, says: error.in_plain_words() },
+            None if error.unanswered => Fault::Unreachable(error.in_plain_words()),
+            None => Fault::Failed(error.in_plain_words()),
         }
     }
 }
@@ -988,6 +996,10 @@ fn parts(geometry: &Json) -> Option<(&'static str, Vec<Json>)> {
     }
 }
 
+fn joinable(one: &Json, other: &Json) -> bool {
+    parts(&one["geometry"]).zip(parts(&other["geometry"])).is_some_and(|((kind, _), (other_kind, _))| kind == other_kind) && one["properties"] == other["properties"]
+}
+
 fn join(held: &mut Json, other: &Json) -> Option<Joined> {
     let ((kind, mut all), (other_kind, more)) = (parts(held)?, parts(other)?);
     if kind != other_kind || more.is_empty() {
@@ -1005,6 +1017,13 @@ fn join(held: &mut Json, other: &Json) -> Option<Joined> {
 struct Held {
     at: usize,
     answer: usize,
+    called: String,
+}
+
+struct Apart {
+    number: String,
+    first: usize,
+    at: usize,
 }
 
 struct Run<'s> {
@@ -1016,6 +1035,9 @@ struct Run<'s> {
     copies: BTreeMap<String, usize>,
     told: BTreeMap<String, Vec<Option<String>>>,
     crowded: BTreeSet<String>,
+    apart: Vec<Apart>,
+    renumbers: bool,
+    whole_answer: Option<HashSet<String>>,
     answers: usize,
     sent_twice: bool,
     conflicts: BTreeSet<String>,
@@ -1069,23 +1091,36 @@ impl Run<'_> {
         }
     }
 
+    fn held_under(&self, number: &str, feature: &Json, own: Option<&str>) -> String {
+        let with_id = own.filter(|_| !self.apart.is_empty()).map(|own| format!("{number}\u{1e}{own}"));
+        with_id.filter(|key| self.seen.get(key).is_some_and(|held| self.features[held.at]["properties"] == feature["properties"])).unwrap_or_else(|| number.to_owned())
+    }
+
     fn take(&mut self, feature: Json) -> String {
-        let id = self.server.known_as(&feature);
-        let Some(known) = self.seen.get_mut(&id) else {
-            self.seen.insert(id.clone(), Held { at: self.features.len(), answer: self.answers });
+        let number = self.server.known_as(&feature);
+        let own = meaning::text(&feature["id"]);
+        self.renumbers |= own.as_deref().is_some_and(made_up_for_this_answer);
+        let key = self.held_under(&number, &feature, own.as_deref());
+        let Some(known) = self.seen.get_mut(&key) else {
+            self.seen.insert(key, Held { at: self.features.len(), answer: self.answers, called: number.clone() });
             self.features.push(feature);
-            return id;
+            return number;
         };
-        let held = &mut self.features[known.at];
-        if *held == feature && !self.crowded.contains(&id) {
+        let (first, id) = (known.at, known.called.clone());
+        let held = &mut self.features[first];
+        if *held == feature && !self.crowded.contains(&number) {
             known.answer = self.answers;
             self.duplicates += 1;
             return id;
         }
-        let own = meaning::text(&feature["id"]);
         let told_as = own.clone().filter(|_| !self.sent_twice);
         let holds_this = held["geometry"] == feature["geometry"] && held["properties"] == feature["properties"];
-        let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
+        let another_id = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
+        if holds_this && another_id {
+            let gone = meaning::text(&held["id"]).zip(self.whole_answer.as_ref()).is_some_and(|(id, here)| !here.contains(&id));
+            self.renumbers |= gone;
+        }
+        let piece = format!("{number}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
         let told = self.told.entry(piece.clone()).or_default();
         if holds_this && told.is_empty() && known.answer == self.answers {
             told.push(meaning::text(&held["id"]).filter(|_| !self.sent_twice));
@@ -1104,13 +1139,19 @@ impl Run<'_> {
             self.duplicates += 1;
             return called;
         }
-        let renumbered = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
-        let another = renumbered && (self.crowded.contains(&id) || held["properties"] != feature["properties"] || parts(&feature["geometry"]).is_none());
-        if nth > 0 || another {
+        if nth > 0 || another_id && (self.crowded.contains(&number) || !joinable(held, &feature)) {
             *copies += 1;
-            self.crowded.insert(id);
+            self.crowded.insert(number);
             self.features.push(feature);
             return called;
+        }
+        if let Some(own) = own.filter(|_| another_id && !self.renumbers) {
+            *copies = 1;
+            let at = self.features.len();
+            self.seen.insert(format!("{number}\u{1e}{own}"), Held { at, answer: self.answers, called: piece.clone() });
+            self.apart.push(Apart { number, first, at });
+            self.features.push(feature);
+            return piece;
         }
         let joined = if held["properties"] == feature["properties"] { join(&mut held["geometry"], &feature["geometry"]) } else { None };
         match joined {
@@ -1128,12 +1169,39 @@ impl Run<'_> {
                 piece
             }
             None => {
-                if self.conflicts.insert(id.clone()) {
-                    self.short.push(Short::Conflict { id: id.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
+                if self.conflicts.insert(number.clone()) {
+                    self.short.push(Short::Conflict { id: number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
                 }
                 format!("{UNDER_A_USED_NUMBER}{feature}")
             }
         }
+    }
+
+    fn join_what_was_renumbered(&mut self) {
+        if !self.renumbers {
+            return;
+        }
+        let mut gone = BTreeSet::new();
+        for Apart { number, first, at } in std::mem::take(&mut self.apart) {
+            if self.crowded.contains(&number) {
+                continue;
+            }
+            let piece = self.features[at]["geometry"].take();
+            match join(&mut self.features[first]["geometry"], &piece) {
+                Some(Joined::Added) => self.joined += 1,
+                Some(Joined::Already(_)) => self.duplicates += 1,
+                None => {
+                    self.features[at]["geometry"] = piece;
+                    continue;
+                }
+            }
+            gone.insert(at);
+        }
+        let mut at = 0;
+        self.features.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
     }
 
     fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool, ids: &mut BTreeSet<String>) {
@@ -1187,7 +1255,9 @@ impl Run<'_> {
         self.answers += 1;
         self.told.clear();
         self.sent_twice = part.matched.is_some_and(|counted| part.features.len() as u64 > counted);
+        let whole = part.end == End::All && part.matched.is_none_or(|counted| part.features.len() as u64 == counted);
         let features: Vec<Json> = part.features.into_iter().map(|f| self.read(f)).collect();
+        self.whole_answer = whole.then(|| features.iter().filter_map(|f| meaning::text(&f["id"])).collect());
         self.notice_shared_numbers(&features);
         for feature in features {
             ids.insert(self.take(feature));
@@ -1275,6 +1345,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         copies: BTreeMap::new(),
         told: BTreeMap::new(),
         crowded: BTreeSet::new(),
+        apart: Vec::new(),
+        renumbers: false,
+        whole_answer: None,
         answers: 0,
         sent_twice: false,
         conflicts: BTreeSet::new(),
@@ -1296,6 +1369,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             break;
         }
     }
+    run.join_what_was_renumbered();
     let mut notes = Vec::new();
     let there = session.filtered_there();
     if !there.is_empty() {
@@ -1311,6 +1385,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.told(error) })).ok(),
         None => session.updated(),
     };
+    let struggled = run.failed.is_some();
     if let Some(error) = run.failed.take() {
         notes.push(Note::PageFailed { error });
     }
@@ -1349,10 +1424,12 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     };
     let before = features.len();
     features.retain(in_area);
-    if features.len() < before {
-        notes.push(Note::Outside { dropped: before - features.len() });
+    let beside = before - features.len();
+    if beside > 0 {
+        notes.push(Note::Outside { dropped: beside });
     }
-    let mut cut = run.joined + before - features.len();
+    let mut cut = run.joined + beside;
+    let mut filtered = 0;
     if let Some(note) = others_told_the_same(&mut features, &server) {
         cut += if let Note::TakenAsOne { dropped } = note { dropped } else { 0 };
         notes.push(note);
@@ -1372,23 +1449,24 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         });
         if features.len() < before {
             notes.push(Note::FilteredHere { field: filter.field.clone(), dropped: before - features.len() });
-            cut += before - features.len();
+            filtered += before - features.len();
         }
         if unchecked {
             notes.push(Note::Unchecked { field: filter.field.clone() });
         }
     }
+    cut += filtered;
     let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
-    if run.failed.is_none() && !run.stopped && honoured {
+    if !struggled && !run.stopped && honoured {
         notes.extend(left_out_for_being_empty(session.as_ref(), &there, &boxes));
     }
     if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {
         notes.extend(number_by_own_id(&mut features).err());
     }
-    if features.is_empty() && cut == 0 && run.short.is_empty() {
+    if features.is_empty() && (run.short.is_empty() || beside + filtered > 0) {
         let covers = form.coverage.as_ref().map(|c| c.bbox);
-        let outside = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
-        notes.push(Note::NothingHere { outside });
+        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
+        notes.push(Note::NothingHere { covers, beside, filtered });
     }
     let asked = Asked {
         area: request.area,
