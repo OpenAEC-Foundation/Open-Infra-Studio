@@ -44,6 +44,7 @@ impl Found {
                 tr("Zoek het adres van de kaartdienst zelf (met /rest/services/ of /collections erin), bijvoorbeeld in de catalogus van de leverancier.",
                    "Find the address of the map service itself (it contains /rest/services/ or /collections), for instance in the supplier's catalogue.")),
             Found::Missing(status) => format!("{} (HTTP {status}). {}", tr("Op dit adres staat niets", "There is nothing at this address"), tr("Controleer of je het hele adres hebt gekopieerd.", "Check that you copied the whole address.")),
+            Found::Failed(status @ 400..=499) => format!("{} (HTTP {status}). {}", tr("De server begrijpt dit adres niet zoals het er staat", "The server does not understand this address as it stands"), tr("Geef het adres van de kaartdienst zelf, zonder wat er na het vraagteken staat, of kopieer het hele adres uit de documentatie van de leverancier.", "Give the address of the map service itself, without what follows the question mark, or copy the whole address from the supplier's documentation.")),
             Found::Failed(status) => format!("{} (HTTP {status}). {}", tr("De server gaf een fout", "The server answered with an error"), tr("Probeer het later opnieuw of vraag het de leverancier.", "Try again later, or ask the supplier.")),
         }
     }
@@ -199,6 +200,9 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
     let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
         Ok(fetched) => fetched,
         Err(error) if error.is_locked() && !error.withheld && !error.is_closed_page() => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
+        Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
+            return by_capabilities(&caller, address).map_or_else(|| refused(error), |spot| Found::Recognised(with_layer(spot)));
+        }
         Err(error) => return refused(error),
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();

@@ -106,7 +106,11 @@ fn layers_of(form: &Form) -> Vec<String> {
 }
 
 fn left_out(form: &Form) -> Vec<String> {
-    form.layers.iter().flat_map(|l| l.filter.iter()).filter(|f| f.op == Op::NotEqual).filter_map(|f| f.value.as_ref().and_then(crate::sources::meaning::text)).map(|v| format!("«{v}»")).collect()
+    form.layers.iter().flat_map(|l| l.filter.iter()).flat_map(|f| match f.op {
+        Op::NotEqual => f.value.as_ref().and_then(crate::sources::meaning::text).map(|v| format!("«{v}»")).into_iter().collect(),
+        Op::NotStartsWith => f.beginnings().into_iter().map(|b| format!("«{b}…»")).collect(),
+        _ => Vec::new(),
+    }).collect()
 }
 
 fn words(form: &Form) -> Words {
@@ -450,6 +454,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
+    lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
@@ -507,7 +512,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Muted, format!("{} {}", tr("Onbekend gelaten:", "Left unknown:"), said.join("; "))));
     }
     for layer in &layers {
-        for said in ["use_answered_by", "status_unstated"].into_iter().filter_map(|k| layer[k].as_str()) {
+        for said in ["reading", "use_answered_by", "status_unstated"].into_iter().filter_map(|k| layer[k].as_str()) {
             lines.push((TextStyle::Warning, said.to_owned()));
         }
         if let Some(terms) = layer["terms"].as_str() {

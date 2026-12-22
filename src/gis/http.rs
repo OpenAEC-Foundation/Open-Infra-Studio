@@ -14,9 +14,13 @@ const USER_AGENT: &str = concat!(
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
 
+const CONNECT_LIMIT: Duration = Duration::from_secs(12);
+const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(40);
+
 fn agent(timeout_s: u64) -> Agent {
     Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_s)))
+        .timeout_connect(Some(CONNECT_LIMIT))
         .max_idle_connections_per_host(super::downloads::CONNECTIONS)
         .user_agent(USER_AGENT)
         .http_status_as_error(false)
@@ -55,12 +59,13 @@ impl Error {
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
-        let detail = service_error(body).unwrap_or_else(|| body.chars().take(160).collect());
+        let markup = service_error(body).is_none() && body.trim_start().starts_with('<');
+        let detail = service_error(body).unwrap_or_else(|| if markup { without_tags(body) } else { body.to_owned() }.chars().take(160).collect());
         let said = match detail.trim() {
             "" => format!("HTTP {status} van {}", host_of(url)),
             detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
         };
-        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), said }
+        Error { status: Some(status), withheld: false, unanswered: false, markup, said }
     }
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Error {
@@ -289,7 +294,11 @@ impl Caller {
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        self.read(url, self.ask(url, headers)?, Some(most))
+        let response = self.call(url, |at| {
+            let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+            request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).build()
+        })?;
+        self.read(url, response, Some(most))
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -522,6 +531,21 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
     let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
     Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
+}
+
+fn without_tags(html: &str) -> String {
+    let mut words = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        words.push_str(&rest[..open]);
+        words.push(' ');
+        let tag = &rest[open..];
+        let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
+        let end = ["<style", "<script"].iter().find(|t| lower.starts_with(*t)).map_or(">", |t| if *t == "<style" { "</style>" } else { "</script>" });
+        rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
+    }
+    words.push_str(rest);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn service_error(text: &str) -> Option<String> {

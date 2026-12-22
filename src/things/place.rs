@@ -354,6 +354,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(why) = delivery.nothing_here() {
+            report["nothing_here"] = json!(why);
+        }
         if left_out > 0 {
             report["left_out"] = json!(left_out);
         }
@@ -447,6 +450,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
         report["absent_fields"] = json!(outcome.absent_fields);
+        if let Some(note) = request.form.reading_note() {
+            report["reading"] = json!(note);
+        }
         if let Some(note) = request.form.terms_note() {
             report["terms"] = json!(note);
         }
@@ -562,7 +568,7 @@ fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals:
 pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String> {
     let t0 = Instant::now();
     let earlier = earlier_deliveries()?;
-    let doc = bridge::view().ok_or_else(unavailable)?;
+    let doc = bridge::view_once_free().ok_or_else(unavailable)?;
     let here = here(&doc, &p.form, &earlier);
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
@@ -713,7 +719,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         let head = bridge::xrecords_read(&path(journal::PATH), &["HEAD"])?;
         p.timings.insert("burst_ms", sent.elapsed().as_millis() as u64);
         let checked = Instant::now();
-        let doc = bridge::view().ok_or_else(unavailable)?;
+        let Some(doc) = bridge::view_once_free() else { return Ok(None) };
         let index = reconcile::index(&doc);
         let touches_chambers = p.kinds.iter().any(|k| k.kind == levels::CHAMBER || k.relations.values().any(|to| to == levels::CHAMBER));
         let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
@@ -739,7 +745,8 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         outcome = Some((drawn, marked, part, landed, journaled));
         Ok((!whole).then_some(back))
     })?;
-    let (drawn, marked, part, landed, journaled) = outcome.ok_or_else(unavailable)?;
+    report["read_back"] = json!(outcome.is_some());
+    let (drawn, marked, part, landed, journaled) = outcome.unwrap_or_else(|| (Vec::new(), Vec::new(), BTreeMap::new(), count, true));
     if landed != count || !journaled {
         return Err(format!(
             "{} ({landed} {} {count} {}{}). {}",
@@ -771,6 +778,14 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     Ok((report, drawn))
 }
 
+pub fn unfinished(report: &Json) -> Vec<String> {
+    let mut said = Vec::new();
+    if report["read_back"] == false {
+        said.push(tr("De tekening was bezet: of alles heel is aangekomen, is niet nagekeken.", "The drawing was busy: whether everything arrived whole was not looked at.").to_string());
+    }
+    said
+}
+
 pub fn says(report: &Json) -> String {
     let n = |k: &str| report[k].as_u64().unwrap_or(0);
     let mut parts = vec![format!("{}: {} {}", report["form"].as_str().unwrap_or(""), n("placed"), tr("geplaatst", "placed"))];
@@ -798,6 +813,7 @@ pub fn says(report: &Json) -> String {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
+        parts.extend(layer["nothing_here"].as_str().map(str::to_string));
         if let Some(n) = layer["left_out"].as_u64() {
             parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
         }
@@ -813,6 +829,9 @@ pub fn says(report: &Json) -> String {
         }
         if let Some(n) = layer["without_identifier"].as_u64() {
             parts.push(format!("{n} {}", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
+        }
+        if let Some(reading) = layer["reading"].as_str() {
+            parts.push(reading.to_string());
         }
         if let Some(answered) = layer["use_answered_by"].as_str() {
             parts.push(answered.to_string());
@@ -834,6 +853,7 @@ pub fn says(report: &Json) -> String {
             parts.push(format!("{} {} {}, {} {}", tr("hoogtes:", "elevations:"), datum["differs"], tr("in een ander peil dan het project", "in another datum than the project's"), datum["missing"], tr("zonder peil", "without datum")));
         }
     }
+    parts.extend(unfinished(report));
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));
     parts.join("; ")

@@ -27,12 +27,33 @@ pub struct Area {
 }
 
 impl Area {
-    pub fn within(&self, crs: &str) -> Result<[f64; 4], String> {
-        use crate::gis::crs::{normalize, Transformer};
-        if normalize(&self.crs) == normalize(crs) {
+    pub fn given(text: &str, here: Option<&Area>) -> Result<Area, String> {
+        let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+        let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+        let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
+        let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
+        let bbox = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        if let Some(code) = parts.get(4) {
+            return Ok(Area { crs: code.to_ascii_uppercase(), bbox });
+        }
+        let crs = here.map(|h| h.crs.clone()).ok_or_else(|| format!("{}: {}", wrong(), tr("geef het stelsel: de tekening heeft geen locatie", "give the CRS: the drawing has no location")))?;
+        let looks_like_degrees = bbox[0] >= -180.0 && bbox[2] <= 180.0 && bbox[1] >= -90.0 && bbox[3] <= 90.0;
+        if looks_like_degrees && !crs::is_geographic(&crs) {
+            return Err(format!("AREA={text}: {} {crs}. {} AREA={text},EPSG:4326 {} AREA={text},{crs}", tr("deze getallen lijken lengte en breedte, maar zonder code gelden ze in het stelsel van de tekening,", "these numbers look like longitude and latitude, but without a code they are read in the drawing's system,"),
+                tr("Zijn het graden, geef dan", "If they are degrees, give"), tr("en anders", "and otherwise")));
+        }
+        Ok(Area { crs, bbox })
+    }
+
+    pub fn lonlat(&self) -> Option<[f64; 4]> {
+        self.within("EPSG:4326").ok()
+    }
+
+    pub fn within(&self, to: &str) -> Result<[f64; 4], String> {
+        if crs::normalize(&self.crs) == crs::normalize(to) {
             return Ok(self.bbox);
         }
-        crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, crs)?)
+        crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, to)?)
     }
 }
 
@@ -85,11 +106,25 @@ pub enum Note {
     Outside { dropped: usize },
     FilteredHere { field: String, dropped: usize },
     FilteredThere { fields: Vec<String> },
+    EmptyFiltered { field: String, count: Option<u64> },
     Unchecked { field: String },
     AreaApproximate { from: String, to: String },
     PageFailed { error: Fault },
     Copy { from: String, at: String, size: u64, fresh: bool },
     UpdatedUnread { error: Fault },
+    PassingIds { example: String },
+    NothingHere { outside: Option<[f64; 4]> },
+}
+
+impl Delivery {
+    pub fn nothing_here(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::NothingHere { outside: Some([w, s, e, n]) } => Some(format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
+                tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees"))),
+            Note::NothingHere { outside: None } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -223,8 +258,11 @@ pub trait Session {
         self.crs()
     }
     fn north_first(&self) -> bool;
-    fn filtered_there(&self) -> bool {
-        false
+    fn filtered_there(&self) -> Vec<&Filter> {
+        Vec::new()
+    }
+    fn count_where(&self, _bbox: [f64; 4], _filters: &[&Filter]) -> Option<u64> {
+        None
     }
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part;
     fn notes(&self) -> Vec<Note> {
@@ -626,21 +664,50 @@ fn name(field: &str) -> String {
     if plain { field.to_owned() } else { format!("\"{}\"", field.replace('"', "\"\"")) }
 }
 
-pub fn condition(filters: &[&Filter]) -> Option<String> {
-    let parts: Vec<String> = filters.iter().map(|f| {
-        let value = f.value.as_ref().unwrap_or(&Json::Null);
-        let field = name(&f.field);
-        match f.op {
-            Op::Equal => format!("{field} = {}", literal(value)),
-            Op::NotEqual => format!("({field} <> {} OR {field} IS NULL)", literal(value)),
-            Op::Less => format!("{field} < {}", literal(value)),
-            Op::Greater => format!("{field} > {}", literal(value)),
-            Op::In => format!("{field} IN ({})", value.as_array().into_iter().flatten().map(literal).collect::<Vec<_>>().join(", ")),
-            Op::Null => format!("{field} IS NULL"),
-            Op::NotNull => format!("{field} IS NOT NULL"),
+pub fn with_one_for_any(text: &str, special: &[char], one: char) -> String {
+    text.chars().map(|c| if special.contains(&c) { one } else { c }).collect()
+}
+
+fn beginning(text: &str) -> String {
+    literal(&Json::from(with_one_for_any(text, &['%', '_', '\\'], '_') + "%"))
+}
+
+pub fn askable<'a>(filters: &[&'a Filter]) -> Vec<&'a Filter> {
+    filters.iter().copied().filter(|f| f.op != Op::NotStartsWith).collect()
+}
+
+fn sql(filter: &Filter) -> Option<String> {
+    let value = filter.value.as_ref().unwrap_or(&Json::Null);
+    let field = name(&filter.field);
+    Some(match filter.op {
+        Op::Equal => format!("{field} = {}", literal(value)),
+        Op::NotEqual => format!("({field} <> {} OR {field} IS NULL)", literal(value)),
+        Op::Less => format!("{field} < {}", literal(value)),
+        Op::Greater => format!("{field} > {}", literal(value)),
+        Op::In => {
+            let listed = format!("{field} IN ({})", filter.accepted().map(literal).collect::<Vec<_>>().join(", "));
+            if filter.accepts_null() { format!("({listed} OR {field} IS NULL)") } else { listed }
         }
-    }).collect();
+        Op::Null => format!("{field} IS NULL"),
+        Op::NotNull => format!("{field} IS NOT NULL"),
+        Op::StartsWith => format!("({})", filter.beginnings().into_iter().map(|b| format!("{field} LIKE {}", beginning(b))).collect::<Vec<_>>().join(" OR ")),
+        Op::NotStartsWith => return None,
+    })
+}
+
+pub fn condition(filters: &[&Filter]) -> Option<String> {
+    let parts: Vec<String> = filters.iter().filter_map(|f| sql(f)).collect();
     (!parts.is_empty()).then(|| parts.join(" AND "))
+}
+
+fn left_out_for_being_empty(session: &dyn Session, there: &[&Filter], boxes: &[[f64; 4]]) -> Vec<Note> {
+    let fields: BTreeSet<&str> = there.iter().filter(|f| f.drops_empty()).map(|f| f.field.as_str()).collect();
+    fields.into_iter().filter(|field| !there.iter().any(|f| f.field == *field && f.op == Op::NotNull)).filter_map(|field| {
+        let empty = Filter { field: field.to_owned(), op: Op::Null, value: None };
+        let asked: Vec<&Filter> = there.iter().copied().filter(|f| f.field != field).chain([&empty]).collect();
+        let count = boxes.iter().map(|b| session.count_where(*b, &asked)).sum::<Option<u64>>();
+        (count != Some(0)).then(|| Note::EmptyFiltered { field: field.to_owned(), count })
+    }).collect()
 }
 
 fn compare(value: Option<&Json>, raw: &Json) -> Option<Ordering> {
@@ -658,14 +725,17 @@ pub(crate) fn kept(form: &Form, layer: &str, feature: &Json) -> bool {
 pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
     let value = filter.value.as_ref();
     let equal = |v: &Json| meaning::same(v, raw);
+    let starts = || meaning::text(raw).is_some_and(|text| filter.beginnings().iter().any(|b| text.starts_with(b.trim_start())));
     match filter.op {
         Op::Null => raw.is_null(),
         Op::NotNull => !raw.is_null(),
         Op::Equal => value.is_some_and(equal),
         Op::NotEqual => !value.is_some_and(equal),
-        Op::In => value.and_then(Json::as_array).is_some_and(|values| values.iter().any(equal)),
+        Op::In => filter.accepted().any(equal) || raw.is_null() && filter.accepts_null(),
         Op::Less => compare(value, raw) == Some(Ordering::Less),
         Op::Greater => compare(value, raw) == Some(Ordering::Greater),
+        Op::StartsWith => starts(),
+        Op::NotStartsWith => !starts(),
     }
 }
 
@@ -744,6 +814,29 @@ fn reaches(geometry: &Json, through: &dyn Fn([f64; 2]) -> Option<[f64; 2]>, area
 fn quarters(b: [f64; 4]) -> [[f64; 4]; 4] {
     let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
     [[b[0], b[1], x, y], [x, b[1], b[2], y], [b[0], y, x, b[3]], [x, y, b[2], b[3]]]
+}
+
+fn number_by_own_id(features: &mut [Json]) -> Result<(), Note> {
+    if let Some(example) = features.iter().filter_map(|f| meaning::text(&f["id"])).find(|id| made_up_for_this_answer(id)) {
+        return Err(Note::PassingIds { example });
+    }
+    for feature in features {
+        let id = meaning::text(&feature["id"]);
+        if let (Some(properties), Some(id)) = (feature["properties"].as_object_mut(), id) {
+            properties.insert(form::OWN_ID.into(), Json::String(id));
+        }
+    }
+    Ok(())
+}
+
+pub fn numbered(features: &[Json]) -> bool {
+    let ids: Vec<String> = features.iter().filter_map(|f| meaning::text(&f["id"])).filter(|id| !made_up_for_this_answer(id)).collect();
+    !ids.is_empty() && ids.len() == features.len() && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+}
+
+fn made_up_for_this_answer(id: &str) -> bool {
+    let own = id.rsplit('.').next().unwrap_or(id);
+    own.strip_prefix("fid-").is_some_and(|rest| rest.contains('_') && rest.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '_' | '-')))
 }
 
 fn others_told_the_same(features: &mut Vec<Json>, server: &Server) -> Option<Note> {
@@ -1121,8 +1214,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     let mut notes = Vec::new();
-    if session.filtered_there() {
-        notes.push(Note::FilteredThere { fields: server.filters().iter().map(|f| f.field.clone()).collect() });
+    let there = session.filtered_there();
+    if !there.is_empty() {
+        notes.push(Note::FilteredThere { fields: there.iter().map(|f| f.field.clone()).collect() });
     }
     for (approximate, to) in [(approximate, &area_crs), (approximately && area_crs != crs, &crs)] {
         if approximate {
@@ -1181,6 +1275,10 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         notes.push(note);
     }
     for filter in server.filters() {
+        let empty = features.iter().filter(|f| filter.drops_empty() && f["properties"].get(&filter.field).is_some_and(Json::is_null)).count();
+        if empty > 0 {
+            notes.push(Note::EmptyFiltered { field: filter.field.clone(), count: Some(empty as u64) });
+        }
         let (before, mut unchecked) = (features.len(), false);
         features.retain(|f| match f["properties"].get(&filter.field) {
             Some(raw) => passes(filter, raw),
@@ -1196,6 +1294,18 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         if unchecked {
             notes.push(Note::Unchecked { field: filter.field.clone() });
         }
+    }
+    let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
+    if run.failed.is_none() && !run.stopped && honoured {
+        notes.extend(left_out_for_being_empty(session.as_ref(), &there, &boxes));
+    }
+    if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {
+        notes.extend(number_by_own_id(&mut features).err());
+    }
+    if features.is_empty() && cut == 0 && run.short.is_empty() {
+        let covers = form.coverage.as_ref().map(|c| c.bbox);
+        let outside = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
+        notes.push(Note::NothingHere { outside });
     }
     let asked = Asked {
         area: request.area,

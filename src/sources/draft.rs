@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 
 use crate::lang::tr;
-use crate::sources::fetch::{Area, Offered};
+use crate::gis::crs;
+use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{Delivery, Form, Layer, Meaning};
 use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
@@ -66,6 +67,8 @@ pub fn start(spot: &Spot) -> Form {
         url: spot.url.clone(),
         layers: Vec::new(),
         alternatives: Vec::new(),
+        first_choice: false,
+        note: Default::default(),
         filter: Vec::new(),
         request_crs: None,
         axis_order: Default::default(),
@@ -166,4 +169,22 @@ pub fn distinct(sample: &[Json], field: &str, offered: &[String]) -> Vec<String>
     }
     values.truncate(40);
     values
+}
+
+const ROUNDED: f64 = 0.05;
+
+pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(String, fetch::Delivery)> {
+    let blur = fetch::rounding(&delivery.features, &delivery.crs);
+    if blur <= ROUNDED || request.form.request_crs.as_ref().is_some_and(|c| *c == delivery.crs) {
+        return None;
+    }
+    let [w, s, e, n] = request.area.lonlat()?;
+    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest((w + e) / 2.0, (s + n) / 2.0)];
+    grids.dedup();
+    grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
+    grids.into_iter().find_map(|grid| {
+        let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled }).ok()?;
+        (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
+    })
 }

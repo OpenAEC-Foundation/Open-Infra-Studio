@@ -196,7 +196,7 @@ impl Look<'_> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(&form, layer, self.key, self.cancelled);
         let mut session = server.open()?;
-        if !session.filtered_there() || form.limits.max_area.is_some() {
+        if session.filtered_there().is_empty() || form.limits.max_area.is_some() {
             return Ok(None);
         }
         let extent = self.offered.extent.or(form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);

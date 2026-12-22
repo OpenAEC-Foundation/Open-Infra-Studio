@@ -17,9 +17,42 @@ fn plain(url: &str) -> String {
     if kept.is_empty() { path.to_owned() } else { format!("{path}?{}", kept.join("&")) }
 }
 
-fn ask(base: &str, request: &str) -> String {
+const VERSION: &str = "2.0.1";
+const FIRST_VERSION: &str = "1.0.0";
+
+fn ask(base: &str, version: &str, request: &str) -> String {
     let joint = if base.contains('?') { '&' } else { '?' };
-    format!("{base}{joint}SERVICE=WCS&VERSION=2.0.1&REQUEST={request}")
+    format!("{base}{joint}SERVICE=WCS&VERSION={version}&REQUEST={request}")
+}
+
+fn may_know_another_version(fault: &Fault) -> bool {
+    matches!(fault, Fault::Answered { .. } | Fault::Failed(_) | Fault::Refused(_))
+}
+
+fn in_either_version<T>(ask: impl Fn(&str) -> Result<T, Fault>) -> Result<T, Fault> {
+    ask(VERSION).or_else(|fault| if may_know_another_version(&fault) { ask(FIRST_VERSION).map_err(|_| fault) } else { Err(fault) })
+}
+
+fn tiff_in(body: Vec<u8>) -> Option<Vec<u8>> {
+    if geotiff::is_tiff(&body) {
+        return Some(body);
+    }
+    let find = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).position(|w| w == what);
+    let boundary = body.strip_prefix(b"\r\n").unwrap_or(&body);
+    let boundary = &boundary[..boundary.iter().position(|b| matches!(b, b'\r' | b'\n'))?];
+    if !boundary.starts_with(b"--") {
+        return None;
+    }
+    let mut rest = &body[..];
+    while let Some(at) = find(rest, boundary) {
+        rest = &rest[at + boundary.len()..];
+        let part = &rest[..find(rest, boundary).unwrap_or(rest.len())];
+        let blank = [&b"\r\n\r\n"[..], b"\n\n"].into_iter().filter_map(|gap| find(part, gap).map(|i| i + gap.len())).min();
+        if let Some(content) = blank.map(|i| &part[i..]).filter(|content| geotiff::is_tiff(content)) {
+            return Some(content.to_vec());
+        }
+    }
+    None
 }
 
 fn text(server: &Server, url: &str) -> Result<String, Fault> {
@@ -55,6 +88,7 @@ fn eastward(label: &str) -> Option<bool> {
 
 struct Described {
     id: String,
+    tiff: Option<String>,
     crs: String,
     labels: [String; 2],
     cell: Option<f64>,
@@ -64,15 +98,20 @@ struct Described {
 }
 
 fn describe(server: &Server) -> Result<Described, Fault> {
+    in_either_version(|version| describe_in(server, version))
+}
+
+fn describe_in(server: &Server, version: &str) -> Result<Described, Fault> {
     let id = &server.layer.name;
-    let url = format!("{}&COVERAGEID={id}", ask(&plain(&server.form.url), "DescribeCoverage"));
+    let first = version == FIRST_VERSION;
+    let url = format!("{}&{}={id}", ask(&plain(&server.form.url), version, "DescribeCoverage"), if first { "COVERAGE" } else { "COVERAGEID" });
     let body = text(server, &url)?;
     let doc = roxmltree::Document::parse(&body).map_err(|e| Fault::Failed(format!("WCS DescribeCoverage · {e}")))?;
     let root = doc.root_element();
-    let envelope = named(root, "Envelope").ok_or_else(|| Fault::Failed(format!("{id} · {}", tr("de dienst beschrijft deze dekking niet", "the service does not describe this coverage"))))?;
+    let envelope = named(root, "Envelope").or_else(|| named(root, "EnvelopeWithTimePeriod")).ok_or_else(|| Fault::Failed(format!("{id} · {}", tr("de dienst beschrijft deze dekking niet", "the service does not describe this coverage"))))?;
     let crs = envelope.attribute("srsName").and_then(code_of).ok_or_else(|| Fault::Failed(format!("{id} · {}", tr("geen stelsel in de beschrijving", "no CRS in the description"))))?;
     let listed: Vec<String> = envelope.attribute("axisLabels").or_else(|| named(root, "axisLabels").and_then(|n| n.text())).unwrap_or("x y").split_whitespace().map(str::to_owned).collect();
-    let north_first = crs::northing_first(&crs);
+    let north_first = !first && crs::northing_first(&crs);
     let labels = match (listed.first(), listed.get(1)) {
         (Some(a), Some(b)) => match (eastward(a), eastward(b)) {
             (Some(false), _) | (_, Some(true)) => [b.clone(), a.clone()],
@@ -84,12 +123,19 @@ fn describe(server: &Server) -> Result<Described, Fault> {
     };
     let corners = |name: &str| named(envelope, name).and_then(|n| n.text()).map(numbers).filter(|v| v.len() >= 2);
     let flip = |v: Vec<f64>| if north_first && listed.first().and_then(|l| eastward(l)) != Some(true) { [v[1], v[0]] } else { [v[0], v[1]] };
-    let extent = corners("lowerCorner").zip(corners("upperCorner")).map(|(lo, hi)| {
+    let positions: Vec<Vec<f64>> = envelope.children().filter(|n| n.tag_name().name() == "pos").filter_map(|n| n.text()).map(numbers).filter(|v| v.len() >= 2).collect();
+    let ends = corners("lowerCorner").zip(corners("upperCorner")).or_else(|| Some((positions.first()?.clone(), positions.get(1)?.clone())));
+    let extent = ends.map(|(lo, hi)| {
         let (lo, hi) = (flip(lo), flip(hi));
         [lo[0], lo[1], hi[0], hi[1]]
     });
     let offsets: Vec<Vec<f64>> = root.descendants().filter(|n| n.tag_name().name() == "offsetVector").filter_map(|n| n.text()).map(numbers).collect();
-    let cell = offsets.iter().map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt()).filter(|c| *c > 0.0).reduce(f64::min);
+    let cell = offsets.iter().map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt()).filter(|c| *c > 0.0).reduce(f64::min).or_else(|| {
+        let cells = |name: &str| named(root, name).and_then(|n| n.text()).map(numbers).filter(|v| v.len() >= 2);
+        let (low, high, [w, s, e, n]) = (cells("low")?, cells("high")?, extent?);
+        let across = ((high[0] - low[0]) * (high[1] - low[1])).abs();
+        (across > 0.0).then(|| ((e - w) * (n - s) / across).abs().sqrt())
+    });
     let nodata = root.descendants().find(|n| n.tag_name().name() == "nilValue" || n.tag_name().name() == "NullValue").and_then(|n| n.text()).and_then(|t| t.trim().parse().ok());
     let said: Vec<String> = root.descendants().filter(|n| n.is_element())
         .flat_map(|n| {
@@ -100,7 +146,9 @@ fn describe(server: &Server) -> Result<Described, Fault> {
             out
         })
         .collect();
-    Ok(Described { id: id.clone(), crs, labels, cell, extent, nodata, said: said.join("\n") })
+    let tiff = root.descendants().filter(|n| n.tag_name().name() == "formats").flat_map(|n| n.text().unwrap_or_default().split_whitespace())
+        .find(|f| f.to_ascii_lowercase().contains("tif")).map(str::to_owned);
+    Ok(Described { id: id.clone(), tiff, crs, labels, cell, extent, nodata, said: said.join("\n") })
 }
 
 struct Grid {
@@ -108,6 +156,7 @@ struct Grid {
     format: String,
     band: u32,
     nodata: Vec<f64>,
+    version: &'static str,
 }
 
 impl Coverage for Grid {
@@ -128,22 +177,46 @@ impl Coverage for Grid {
     }
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        let body = match self.fetched(server, self.version, b, cell) {
+            Err(fault) if self.version == VERSION && may_know_another_version(&fault) => {
+                if let Some(tiff) = describe_in(server, FIRST_VERSION).ok().and_then(|d| d.tiff) {
+                    self.described.tiff = Some(tiff);
+                }
+                let body = self.fetched(server, FIRST_VERSION, b, cell).map_err(|_| fault)?;
+                self.version = FIRST_VERSION;
+                body
+            }
+            answered => answered?,
+        };
+        let empty: Vec<f64> = self.nodata.iter().copied().chain(self.described.nodata).collect();
+        let (raw, _) = geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?;
+        Ok(vec![raw])
+    }
+}
+
+impl Grid {
+    fn fetched(&self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
         let d = &self.described;
         let [x, y] = &d.labels;
-        let mut url = format!("{}&COVERAGEID={}&SUBSET={x}({},{})&SUBSET={y}({},{})&FORMAT={}", ask(&plain(&server.form.url), "GetCoverage"), d.id, b[0], b[2], b[1], b[3], self.format);
-        if let Some(native) = d.cell.or(server.form.cell) {
-            if cell > native * 1.01 {
-                url.push_str(&format!("&SCALEFACTOR={}", native / cell));
-            }
+        let native = d.cell.or(server.form.cell);
+        let base = ask(&plain(&server.form.url), version, "GetCoverage");
+        let mut url = if version == FIRST_VERSION {
+            let step = native.map_or(cell, |native| cell.max(native));
+            let format = d.tiff.as_deref().unwrap_or("GeoTIFF");
+            format!("{base}&COVERAGE={}&CRS={}&BBOX={},{},{},{}&RESX={step}&RESY={step}&FORMAT={format}", d.id, d.crs, b[0], b[1], b[2], b[3])
+        } else {
+            format!("{base}&COVERAGEID={}&SUBSET={x}({},{})&SUBSET={y}({},{})&FORMAT={}", d.id, b[0], b[2], b[1], b[3], self.format)
+        };
+        if let Some(native) = native.filter(|native| version != FIRST_VERSION && cell > native * 1.01) {
+            url.push_str(&format!("&SCALEFACTOR={}", native / cell));
         }
-        let fetched = server.get(&url)?;
-        if !geotiff::is_tiff(&fetched.body) {
-            let body = http::decode_text(fetched.body);
-            return Err(Fault::Failed(http::service_error(&body).unwrap_or_else(|| format!("WCS {} · {}", d.id, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))));
+        let answer = server.get(&url)?.body;
+        let said = (!geotiff::is_tiff(&answer)).then(|| http::service_error(&String::from_utf8_lossy(&answer[..answer.len().min(1 << 16)]))).flatten();
+        match (tiff_in(answer), said) {
+            (Some(tiff), _) => Ok(tiff),
+            (None, Some(said)) => Err(Fault::Failed(said)),
+            (None, None) => Err(Fault::Failed(format!("WCS {} · {}", d.id, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))),
         }
-        let empty: Vec<f64> = self.nodata.iter().copied().chain(d.nodata).collect();
-        let (raw, _) = geotiff::decode(&fetched.body, self.band, &empty).map_err(Fault::Failed)?;
-        Ok(vec![raw])
     }
 }
 
@@ -151,7 +224,7 @@ impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         let described = describe(server)?;
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| "image/tiff".into());
-        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form) }))
+        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form), version: VERSION }))
     }
 }
 
@@ -179,27 +252,35 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let body = text(server, &ask(&plain(&server.form.url), "GetCapabilities"))?;
-        let doc = roxmltree::Document::parse(&body).map_err(|e| Fault::Failed(format!("WCS GetCapabilities · {e}")))?;
-        Ok(doc.descendants().filter(|n| n.tag_name().name() == "CoverageSummary").filter_map(|n| {
-            let name = named(n, "CoverageId").or_else(|| named(n, "Identifier")).and_then(|c| c.text())?.trim().to_owned();
-            let title = named(n, "Title").and_then(|t| t.text()).unwrap_or_default().trim().to_owned();
-            let corner = |b: roxmltree::Node, tag: &str| named(b, tag).and_then(|t| t.text()).map(numbers).filter(|v| v.len() >= 2);
-            let extent = named(n, "WGS84BoundingBox").and_then(|b| {
-                let lo = corner(b, "LowerCorner")?;
-                let hi = corner(b, "UpperCorner")?;
-                Some([lo[0], lo[1], hi[0], hi[1]])
-            });
-            Some(Offered { name, title, extent, ..Offered::default() })
-        }).collect())
+        in_either_version(|version| offered(&text(server, &ask(&plain(&server.form.url), version, "GetCapabilities"))?))
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let d = describe(server)?;
-        Ok(Offered { name: d.id.clone(), title: d.id, crs: vec![d.crs.clone()], storage: Some(d.crs), extent: d.extent, said: d.said, ..Offered::default() })
+        let extent = d.extent.and_then(|bbox| Area { crs: d.crs.clone(), bbox }.lonlat());
+        Ok(Offered { name: d.id.clone(), title: d.id, crs: vec![d.crs.clone()], storage: Some(d.crs), extent, said: d.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {
         Some(self)
     }
+}
+
+fn offered(body: &str) -> Result<Vec<Offered>, Fault> {
+    let doc = roxmltree::Document::parse(body).map_err(|e| Fault::Failed(format!("WCS GetCapabilities · {e}")))?;
+    Ok(doc.descendants().filter(|n| matches!(n.tag_name().name(), "CoverageSummary" | "CoverageOfferingBrief")).filter_map(|n| {
+        let name = named(n, "CoverageId").or_else(|| named(n, "Identifier")).or_else(|| named(n, "name")).and_then(|c| c.text())?.trim().to_owned();
+        let title = named(n, "Title").or_else(|| named(n, "label")).and_then(|t| t.text()).unwrap_or_default().trim().to_owned();
+        let corner = |b: roxmltree::Node, tag: &str| named(b, tag).and_then(|t| t.text()).map(numbers).filter(|v| v.len() >= 2);
+        let extent = named(n, "WGS84BoundingBox").and_then(|b| {
+            let lo = corner(b, "LowerCorner")?;
+            let hi = corner(b, "UpperCorner")?;
+            Some([lo[0], lo[1], hi[0], hi[1]])
+        }).or_else(|| {
+            let mut ends = named(n, "lonLatEnvelope")?.children().filter(|c| c.tag_name().name() == "pos").filter_map(|c| c.text()).map(numbers).filter(|v| v.len() >= 2);
+            let (lo, hi) = (ends.next()?, ends.next()?);
+            Some([lo[0], lo[1], hi[0], hi[1]])
+        });
+        Some(Offered { name, title, extent, ..Offered::default() })
+    }).collect())
 }

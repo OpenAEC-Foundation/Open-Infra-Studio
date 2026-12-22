@@ -322,7 +322,7 @@ pub fn digest_of(form: &Value) -> String {
 fn without_stamp(form: &Value) -> Value {
     let mut bare = form.clone();
     if let Some(form) = bare.as_object_mut() {
-        for told in ["countries", "label", "finest"] {
+        for told in ["countries", "label", "finest", "first_choice"] {
             form.remove(told);
         }
         if let Some(limits) = form.get_mut("limits").and_then(Value::as_object_mut) {
