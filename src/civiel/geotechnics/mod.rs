@@ -15,6 +15,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 use super::Ctx;
 use crate::gis::bro::{self, Kind};
 use crate::gis::crs::XY;
+use crate::gis::site::Metric;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use model::{Band, Column, Layer, Model, Subsoil};
@@ -42,13 +43,14 @@ pub const MIN_DEPTH: f64 = 2.0;
 
 pub const THIN: f64 = 0.2;
 
-pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: usize, min_layer: f64, progress: &dyn Fn(String)) -> Result<(Vec<Column>, Vec<String>), String> {
+pub fn collect_near(ctx: &Ctx, line: &[Metric], kinds: &[Kind], radius: f64, max: usize, min_layer: f64, progress: &dyn Fn(String)) -> Result<(Vec<Column>, Vec<String>), String> {
     let site = ctx.site.clone().ok_or_else(|| tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)").to_string())?;
     if line.is_empty() {
         return Err(tr("geen lijn", "no line").into());
     }
     let b = line.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let b = [b[0] - radius, b[1] - radius, b[2] + radius, b[3] + radius];
+    let ([w, s], [e, n]) = (ctx.coordinates(Metric::from_metres([b[0] - radius, b[1] - radius])), ctx.coordinates(Metric::from_metres([b[2] + radius, b[3] + radius])));
+    let b = [w, s, e, n];
     let rd = if site.crs == "EPSG:28992" { b } else { crate::gis::site::envelope(b, &crate::gis::crs::Transformer::new(&site.crs, "EPSG:28992")?)? };
     let ll = crate::gis::site::envelope(rd, &crate::gis::crs::Transformer::new("EPSG:28992", "EPSG:4326")?)?;
     let to = crate::gis::vector::data_to_site(&site, "EPSG:28992", &[])?;
@@ -59,13 +61,13 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
         progress(format!("BRO: {}…", kind.label()));
         let found = bro::search(*kind, ll)?;
         skipped.extend(found.warnings);
-        let mut near: Vec<(bro::Point, XY, f64, f64)> = found
+        let mut near: Vec<(bro::Point, Metric, f64, f64)> = found
             .points
             .into_iter()
             .filter(|p| !p.deregistered)
             .filter_map(|p| {
                 let at_rd = p.rd.or_else(|| p.lonlat.and_then(|l| crate::gis::crs::transform("EPSG:4258", "EPSG:28992", l).ok()))?;
-                let q = to(at_rd)?;
+                let q = ctx.metric(to(at_rd)?);
                 let (s, off) = model::station_offset(line, q);
                 (off.abs() <= radius).then_some((p, q, s, off))
             })
@@ -95,7 +97,7 @@ pub fn collect_near(ctx: &Ctx, line: &[XY], kinds: &[Kind], radius: f64, max: us
                     if bron.is_none() {
                         bron = Some(super::hoogtebron(ctx)?);
                     }
-                    match bron.as_mut().and_then(|b| b.height(ctx.to_drawing(q))) {
+                    match bron.as_mut().and_then(|b| b.height(ctx.drawn_at(q))) {
                         Some(z) => z,
                         None => {
                             skipped.push(format!("{}: {}", head.id, tr("geen maaiveldhoogte", "no surface level")));
@@ -161,7 +163,7 @@ pub struct SoilArgs {
     pub min_layer: f64,
 }
 
-pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[XY], as_line: bool, progress: &dyn Fn(String)) -> Result<Subsoil, String> {
+pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[Metric], as_line: bool, progress: &dyn Fn(String)) -> Result<Subsoil, String> {
     let fresh = |codes: Vec<String>| units_of(codes.iter().map(String::as_str), &args.overrides);
     match &args.choice {
         SoilChoice::Layers(tops, base) => {
@@ -216,10 +218,10 @@ pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[XY], as_line: bool, progress:
     }
 }
 
-fn centroid(pts: &[XY]) -> XY {
+fn centroid(pts: &[Metric]) -> Metric {
     let n = pts.len().max(1) as f64;
     let s = pts.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0], a[1] + p[1]]);
-    [s[0] / n, s[1] / n]
+    Metric::from_metres([s[0] / n, s[1] / n])
 }
 
 pub fn band_polygons(samples: &[(f64, Vec<Band>)]) -> Vec<(String, Vec<XY>)> {

@@ -7,6 +7,7 @@ use super::{coloured, disclaimer, num, side_text, tf, SoilArgs};
 use crate::civiel::terrein::Tin;
 use crate::civiel::{api, nice_step, record, v3, Ctx, Out};
 use crate::gis::crs::XY;
+use crate::gis::site::Metric;
 use crate::lang::tr;
 use crate::nlcs::{Element, LayerSpec};
 
@@ -35,7 +36,7 @@ pub struct Request {
     pub bands: usize,
 }
 
-fn inside(poly: &[XY], p: XY) -> bool {
+fn inside(poly: &[Metric], p: Metric) -> bool {
     let mut c = false;
     let n = poly.len();
     for i in 0..n {
@@ -61,26 +62,26 @@ fn square(c: XY, h: f64, layer: &str) -> EntityType {
     e
 }
 
-fn contours(vals: &[Vec<Option<f64>>], level: f64, origin: XY, cell: f64) -> Vec<Vec<XY>> {
+fn contours(vals: &[Vec<Option<f64>>], level: f64, origin: Metric, cell: f64) -> Vec<Vec<Metric>> {
     use std::collections::HashMap;
     let level = level + 1e-9 * (1.0 + level.abs());
     let ny = vals.len();
     let nx = vals.first().map(|r| r.len()).unwrap_or(0);
-    let p = |i: usize, j: usize| [origin[0] + i as f64 * cell, origin[1] + j as f64 * cell];
+    let p = |i: usize, j: usize| origin.moved(i as f64 * cell, j as f64 * cell);
     type Edge = (usize, usize, bool);
-    let mut segs: Vec<((Edge, XY), (Edge, XY))> = Vec::new();
+    let mut segs: Vec<((Edge, Metric), (Edge, Metric))> = Vec::new();
     for j in 0..ny.saturating_sub(1) {
         for i in 0..nx.saturating_sub(1) {
             let (Some(a), Some(b), Some(c), Some(d)) = (vals[j][i], vals[j][i + 1], vals[j + 1][i + 1], vals[j + 1][i]) else { continue };
             let corners = [((i, j), a), ((i + 1, j), b), ((i + 1, j + 1), c), ((i, j + 1), d)];
-            let mut cross: Vec<(Edge, XY)> = Vec::new();
+            let mut cross: Vec<(Edge, Metric)> = Vec::new();
             for e in 0..4 {
                 let ((qa, va), (qb, vb)) = (corners[e], corners[(e + 1) % 4]);
                 if (va < level) != (vb < level) {
                     let t = (level - va) / (vb - va);
                     let (pa, pb) = (p(qa.0, qa.1), p(qb.0, qb.1));
                     let lo = if (qa.1, qa.0) <= (qb.1, qb.0) { qa } else { qb };
-                    cross.push(((lo.0, lo.1, qa.1 == qb.1), [pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1])]));
+                    cross.push(((lo.0, lo.1, qa.1 == qb.1), pa.towards(pb, t)));
                 }
             }
             if cross.len() == 2 {
@@ -103,7 +104,7 @@ fn contours(vals: &[Vec<Option<f64>>], level: f64, origin: XY, cell: f64) -> Vec
             continue;
         }
         used[first] = true;
-        let mut line: std::collections::VecDeque<(Edge, XY)> = [segs[first].0, segs[first].1].into_iter().collect();
+        let mut line: std::collections::VecDeque<(Edge, Metric)> = [segs[first].0, segs[first].1].into_iter().collect();
         for forward in [true, false] {
             loop {
                 let end = if forward { line.back() } else { line.front() }.map(|e| e.0).unwrap();
@@ -127,13 +128,14 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Fill::Design(_) => Some(Tin::design(&doc)?.ok_or_else(|| tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE): maak eerst een ontwerp of geef GEBIED= HOOGTE=", "no design surface (N-…-OG-TRIANGULATIE): make a design first or give GEBIED= HOOGTE=").to_string())?),
         Fill::Area(..) => None,
     };
-    let outline = match &req.fill {
-        Fill::Area(p, _) => Some(p.clone()),
-        Fill::Design(p) => p.clone(),
+    let given = match &req.fill {
+        Fill::Area(p, _) => Some(p),
+        Fill::Design(p) => p.as_ref(),
     };
-    let reach = match (outline, &design) {
+    let poly: Option<Vec<Metric>> = given.map(|p| p.iter().map(|q| ctx.metric(*q)).collect());
+    let reach = match (&poly, &design) {
         (Some(p), _) => {
-            let d: Vec<XY> = p.iter().map(|q| ctx.to_drawing(*q)).collect();
+            let d: Vec<XY> = p.iter().map(|q| ctx.drawn_at(*q)).collect();
             Some(d.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]))
         }
         (None, Some(t)) => Some(t.extent()),
@@ -144,15 +146,11 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Some(b) => crate::civiel::levering::Scope::Area([b[0] - m, b[1] - m, b[2] + m, b[3] + m]),
         None => crate::civiel::levering::Scope::All,
     };
-    let poly = match &req.fill {
-        Fill::Area(p, _) => Some(p.clone()),
-        Fill::Design(p) => p.clone(),
-    };
     let ext = match (&poly, &design) {
         (Some(p), _) => p.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]),
         (None, Some(t)) => {
             let e = t.extent();
-            let (a, b) = (ctx.from_drawing([e[0], e[1]]), ctx.from_drawing([e[2], e[3]]));
+            let (a, b) = (ctx.metric_at([e[0], e[1]]), ctx.metric_at([e[2], e[3]]));
             [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
         }
         (None, None) => return Err("GEBIED=".into()),
@@ -165,11 +163,11 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         cell = nice_step(cell * 1.5);
     }
     let (nx, ny) = grid_n(cell);
-    let origin = [ext[0] - margin, ext[1] - margin];
-    let at = |i: usize, j: usize| [origin[0] + i as f64 * cell, origin[1] + j as f64 * cell];
-    let samples = |c: XY| -> Vec<XY> {
+    let origin = Metric::from_metres([ext[0] - margin, ext[1] - margin]);
+    let at = |i: usize, j: usize| origin.moved(i as f64 * cell, j as f64 * cell);
+    let samples = |c: Metric| -> Vec<Metric> {
         (0..9)
-            .map(|n| [c[0] + ((n / 3) as f64 - 1.0) * cell / 3.0, c[1] + ((n % 3) as f64 - 1.0) * cell / 3.0])
+            .map(|n| c.moved(((n / 3) as f64 - 1.0) * cell / 3.0, ((n % 3) as f64 - 1.0) * cell / 3.0))
             .filter(|p| poly.as_ref().is_none_or(|q| inside(q, *p)))
             .collect()
     };
@@ -177,9 +175,9 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     for j in 0..ny {
         for i in 0..nx {
             let c = at(i, j);
-            reads.push(ctx.to_drawing(c));
+            reads.push(ctx.drawn_at(c));
             if let Some(t) = &design {
-                reads.extend(samples(c).into_iter().map(|p| ctx.to_drawing(p)).filter(|d| t.height(*d).is_some()));
+                reads.extend(samples(c).into_iter().map(|p| ctx.drawn_at(p)).filter(|d| t.height(*d).is_some()));
             }
         }
     }
@@ -200,8 +198,8 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         Ok(b)
     });
     let mut bron = if existing.is_none() { Some(fallback?) } else { fallback.ok() };
-    let mut ground_at = |p: XY| -> Option<f64> {
-        let d = ctx.to_drawing(p);
+    let mut ground_at = |p: Metric| -> Option<f64> {
+        let d = ctx.drawn_at(p);
         existing.as_ref().and_then(|t| t.height(d)).map(|z| z / f).or_else(|| bron.as_mut().and_then(|b| b.height(d)))
     };
     progress(tr("Ophoging per cel…", "Fill per cell…").into());
@@ -217,7 +215,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             for p in samples(c) {
                 sum += match (&req.fill, &design) {
                     (Fill::Area(_, h), _) => *h,
-                    (Fill::Design(_), Some(t)) => match (t.height(ctx.to_drawing(p)), ground_at(p)) {
+                    (Fill::Design(_), Some(t)) => match (t.height(ctx.drawn_at(p)), ground_at(p)) {
                         (Some(zd), Some(zg)) => (zd / f - zg).max(0.0),
                         _ => 0.0,
                     },
@@ -237,9 +235,9 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         return Err(tr("geen ophoging: het ontwerp ligt nergens boven het bestaande maaiveld", "no fill: the design lies nowhere above the existing ground").into());
     }
     progress(tr("Grondopbouw…", "Soil…").into());
-    let outline: Vec<XY> = match &poly {
+    let outline: Vec<Metric> = match &poly {
         Some(p) => p.clone(),
-        None => vec![[ext[0], ext[1]], [ext[2], ext[1]], [ext[2], ext[3]], [ext[0], ext[3]], [ext[0], ext[1]]],
+        None => [[ext[0], ext[1]], [ext[2], ext[1]], [ext[2], ext[3]], [ext[0], ext[3]], [ext[0], ext[1]]].map(Metric::from_metres).to_vec(),
     };
     let sub = super::subsoil(&ctx, &req.soil, &outline, false, progress)?;
     let t_end = req.years.max(0.01) * YEAR;
@@ -266,7 +264,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     if max <= 0.0 {
         return Err(tr("geen zetting berekend (geen grond onder de ophoging?)", "no settlement computed (no soil under the fill?)").into());
     }
-    let (ci, cj) = match req.point {
+    let (ci, cj) = match req.point.map(|p| ctx.metric(p)) {
         Some(p) => (((p[0] - origin[0]) / cell).round().clamp(0.0, (nx - 1) as f64) as usize, ((p[1] - origin[1]) / cell).round().clamp(0.0, (ny - 1) as f64) as usize),
         None => {
             let mut best = (0, 0, f64::MIN);
@@ -283,6 +281,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         }
     };
     let cp = at(ci, cj);
+    let [cx, cy] = ctx.coordinates(cp);
     let zg = grounds[cj][ci].ok_or_else(|| tr("geen maaiveldhoogte in het gekozen punt", "no ground level at the chosen point").to_string())?;
     let detail = point(&sub, &rects, cp, zg, req.water, req.method, t_end).ok_or("point")?;
     let bands = model::merge_thin(model::clip_to_surface(&sub.at(cp), zg), super::THIN);
@@ -313,11 +312,11 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             }
             let b = ((v / step).floor() as usize).min(n_bands - 1);
             counts[b] += 1;
-            out.put(&band_layers[b], [square(ctx.to_drawing(at(i, j)), half, &band_layers[b].name)]);
+            out.put(&band_layers[b], [square(ctx.drawn_at(at(i, j)), half, &band_layers[b].name)]);
         }
     }
     let data = record(&[("zetting", tr("zettingskaart", "settlement map").into()), ("methode", format!("{:?}", req.method)), ("tijd_jaar", format!("{}", req.years)), ("gamma_kn_m3", format!("{}", req.gamma))]);
-    out.put(&fill_l, [coloured(outline.iter().map(|p| ctx.to_drawing(*p)).collect(), true, &fill_l, k, None, Some(&data))]);
+    out.put(&fill_l, [coloured(outline.iter().map(|p| ctx.drawn_at(*p)).collect(), true, &fill_l, k, None, Some(&data))]);
     let mut contour_count = 0;
     for b in 1..n_bands {
         let level = b as f64 * step;
@@ -325,7 +324,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             if line.len() < 2 {
                 continue;
             }
-            let pts: Vec<XY> = line.iter().map(|p| ctx.to_drawing(*p)).collect();
+            let pts: Vec<XY> = line.iter().map(|p| ctx.drawn_at(*p)).collect();
             let mid = pts[pts.len() / 2];
             out.put(&g_l, [coloured(pts, false, &g_l, k, None, None)]);
             let mut t = ctx.text(mid, &format!("{} mm", num(level * 1000.0, 0)), 1.8, 0.0, &t_l, None);
@@ -339,19 +338,20 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     for (j, row) in total.iter().enumerate() {
         for (i, v) in row.iter().enumerate() {
             let p = at(i, j);
-            values.push(serde_json::json!({"x": p[0], "y": p[1], "ground": grounds[j][i], "fill_m": thick[j][i], "primary_m": results[j * nx + i].map(|r| r.0), "settlement_m": v}));
+            let [x, y] = ctx.coordinates(p);
+            values.push(serde_json::json!({"x": x, "y": y, "ground": grounds[j][i], "fill_m": thick[j][i], "primary_m": results[j * nx + i].map(|r| r.0), "settlement_m": v}));
             if let Some(v) = v {
                 if i % every == 0 && j % every == 0 && *v >= 0.0005 {
-                    let mut t = ctx.text(ctx.to_drawing(p), &num(v * 1000.0, 0), 1.5, 0.0, &t_l, None);
+                    let mut t = ctx.text(ctx.drawn_at(p), &num(v * 1000.0, 0), 1.5, 0.0, &t_l, None);
                     t.common_mut().color = Color::Rgb { r: 30, g: 30, b: 30 };
                     out.put(&t_l, [t]);
                 }
             }
         }
     }
-    let pd = ctx.to_drawing(cp);
+    let pd = ctx.drawn_at(cp);
     out.put(&g_l, crate::emit::markers(&[pd], &g_l.name, 1.5 * k, None));
-    let right = ctx.to_drawing([ext[2] + margin, ext[3] + margin]);
+    let right = ctx.drawn_at(Metric::from_metres([ext[2] + margin, ext[3] + margin]));
     let clear = ctx.site.as_ref().map(|site| site.drawing_rect(f)).filter(|r| right[0] <= r[2] && right[1] <= r[3] + 1.0);
     let lx = clear.map(|r| r[2]).unwrap_or(right[0]).max(right[0]) + 12.0 * k;
     let mut ly = right[1];
@@ -394,7 +394,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         out.put(&t_l, [side_text(&ctx, [g0x - 1.5 * k, ty(s)], &format!("{} mm", num(s * 1000.0, 0)), 1.5, &t_l, true)]);
     }
     out.put(&g_l, [coloured(curve.iter().map(|(d, s)| [tx(*d), ty(*s)]).collect(), false, &g_l, k, Some((200, 30, 30)), None)]);
-    out.put(&t_l, [side_text(&ctx, [g0x, g0y + gh + 4.0 * k], &tf!("Zetting – tijd in {}, {}", "Settlement – time at {}, {}", format!("{:.0}, {:.0}", cp[0], cp[1]), format!("{} mm", num(detail.total * 1000.0, 0))), 2.0, &t_l, false)]);
+    out.put(&t_l, [side_text(&ctx, [g0x, g0y + gh + 4.0 * k], &tf!("Zetting – tijd in {}, {}", "Settlement – time at {}, {}", format!("{cx:.0}, {cy:.0}"), format!("{} mm", num(detail.total * 1000.0, 0))), 2.0, &t_l, false)]);
     let handles = out.write_handles(tr("Zettingskaart", "Settlement map"))?;
     api::note("method", format!("{:?}", req.method));
     api::note("years", req.years);
@@ -407,11 +407,11 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     api::note("band_step_m", step);
     api::note("contours", contour_count);
     api::note("values", values);
-    api::note("point", serde_json::json!({"x": cp[0], "y": cp[1], "ground": zg, "water": water, "primary_m": detail.primary, "total_m": detail.total, "layers": detail.layers, "packages": detail.packages}));
+    api::note("point", serde_json::json!({"x": cx, "y": cy, "ground": zg, "water": water, "primary_m": detail.primary, "total_m": detail.total, "layers": detail.layers, "packages": detail.packages}));
     api::note("curve", curve.iter().map(|(d, s)| serde_json::json!({"days": d, "settlement_m": s})).collect::<Vec<_>>());
     api::note("soil", sub.describe());
     api::note("units", serde_json::to_value(sub.units()).unwrap_or_default());
-    let lo = ctx.to_drawing([ext[0] - margin, ext[1] - margin]);
+    let lo = ctx.drawn_at(origin);
     api::note("extent", serde_json::json!([lo[0], (g0y - 8.0 * k).min(lo[1]), (g0x + gw).max(lx + 110.0 * k), right[1] + 6.0 * k]));
     api::note("map_extent", serde_json::json!([lo[0], lo[1], right[0], right[1]]));
     api::note("graph_extent", serde_json::json!([g0x - 15.0 * k, g0y - 8.0 * k, g0x + gw + 4.0 * k, g0y + gh + 8.0 * k]));
@@ -425,8 +425,8 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
         num(max * 1000.0, 0),
         tr("in het punt", "at the point"),
         num(detail.total * 1000.0, 0),
-        cp[0],
-        cp[1],
+        cx,
+        cy,
         num(t90 / 365.25, 1),
         tr("jaar", "years"),
         nx * ny,
@@ -437,7 +437,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     ))
 }
 
-fn point(sub: &Subsoil, rects: &[Rect], p: XY, zg: f64, water: Water, method: Method, t_end: f64) -> Option<settlement::PointResult> {
+fn point(sub: &Subsoil, rects: &[Rect], p: Metric, zg: f64, water: Water, method: Method, t_end: f64) -> Option<settlement::PointResult> {
     let bands = model::merge_thin(model::clip_to_surface(&sub.at(p), zg), super::THIN);
     if bands.is_empty() {
         return None;
@@ -460,11 +460,12 @@ mod tests {
     fn contours_of_a_cone() {
         let n = 21;
         let vals: Vec<Vec<Option<f64>>> = (0..n).map(|j| (0..n).map(|i| Some(10.0 - ((i as f64 - 10.0).hypot(j as f64 - 10.0)))).collect()).collect();
-        let lines = contours(&vals, 5.0, [0.0, 0.0], 1.0);
+        let lines = contours(&vals, 5.0, Metric::default(), 1.0);
         assert_eq!(lines.len(), 1);
         let l = &lines[0];
         assert!(l.iter().all(|p| ((p[0] - 10.0).hypot(p[1] - 10.0) - 5.0).abs() < 0.2));
-        assert!(inside(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], [5.0, 5.0]));
-        assert!(!inside(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], [15.0, 5.0]));
+        let square = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]].map(Metric::from_metres);
+        assert!(inside(&square, Metric::from_metres([5.0, 5.0])));
+        assert!(!inside(&square, Metric::from_metres([15.0, 5.0])));
     }
 }

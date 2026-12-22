@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::soil::{self, Main, Params};
-use crate::gis::crs::XY;
+use crate::gis::site::Metric;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
@@ -28,7 +28,7 @@ pub struct Column {
     pub kind: String,
     pub station: f64,
     pub offset: f64,
-    pub xy: XY,
+    pub xy: Metric,
     pub surface: f64,
     pub end: f64,
     pub layers: Vec<Layer>,
@@ -37,7 +37,7 @@ pub struct Column {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Model {
     pub name: String,
-    pub line: Vec<XY>,
+    pub line: Vec<Metric>,
     pub start_station: f64,
     pub columns: Vec<Column>,
     pub base: f64,
@@ -165,7 +165,7 @@ pub fn between(a: &[Band], b: &[Band], pairs: &[(Option<usize>, Option<usize>)],
     out
 }
 
-pub fn station_offset(line: &[XY], p: XY) -> (f64, f64) {
+pub fn station_offset(line: &[Metric], p: Metric) -> (f64, f64) {
     let mut best = (f64::MAX, 0.0, 0.0);
     let mut run = 0.0;
     for w in line.windows(2) {
@@ -189,10 +189,10 @@ pub fn station_offset(line: &[XY], p: XY) -> (f64, f64) {
 
 impl Model {
     pub fn length(&self) -> f64 {
-        self.line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+        self.line.windows(2).map(|w| w[0].distance(w[1])).sum()
     }
 
-    pub fn station_offset(&self, p: XY) -> (f64, f64) {
+    pub fn station_offset(&self, p: Metric) -> (f64, f64) {
         station_offset(&self.line, p)
     }
 
@@ -213,7 +213,7 @@ impl Model {
         between(&a, &b, &align(&a, &b), (s - cols[k].station) / span)
     }
 
-    pub fn at_point(&self, p: XY) -> Vec<Band> {
+    pub fn at_point(&self, p: Metric) -> Vec<Band> {
         self.at_station(self.station_offset(p).0)
     }
 
@@ -230,7 +230,7 @@ pub enum Subsoil {
 }
 
 impl Subsoil {
-    pub fn at(&self, p: XY) -> Vec<Band> {
+    pub fn at(&self, p: Metric) -> Vec<Band> {
         match self {
             Subsoil::Model(m) => m.at_point(p),
             Subsoil::Layers { tops, base, .. } => {
@@ -245,7 +245,7 @@ impl Subsoil {
             }
             Subsoil::Nearest { columns, base, .. } => columns
                 .iter()
-                .min_by(|a, b| (a.xy[0] - p[0]).hypot(a.xy[1] - p[1]).total_cmp(&(b.xy[0] - p[0]).hypot(b.xy[1] - p[1])))
+                .min_by(|a, b| a.xy.distance(p).total_cmp(&b.xy.distance(p)))
                 .map(|c| units(c, *base))
                 .unwrap_or_default(),
         }
@@ -406,7 +406,7 @@ mod tests {
             kind: "input".into(),
             station,
             offset: 0.0,
-            xy: [station, 0.0],
+            xy: Metric::from_metres([station, 0.0]),
             surface: layers[0].0,
             end: layers[layers.len() - 1].1,
             layers: layers.iter().map(|(t, b, c)| Layer { top: *t, bottom: *b, code: c.to_string(), qc: None, description: String::new() }).collect(),
@@ -415,7 +415,7 @@ mod tests {
 
     fn model(cols: Vec<Column>) -> Model {
         let base = cols.iter().map(|c| c.end).fold(f64::MAX, f64::min);
-        Model { name: "t".into(), line: vec![[0.0, 0.0], [100.0, 0.0]], start_station: 0.0, columns: cols, base, units: BTreeMap::new(), source: String::new() }
+        Model { name: "t".into(), line: vec![Metric::default(), Metric::from_metres([100.0, 0.0])], start_station: 0.0, columns: cols, base, units: BTreeMap::new(), source: String::new() }
     }
 
     #[test]
@@ -467,9 +467,9 @@ mod tests {
         assert_eq!(lt[1], (-2.5, "veen_slap".to_string()));
         assert!(parse_layers("0:klei_schoon_slap;1:veen_slap").is_err());
         let s = Subsoil::Layers { tops: lt, base: -20.0, units: BTreeMap::new() };
-        let b = clip_to_surface(&s.at([0.0, 0.0]), 1.2);
+        let b = clip_to_surface(&s.at(Metric::default()), 1.2);
         assert_eq!((b[0].top, b.len(), b[2].bottom), (1.2, 3, -20.0));
-        assert_eq!(clip_to_surface(&s.at([0.0, 0.0]), -3.0)[0].code, "veen_slap");
+        assert_eq!(clip_to_surface(&s.at(Metric::default()), -3.0)[0].code, "veen_slap");
         let b = |t: f64, m: f64, c: &str| Band { top: t, bottom: m, code: c.into() };
         let m = merge_thin(vec![b(6.0, 5.94, "veen_slap"), b(5.94, -3.0, "zand_schoon_matig"), b(-3.0, -3.1, "klei_schoon_slap"), b(-3.1, -9.0, "zand_schoon_matig")], 0.2);
         assert_eq!(m, vec![b(6.0, -9.0, "zand_schoon_matig")]);

@@ -40,7 +40,7 @@ use crate::basisdata::NlcsOptions;
 use crate::bridge;
 use crate::gis::terrain::{Model, Source};
 use crate::gis::crs::{self, XY};
-use crate::gis::site::Site;
+use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
 
 #[derive(Clone, Debug)]
@@ -142,6 +142,22 @@ impl Ctx {
             Some(s) => s.from_drawing(p, self.f),
             None => [p[0] / self.f, p[1] / self.f],
         }
+    }
+
+    pub fn metric(&self, coordinates: XY) -> Metric {
+        self.site.as_ref().map_or(Metric::from_metres(coordinates), |s| s.metric(coordinates))
+    }
+
+    pub fn coordinates(&self, place: Metric) -> XY {
+        self.site.as_ref().map_or(place.metres(), |s| s.coordinates(place))
+    }
+
+    pub fn metric_at(&self, drawn: XY) -> Metric {
+        self.metric(self.from_drawing(drawn))
+    }
+
+    pub fn drawn_at(&self, place: Metric) -> XY {
+        self.to_drawing(self.coordinates(place))
     }
 
     pub fn layer(&self, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
