@@ -23,9 +23,9 @@ pub struct InfraPage {
     update: String,
     message: String,
 }
-fn run(command: String) {
+fn place(arguments: String) {
     crate::bridge::spawn_command(move || {
-        if let Err(e) = crate::bridge::execute(&command) {
+        if let Err(e) = infra::commands::place_by_hand(&arguments) {
             crate::bridge::error(&e);
         }
     });
@@ -119,16 +119,16 @@ impl InfraPage {
                     });
                     let allowed=item.conflicts.is_empty()||self.confirm;
                     ui.horizontal_wrapped(|ui|{
-                        if ui.add_enabled(allowed,egui::Button::new(tr("In tekening aanwijzen","Pick in drawing"))).clicked(){run(self.command(item,false));self.message=tr("Wijs punten aan in de tekening; Enter voltooit de plaatsing.","Pick points in the drawing; Enter completes placement.").into();}
-                        if ui.add_enabled(allowed&&(!self.at.trim().is_empty()||!self.connect.trim().is_empty()),egui::Button::new(tr("Plaatsen / aansluiten","Place / connect"))).clicked(){run(self.command(item,true));self.message=tr("Plaatsingsopdracht verstuurd; resultaat verschijnt in de CAD-opdrachtregel.","Placement sent; the CAD command line reports the result.").into();}
+                        if ui.add_enabled(allowed,egui::Button::new(tr("In tekening aanwijzen","Pick in drawing"))).clicked(){place(self.arguments(item,false));self.message=match item.kind.as_str(){"line"|"area"=>tr("Klik de hoekpunten in de tekening; Enter voltooit de plaatsing.","Click the vertices in the drawing; Enter completes placement."),_=>tr("Klik in de tekening de plaats en daarna de richting; Enter voltooit de plaatsing.","Click the position and then the direction in the drawing; Enter completes placement.")}.into();}
+                        if ui.add_enabled(allowed&&(!self.at.trim().is_empty()||!self.connect.trim().is_empty()),egui::Button::new(tr("Plaatsen / aansluiten","Place / connect"))).clicked(){place(self.arguments(item,true));self.message=tr("Plaatsingsopdracht verstuurd; resultaat verschijnt in de CAD-opdrachtregel.","Placement sent; the CAD command line reports the result.").into();}
                     });
                     ui.collapsing(tr("Bestaand object bijwerken","Update an existing object"),|ui|{
                         ui.label(tr("Instantie-ID; gebruik hetzelfde onderdeeltype","Instance ID; use the same item type"));ui.text_edit_singleline(&mut self.update);
                         if ui.add_enabled(!self.update.trim().is_empty()&&allowed,egui::Button::new(tr("Parameters en aangesloten onderdelen bijwerken","Update parameters and connected objects"))).clicked(){
-                            let mut cmd=format!("GIS_INFRA_UPDATE INSTANCE={}",self.update.trim());
+                            let mut cmd=format!("INSTANCE={}",self.update.trim());
                             for(k,v)in &self.p.values{cmd.push_str(&format!(" {}={v}",k.to_uppercase()));}
                             if !self.path.trim().is_empty(){cmd.push_str(&format!(" PATH={}",self.path.trim()));}
-                            run(cmd);
+                            infra::commands::update(crate::civiel::api::Args::parse(&cmd));
                         }
                     });
                     if !self.message.is_empty(){ui.label(&self.message);}
@@ -136,9 +136,9 @@ impl InfraPage {
             });
         });
     }
-    fn command(&self, item: &infra::Item, explicit: bool) -> String {
+    fn arguments(&self, item: &infra::Item, explicit: bool) -> String {
         let mut cmd = format!(
-            "GIS_INFRA_PLACE ITEM={} STATUS={} SCALE={}",
+            "ITEM={} STATUS={} SCALE={}",
             item.id, self.p.status, self.p.scale
         );
         for (k, v) in &self.p.values {

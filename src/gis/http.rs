@@ -644,6 +644,29 @@ pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
     format!("{path}?{}", kept.join("&"))
 }
 
+pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
+    const EVERY_CALL: [&str; 12] = ["service", "version", "request", "typename", "typenames", "srsname", "bbox", "outputformat", "count", "maxfeatures", "startindex", "layers"];
+    const SECRET: [&str; 9] = ["key", "apikey", "api_key", "token", "access_token", "authkey", "auth", "user", "password"];
+    let (path, query) = url.trim().split_once('?').unwrap_or((url.trim(), ""));
+    let address = path.split_once("://").map_or(path, |(_, address)| address);
+    let (host, path) = address.split_once('/').unwrap_or((address, ""));
+    let host = host.rsplit('@').next().unwrap_or(host).to_lowercase();
+    let code = |text: &str| crate::bridge::coded("", text, crate::bridge::CODE_LEN);
+    let mut service = format!("{host}/{}", path.trim_end_matches('/'));
+    let mut narrowed = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = name.to_ascii_lowercase();
+        if name == "map" {
+            service.push_str(&code(value));
+        } else if !EVERY_CALL.contains(&name.as_str()) && !SECRET.contains(&name.as_str()) {
+            narrowed.push(format!("{name}={value}"));
+        }
+    }
+    narrowed.sort();
+    (service, (!narrowed.is_empty()).then(|| code(&narrowed.join("&"))))
+}
+
 pub fn clean_service_url(url: &str) -> String {
     let url = url.trim();
     let (path, query) = url.split_once('?').unwrap_or((url, ""));

@@ -109,13 +109,9 @@ def check(root, layer, status):
 
     def inspect(command, label, expected):
         obj, = command("GIS_INFRA_INSPECT INSTANCE=main", label)["objects"]
-        report = root / "revision_hoeveelheden.csv"
-        report.unlink(missing_ok=True)
-        command("GIS_QUANTITIES_CSV", "report_" + label)
-        with report.open(encoding="utf-8-sig", newline="") as stream:
-            row, = csv.DictReader(stream, delimiter=";")
-        assert row["Laag"] == layer and row["Status"] == status and row["Aantal"] == "1", row
-        assert float(row["Lengte (m)"].replace(",", ".")) == obj["quantity"] == expected, obj
+        row, = quantities(command, root / "revision.dwg", "report_" + label)
+        assert row["layer"] == layer and row["status"] == status and row["count"] == "1", row
+        assert float(row["length"].replace(",", ".")) == obj["quantity"] == expected, obj
         assert obj["placement"]["status"] == status, obj
         return obj
 
@@ -141,18 +137,24 @@ def check(root, layer, status):
     print(layer, "passed")
 
 
+QUANTITY_COLUMNS = ("layer", "status", "discipline", "group", "object", "element", "count", "closed", "length", "area")
+
+
 def quantities(command, path, name):
-    report = path.with_name(path.stem + "_hoeveelheden.csv")
-    report.unlink(missing_ok=True)
+    in_either_language = [path.with_name(path.stem + end) for end in ("_hoeveelheden.csv", "_quantities.csv")]
+    for report in in_either_language:
+        report.unlink(missing_ok=True)
     command("GIS_QUANTITIES_CSV", name + "_quantities")
+    report, = filter(Path.exists, in_either_language)
     with report.open(encoding="utf-8-sig", newline="") as stream:
-        return list(csv.DictReader(stream, delimiter=";"))
+        head = stream.readline()
+        return list(csv.DictReader(stream, QUANTITY_COLUMNS, restkey="double", delimiter=";" if ";" in head else ","))
 
 
 def check_pipes(command, path, name, count, length):
     rows = quantities(command, path, name)
-    assert sum(int(row["Aantal"]) for row in rows) == count, rows
-    assert sum(float(row["Lengte (m)"].replace(",", ".")) for row in rows) == length, rows
+    assert sum(int(row["count"]) for row in rows) == count, rows
+    assert sum(float(row["length"].replace(",", ".")) for row in rows) == length, rows
     out = path.with_name(name + ".ifc")
     command(f"GIS_IFC BESTAND={out}", name + "_export")
     assert out.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == count
@@ -305,7 +307,7 @@ def separate_networks(root):
     with drawing(root, original) as (send, command):
         rows = quantities(command, original, "first")
         placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
-        assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
+        assert sum(int(row["count"]) for row in rows) == len(placements), rows
         original_handles = {e["handle"] for e in send("query")["entities"]}
         send("run", cmd="LINE 20,20 21,22 ")
         extra, = {e["handle"] for e in send("query")["entities"]} - original_handles
@@ -1404,7 +1406,7 @@ def compared_versions(root):
         command(f"CIV_COMPARE MET={returned}", "again", part=None)
         redrawn = overlay_entities(send)
         ifc = export_ifc(command, root / "U1.ifc", "ifc")[0]
-        quantity_layers = {row["Laag"] for row in quantities(command, issued, "q")}
+        quantity_layers = {row["layer"] for row in quantities(command, issued, "q")}
         command(f"CIV_COMPARE MET={returned_gwsw}", "gwsw", part=None)
         via_gwsw = compared(root, "gwsw")
         command("CIV_COMPARE WISSEN=ja", "clear", part=None)

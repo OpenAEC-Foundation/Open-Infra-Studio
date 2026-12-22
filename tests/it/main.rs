@@ -11,6 +11,7 @@ mod geodata_export;
 mod geojson_roundtrip;
 mod gis_export_roundtrip;
 mod gml_safety;
+mod height_files;
 mod ifc_dwg;
 mod ifc_earthworks;
 mod ifc_examples;
