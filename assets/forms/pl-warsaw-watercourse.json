@@ -1,0 +1,148 @@
+{
+  "attribution": "Główny Urząd Geodezji i Kartografii, geoportal.gov.pl (BDOT10k)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-eight",
+    "checked": "2026-12-22T20:54:35.393273022+01:00",
+    "digest": "23f88b37e529c030",
+    "expect": {
+      "values": [
+        {
+          "equals": "637898.66 480012.29",
+          "id": "d01073fc-e6e3-4342-b36a-0475fc099405",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Potok Służewiecki",
+          "id": "d01073fc-e6e3-4342-b36a-0475fc099405",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "637433.88 479800.91",
+          "id": "e7a87c42-ff14-4af6-a29e-1b2c302dd752",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Potok Służewiecki",
+          "id": "e7a87c42-ff14-4af6-a29e-1b2c302dd752",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "20 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        632000,
+        474000,
+        640000,
+        482000
+      ],
+      "crs": "EPSG:2180"
+    }
+  },
+  "countries": [
+    "PL"
+  ],
+  "coverage": {
+    "box": [
+      20.85,
+      52.09,
+      21.28,
+      52.37
+    ]
+  },
+  "crs": "EPSG:2180",
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "pl-warsaw-watercourse",
+  "label": {
+    "nl": "Rivieren en beken, hartlijnen (Warschau)"
+  },
+  "layers": [
+    {
+      "name": "PL.PZGiK.#.BDOT#k.#__OT_SWRS_L.gpkg/OT_SWRS_L"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field LOKALNYID",
+        "says": "LOKALNYID"
+      },
+      "kind": {
+        "at": "field RODZAJ",
+        "says": "RODZAJ"
+      },
+      "properties.name": {
+        "at": "field NAZWA",
+        "says": "NAZWA"
+      },
+      "properties.water_type": {
+        "at": "field RODZAJ",
+        "says": "RODZAJ"
+      }
+    },
+    "identifier": [
+      "LOKALNYID"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {
+      "name": {
+        "from": "NAZWA"
+      },
+      "water_type": {
+        "from": "RODZAJ",
+        "map": {
+          "rzeka": "river",
+          "strumień, potok lub struga": "stream"
+        }
+      }
+    }
+  },
+  "name": {
+    "en": "Rivers and streams, centrelines (Warsaw, Poland)",
+    "pl": "Rzeki i strumienie, BDOT10k, Warszawa"
+  },
+  "provider": "Główny Urząd Geodezji i Kartografii (GUGiK)",
+  "revision": 1,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      },
+      "copies": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      },
+      "public_sample": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/"
+    ]
+  },
+  "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/GPKG/14/1465_GPKG.zip"
+}
