@@ -276,8 +276,7 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
     if buildings.is_empty() {
         return Err("3D BAG: geen panden in het projectgebied (alleen Nederland)".into());
     }
-    let px = 0.5;
-    let photo = if style == BagStyle::Mooi { Some(aerial_mosaic(bbox, px, progress)?) } else { None };
+    let photo = if style == BagStyle::Mooi { Some(crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, progress)?) } else { None };
     progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
     let to = rd_to_drawing(&ctx)?;
     let f = ctx.f;
@@ -373,7 +372,7 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
             BagStyle::Maquette => (rgb((214, 214, 210)), rgb((238, 238, 234))),
             BagStyle::Mooi if tall_old => (rgb((74, 78, 86)), rgb((196, 182, 156))),
             BagStyle::Mooi => {
-                let roof = photo.as_ref().and_then(|ph| roof_colour(ph, bbox, px, &roof_rings, pitched)).unwrap_or(if pitched { (142, 78, 62) } else { (104, 104, 108) });
+                let roof = photo.as_ref().and_then(|(ph, px)| roof_colour(ph, bbox, *px, &roof_rings, pitched)).unwrap_or(if pitched { (142, 78, 62) } else { (104, 104, 108) });
                 (rgb(roof), rgb(wall_colour(b.year, &b.id)))
             }
         };
@@ -452,44 +451,6 @@ fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
         ((v as f64 / step).round() * step).round().min(255.0) as u8
     };
     (q(rgb[0], 8), q(rgb[1], 8), q(rgb[2], 6))
-}
-
-fn aerial_mosaic(gb: [f64; 4], px: f64, progress: &dyn Fn(String)) -> Result<image::RgbaImage, String> {
-    let (pw, ph) = (((gb[2] - gb[0]) / px).ceil() as u32, ((gb[3] - gb[1]) / px).ceil() as u32);
-    let tile = 2000u32;
-    let mut photo = image::RgbaImage::new(pw.max(1), ph.max(1));
-    let (tx, ty) = (pw.div_ceil(tile), ph.div_ceil(tile));
-    for j in 0..ty {
-        for i in 0..tx {
-            progress(format!("Luchtfoto {}/{}…", j * tx + i + 1, tx * ty));
-            let (x0p, y0p) = (i * tile, j * tile);
-            let (wp, hp) = ((pw - x0p).min(tile), (ph - y0p).min(tile));
-            let bb = [gb[0] + x0p as f64 * px, gb[3] - (y0p + hp) as f64 * px, gb[0] + (x0p + wp) as f64 * px, gb[3] - y0p as f64 * px];
-            let img = aerial(bb, wp, hp)?;
-            image::imageops::replace(&mut photo, &img, x0p as i64, y0p as i64);
-        }
-    }
-    Ok(photo)
-}
-
-fn aerial(bbox: [f64; 4], w: u32, h: u32) -> Result<image::RgbaImage, String> {
-    let url = crate::gis::http::with_params(
-        "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0",
-        &[
-            ("SERVICE", "WMS".into()),
-            ("VERSION", "1.3.0".into()),
-            ("REQUEST", "GetMap".into()),
-            ("LAYERS", "Actueel_orthoHR".into()),
-            ("STYLES", String::new()),
-            ("CRS", "EPSG:28992".into()),
-            ("BBOX", format!("{},{},{},{}", bbox[0], bbox[1], bbox[2], bbox[3])),
-            ("WIDTH", w.to_string()),
-            ("HEIGHT", h.to_string()),
-            ("FORMAT", "image/jpeg".into()),
-        ],
-    );
-    let bytes = crate::gis::http::get_image(&url)?;
-    image::load_from_memory(&bytes).map(|i| i.to_rgba8()).map_err(|e| format!("luchtfoto onleesbaar: {e}"))
 }
 
 pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {

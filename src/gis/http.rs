@@ -14,6 +14,7 @@ pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
 fn agent(timeout_s: u64) -> Agent {
     Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_s)))
+        .max_idle_connections_per_host(super::downloads::CONNECTIONS)
         .user_agent(USER_AGENT)
         .http_status_as_error(false)
         .build()

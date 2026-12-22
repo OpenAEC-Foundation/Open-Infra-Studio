@@ -1,5 +1,6 @@
 use image::RgbaImage;
 
+use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::site::{envelope, Site};
 use crate::gis::crs::Placement;
@@ -81,6 +82,11 @@ const COARSER: f64 = 4.0;
 
 const SPARSE: f64 = 0.25;
 
+enum Stop {
+    Cancelled,
+    Refused(String),
+}
+
 pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<Tiled, String> {
     let grid = grid.sorted();
     let levels = &grid.levels;
@@ -108,23 +114,30 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
         let mut delivered = vec![false; (nx * ny) as usize];
         let total = nx * ny;
         let mut done = 0;
-        for row in range.rows[0]..=range.rows[1] {
-            for col in range.columns[0]..=range.columns[1] {
-                if crate::things::stopping() {
-                    return Err(tr("Afgebroken.", "Cancelled.").into());
-                }
-                done += 1;
-                progress(format!("{} {done}/{total} ({} {})…", tr("Tegels ophalen", "Fetching tiles"), tr("niveau", "level"), level.id));
-                let bytes = match http::get_image(&(grid.url)(level, row, col)) {
-                    Ok(bytes) => bytes,
-                    Err(e) if http::is_refused(&e) => return best.map(|(_, result)| result).ok_or(e),
-                    Err(_) => continue,
-                };
-                if let Ok(t) = image::load_from_memory(&bytes) {
-                    delivered[((row - range.rows[0]) as u32 * nx + (col - range.columns[0]) as u32) as usize] = true;
-                    image::imageops::overlay(&mut canvas, &t.to_rgba8(), (col - range.columns[0]) * level.tile[0] as i64, (row - range.rows[0]) * level.tile[1] as i64);
-                }
+        let tiles = (range.rows[0]..=range.rows[1]).flat_map(|row| (range.columns[0]..=range.columns[1]).map(move |col| (row, col))).collect();
+        let fetched = side_by_side(CONNECTIONS, tiles, |&(row, col)| {
+            http::get_image(&(grid.url)(level, row, col)).map(|bytes| image::load_from_memory(&bytes).ok().map(|t| t.to_rgba8()))
+        }, |(row, col), tile| {
+            if crate::things::stopping() {
+                return Err(Stop::Cancelled);
             }
+            done += 1;
+            progress(format!("{} {done}/{total} ({} {})…", tr("Tegels ophalen", "Fetching tiles"), tr("niveau", "level"), level.id));
+            match tile {
+                Ok(Some(tile)) => {
+                    let (x, y) = (col - range.columns[0], row - range.rows[0]);
+                    delivered[(y as u32 * nx + x as u32) as usize] = true;
+                    image::imageops::overlay(&mut canvas, &tile, x * level.tile[0] as i64, y * level.tile[1] as i64);
+                }
+                Err(e) if http::is_refused(&e) => return Err(Stop::Refused(e)),
+                _ => {}
+            }
+            Ok(Vec::new())
+        });
+        match fetched {
+            Ok(()) => {}
+            Err(Stop::Cancelled) => return Err(tr("Afgebroken.", "Cancelled.").into()),
+            Err(Stop::Refused(e)) => return best.map(|(_, result)| result).ok_or(e),
         }
         let bbox = level.bbox(&range);
         let covered = coverage(canvas.dimensions(), bbox, b, |x, y| match grid.blank_is_missing {

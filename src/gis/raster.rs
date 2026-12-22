@@ -6,6 +6,7 @@ use crate::lang::tr;
 
 use super::caps::{WmsCaps, WmsLayer};
 use super::crs::{northing_first, Placement, Transformer};
+use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::servers::MapServer;
 use super::site::{envelope, Site};
@@ -515,41 +516,44 @@ fn import_wms_mosaic(
             tile_size[axis] = (f64::from(tile_size[axis] - 2) * step[axis] / pitch[axis]).floor().max(1.0) as u32;
         }
     }
-    let tiles = wms_tiles(source_bbox, source_px, tile_size);
+    let tiles: Vec<(u32, WmsTile)> = (1..).zip(wms_tiles(source_bbox, source_px, tile_size)).collect();
     let parts = tiles.len() as u32;
     let mut missing = Vec::new();
     let mut last_error = String::new();
     let mut mosaic = RgbaImage::new(source_px[0], source_px[1]);
-    for (i, tile) in tiles.enumerate() {
-        let part = i as u32 + 1;
-        let (request_bbox, mut width, mut height) = aligned_step
-            .map(|step| aligned_request(&tile, step))
+    let mut done = 0;
+    let request = |tile: &WmsTile| {
+        let (request_bbox, width, height) = aligned_step
+            .map(|step| aligned_request(tile, step))
             .unwrap_or((tile.bbox, tile.width, tile.height));
         let extra_samples = pdok_orthophoto && width == 1 && height == 1;
-        if extra_samples {
-            width = request_limit[0].min(2);
-            height = request_limit[1].min(2);
-        }
+        let [width, height] = if extra_samples { request_limit.map(|n| n.min(2)) } else { [width, height] };
+        (request_bbox, width, height, extra_samples)
+    };
+    side_by_side(CONNECTIONS, tiles, |(_, tile)| {
+        let (request_bbox, width, height, _) = request(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
+        let fetch = || fetch_wms_tile(&url, width, height, pdok_orthophoto);
+        fetch().or_else(|_| fetch())
+    }, |(part, tile), raster| {
         if crate::things::stopping() {
-            return Err(tr("Afgebroken.", "Cancelled.").into());
+            return Err(tr("Afgebroken.", "Cancelled.").to_string());
         }
-        progress(format!("{} {part}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
-        let raster = fetch_wms_tile(&url, width, height, pdok_orthophoto).or_else(|_| {
-            progress(format!("{} {part}/{parts}…", tr("Kaartdeel opnieuw ophalen", "Retrying map part")));
-            fetch_wms_tile(&url, width, height, pdok_orthophoto)
-        });
+        done += 1;
+        progress(format!("{} {done}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
         match raster {
-            Ok(img) => paste_wms_tile(
-                &mut mosaic, &img, &tile, request_bbox, source_bbox,
-                aligned_step.filter(|_| !extra_samples),
-            ),
+            Ok(img) => {
+                let (request_bbox, _, _, extra_samples) = request(&tile);
+                paste_wms_tile(&mut mosaic, &img, &tile, request_bbox, source_bbox, aligned_step.filter(|_| !extra_samples));
+            }
             Err(err) => {
                 missing.push(part);
                 last_error = err;
             }
         }
-    }
+        Ok(Vec::new())
+    })?;
+    missing.sort_unstable();
     if missing.len() == parts as usize {
         return Err(format!("{} ({parts}). {last_error}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying")));
     }
@@ -1301,19 +1305,17 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     let mut canvas = RgbaImage::new(nx * 256, ny * 256);
     let total = nx * ny;
     let mut done = 0;
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            if crate::things::stopping() {
-                return Err((false, tr("Afgebroken.", "Cancelled.").into()));
-            }
-            done += 1;
-            progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
-            let url = tile_url(&server.url, z, tx, ty);
-            let tile = http::get_image(&url).and_then(|bytes| decode(&bytes)).map_err(|e| (http::is_missing(&e), e))?;
-            image::imageops::overlay(&mut canvas, &tile, (tx - x0) * 256, (ty - y0) * 256);
-            std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut tiles = (y0..=y1).flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)));
+    let first = tiles.next().into_iter().collect();
+    side_by_side(CONNECTIONS, first, |&(tx, ty)| http::get_image(&tile_url(&server.url, z, tx, ty)).and_then(|bytes| decode(&bytes)), |(tx, ty), tile| {
+        if crate::things::stopping() {
+            return Err((false, tr("Afgebroken.", "Cancelled.").to_string()));
         }
-    }
+        done += 1;
+        progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
+        image::imageops::overlay(&mut canvas, &tile.map_err(|e| (http::is_missing(&e), e))?, (tx - x0) * 256, (ty - y0) * 256);
+        Ok(tiles.by_ref().collect())
+    })?;
     Ok(canvas)
 }
 
@@ -1584,7 +1586,7 @@ mod tests {
     }
 
     fn wms_fixture(
-        responses: Vec<(&'static str, Vec<u8>)>,
+        mut replies_per_part: Vec<Vec<(&'static str, Vec<u8>)>>,
         caps_xml: &str,
         source_url: Option<&str>,
         site: &Site,
@@ -1599,8 +1601,10 @@ mod tests {
         let url = format!("http://{}/wms", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
         let requests = Arc::clone(&calls);
+        let [west, _, east, _] = site.bbox();
+        let part_width = (east - west) / replies_per_part.len() as f64;
         let worker = std::thread::spawn(move || {
-            for (mime, body) in responses {
+            while replies_per_part.iter().any(|replies| !replies.is_empty()) {
                 let (mut conn, _) = listener.accept().unwrap();
                 let mut reader = std::io::BufReader::new(&mut conn);
                 let mut line = String::new();
@@ -1613,6 +1617,9 @@ mod tests {
                         break;
                     }
                 }
+                let bbox = request.split_once("&BBOX=").unwrap().1.replace("%2C", ",");
+                let part_west: f64 = bbox.split(',').next().unwrap().parse().unwrap();
+                let (mime, body) = replies_per_part[((part_west - west) / part_width).round() as usize].remove(0);
                 requests.lock().unwrap().push(request);
                 write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
                 conn.write_all(&body).unwrap();
@@ -1648,12 +1655,12 @@ mod tests {
         let white = RgbaImage::from_pixel(2, 2, Rgba([255; 4]));
         let site = Site { width: 6.0, height: 2.0, ..Site::default() };
         let (result, requests, dir) = wms_fixture(vec![
-            ("image/png", png_bytes(white.clone())),
-            ("image/png", png_bytes(coloured_tile())),
-            ("image/png", png_bytes(white.clone())),
-            ("image/png", png_bytes(white)),
-            ("text/xml", b"<ServiceException>laadfout</ServiceException>".to_vec()),
-            ("image/png", b"<ServiceException>laadfout</ServiceException>".to_vec()),
+            vec![("image/png", png_bytes(white.clone())), ("image/png", png_bytes(coloured_tile()))],
+            vec![("image/png", png_bytes(white.clone())), ("image/png", png_bytes(white))],
+            vec![
+                ("text/xml", b"<ServiceException>laadfout</ServiceException>".to_vec()),
+                ("image/png", b"<ServiceException>laadfout</ServiceException>".to_vec()),
+            ],
         ], &TINY_WMS.replace("ortho", "Actueel_orthoHR"), Some(PDOK_WMS), &site, 1.0, "image/png");
         assert_eq!(requests.len(), 6, "blank and invalid replies each need a retry: {result:?}");
         assert!(requests.iter().all(|line| line.contains("WIDTH=2") && line.contains("HEIGHT=2") && line.contains("EXCEPTIONS=XML")));
@@ -1675,10 +1682,10 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&coloured_tile()).unwrap();
         let truncated = jpeg[..jpeg.len() - 2].to_vec();
         let site = Site { width: 2.0, height: 2.0, ..Site::default() };
-        let (result, requests, dir) = wms_fixture(vec![
+        let (result, requests, dir) = wms_fixture(vec![vec![
             ("image/jpeg", truncated),
             ("image/jpeg", jpeg),
-        ], TINY_WMS, None, &site, 1.0, "image/jpeg");
+        ]], TINY_WMS, None, &site, 1.0, "image/jpeg");
         assert_eq!(requests.len(), 2, "{result:?}");
         assert_eq!(requests[0], requests[1]);
         assert!(result.unwrap().missing.is_empty());
@@ -1688,7 +1695,7 @@ mod tests {
     #[test]
     fn wms_validates_more_than_one_sample_for_one_output_pixel() {
         let site = Site { width: 10.0, height: 10.0, ..Site::default() };
-        let (result, requests, dir) = wms_fixture(vec![("image/png", png_bytes(coloured_tile()))], &TINY_WMS.replace("ortho", "Actueel_orthoHR"), Some(PDOK_WMS), &site, 10.0, "image/png");
+        let (result, requests, dir) = wms_fixture(vec![vec![("image/png", png_bytes(coloured_tile()))]], &TINY_WMS.replace("ortho", "Actueel_orthoHR"), Some(PDOK_WMS), &site, 10.0, "image/png");
         assert_eq!(requests.len(), 1);
         let result = result.unwrap();
         assert!(requests[0].contains("WIDTH=2") && requests[0].contains("HEIGHT=2"));
@@ -1706,7 +1713,7 @@ mod tests {
         for (resolution, size) in [(1.0, 2), (2.0, 1)] {
             let image = RgbaImage::from_pixel(size, size, color);
             let (result, requests, dir) = wms_fixture(
-                vec![("image/png", png_bytes(image))], &caps, None, &site, resolution, "image/png",
+                vec![vec![("image/png", png_bytes(image))]], &caps, None, &site, resolution, "image/png",
             );
             let result = result.unwrap();
             assert_eq!(requests.len(), 1);
@@ -1725,7 +1732,7 @@ mod tests {
             let color = Rgba([rgb[0], rgb[1], rgb[2], 255]);
             let image = RgbaImage::from_pixel(size, size, color);
             let (result, requests, dir) = wms_fixture(
-                vec![("image/png", png_bytes(image))], &caps, None, &site, resolution, "image/png",
+                vec![vec![("image/png", png_bytes(image))]], &caps, None, &site, resolution, "image/png",
             );
             let result = result.expect("a valid Sentinel crop can be uniform");
             assert_eq!(requests.len(), 1);

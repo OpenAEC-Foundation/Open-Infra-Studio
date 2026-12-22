@@ -1,6 +1,7 @@
 use image::RgbaImage;
 
 use super::crs;
+use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::site::envelope;
 use crate::lang::tr;
@@ -165,19 +166,26 @@ impl Photo {
         let (sx, sy) = ((bbox[2] - bbox[0]) / w as f64, (bbox[3] - bbox[1]) / h as f64);
         let mut photo = RgbaImage::new(w, h);
         let (tx, ty) = (w.div_ceil(TILE), h.div_ceil(TILE));
-        for j in 0..ty {
-            for i in 0..tx {
-                progress(format!("{} {}/{}…", self.label(), j * tx + i + 1, tx * ty));
-                let (x0, y0) = (i * TILE, j * TILE);
-                let (wp, hp) = ((w - x0).min(TILE), (h - y0).min(TILE));
-                let bb = [bbox[0] + x0 as f64 * sx, bbox[3] - (y0 + hp) as f64 * sy, bbox[0] + (x0 + wp) as f64 * sx, bbox[3] - y0 as f64 * sy];
-                let bytes = http::get_image(&self.get_map_url(bb, wp, hp))?;
-                let img = image::load_from_memory(&bytes)
-                    .map(|i| i.to_rgba8())
-                    .map_err(|e| format!("{} {}: {e}", self.label(), tr("onleesbaar", "unreadable")))?;
-                image::imageops::replace(&mut photo, &img, x0 as i64, y0 as i64);
-            }
-        }
+        let part = |i: u32, j: u32| {
+            let (x0, y0) = (i * TILE, j * TILE);
+            (x0, y0, (w - x0).min(TILE), (h - y0).min(TILE))
+        };
+        let mut done = 0;
+        let parts = (0..ty).flat_map(|j| (0..tx).map(move |i| (i, j))).collect();
+        side_by_side(CONNECTIONS, parts, |&(i, j)| {
+            let (x0, y0, wp, hp) = part(i, j);
+            let bb = [bbox[0] + x0 as f64 * sx, bbox[3] - (y0 + hp) as f64 * sy, bbox[0] + (x0 + wp) as f64 * sx, bbox[3] - y0 as f64 * sy];
+            let bytes = http::get_image(&self.get_map_url(bb, wp, hp))?;
+            image::load_from_memory(&bytes)
+                .map(|i| i.to_rgba8())
+                .map_err(|e| format!("{} {}: {e}", self.label(), tr("onleesbaar", "unreadable")))
+        }, |(i, j), img| {
+            let (x0, y0, ..) = part(i, j);
+            image::imageops::replace(&mut photo, &img?, x0 as i64, y0 as i64);
+            done += 1;
+            progress(format!("{} {done}/{}…", self.label(), tx * ty));
+            Ok::<_, String>(Vec::new())
+        })?;
         Ok(photo)
     }
 }
