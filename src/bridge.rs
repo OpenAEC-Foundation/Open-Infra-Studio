@@ -693,15 +693,17 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
-fn region_of_what_stands(site: &Site) -> Option<crate::localisation::Region> {
-    let stored = self::site().map(|s| s.region).filter(|r| *r != site.region && !site.region_chosen)?;
-    let forms: Vec<String> = crate::things::copies::FORM_PATH.iter().map(|s| s.to_string()).collect();
-    (!xrecord_names(&forms).is_empty()).then_some(stored)
+fn region_for(site: &Site) -> crate::localisation::Region {
+    match self::site() {
+        _ if site.region_chosen => site.region,
+        Some(stored) => stored.region,
+        None => crate::localisation::Region::at(site.lon, site.lat),
+    }
 }
 
 pub fn save_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
-    let site = &Site { region: region_of_what_stands(site).unwrap_or(site.region), ..site.clone() };
+    let site = &Site { region: region_for(site), ..site.clone() };
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();

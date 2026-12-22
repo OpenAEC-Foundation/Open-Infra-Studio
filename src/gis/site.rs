@@ -171,7 +171,6 @@ impl Site {
     pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
         let mut next = Site { lon, lat, ..self.clone() };
         next.reproject_origin()?;
-        next.region_follows([self.lon, self.lat]);
         *self = next;
         Ok(())
     }
@@ -181,17 +180,9 @@ impl Site {
         self.origin_e = e;
         self.origin_n = n;
         self.origin_given = true;
-        let before = [self.lon, self.lat];
         self.lon = lon;
         self.lat = lat;
-        self.region_follows(before);
         Ok(())
-    }
-
-    fn region_follows(&mut self, [lon, lat]: [f64; 2]) {
-        if !self.region_chosen && crs::in_netherlands(self.lon, self.lat) != crs::in_netherlands(lon, lat) {
-            self.region = crate::localisation::Region::at(self.lon, self.lat);
-        }
     }
 
     pub fn register_crs(&self) {
