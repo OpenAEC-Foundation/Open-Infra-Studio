@@ -547,7 +547,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     nlcs_check::repair(&doc, &r.repairs())
                 }
                 "GIS_QUANTITIES" => {
-                    let q = hoeveelheden::compute(&doc, t.unit_factor, None);
+                    let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing("hoeveelheden.csv");
                     let path = output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
@@ -556,7 +556,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                         format!("{} ({}) {v:.1} {u}", r.object_label(), hoeveelheden::status_label(&r.status))
                     }).collect();
                     let note = q.duplicates_note().map(|n| format!(" — {n}")).unwrap_or_default();
-                    Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities, path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
+                    Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
@@ -911,6 +911,8 @@ pub(crate) fn site_name_word(a: &str) -> bool {
     a.replace(',', ".").parse::<f64>().is_err() && !a.to_ascii_uppercase().starts_with("EPSG:") && !a.eq_ignore_ascii_case("RELATIEF") && !a.eq_ignore_ascii_case("ABSOLUUT")
 }
 
+const RD_NEW: &str = "EPSG:28992";
+
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
@@ -934,7 +936,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
         site.crs = code.to_ascii_uppercase();
     } else if rd {
-        site.crs = "EPSG:28992".into();
+        site.crs = RD_NEW.into();
     }
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
     if keyword("RELATIEF") {
@@ -956,12 +958,11 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         format!("{b:.5} N {a:.5} E")
     };
     bridge::spawn_command(move || {
-        let placed = if rd {
+        let placed = if rd && site.crs == RD_NEW {
             site.set_origin(a, b).and_then(|()| site.reproject_origin()).and_then(|()| site.set_origin(a, b))
         } else {
-            site.lon = a;
-            site.lat = b;
-            site.reproject_origin()
+            let lon_lat = if rd { gis::crs::transform(RD_NEW, "EPSG:4326", [a, b]) } else { Ok([a, b]) };
+            lon_lat.and_then(|[lon, lat]| site.place_at(lon, lat))
         };
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
@@ -1030,11 +1031,9 @@ fn adopt_geodata(host: &mut dyn HostApi) {
         return;
     }
     let tab = host.tab_id();
-    static TRIED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
-    if TRIED.lock().unwrap().contains(&tab) {
+    if !bridge::first_try_at_geodata(tab) {
         return;
     }
-    TRIED.lock().unwrap().push(tab);
     let Some(target) = bridge::target() else { return };
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
         let Some(doc) = bridge::small_drawing() else { return };

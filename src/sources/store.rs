@@ -93,8 +93,8 @@ pub fn copy(id: &str) -> Result<String, String> {
         name.push_str(" (copy)");
     }
     write(&file(&form.id, finished)?, &form)?;
-    if let Some(value) = key(id) {
-        save_key(&form.id, &value)?;
+    if let SavedKey::Released(value) = own_key(id) {
+        save_key(&form, &value)?;
     }
     Ok(form.id)
 }
@@ -106,7 +106,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
-    if key(id).is_some() {
+    if saved(id).is_some() {
         crate::settings::update(&crate::settings::path(), |settings| {
             if let Some(keys) = settings.get_mut("keys").and_then(|k| k.as_object_mut()) {
                 keys.remove(id);
@@ -138,17 +138,51 @@ pub fn list() -> Vec<Kept> {
     kept
 }
 
-pub fn key(id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(crate::settings::path()).ok()?;
-    let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
-    settings["keys"][id].as_str().filter(|k| !k.is_empty()).map(str::to_owned)
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedKey {
+    None,
+    ForOtherAddresses,
+    Released(String),
 }
 
-pub fn save_key(id: &str, value: &str) -> Result<(), String> {
+impl SavedKey {
+    pub fn released(self) -> Option<String> {
+        match self {
+            SavedKey::Released(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+fn saved(id: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(crate::settings::path()).ok()?;
+    let mut settings: serde_json::Value = serde_json::from_str(&text).ok()?;
+    settings.get_mut("keys")?.get_mut(id).map(serde_json::Value::take)
+}
+
+pub fn key_for(form: &Form) -> SavedKey {
+    let saved = saved(&form.id).unwrap_or_default();
+    let (value, trusted) = match saved.as_str() {
+        Some(value) => (value, open(&form.id).map(|(own, _)| own.named_origins()).unwrap_or_default()),
+        None => (saved["value"].as_str().unwrap_or_default(), saved["origins"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_owned)).collect()),
+    };
+    let named = form.named_origins();
+    match value {
+        "" => SavedKey::None,
+        _ if named.is_empty() || named.iter().any(|o| !trusted.contains(o)) => SavedKey::ForOtherAddresses,
+        value => SavedKey::Released(value.to_owned()),
+    }
+}
+
+pub fn own_key(id: &str) -> SavedKey {
+    open(id).map_or(SavedKey::None, |(form, _)| key_for(&form))
+}
+
+pub fn save_key(form: &Form, value: &str) -> Result<(), String> {
     crate::settings::update(&crate::settings::path(), |settings| {
         let keys = settings.entry("keys").or_insert_with(|| serde_json::json!({}));
         if let Some(keys) = keys.as_object_mut() {
-            keys.insert(id.to_owned(), value.into());
+            keys.insert(form.id.clone(), serde_json::json!({"value": value, "origins": form.named_origins()}));
         }
     })
 }

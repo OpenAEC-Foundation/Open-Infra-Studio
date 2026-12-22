@@ -263,7 +263,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut out = Out::default();
     out.put(&layer, ents);
     progress(tr("Mesh tekenen…", "Drawing the mesh…").into());
-    let handles = out.write_handles(&name)?;
+    let handles = crate::bridge::credited(&name, bron.attribution(), || out.write_handles(&name))?;
     api::note("mesh", name.clone());
     api::note("laag", layer.name.clone());
     api::note("punten", pts.len());
@@ -277,9 +277,6 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     api::note("afwijking_gem_m", report.deviation.mean);
     api::note("afwijking_p95_m", report.deviation.p95);
     api::note("handles", handles.iter().map(|h| api::handle_text(*h)).collect::<Vec<_>>());
-    if let Some(a) = bron.attribution() {
-        crate::bridge::note_source(&a);
-    }
     let state = if closed { tr("gesloten", "closed").to_string() } else { trf!("{} open randen", "{} open edges", report.topology.open_edges) };
     Ok(trf!(
         "{}: {} driehoeken uit {} punten (voxel {} m, {}; 95 % van de punten binnen {} m) — {} mesh(es) op {}.",

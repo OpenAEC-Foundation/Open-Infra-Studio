@@ -61,19 +61,19 @@ fn bbox_param(b: [f64; 4], north_first: bool) -> String {
     format!("{a},{b},{c},{d}")
 }
 
-fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> Result<bool, String> {
+fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> Result<bool, Fault> {
     if answer.uri.is_none() && area.uri.is_none() {
         return Ok(false);
     }
-    let sample = server.json(&http::with_params(items, &[("limit", "1".into())])).map_err(Fault::message)?;
+    let sample = server.json(&http::with_params(items, &[("limit", "1".into())]))?;
     let feature = &sample["features"][0];
     let Some(lonlat) = first(&feature["geometry"]) else { return Ok(false) };
-    let unplaced = |code: &str| format!("{code} · {}", tr("de coördinaten van de server passen in geen enkele asvolgorde bij zijn eigen antwoord in CRS84", "the server's coordinates fit its own CRS84 answer in neither axis order"));
+    let unplaced = |code: &str| Fault::Axes(format!("{code} · {}", tr("de coördinaten van de server passen in geen enkele asvolgorde bij zijn eigen antwoord in CRS84", "the server's coordinates fit its own CRS84 answer in neither axis order")));
     if let Some(uri) = &answer.uri {
         let id = meaning::text(&feature["id"]).ok_or_else(|| unplaced(&answer.code))?;
         let (path, query) = items.split_once('?').unwrap_or((items, ""));
         let single = http::with_params(&format!("{path}/{}?{query}", http::encode(&id)), &[("crs", uri.clone())]);
-        let theirs = server.json(&single).map_err(Fault::message)?;
+        let theirs = server.json(&single)?;
         let raw = first(&theirs["geometry"]).ok_or_else(|| unplaced(&answer.code))?;
         let expected = Transformer::new(CRS84, &answer.code)?.apply(lonlat)?;
         let gap = |p: [f64; 2]| (p[0] - expected[0]).hypot(p[1] - expected[1]);
@@ -90,13 +90,13 @@ fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> 
         let guess = crs::is_geographic(&area.code);
         for north_first in [guess, !guess] {
             let url = http::with_params(items, &[("limit", "1".into()), ("bbox", bbox_param(around, north_first)), ("bbox-crs", uri.clone())]);
-            let found = server.json(&url).map_err(Fault::message)?;
+            let found = server.json(&url)?;
             if found["features"].as_array().is_some_and(|f| !f.is_empty()) {
                 area.north_first = north_first;
                 return Ok(true);
             }
         }
-        return Err(format!("{} · {}", area.code, tr("de server vindt zijn eigen object niet terug met een gebied in dit stelsel", "the server does not find its own object with an area in this CRS")));
+        return Err(Fault::Axes(format!("{} · {}", area.code, tr("de server vindt zijn eigen object niet terug met een gebied in dit stelsel", "the server does not find its own object with an area in this CRS"))));
     }
     Ok(answer.uri.is_some())
 }
@@ -146,9 +146,9 @@ impl Technique for Reader {
             .map(described).filter(|o| !o.name.is_empty()).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let at = format!("{}/collections/{}", server.form.url.trim_end_matches('/'), server.layer.name);
-        let collection = server.json(&at).map_err(Fault::message)?;
+        let collection = server.json(&at)?;
         let mut offered = described(&collection);
         let queryables = server.json(&format!("{at}/queryables")).unwrap_or_default();
         offered.said = [crate::sources::fetch::said(&collection), crate::sources::fetch::said(&queryables)].join("\n");
@@ -165,11 +165,11 @@ impl Technique for Reader {
         Ok(offered)
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let base = server.form.url.trim_end_matches('/');
         let at = format!("{base}/collections/{}", server.layer.name);
-        let collection = server.json(&at).map_err(Fault::message)?;
+        let collection = server.json(&at)?;
         let offered: Vec<&str> = collection["crs"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
         let frame = |uri: &str| code_of(uri).map(|code| Frame { uri: (!uri.ends_with("CRS84")).then(|| uri.to_owned()), code, north_first: false });
         let plain = || Frame { code: CRS84.into(), uri: None, north_first: false };
@@ -187,7 +187,7 @@ impl Technique for Reader {
         crs::ensure(&answer.code)?;
         crs::ensure(&area.code)?;
         let items = match link(&collection["links"], "items", &["application/geo+json", "application/json"]) {
-            Some(href) => server.next(&at, href).map_err(Fault::message)?,
+            Some(href) => server.next(&at, href)?,
             None => format!("{at}/items"),
         };
         let probed = probe(server, &items, &mut answer, &mut area);
@@ -195,9 +195,9 @@ impl Technique for Reader {
             let said = server.north_first(false);
             if probed == Ok(true) && (answer.north_first != said || area.north_first != said) {
                 let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
-                return Err(format!("axis_order {} · {} {} ({}), {} {} ({})", order(said),
+                return Err(Fault::Axes(format!("axis_order {} · {} {} ({}), {} {} ({})", order(said),
                     tr("de server antwoordt", "the server answers"), order(answer.north_first), answer.code,
-                    tr("en leest het gebied", "and reads the area"), order(area.north_first), area.code));
+                    tr("en leest het gebied", "and reads the area"), order(area.north_first), area.code)));
             }
             answer.north_first = said;
             area.north_first = said;
@@ -257,16 +257,16 @@ impl Session for Collection<'_> {
             };
             if let Some(said) = fetched.content_crs.as_deref().filter(|_| self.server.form.crs.is_none()) {
                 if code_of(said).as_deref() != Some(self.answer.code.as_str()) {
-                    return Part { end: End::Failed(format!("{} {said}, {} {}", tr("de server antwoordde in", "the server answered in"), tr("gevraagd was", "asked was"), self.answer.code)), ..part };
+                    return Part { end: End::Failed(Fault::Axes(format!("{} {said}, {} {}", tr("de server antwoordde in", "the server answered in"), tr("gevraagd was", "asked was"), self.answer.code))), ..part };
                 }
             }
             let mut page: Json = match serde_json::from_slice(&fetched.body) {
                 Ok(page) => page,
-                Err(e) => return Part { end: End::Failed(format!("{} ({e})", tr("geen leesbare JSON", "no readable JSON"))), ..part },
+                Err(e) => return Part { end: End::Failed(format!("{} ({e})", tr("geen leesbare JSON", "no readable JSON")).into()), ..part },
             };
             part.matched = part.matched.or(page["numberMatched"].as_u64());
             let Some(features) = page.get_mut("features").and_then(Json::as_array_mut).map(std::mem::take) else {
-                return Part { end: End::Failed(tr("antwoord zonder features", "answer without features").into()), ..part };
+                return Part { end: End::Failed(Fault::Failed(tr("antwoord zonder features", "answer without features").into())), ..part };
             };
             let returned = features.len() as u64;
             let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();

@@ -172,6 +172,9 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     struct Restore(Option<CommandContext>);
     impl Drop for Restore {
         fn drop(&mut self) {
+            if self.0.is_none() && !std::thread::panicking() {
+                record_credits_without_a_step();
+            }
             let current = COMMAND_CONTEXT.with(|c| std::mem::replace(&mut *c.borrow_mut(), self.0.take()));
             if std::thread::panicking() {
                 if let Some(reply) = current.and_then(|c| c.reply) {
@@ -427,10 +430,24 @@ struct Shared {
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
     tab_views: HashMap<u64, Arc<Mutex<()>>>,
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
-    sources: Vec<(u64, String)>,
+    site_guards: HashMap<u64, SiteGuards>,
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
+}
+
+#[derive(Default)]
+struct SiteGuards {
+    geodata_tried: bool,
+    site_written: Arc<Mutex<bool>>,
+}
+
+fn site_written(tab: u64) -> Arc<Mutex<bool>> {
+    shared().lock().unwrap().site_guards.entry(tab).or_default().site_written.clone()
+}
+
+pub(crate) fn first_try_at_geodata(tab: u64) -> bool {
+    !std::mem::replace(&mut shared().lock().unwrap().site_guards.entry(tab).or_default().geodata_tried, true)
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -564,6 +581,7 @@ pub fn drawing_closed(tab_id: u64) {
     }
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
+    state.site_guards.remove(&tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
         state.target = None;
         state.site = None;
@@ -659,7 +677,8 @@ pub fn require_work_folder() -> Result<(), String> {
 pub fn save_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
     let tab = t.tab_id;
-    let mut written = site_writes().lock().unwrap();
+    let written = site_written(tab);
+    let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
     let label = crate::lang::tr("Projectlocatie", "Project location").to_string();
     let grouped = matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
@@ -694,7 +713,7 @@ pub fn save_site(site: &Site) -> Result<(), String> {
         let _ = sender.request(PluginRequest::EndUndoGroup);
     }
     stored?;
-    written.insert(tab);
+    *written = true;
     if let Some(Err(e)) = geodata {
         crate::civiel::api::note("geodata_geweigerd", e.clone());
         let _ = sender.request(PluginRequest::PushError(format!(
@@ -708,11 +727,6 @@ pub fn save_site(site: &Site) -> Result<(), String> {
         )));
     }
     Ok(())
-}
-
-fn site_writes() -> &'static Mutex<HashSet<u64>> {
-    static WRITTEN: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
-    WRITTEN.get_or_init(Default::default)
 }
 
 fn store_site(site: &Site, t: Target) -> Result<(), String> {
@@ -740,11 +754,11 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
 
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
     let t = target().ok_or("geen tekening actief")?;
-    let tab = t.tab_id;
-    let mut written = site_writes().lock().unwrap();
-    if written.contains(&tab) { return Ok(false); }
+    let written = site_written(t.tab_id);
+    let mut written = written.lock().unwrap();
+    if *written { return Ok(false); }
     store_site(site, t)?;
-    written.insert(tab);
+    *written = true;
     Ok(true)
 }
 
@@ -1879,17 +1893,136 @@ pub fn nlcs_layers() -> Vec<crate::nlcs::LayerSpec> {
     shared().lock().unwrap().nlcs_layers.iter().filter(|(t, _)| *t == tab).map(|(_, s)| s.clone()).collect()
 }
 
+thread_local! {
+    static CREDITS_DUE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CREDITED_WRITES: std::cell::RefCell<Vec<CreditedWrite>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STEP_DREW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct CreditedWrite {
+    credits: Vec<String>,
+    drew: bool,
+    held_by_import: bool,
+}
+
+fn drew_something() {
+    STEP_DREW.set(true);
+    CREDITED_WRITES.with(|writes| writes.borrow_mut().iter_mut().for_each(|write| write.drew = true));
+}
+
+const CREDITS_RECORD: &str = "CREDITS";
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct OtherCredits {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    noted: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left_behind: Vec<LeftBehind>,
+}
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct LeftBehind {
+    credits: Vec<String>,
+    handles: String,
+}
+
+impl OtherCredits {
+    fn read() -> Self {
+        json_record_read(CREDITS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    }
+
+    fn change(edit: impl FnOnce(&mut Self)) {
+        let before = Self::read();
+        let mut after = before.clone();
+        edit(&mut after);
+        if after == before {
+            return;
+        }
+        let written = serde_json::to_string(&after).map_err(|e| e.to_string()).and_then(|json| json_record_write(CREDITS_RECORD, &json));
+        if let Err(error) = written {
+            push_info(&format!("{} {error}", crate::lang::tr(
+                "Open Infra kon de bronvermelding niet vastleggen; vul haar zelf in op het tekenblad:",
+                "Open Infra could not record the source credit; add it to the drawing sheet yourself:",
+            )));
+        }
+    }
+
+    fn still_due(self) -> Vec<String> {
+        let mut credits = self.noted;
+        for left in self.left_behind {
+            let elements: Vec<(Handle, usize)> = handles_of(&left.handles).into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+            if entities_bounded(&elements).map_or(true, |found| found.iter().any(Option::is_some)) {
+                add_credits(&mut credits, left.credits);
+            }
+        }
+        credits
+    }
+}
+
+fn add_credits(credits: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for credit in more {
+        if !credits.contains(&credit) {
+            credits.push(credit);
+        }
+    }
+}
+
+pub(crate) fn credited<R>(label: &str, credits: impl IntoIterator<Item = String>, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    with_import_undo(label, || crediting(credits, write))
+}
+
+fn crediting<R>(credits: impl IntoIterator<Item = String>, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            CREDITED_WRITES.with(|writes| writes.borrow_mut().pop());
+        }
+    }
+    CREDITED_WRITES.with(|writes| writes.borrow_mut().push(CreditedWrite { credits: credits.into_iter().collect(), drew: false, held_by_import: false }));
+    let _open = Open;
+    let result = write();
+    CREDITED_WRITES.with(|writes| {
+        if let Some(write) = writes.borrow().last().filter(|write| !write.held_by_import && (result.is_ok() || write.drew)) {
+            CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().cloned()));
+        }
+    });
+    result
+}
+
 pub fn note_source(source: &str) {
-    let Some(tab) = target().map(|t| t.tab_id) else { return };
-    let mut s = shared().lock().unwrap();
-    if !s.sources.iter().any(|(t, v)| *t == tab && v == source) {
-        s.sources.push((tab, source.to_string()));
+    CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), [source.to_owned()]));
+    if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
+        record_credits_without_a_step();
+    }
+}
+
+fn record_credits_without_a_step() {
+    if IMPORT_UNDO_OPEN.get() || COMMAND_STEP.with(|step| step.borrow().is_some()) {
+        return;
+    }
+    let due = CREDITS_DUE.take();
+    if due.is_empty() {
+        return;
+    }
+    let recorded = with_import_undo(crate::lang::tr("Bronvermelding", "Source credit"), || {
+        CREDITS_DUE.set(due);
+        Ok(())
+    });
+    if let Err(error) = recorded {
+        push_info(&error);
     }
 }
 
 pub fn sources() -> Vec<String> {
-    let Some(tab) = target().map(|t| t.tab_id) else { return Vec::new() };
-    let mut credits = shared().lock().unwrap().sources.iter().filter(|(t, _)| *t == tab).map(|(_, v)| v.clone()).collect();
+    let mut credits = Vec::new();
+    add_credits(&mut credits, ImportRecord::all().into_iter().flat_map(|import| import.credits));
+    add_credits(&mut credits, OtherCredits::read().still_due());
+    STEP_IMPORTS.with(|step| {
+        let step = step.borrow();
+        let open = step.iter().flat_map(|step| step.sources.values()).filter(|write| !write.drawn.is_empty());
+        add_credits(&mut credits, open.flat_map(|write| write.credits.iter().cloned()));
+    });
+    CREDITS_DUE.with(|due| add_credits(&mut credits, due.borrow().iter().cloned()));
     if let Err(e) = crate::survey::append_credits(&mut credits) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
@@ -1941,10 +2074,13 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     }
     if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
         open_command_step(&step)?;
-        return write();
+        let result = write();
+        forget_credits_of_nothing(&result);
+        return result;
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
+        STEP_DREW.set(false);
         struct CloseUndo;
         impl Drop for CloseUndo {
             fn drop(&mut self) {
@@ -1958,14 +2094,25 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         let _close = CloseUndo;
         STEP_IMPORTS.set(Some(StepImports::default()));
         let result = write();
+        forget_credits_of_nothing(&result);
         let closed = finish_step();
         result.and_then(|value| closed.map(|()| value))
     })
 }
 
+fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
+    if result.is_err() && !STEP_DREW.get() {
+        CREDITS_DUE.take();
+    }
+}
+
 fn finish_step() -> Result<(), String> {
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
+    }
+    let due = CREDITS_DUE.take();
+    if !due.is_empty() {
+        OtherCredits::change(|other| add_credits(&mut other.noted, due));
     }
     flush_layer_groups(false);
     back_to_the_sheet_before_the_step_ends();
@@ -2015,6 +2162,7 @@ pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
         fn drop(&mut self) {
             COMMAND_STEP.take();
             close_command_step();
+            CREDITS_DUE.take();
         }
     }
     COMMAND_STEP.set(Some(label.to_owned()));
@@ -2032,6 +2180,7 @@ fn open_command_step(label: &str) -> Result<(), String> {
         return Err(e);
     }
     IMPORT_UNDO_OPEN.set(true);
+    STEP_DREW.set(false);
     STEP_IMPORTS.set(Some(StepImports::default()));
     Ok(())
 }
@@ -2576,6 +2725,8 @@ pub(crate) struct ImportRecord {
     pub(crate) label: String,
     #[serde(default)]
     pub(crate) at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    credits: Vec<String>,
     handles: String,
     #[serde(default)]
     prints: String,
@@ -2583,9 +2734,17 @@ pub(crate) struct ImportRecord {
 
 const IMPORT_RECORD: &str = "IMPORT-";
 
+fn handles_of(listed: &str) -> Vec<Handle> {
+    listed.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
+}
+
+fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
+    handles.map(|handle| format!("{:X}", u64::from(*handle))).collect::<Vec<_>>().join(" ")
+}
+
 impl ImportRecord {
     pub(crate) fn handles(&self) -> Vec<Handle> {
-        self.handles.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
+        handles_of(&self.handles)
     }
 
     fn elements(&self) -> Vec<(Handle, Option<(u64, usize)>)> {
@@ -2600,8 +2759,7 @@ impl ImportRecord {
     }
 
     fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
-        let hex = |handle: &Handle| format!("{:X}", u64::from(*handle));
-        self.handles = elements.iter().map(|(handle, _)| hex(handle)).collect::<Vec<_>>().join(" ");
+        self.handles = listed(elements.iter().map(|(handle, _)| handle));
         self.prints = elements.iter().map(|(_, print)| match print {
             Some((print, size)) => format!("{print:X}.{size:X}"),
             None => "-".to_owned(),
@@ -2658,6 +2816,10 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         let deletes = emptied.iter().map(|name| PluginRequest::TableOperation { operation: TableOperation::LayerDelete { name: name.clone(), erase_objects: false } });
         let deleted = requests_together(deletes)?;
         removal.layers = emptied.into_iter().zip(deleted).filter(|(_, answer)| matches!(answer, Ok(PluginResponse::TableResult(Ok(_))))).map(|(name, _)| name).collect();
+        if !removal.changed.is_empty() && !import.credits.is_empty() {
+            let left = LeftBehind { credits: import.credits.clone(), handles: listed(removal.changed.iter()) };
+            OtherCredits::change(|other| other.left_behind.push(left));
+        }
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
@@ -2743,14 +2905,17 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     Ok(erased)
 }
 
+const UNKNOWN_SIZE: usize = 20_000;
+
 #[derive(Debug, Default)]
 pub(crate) struct Replaced {
     pub(crate) removed: usize,
     pub(crate) changed: Vec<Handle>,
+    pub(crate) unsure: Vec<Handle>,
     pub(crate) kept: Vec<Handle>,
 }
 
-pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replaced, String> {
+pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl FnOnce(&[EntityType]) -> HashSet<Handle>) -> Result<Replaced, String> {
     with_import_undo(label, || {
         let wanted: HashSet<Handle> = handles.iter().copied().collect();
         let imports = ImportRecord::all();
@@ -2764,12 +2929,19 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replace
         }
         let mut seen = HashSet::new();
         let unique: Vec<Handle> = handles.iter().copied().filter(|handle| seen.insert(*handle)).collect();
-        let older: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, 20_000)).collect();
-        let now = entities_bounded(&older)?;
-        for ((handle, _), entity) in older.iter().zip(now) {
-            if let Some(entity) = entity {
-                let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
-                prints.insert(*handle, Some((geometry_print(&entity), size)));
+        let unrecorded: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, UNKNOWN_SIZE)).collect();
+        let mut unsure = Vec::new();
+        if !unrecorded.is_empty() {
+            let found: Vec<EntityType> = entities_bounded(&unrecorded)?.into_iter().flatten().collect();
+            let as_drawn = as_drawn(&found);
+            for entity in &found {
+                let handle = entity.common().handle;
+                if as_drawn.contains(&handle) {
+                    let size = bincode::serialized_size(entity).map_or(0, |size| size as usize);
+                    prints.insert(handle, Some((geometry_print(entity), size)));
+                } else {
+                    unsure.push(handle);
+                }
             }
         }
         let elements: Vec<(Handle, Option<(u64, usize)>)> = unique.iter().filter_map(|handle| Some((*handle, *prints.get(handle)?))).collect();
@@ -2786,6 +2958,7 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replace
         Ok(Replaced {
             removed: erased.removed.len(),
             changed: erased.changed,
+            unsure,
             kept: erased.linked.into_iter().chain(erased.refused).map(|(handle, _)| handle).collect(),
         })
     })
@@ -2913,6 +3086,7 @@ struct SourceWrite {
     label: String,
     layers: BTreeMap<String, (String, Handle)>,
     drawn: Vec<(Handle, usize)>,
+    credits: Vec<String>,
 }
 
 impl StepImports {
@@ -2924,6 +3098,12 @@ impl StepImports {
         write.layers.entry(normalize_name(layer)).or_insert_with(|| (layer.to_owned(), handle));
         if new {
             write.drawn.push((handle, size));
+            CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
+                credited.held_by_import = true;
+                if !credited.credits.iter().all(|credit| write.credits.contains(credit)) {
+                    add_credits(&mut write.credits, credited.credits.iter().cloned());
+                }
+            });
         }
     }
 
@@ -2957,10 +3137,12 @@ impl StepImports {
                     group: group.clone(),
                     label: write.label,
                     at,
+                    credits: write.credits,
                     ..ImportRecord::default()
                 };
                 import.set_elements(&drawn_prints(&write.drawn));
                 if let Err(error) = import.write() {
+                    CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), import.credits));
                     push_info(&format!("{} {error}", tr(
                         "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
                         "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
@@ -3275,6 +3457,9 @@ fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     let count = entities.len();
     match request(PluginRequest::AddEntities(entities))? {
         PluginResponse::Handles(handles) if handles.len() == count => {
+            if handles.iter().any(|h| !h.is_null()) {
+                drew_something();
+            }
             DRAWN.with(|d| {
                 if let Some(drawn) = d.borrow_mut().as_mut() {
                     drawn.extend(handles.iter().filter(|h| !h.is_null()));
@@ -3564,7 +3749,7 @@ impl From<ImportError> for String {
     }
 }
 
-pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Result<(), ImportError> {
+pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>) -> Result<(), ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -3574,7 +3759,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
         let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
-        with_import_layers(label, Some(group), |layers| {
+        with_import_layers(label, Some(group), |layers| crediting(credit, || {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
             let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
@@ -3597,7 +3782,10 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
             });
             let restore = current(&previous);
             match result? {
-                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => drew_in_model_space(),
+                PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {
+                    drew_something();
+                    drew_in_model_space();
+                }
                 PluginResponse::CommandResult(Ok(outcome)) => {
                     restore?;
                     return Err(outcome.error.unwrap_or_else(|| tr("OCS heeft de puntenwolk niet gekoppeld", "OCS did not attach the point cloud").into()));
@@ -3629,7 +3817,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str) -> Res
             }
             layers.drew(&cloud, cloud.common().handle);
             Ok(())
-        })
+        }))
         .map_err(|message| {
             let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }
@@ -3894,7 +4082,7 @@ mod tests {
             let host = Arc::new(Host { refuse, locked, ..Host::default() });
             host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
             let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN"));
+            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN", None));
             (host, result)
         };
 
@@ -3923,7 +4111,7 @@ mod tests {
         assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
         let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN"));
+        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN", None));
         let error = quoted.unwrap_err();
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
     }
@@ -4034,7 +4222,7 @@ mod tests {
                 let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
                 let path = format!("/home/x/{name}.rcs");
                 std::thread::Builder::new().name(name.into()).spawn(move || {
-                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN"))
+                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN", None))
                 }).unwrap()
             };
             let a = import("a", &host);
@@ -5180,7 +5368,7 @@ mod layer_group_tests {
     #[test]
     fn a_point_cloud_fills_its_layer_group() {
         in_drawing(143_008, |drawing| {
-            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN").unwrap();
+            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None).unwrap();
             assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
             assert_eq!(ImportRecord::all().len(), 1);
         });

@@ -357,10 +357,13 @@ fn home(panel: &Panel, out: &mut Out) {
         if let Some(terms) = &kept.terms {
             out.controls.push(said(TextStyle::Warning, terms.clone()));
         }
-        let needs_key = kept.key.is_some() && store::key(&kept.id).is_none();
+        let saved_key = kept.key.is_some().then(|| store::own_key(&kept.id)).filter(|k| !matches!(k, store::SavedKey::Released(_)));
         if !kept.finished {
             out.controls.push(said(TextStyle::Warning, tr("Deze bron is nog niet af en nog niet gecontroleerd; plaatsen kan pas daarna.", "This source is not finished and not checked yet; it can be placed only then.")));
-        } else if needs_key {
+        } else if let Some(saved_key) = &saved_key {
+            if *saved_key == store::SavedKey::ForOtherAddresses {
+                out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor deze bron, maar niet zeker is dat hij bij dit adres hoort. Typ hem opnieuw.", "You saved a key for this source, but it is not certain that it belongs to this address. Type it again.")));
+            }
             out.controls.push(said(TextStyle::Warning, format!("{} «{}». {}", tr("De leverancier vraagt een sleutel:", "The supplier asks for a key:"), kept.key.clone().unwrap_or_default(), tr("Je krijgt hem bij de leverancier. Hij blijft op deze computer en komt niet in het formulier.", "You get it from the supplier. It stays on this computer and does not go into the form."))));
             out.controls.push(DialogControl::Password { id: "key".into(), label: tr("Sleutel", "Key").into(), default: String::new() });
             out.controls.push(button("key_save", tr("Sleutel bewaren", "Keep the key"), true));
@@ -396,7 +399,7 @@ fn home(panel: &Panel, out: &mut Out) {
         for (style, line) in &panel.outcome {
             out.controls.push(said(*style, line.clone()));
         }
-        if kept.finished && kept.key.is_some() && !needs_key {
+        if kept.finished && kept.key.is_some() && saved_key.is_none() {
             out.controls.push(row(vec![
                 DialogControl::Password { id: "key".into(), label: tr("Andere sleutel", "Another key").into(), default: String::new() },
                 button("key_save", tr("Sleutel vervangen", "Replace the key"), false),

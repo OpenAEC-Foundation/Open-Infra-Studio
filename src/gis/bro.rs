@@ -165,7 +165,7 @@ pub fn search(kind: Kind, lonlat: [f64; 4]) -> Result<SearchResult, String> {
 fn search_box(kind: Kind, b: [f64; 4], depth: u32) -> Result<SearchResult, String> {
     let body = serde_json::json!({"area": {"boundingBox": {"lowerCorner": {"lat": b[1], "lon": b[0]}, "upperCorner": {"lat": b[3], "lon": b[2]}}}});
     let url = format!("{}/characteristics/searches", kind.api());
-    let r = super::http::post_json(&url, &body, 120).and_then(|f| String::from_utf8(f.body).map_err(|_| "BRO: geen UTF-8".to_string())).and_then(|t| parse_characteristics(&t));
+    let r = super::http::post_json(&url, &body, 120).map_err(String::from).and_then(|f| String::from_utf8(f.body).map_err(|_| "BRO: geen UTF-8".to_string())).and_then(|t| parse_characteristics(&t));
     match r {
         Err(e) if e.contains(&SEARCH_LIMIT.to_string()) && depth < 4 => {
             let (mx, my) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);

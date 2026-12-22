@@ -285,6 +285,10 @@ impl Out {
         self.write_to(label, LayerWrite::Draw)
     }
 
+    pub(crate) fn write_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
+        bridge::credited(label, credits, || self.write_import(label, group))
+    }
+
     pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         self.write_to(label, LayerWrite::Import(group))
     }

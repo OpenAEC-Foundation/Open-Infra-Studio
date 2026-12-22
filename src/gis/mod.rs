@@ -28,6 +28,7 @@ pub mod qgis;
 pub mod raster;
 pub mod rdnap;
 pub mod rasterbestand;
+pub mod secret;
 pub mod servers;
 pub mod shiftgrid;
 pub mod site;

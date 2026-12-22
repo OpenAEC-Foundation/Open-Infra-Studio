@@ -235,7 +235,7 @@ impl Pictures for Reader {
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let caps = capabilities(server)?;
         let tiles = server.form.tiles.as_ref();
-        let mut pictured = Pictured { images: Vec::new(), legends: Vec::new() };
+        let mut pictured = Pictured::default();
         for layer in &server.form.layers {
             let grid = grid(&caps, &layer.name, tiles.and_then(|t| t.matrix_set.as_deref()), tiles.and_then(|t| t.format.as_deref()), &asked.site.crs).map_err(Fault::Failed)?;
             let resolution = match asked.resolution {
@@ -243,7 +243,7 @@ impl Pictures for Reader {
                 None => raster::map_resolution([asked.site.width, asked.site.height], raster::drawing_pitch(asked.site, &grid.crs, grid.finest()).map_err(Fault::Failed)?),
             };
             let opt = raster::Options { resolution, format: String::new(), confirmed_large: false };
-            pictured.images.extend(raster::import_tiles(asked.placement, asked.site, grid, &opt, &layer.name, asked.out_dir, asked.progress).map_err(Fault::Failed)?);
+            pictured.add(raster::import_tiles(server.caller(), asked.placement, asked.site, grid, &opt, &layer.name, asked.out_dir, asked.progress)?);
             pictured.legends.extend(caps.layers.iter().find(|l| l.id == layer.name).and_then(|l| l.legend.clone()));
         }
         Ok(pictured)
@@ -251,8 +251,8 @@ impl Pictures for Reader {
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("wmts · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("wmts · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -273,8 +273,8 @@ impl Technique for Reader {
         }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let caps = capabilities(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let caps = capabilities(server)?;
         let layer = caps.layers.iter().find(|l| l.id == server.layer.name).ok_or_else(|| format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")))?;
         Ok(Offered {
             name: layer.id.clone(),

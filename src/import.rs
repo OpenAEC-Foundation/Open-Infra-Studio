@@ -4,6 +4,7 @@ use crate::bridge::{self, Target};
 use crate::emit;
 use crate::gis::caps::{WfsCaps, WfsType, WmsCaps, WmsLayer};
 use crate::gis::foto::Photo;
+use crate::gis::http::Caller;
 use crate::gis::raster::{self, Options as RasterOptions, WmsImport};
 use crate::gis::servers::{self, MapServer, ServerKind};
 use crate::gis::site::Site;
@@ -69,7 +70,7 @@ fn wms_destination(server: &MapServer, layer: &WmsLayer) -> MapDestination {
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placement = crs::Placement::start();
-    let result = raster::import_wms(&placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
+    let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
     let destination = wms_destination(server, layer);
     let label = format!("GIS WMS {}", layer.title);
     let layer_name = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
@@ -106,7 +107,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
 pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placement = crs::Placement::start();
-    let placed = raster::import_xyz(&placement, site, server, opt, &bridge::image_dir(), progress)?;
+    let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, &bridge::image_dir(), progress)?.images;
     let layer_name = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(with_note(xyz_summary(site, server, &layer_name, &placed), &placement, site))
@@ -242,7 +243,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
         ServerKind::Xyz => {
             let resolution = match resolution {
                 Some(r) => site.metres_to_crs(r),
-                None => raster::xyz_map_resolution(site, server)?,
+                None => raster::xyz_map_resolution(&Caller::ANONYMOUS, site, server)?,
             };
             xyz(site, server, &RasterOptions { resolution, format: "image/png".into(), confirmed_large: false }, 0, progress)
         }
@@ -412,8 +413,8 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
                 return prepare_aerial_wms(site, &srv, site.metres_to_crs(Photo::Pdok.finest()), progress);
             }
             if srv.kind == ServerKind::Xyz {
-                let opt = RasterOptions { resolution: raster::xyz_map_resolution(site, &srv)?, format: "image/png".into(), confirmed_large: false };
-                let images = raster::import_xyz(&crs::Placement::start(), site, &srv, &opt, &bridge::image_dir(), progress)?;
+                let opt = RasterOptions { resolution: raster::xyz_map_resolution(&Caller::ANONYMOUS, site, &srv)?, format: "image/png".into(), confirmed_large: false };
+                let images = raster::import_xyz(&Caller::ANONYMOUS, &crs::Placement::start(), site, &srv, &opt, &bridge::image_dir(), progress)?.images;
                 let destination = MapDestination::xyz(&srv);
                 let label = format!("GIS {}", srv.name);
                 let summary = xyz_summary(site, &srv, &destination.layer, &images);
@@ -436,7 +437,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
 }
 
 fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
-    let result = raster::import_wms(&crs::Placement::start(), site, caps, layer, opt, &bridge::image_dir(), progress)?;
+    let result = raster::import_wms(&Caller::ANONYMOUS, &crs::Placement::start(), site, caps, layer, opt, &bridge::image_dir(), progress)?;
     Ok(prepared_wms(site, server, layer, result, false))
 }
 
@@ -484,7 +485,7 @@ pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, 
         ServerKind::Xyz => {
             let resolution = match given {
                 Some(r) => r,
-                None => raster::xyz_map_resolution(site, &srv)?,
+                None => raster::xyz_map_resolution(&Caller::ANONYMOUS, site, &srv)?,
             };
             xyz(site, &srv, &RasterOptions { resolution, format: "image/png".into(), confirmed_large: false }, 0, progress)
         }

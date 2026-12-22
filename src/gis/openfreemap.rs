@@ -756,7 +756,7 @@ fn get_tile(url: &str) -> Result<Vec<mvt::Layer>, String> {
         match http::get(url) {
             Ok(f) if f.body.starts_with(&[0x1f, 0x8b]) => return Err(format!("{url}: gzip-compressed tile")),
             Ok(f) => return mvt::decode(&f.body).map_err(|e| format!("{url}: {e}")),
-            Err(e) => last = e,
+            Err(e) => last = e.into(),
         }
     }
     Err(last)

@@ -104,8 +104,8 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn write(self, label: &str, group: Option<&str>) -> Result<usize, bridge::ImportError> {
-        bridge::with_import_undo(label, || {
+    fn write(self, label: &str, group: Option<&str>, credit: &str) -> Result<usize, bridge::ImportError> {
+        bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             let mut first_data = None;
             for (spec, e) in self.layers {
@@ -211,8 +211,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     if n == 0 {
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
-    let written = out.write(tr("Hoogtepunten", "Spot heights"), Some(src.short()))?;
-    bridge::note_source(src.attribution());
+    let written = out.write(tr("Hoogtepunten", "Spot heights"), Some(src.short()), src.attribution())?;
     Ok(format!("{n} {} ({} m {}, {}) — {written} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), tr("elementen op", "entities on"), s_spec.name))
 }
 
@@ -284,8 +283,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     if count == 0 {
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
-    let written = out.write(tr("Hoogtelijnen", "Contour lines"), Some(src.short()))?;
-    bridge::note_source(src.attribution());
+    let written = out.write(tr("Hoogtelijnen", "Contour lines"), Some(src.short()), src.attribution())?;
     Ok(format!(
         "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {written} {}.",
         tr("hoogtelijnen", "contour lines"),
@@ -485,8 +483,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let t = txt(at, &label, 3.5, 0.0, &section_t, false);
         out.put(&section_t, vec![t]);
     }
-    let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), None)?;
-    bridge::note_source(src.attribution());
+    let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), None, src.attribution())?;
     let missing = stations.iter().filter(|s| s.ground.is_none()).count();
     let mut msg = format!(
         "{} {name}–{name}': {:.1} m, {} stations, {} – {} m {} ({n} {}).",
@@ -537,8 +534,8 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
     let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
-    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN")?;
-    bridge::note_source(&format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short()));
+    let credit = format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short());
+    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN", Some(credit))?;
     let mut msg = format!(
         "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.",
         c.edition.short(),
@@ -666,7 +663,7 @@ mod tests {
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
         let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", Some("AHN")));
+        let result = bridge::with_command_context(target, None, None, || out.write("Hoogtepunten", Some("AHN"), "AHN"));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
         assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);

@@ -81,6 +81,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             truncated = true;
         }
     }
+    super::vector::keep_reaching_the_area(&placement, site, &data_crs, &mut features)?;
     Ok(WfsResult { features, data_crs, truncated, placement })
 }
 

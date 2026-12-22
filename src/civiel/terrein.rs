@@ -578,7 +578,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     super::api::note("hoogte_max", zmax / ctx.f);
     progress("Terrein tekenen…".into());
     let status = faces.name.chars().next().unwrap_or('B').to_string();
-    let handles = crate::bridge::with_import_undo(&name, || {
+    let credit = provider.as_ref().map(|(_, attribution)| attribution.clone());
+    let handles = crate::bridge::credited(&name, credit, || {
         let handles = match &provider {
             Some((group, _)) => out.write_from(&name, group.as_str())?,
             None => out.write_handles(&name)?,
@@ -590,9 +591,6 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     })?;
     let (handles, replaced) = handles;
     let written = handles.len();
-    if let Some((_, attribution)) = provider {
-        crate::bridge::note_source(&attribution);
-    }
     Ok(format!(
         "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}",
         tin.points.len(),

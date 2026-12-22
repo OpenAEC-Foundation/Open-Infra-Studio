@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::gis::crs::Placement;
-use crate::gis::raster::PlacedImage;
-use crate::gis::site::Site;
+use crate::gis::crs::{Placement, Transformer};
+use crate::gis::http::Caller;
+use crate::gis::raster::{self, Laid, PlacedImage};
+use crate::gis::site::{envelope, Site};
 use crate::lang::tr;
 use crate::sources::fetch::{Fault, Server};
 use crate::sources::form::{Delivery, Form};
-use crate::sources::{store, techniques};
+use crate::sources::store;
 
 pub struct Asked<'a> {
     pub placement: &'a Placement,
@@ -17,10 +18,56 @@ pub struct Asked<'a> {
     pub progress: &'a dyn Fn(String),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(tag = "note", rename_all = "kebab-case")]
+pub enum Note {
+    Gaps { share: f64 },
+    TileLimit,
+    TilesMissing,
+    Partial,
+}
+
+impl Note {
+    pub fn says(&self) -> String {
+        match self {
+            Note::Gaps { share } => format!("{} {}", crate::sources::heights::percent(*share), tr("van het gebied zonder beeld: de dienst dekt het niet, of er ontbreken tegels.", "of the area without an image: the service does not cover it, or tiles are missing.")),
+            Note::TileLimit => format!("{} {} {}", tr("Grover getekend dan gevraagd: zo fijn heeft dit gebied meer dan", "Drawn coarser than asked: this fine the area takes more than"), raster::MAX_TILES, tr("tegels. Kies een kleiner gebied voor meer detail.", "tiles. Choose a smaller area for more detail.")),
+            Note::TilesMissing => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
+            Note::Partial => tr("De dienst zegt dat hij maar een deel van dit gebied dekt.", "The service says it covers only part of this area.").into(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct Pictured {
     pub images: Vec<PlacedImage>,
     pub legends: Vec<String>,
+    pub notes: Vec<Note>,
+}
+
+impl Pictured {
+    pub fn add(&mut self, laid: Laid) {
+        self.images.extend(laid.images);
+        let gaps = (laid.covered < 1.0).then(|| Note::Gaps { share: 1.0 - laid.covered });
+        for note in gaps.into_iter().chain(laid.limited.then_some(Note::TileLimit)).chain(laid.lacking.then_some(Note::TilesMissing)) {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+    }
+}
+
+impl From<Laid> for Pictured {
+    fn from(laid: Laid) -> Pictured {
+        let mut pictured = Pictured::default();
+        pictured.add(laid);
+        pictured
+    }
+}
+
+pub fn beyond(extent: [f64; 4], crs: &str, site: &Site) -> bool {
+    let area = crate::gis::crs::ensure(crs).and_then(|_| Transformer::new(&site.crs, crs)).and_then(|t| envelope(site.bbox(), &t));
+    area.is_ok_and(|a| a[0] < extent[0] || a[1] < extent[1] || a[2] > extent[2] || a[3] > extent[3])
 }
 
 pub trait Pictures: Sync {
@@ -49,13 +96,16 @@ pub fn forms() -> Vec<Form> {
     all
 }
 
-pub fn fetch(form: &Form, asked: &Asked, cancelled: &dyn Fn() -> bool) -> Result<Pictured, String> {
-    let pictures = techniques::find(&form.technique)?
-        .pictures()
-        .ok_or_else(|| format!("{} · {}", form.technique, tr("levert geen beelden", "delivers no images")))?;
+pub fn server<'a>(form: &'a Form, key: Option<&'a str>, cancelled: &'a dyn Fn() -> bool) -> Result<Server<'a>, String> {
     let layer = form.layers.first().ok_or_else(|| tr("Kies een laag.", "Choose a layer.").to_string())?;
-    let server = Server::new(form, layer, None, cancelled);
-    let pictured = pictures.pictures(&server, asked).map_err(Fault::message)?;
+    Ok(Server::new(form, layer, key, cancelled))
+}
+
+pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
+    let mut pictured = server.pictures(asked)?;
+    if asked.resolution.is_none() {
+        pictured.notes.retain(|note| *note != Note::TileLimit);
+    }
     if pictured.images.is_empty() {
         return Err(tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.").into());
     }
@@ -81,9 +131,9 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             Some(f) => f.parse::<u8>().ok().filter(|f| *f <= 90).ok_or_else(|| format!("FADE={f}: {}", tr("0 tot 90 procent", "0 to 90 percent")))?,
             None => 0,
         };
-        Ok((form, resolution, fade))
+        Ok((form, resolution, fade, a.str("KEY").map(str::to_owned)))
     })();
-    let (form, resolution, fade) = match asked {
+    let (form, resolution, fade, key) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
@@ -100,9 +150,12 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             let out_dir = crate::bridge::image_dir();
             let resolution = resolution.map(|metres| site.metres_to_crs(metres));
             let asked = Asked { placement: &placement, site: &site, resolution, out_dir: &out_dir, progress: &progress };
-            let outcome = fetch(&form, &asked, &crate::things::stopping).and_then(|pictured| {
-                let legends = legends(&pictured.legends, &out_dir);
-                crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)
+            let outcome = server(&form, key.as_deref(), &crate::things::stopping).and_then(|server| {
+                let pictured = fetch(&server, &asked)?;
+                let legends = legends(server.caller(), &pictured.legends, &out_dir);
+                let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
+                crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
+                Ok(std::iter::once(says).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
             });
             drop(placing);
             match outcome {
@@ -113,11 +166,11 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
     });
 }
 
-fn legends(urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
+fn legends(caller: &Caller, urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
     urls.iter()
         .enumerate()
         .filter_map(|(at, url)| {
-            let bytes = crate::gis::http::get_image(url).ok()?;
+            let bytes = caller.get_image(url).ok()?;
             let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
             let path = crate::gis::raster::save(&img, &out_dir.join(format!("legend_{stamp:x}_{at}.png")), false).ok()?;
@@ -244,12 +297,14 @@ fn compare(ours: &image::RgbaImage, theirs: &image::RgbaImage) -> Compared {
     Compared { shift: best.0, difference: best.1, away, close, covered }
 }
 
-fn compared_at(form: &Form, e: &crate::sources::form::Expected, area_crs: &str, out_dir: &Path, cancelled: &dyn Fn() -> bool, things: &mut Vec<serde_json::Value>) -> Result<String, String> {
+fn compared_at(form: &Form, key: Option<&str>, e: &crate::sources::form::Expected, area_crs: &str, out_dir: &Path, cancelled: &dyn Fn() -> bool, things: &mut Vec<serde_json::Value>) -> Result<String, String> {
     let within = box_of(&e.id).ok_or_else(|| tr("geef het vak als \"west zuid oost noord\" in het stelsel van check.sample", "give the box as \"west south east north\" in the CRS of check.sample").to_owned())?;
     let crate::sources::form::Expectation::Text(url) = &e.equals else {
         return Err(tr("equals is het adres waarop de leverancier zelf dit vak als beeld geeft", "equals is the address at which the supplier itself gives this box as an image").into());
     };
-    let theirs = crate::gis::http::get_image(url)
+    let server = server(form, key, cancelled)?;
+    let theirs = server.caller().get_image(url)
+        .map_err(String::from)
         .and_then(|b| image::load_from_memory(&b).map_err(|e| e.to_string()))
         .map_err(|why| format!("{}: {why}", tr("het antwoord van de leverancier", "the supplier's answer")))?
         .to_rgba8();
@@ -258,7 +313,7 @@ fn compared_at(form: &Form, e: &crate::sources::form::Expected, area_crs: &str, 
     site.set_origin((within[0] + within[2]) / 2.0, (within[1] + within[3]) / 2.0)?;
     let placement = form.images_placed(&Placement::start(), &site.crs)?;
     let asked = Asked { placement: &placement, site: &site, resolution: Some(site.width / f64::from(theirs.width())), out_dir, progress: &|_| {} };
-    let ours = fetch(form, &asked, cancelled).and_then(|p| ours_on(&p.images, within, theirs.width(), theirs.height()))?;
+    let ours = fetch(&server, &asked).and_then(|p| ours_on(&p.images, within, theirs.width(), theirs.height()))?;
     let c = compare(&ours, &theirs);
     let held = c.shift.iter().all(|s| s.abs() <= HELD);
     let distinct = c.away >= c.difference * DISTINCT;
@@ -282,14 +337,14 @@ fn compared_at(form: &Form, e: &crate::sources::form::Expected, area_crs: &str, 
     }
 }
 
-pub fn verdict(form: &Form, area_crs: &str, cancelled: &dyn Fn() -> bool) -> crate::sources::forms::Verdict {
+pub fn verdict(form: &Form, area_crs: &str, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> crate::sources::forms::Verdict {
     use ocs_plugin_api::dialog::TextStyle;
     let mut lines: Vec<(TextStyle, String)> = Vec::new();
     let mut things = Vec::new();
     let expected: Vec<&crate::sources::form::Expected> = form.check.iter().flat_map(|c| &c.expect.values).filter(|e| e.property == "image").collect();
     let out_dir = std::env::temp_dir().join(format!("ois-image-check-{}", std::process::id()));
     for e in &expected {
-        match compared_at(form, e, area_crs, &out_dir, cancelled, &mut things) {
+        match compared_at(form, key, e, area_crs, &out_dir, cancelled, &mut things) {
             Ok(said) => lines.push((TextStyle::Success, format!("✓ {} {}: {said}", tr("beeld bij", "image at"), e.id))),
             Err(why) => lines.push((TextStyle::Danger, format!("{} {} · {why}", tr("beeld bij", "image at"), e.id))),
         }

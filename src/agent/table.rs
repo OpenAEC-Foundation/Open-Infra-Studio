@@ -398,7 +398,7 @@ pub static COMMANDS: &[Cmd] = &[
             req(w("y", Ty::Num, "RD y, or latitude")),
             w("width", Ty::Num, "Width of the area (m), default 300"),
             w("height", Ty::Num, "Height of the area (m), default 250, or the width when that is given"),
-            w("crs", Ty::Text, "Project CRS as EPSG:code (RD with rd=true)"),
+            w("crs", Ty::Text, "Project CRS as EPSG:code; with rd=true the default is RD New, and x and y are converted when another CRS is given"),
             sw("relative", "RELATIEF", "ABSOLUUT", "true: the centre becomes 0,0 in the drawing; false: CRS coordinates. Empty: a new location uses CRS coordinates, a location already set keeps its choice"),
             w("name", Ty::Text, "Name of the location (title block): words after the numbers, so no word may read as a number, an EPSG code, RELATIEF or ABSOLUUT"),
         ],

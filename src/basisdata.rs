@@ -56,22 +56,22 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    pub(crate) fn write(self, label: &str, group: &str) -> Result<(usize, usize), String> {
+    pub(crate) fn write(self, label: &str, group: &str, credit: String) -> Result<(usize, usize), String> {
         if self.entities.is_empty() {
             return Ok((0, 0));
         }
-        self.write_with(label, group, |_| Ok(()))
+        self.write_with(label, group, credit, |_| Ok(()))
     }
 
-    pub(crate) fn write_with(self, label: &str, group: &str, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
-        bridge::with_import_layers(label, Some(group), |layers| {
+    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
+        bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
             let handles = layers.write_entities(self.entities)?;
             finish(layers)?;
             Ok((handles.len(), self.layers.len()))
-        })
+        }))
     }
 }
 
@@ -173,9 +173,8 @@ pub(crate) fn bgt_place_with(
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
-        batch.write_with("BGT (NLCS)", "BGT", |layers| finish(layers, &prepared))?
+        batch.write_with("BGT (NLCS)", "BGT", "BGT (PDOK, CC0)".into(), |layers| finish(layers, &prepared))?
     };
-    bridge::note_source("BGT (PDOK, CC0)");
     let mut msg = format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.");
     if unmapped > 0 {
         msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
@@ -242,8 +241,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster")?;
-    bridge::note_source("BRK kadastrale kaart (Kadaster, CC BY 4.0)");
+    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into())?;
     Ok(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({n} elementen) op {}.", data.boundaries.len(), data.parcels.len(), line_spec.name))
 }
 
@@ -339,8 +337,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
     drawn += ev + details;
-    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC")?;
-    bridge::note_source(&format!("KLIC-levering {} (Kadaster)", lev.meldnummer));
+    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer))?;
     let mut extra = String::new();
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
@@ -375,27 +372,16 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             pairs.push(("bijlage", p.clone()));
         }
         let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
-        let mut feat = Feature { points: a.points.clone(), ..Default::default() };
-        for p in &a.polygons {
-            feat.push_area(p.iter().cloned());
-        }
-        feat.lines.extend(a.lines.iter().map(|r| (r.clone(), false)));
-        let (lines, points) = vector::feature_to_drawing(site, &feat, to_site, f, o.clip);
         let rect = site.drawing_rect(f);
         let has_area = rect[2] > rect[0] && rect[3] > rect[1];
-        let lines: Vec<(Vec<XY>, bool)> = lines
-            .into_iter()
-            .filter_map(|(r, closed)| {
-                if !(closed && has_area) {
-                    return Some((r, closed));
-                }
-                let mut r = crate::civiel::model3d::clip_ring(&r, rect);
-                if r.len() > 2 && r.first() != r.last() {
-                    r.push(r[0]);
-                }
-                (r.len() >= 3).then_some((r, closed))
-            })
-            .collect();
+        let mut areas = Feature::default();
+        for p in &a.polygons {
+            areas.push_area(p.iter().cloned());
+        }
+        let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
+        let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
+        let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
+        let lines: Vec<(Vec<XY>, bool)> = polygons.iter().flatten().map(|r| (r.clone(), true)).chain(rest_lines).collect();
         let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;
@@ -410,13 +396,15 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         batch.push(&outline, emit::polylines(&lines, &outline.name, o.scale / 1000.0 * f, d.as_ref()));
         if is_ev && !lines.is_empty() {
             let fill = paint(nlcs::layer(obj, o.status, &o.discipline, Element::A));
-            let rings: Vec<Vec<XY>> = lines.iter().map(|(r, _)| r.clone()).collect();
-            let mut h = ocs_plugin_api::host::codec::EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, f)));
-            h.common_mut().layer = fill.name.clone();
-            if let Some(d) = &d {
-                h.common_mut().extended_data.add_record(d.clone());
-            }
-            batch.push(&fill, vec![h]);
+            let hatches = polygons.iter().map(|rings| {
+                let mut h = ocs_plugin_api::host::codec::EntityType::Hatch(Box::new(crate::plannen::hatch(rings, true, f)));
+                h.common_mut().layer = fill.name.clone();
+                if let Some(d) = &d {
+                    h.common_mut().extended_data.add_record(d.clone());
+                }
+                h
+            });
+            batch.push(&fill, hatches.collect());
             ev += 1;
         } else {
             details += 1;

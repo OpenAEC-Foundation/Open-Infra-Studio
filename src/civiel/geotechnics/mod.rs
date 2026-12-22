@@ -143,7 +143,7 @@ pub fn collect_near(ctx: &Ctx, line: &[Metric], kinds: &[Kind], radius: f64, max
         }
     }
     if !kept.is_empty() {
-        crate::bridge::note_source("BRO sonderingen en boringen (TNO / BRO, CC0)");
+        crate::bridge::note_source(super::ondergrond::BRO_CREDIT);
     }
     Ok((kept, skipped))
 }

@@ -36,17 +36,16 @@ impl Pictures for Reader {
         let map = map_server(server);
         let resolution = match asked.resolution {
             Some(r) => r,
-            None => raster::xyz_map_resolution(asked.site, &map).map_err(Fault::Failed)?,
+            None => raster::xyz_map_resolution(server.caller(), asked.site, &map)?,
         };
         let opt = raster::Options { resolution, format: String::new(), confirmed_large: false };
-        let images = raster::import_xyz(asked.placement, asked.site, &map, &opt, asked.out_dir, asked.progress).map_err(Fault::Failed)?;
-        Ok(Pictured { images, legends: Vec::new() })
+        Ok(raster::import_xyz(server.caller(), asked.placement, asked.site, &map, &opt, asked.out_dir, asked.progress)?.into())
     }
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("xyz · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("xyz · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -57,9 +56,9 @@ impl Technique for Reader {
         Ok(vec![Offered { name: TILES.into(), title: server.form.name.get("en").cloned().unwrap_or_default(), crs: vec!["EPSG:3857".into()], ..Offered::default() }])
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         if !is_template(&server.form.url) {
-            return Err(format!("url · {}", tr("een tegeladres met {z}, {x} en {y}", "a tile address with {z}, {x} and {y}")));
+            return Err(format!("url · {}", tr("een tegeladres met {z}, {x} en {y}", "a tile address with {z}, {x} and {y}")).into());
         }
         Ok(Offered { name: TILES.into(), title: server.form.name.get("en").cloned().unwrap_or_default(), crs: vec!["EPSG:3857".into()], storage: Some("EPSG:3857".into()), ..Offered::default() })
     }

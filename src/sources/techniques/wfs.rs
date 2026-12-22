@@ -221,10 +221,10 @@ fn parse_schema(text: &str, name: &str) -> Result<Schema, String> {
     Ok(schema)
 }
 
-fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, String> {
+fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
     let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("VERSION", version.to_owned()), ("REQUEST", "DescribeFeatureType".into()), ("TYPENAME", name.to_owned())]);
-    let fetched = server.get(&url).map_err(Fault::message)?;
-    parse_schema(&http::decode_text(fetched.body), name)
+    let fetched = server.get(&url)?;
+    Ok(parse_schema(&http::decode_text(fetched.body), name)?)
 }
 
 fn geojson_format(formats: &[String]) -> Option<String> {
@@ -386,7 +386,7 @@ impl Features<'_> {
 
     fn get(&self, params: &[(&'static str, String)]) -> Result<(Vec<Json>, Option<u64>, Option<u64>), End> {
         let fetched = self.server.get(&self.url(params)).map_err(End::from)?;
-        self.read(fetched).map_err(End::Failed)
+        self.read(fetched).map_err(|e| End::Failed(e.into()))
     }
 
     fn first(&mut self, bbox: [f64; 4]) -> Result<Vec<Json>, End> {
@@ -423,7 +423,7 @@ impl Features<'_> {
         match (seen, stated) {
             (Some(north_first), true) if north_first != said || self.area_north_first != said => {
                 let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
-                return Err(End::Failed(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(north_first), self.answer.code)));
+                return Err(End::Failed(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(north_first), self.answer.code))));
             }
             (Some(north_first), _) => self.answer.north_first = north_first,
             (None, true) => self.answer.north_first = said,
@@ -465,8 +465,8 @@ impl Technique for Reader {
         }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let caps = capabilities(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let caps = capabilities(server)?;
         let t = kind_of(&caps, &server.layer.name)?;
         let schema = schema(server, &caps.version, &t.name).unwrap_or_default();
         Ok(Offered {
@@ -484,9 +484,9 @@ impl Technique for Reader {
         })
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
-        let caps = capabilities(server).map_err(Fault::message)?;
+        let caps = capabilities(server)?;
         let t = kind_of(&caps, &server.layer.name)?.clone();
         let version = caps.version.clone();
         let srs = match &server.form.request_crs {
@@ -562,7 +562,7 @@ impl Session for Features<'_> {
             }
             let returned = features.len() as u64;
             if counted.is_some_and(|c| c != returned) {
-                return Part { end: End::Failed(format!("{} {} {returned}", tr("de server zegt dat hij", "the server says it sent"), counted.unwrap_or_default())), ..part };
+                return Part { end: End::Failed(format!("{} {} {returned}", tr("de server zegt dat hij", "the server says it sent"), counted.unwrap_or_default()).into()), ..part };
             }
             let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
             if returned > 0 && fresh == 0 {

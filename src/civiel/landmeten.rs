@@ -34,6 +34,9 @@ pub(crate) fn metres_per_unit(unit: &str) -> Option<f64> {
     })
 }
 
+mod earlier;
+use earlier::EarlierPoint;
+
 impl SurveyPoint {
     fn from_drawing(p: DrawingPoint<'_>, ctx: &Ctx, fallback: impl FnOnce() -> String) -> Self {
         let [e, n] = ctx.from_drawing(p.xy);
@@ -213,6 +216,8 @@ pub fn write(points: &[SurveyPoint], format: Format) -> String {
 }
 
 const MARKER: &str = "oi.survey.v1.marker";
+const CROSS_ARM: f64 = 0.8;
+const CODE_TEXT_MM: f64 = 1.8;
 
 pub(crate) fn is_cross(e: &EntityType) -> bool {
     matches!(e, EntityType::Line(_)) && crate::object_data::value(e, MARKER) == Some("cross")
@@ -265,7 +270,7 @@ pub(crate) fn draw_observations<'a>(
         let mut pt = EntityType::Point(Point::from_coords(at[0], at[1], z));
         pt.common_mut().extended_data.add_record(d.clone());
         symbol.push(pt);
-        let arm = 0.8 * k;
+        let arm = CROSS_ARM * k;
         for (a, b) in [([at[0] - arm, at[1]], [at[0] + arm, at[1]]), ([at[0], at[1] - arm], [at[0], at[1] + arm])] {
             let mut line = Line::from_points(v3(a, z), v3(b, z));
             line.common.extended_data.add_record(cross.clone());
@@ -334,7 +339,7 @@ pub fn import_referenced(
         let handles = out.write_import(&label, "Landmeten")?;
         let points = index_points(&handles, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, false, &|i| (reference.clone(), points.get(i).copied()))?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, None, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
         Ok((handles.len(), coded))
@@ -521,6 +526,10 @@ pub enum CodeKind {
 }
 
 impl CodeDef {
+    fn symbol(&self) -> &str {
+        self.symbool.as_deref().unwrap_or("cirkel")
+    }
+
     pub fn kind(&self) -> CodeKind {
         match self.soort.to_ascii_lowercase().as_str() {
             "lijn" | "line" => CodeKind::Line,
@@ -600,7 +609,7 @@ impl CodeTable {
     }
 
     pub fn user_path() -> std::path::PathBuf {
-        crate::gis::servers::config_dir().join("landmeten").join("codes.json")
+        crate::settings::path().with_file_name("landmeten").join("codes.json")
     }
 
     pub fn load(path: Option<&std::path::Path>) -> Result<CodeTable, String> {
@@ -688,6 +697,20 @@ pub enum ArcMark {
     On,
 }
 
+impl ArcMark {
+    fn of(controls: &[Control]) -> Self {
+        if controls.contains(&Control::ArcBegin) {
+            ArcMark::Begin
+        } else if controls.contains(&Control::ArcEnd) {
+            ArcMark::End
+        } else if controls.contains(&Control::ArcPoint) {
+            ArcMark::On
+        } else {
+            ArcMark::None
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Figure {
     pub def: usize,
@@ -737,15 +760,7 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                         lw.figures.len() - 1
                     }
                 };
-                let mark = if has(Control::ArcBegin) {
-                    ArcMark::Begin
-                } else if has(Control::ArcEnd) {
-                    ArcMark::End
-                } else if has(Control::ArcPoint) {
-                    ArcMark::On
-                } else {
-                    ArcMark::None
-                };
+                let mark = ArcMark::of(&c.controls);
                 let fig = &mut lw.figures[f];
                 fig.indices.push(i);
                 fig.nodes.push(([p.e, p.n, p.z.unwrap_or(0.0)], mark));
@@ -908,12 +923,17 @@ pub fn survey_block_shape(block: &str) -> Option<String> {
     SYMBOLS.contains(&shape.as_str()).then_some(shape)
 }
 
+fn symbol_block(name: &str) -> (String, String) {
+    let shape = if SYMBOLS.contains(&name.to_ascii_lowercase().as_str()) { name.to_ascii_lowercase() } else { "cirkel".into() };
+    let block = format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase());
+    (shape, block)
+}
+
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
-    let shape = if SYMBOLS.contains(&name.to_ascii_lowercase().as_str()) { name.to_ascii_lowercase() } else { "cirkel".into() };
-    let block = format!("OI_SYMBOOL_{}", shape.to_ascii_uppercase());
+    let (shape, block) = symbol_block(name);
     let t = crate::bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief", "no drawing active").to_string())?;
     let table = |op: TableOperation| -> Result<(), String> {
         match t.sender.request(PluginRequest::TableOperation { operation: op }) {
@@ -1022,7 +1042,7 @@ fn draw_codes_from(
         let def = &table.codes[*d];
         let p = &points[*i];
         let spec = code_layer(ctx, def, Element::S)?;
-        let symbol = def.symbool.as_deref().unwrap_or("cirkel");
+        let symbol = def.symbol();
         let block = match blocks.get(symbol) {
             Some(b) => b.clone(),
             None => {
@@ -1064,7 +1084,7 @@ fn draw_codes_from(
         let spec = code_layer(ctx, def, Element::T)?;
         let at = ctx.to_drawing([p.e, p.n]);
         let d = record(&[("code", def.code.clone()), ("puntnummer", p.name.clone())]);
-        let mut t = ctx.text(at, &params.join(" "), 1.8, 0.0, &spec, Some(&d));
+        let mut t = ctx.text(at, &params.join(" "), CODE_TEXT_MM, 0.0, &spec, Some(&d));
         if let EntityType::Text(tx) = &mut t {
             tx.horizontal_alignment = TextHorizontalAlignment::Left;
         }
@@ -1075,11 +1095,12 @@ fn draw_codes_from(
 }
 
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
-    apply_codes_from(ctx, table, points, source, replace, &|_| (HeightReference::default(), None))
+    let earlier: Option<Vec<EarlierPoint>> = replace.then(|| points.iter().map(EarlierPoint::unmoved).collect());
+    apply_codes_from(ctx, table, points, source, earlier.as_deref(), &|_| (HeightReference::default(), None))
 }
 
 fn apply_codes_from(
-    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool,
+    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: Option<&[EarlierPoint]>,
     observation: &Observation,
 ) -> Result<String, String> {
     let lw = linework(table, points);
@@ -1087,18 +1108,21 @@ fn apply_codes_from(
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
         let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
-        let old: Vec<Handle> = if replace {
+        let old: Vec<Handle> = if replace.is_some() {
             crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
         } else {
             Vec::new()
         };
         let mut index = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
-        let replaced = if replace { crate::bridge::remove_recorded(&label, &old) } else { Ok(crate::bridge::Replaced::default()) };
+        let replaced = match replace {
+            Some(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
+            None => Ok(crate::bridge::Replaced::default()),
+        };
         match &replaced {
-            Ok(replaced) => index.extend(&replaced.kept),
+            Ok(replaced) => index.extend(replaced.kept.iter().chain(&replaced.unsure)),
             Err(_) => index.extend(&old),
         }
-        crate::bridge::index_add("codes", "", &index, replace);
+        crate::bridge::index_add("codes", "", &index, replace.is_some());
         replaced.map(|replaced| (n, replaced))
     })?;
     let mut per_code: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -1131,6 +1155,13 @@ fn apply_codes_from(
         replaced_text.push_str(&t!(
             ", {kept} oude elementen blijven staan omdat ze sinds het tekenen zijn veranderd of niet als code-uitvoer zijn vastgelegd; verwijder ze zelf als dat de bedoeling is",
             ", {kept} old elements stay as they changed since they were drawn or are not recorded as code output; erase them yourself if that is what you want"
+        ));
+    }
+    if !replaced.unsure.is_empty() {
+        let unsure = replaced.unsure.len();
+        replaced_text.push_str(&t!(
+            ", {unsure} oude elementen uit een eerdere versie blijven staan omdat niet vaststaat dat niemand ze heeft bewerkt: ze liggen niet zoals hun punten ze plaatsen. Dat kan handwerk zijn, maar ook een wijziging in de punten, de codetabel of de schaal; controleer ze en verwijder ze zelf als ze dubbel zijn",
+            ", {unsure} old elements from an earlier version stay as it is not certain that nobody edited them: they do not lie as their points place them. That can be manual work, but also a change in the points, the code table or the scale; check them and erase them yourself if they are double"
         ));
     }
     if !replaced.kept.is_empty() {
@@ -1172,7 +1203,8 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     found.sort_by_key(|(e, _)| u64::from(e.common().handle));
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
-    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), sel.is_empty(),
+    let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
+    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref(),
         &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 

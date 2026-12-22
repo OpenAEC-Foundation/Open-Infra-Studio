@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 
-use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::form::{Encoding, Rgb24, Scheme};
@@ -65,7 +64,7 @@ impl Tiles {
                 let rgba = image.to_rgba8();
                 Some(decode(rgba.as_raw(), 4, &self.encoding))
             }
-            Err(Fault::Failed(e)) if http::is_missing(&e) => None,
+            Err(Fault::Answered { status, .. }) if (400..500).contains(&status) && !matches!(status, 407 | 429) => None,
             Err(other) => return Err(other),
         };
         if self.cache.len() >= KEPT_TILES {
@@ -87,6 +86,10 @@ impl Coverage for Tiles {
 
     fn most(&self) -> usize {
         MOST_TILES * TILE * TILE
+    }
+
+    fn missing(&self) -> usize {
+        self.cache.values().filter(|tile| tile.is_none()).count()
     }
 
     fn extent(&self) -> Option<[f64; 4]> {
@@ -151,8 +154,8 @@ impl Grids for Reader {
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("height_tiles · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("height_tiles · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -166,7 +169,7 @@ impl Technique for Reader {
         Ok(vec![Offered { name: "tiles".into(), title: server.form.url.clone(), crs: vec!["EPSG:3857".into()], storage: Some("EPSG:3857".into()), ..Offered::default() }])
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         Ok(Offered { name: server.layer.name.clone(), title: server.form.url.clone(), crs: vec!["EPSG:3857".into()], storage: Some("EPSG:3857".into()), ..Offered::default() })
     }
 

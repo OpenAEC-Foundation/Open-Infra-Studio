@@ -133,12 +133,15 @@ fn data_to_in(placement: &Placement, site: &Site, data_crs: &str, to: &str, feat
     Ok(Box::new(move |p: XY| out.apply(if swap { [p[1], p[0]] } else { p }).ok()))
 }
 
-pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature]) -> Result<Vec<Vec<XY>>, String> {
-    let f = data_to(site, data_crs, "EPSG:4326", features)?;
+pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature], clip: bool) -> Result<Vec<Vec<XY>>, String> {
+    let to_site = data_to_site(site, data_crs, features)?;
+    let to_lon_lat = Placement::current().transformer(&site.crs, "EPSG:4326")?;
+    let on_map = |p: &XY| to_lon_lat.apply(site.from_drawing(*p, 1.0)).ok();
     let mut out = Vec::new();
     for feat in features {
-        for (line, closed) in &feat.lines {
-            let mut pts: Vec<XY> = line.iter().filter_map(|p| f(*p)).collect();
+        let (lines, points) = feature_to_drawing(site, feat, &*to_site, 1.0, clip);
+        for (line, closed) in &lines {
+            let mut pts: Vec<XY> = line.iter().filter_map(on_map).collect();
             if *closed && pts.len() > 2 && pts.first() != pts.last() {
                 pts.push(pts[0]);
             }
@@ -146,8 +149,8 @@ pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature]) -> Resul
                 out.push(pts);
             }
         }
-        for p in &feat.points {
-            if let Some(q) = f(*p) {
+        for p in &points {
+            if let Some(q) = on_map(p) {
                 let d = 0.00002;
                 out.push(vec![[q[0] - d, q[1]], [q[0] + d, q[1]]]);
                 out.push(vec![[q[0], q[1] - d], [q[0], q[1] + d]]);
@@ -157,10 +160,45 @@ pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature]) -> Resul
     Ok(out)
 }
 
+pub fn keep_reaching_the_area(placement: &Placement, site: &Site, data_crs: &str, features: &mut Vec<Feature>) -> Result<(), String> {
+    let to_site = data_to_site_in(placement, site, data_crs, features)?;
+    features.retain(|f| {
+        let (lines, points) = feature_to_drawing(site, f, &*to_site, 1.0, true);
+        !lines.is_empty() || !points.is_empty()
+    });
+    Ok(())
+}
+
 pub type Rect = [f64; 4];
 
 pub fn inside(p: XY, r: Rect) -> bool {
     p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+}
+
+pub(crate) fn span_inside(a: XY, b: XY, r: Rect) -> Option<(f64, f64)> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, a[0] - r[0]), (dx, r[2] - a[0]), (-dy, a[1] - r[1]), (dy, r[3] - a[1])] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = q / p;
+        if p < 0.0 {
+            if t > t1 {
+                return None;
+            }
+            t0 = t0.max(t);
+        } else {
+            if t < t0 {
+                return None;
+            }
+            t1 = t1.min(t);
+        }
+    }
+    Some((t0, t1))
 }
 
 pub fn clip_line(pts: &[XY], r: Rect) -> Vec<Vec<XY>> {
@@ -168,30 +206,11 @@ pub fn clip_line(pts: &[XY], r: Rect) -> Vec<Vec<XY>> {
     let mut cur: Vec<XY> = Vec::new();
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        let mut visible = true;
-        for (p, q) in [(-dx, a[0] - r[0]), (dx, r[2] - a[0]), (-dy, a[1] - r[1]), (dy, r[3] - a[1])] {
-            if p == 0.0 {
-                if q < 0.0 {
-                    visible = false;
-                    break;
-                }
-                continue;
-            }
-            let t = q / p;
-            if p < 0.0 {
-                if t > t1 { visible = false; break; }
-                t0 = t0.max(t);
-            } else {
-                if t < t0 { visible = false; break; }
-                t1 = t1.min(t);
-            }
-        }
-        if !visible {
+        let Some((t0, t1)) = span_inside(a, b, r) else {
             if cur.len() > 1 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
             continue;
-        }
+        };
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let s = [a[0] + t0 * dx, a[1] + t0 * dy];
         let e = [a[0] + t1 * dx, a[1] + t1 * dy];
         if cur.is_empty() {
@@ -241,7 +260,7 @@ pub fn clip_ring(pts: &[XY], r: Rect) -> Vec<XY> {
     ring
 }
 
-fn signed_area(r: &[XY]) -> f64 {
+pub(crate) fn signed_area(r: &[XY]) -> f64 {
     let o = r[0];
     (0..r.len())
         .map(|i| {
@@ -382,6 +401,32 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         }
     }
     out
+}
+
+pub fn polygons_of(rings: Vec<Vec<XY>>) -> Vec<Vec<Vec<XY>>> {
+    let area = |r: &[XY]| signed_area(r).abs();
+    let mut rings: Vec<Vec<XY>> = rings.into_iter().filter(|r| r.len() > 2).collect();
+    rings.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    let mut polygons: Vec<Vec<Vec<XY>>> = Vec::new();
+    for ring in rings {
+        let around = label_point(&ring).and_then(|p| polygons.iter_mut().rev().find(|polygon| point_in_ring(p, &polygon[0])));
+        match around {
+            Some(polygon) => polygon.push(ring),
+            None => polygons.push(vec![ring]),
+        }
+    }
+    polygons
+}
+
+pub fn feature_polygons(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> Vec<Vec<Vec<XY>>> {
+    f.areas
+        .iter()
+        .flat_map(|area| {
+            let mut one = Feature::default();
+            one.push_area(f.lines[area.clone()].iter().map(|(ring, _)| ring.clone()));
+            polygons_of(feature_to_drawing(site, &one, to_site, unit_factor, clip).0.into_iter().map(|(ring, _)| ring).collect())
+        })
+        .collect()
 }
 
 pub(crate) fn prop_text(v: &Value) -> Option<String> {

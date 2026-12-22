@@ -5,7 +5,7 @@ use crate::gis::{http, raster};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
-use crate::sources::image::{Asked, Pictured, Pictures};
+use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 
 pub struct Reader;
 
@@ -150,17 +150,18 @@ impl Pictures for Reader {
         };
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| raster::default_format(&caps, &layer.name));
         let opt = raster::Options { resolution, format, confirmed_large: false };
-        let result = raster::import_wms(asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(Fault::Failed)?;
+        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress)?;
         if !result.missing.is_empty() {
             return Err(Fault::Failed(format!("{} {}/{}", tr("WMS-delen ontbreken na opnieuw proberen:", "WMS parts are missing after retrying:"), result.missing.len(), result.parts)));
         }
-        Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect() })
+        let notes = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial).into_iter().collect();
+        Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })
     }
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("wms · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights", "delivers heights or images, not objects; set delivery to heights")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("wms · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights", "delivers heights or images, not objects; set delivery to heights")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -181,8 +182,8 @@ impl Technique for Reader {
         Ok(caps.layers.into_iter().map(|l| Offered { name: l.name, title: l.title, crs: l.crs, extent: l.bbox, ..Offered::default() }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let Service { caps, entry } = service(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let Service { caps, entry } = service(server)?;
         let layer = caps.layers.iter().find(|l| l.name == server.layer.name);
         Ok(Offered {
             name: server.layer.name.clone(),

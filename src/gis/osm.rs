@@ -355,6 +355,9 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
         }
         out.from_overpass = true;
     }
+    for features in &mut out.per_theme {
+        super::vector::keep_reaching_the_area(&super::crs::Placement::current(), site, "EPSG:4326", features)?;
+    }
     Ok(out)
 }
 
