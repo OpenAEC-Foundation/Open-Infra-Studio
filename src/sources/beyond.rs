@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,36 @@ const WORLD: [f64; 4] = [-180.0, -85.0, 180.0, 85.0];
 const NEARBY_SIDES: f64 = 5.0;
 const NEARBY_OBJECTS: u64 = 2000;
 const LONGEST: Duration = Duration::from_secs(180);
+const SLOW_ANSWER: Duration = Duration::from_secs(30);
+
+pub struct Clock {
+    started: Instant,
+    slow: Cell<bool>,
+}
+
+impl Clock {
+    pub fn started() -> Clock {
+        Clock { started: Instant::now(), slow: Cell::new(false) }
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.slow.get() || self.started.elapsed() > LONGEST
+    }
+
+    pub fn too_slow() -> &'static str {
+        tr("de dienst is te traag; niet meer gevraagd", "the service is too slow; not asked any more")
+    }
+
+    fn time<T>(&self, ask: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        if self.is_over() {
+            return Err(Fault::Failed(Clock::too_slow().into()));
+        }
+        let asked = Instant::now();
+        let answer = ask();
+        self.slow.set(self.slow.get() || asked.elapsed() > SLOW_ANSWER);
+        answer
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -57,6 +87,8 @@ pub struct Beyond {
     pub more: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip)]
+    pub refused: bool,
 }
 
 enum Wanted {
@@ -144,6 +176,7 @@ pub struct Look<'a> {
     pub together: &'a Together,
     pub cancelled: &'a dyn Fn() -> bool,
     pub kind: Option<&'a Kind>,
+    pub clock: &'a Clock,
     pub around: OnceCell<Result<Vec<Json>, String>>,
 }
 
@@ -293,14 +326,18 @@ impl Look<'_> {
     }
 
     fn read(&self, form: &Form) -> Result<Option<Rows>, Fault> {
+        self.clock.time(|| self.read_now(form))
+    }
+
+    fn read_now(&self, form: &Form) -> Result<Option<Rows>, Fault> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(form, layer, self.key, self.cancelled).remembering(self.together);
         let mut session = server.open()?;
-        if session.filtered_there().is_empty() || !session.divisible() || form.limits.max_area.is_some() {
+        if session.filtered_there().is_empty() && !session.has_the_whole_layer() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
         }
         let Some(bbox) = self.whole_box(session.area_crs()) else { return Ok(None) };
-        let part = session.fetch(bbox, ROOM);
+        let part = session.fetch_where(bbox, ROOM, &server.filters());
         match part.end {
             End::Failed(fault) if part.features.is_empty() => Err(fault.told(|says| server.clean(says))),
             End::Cancelled => Err(Fault::Cancelled),
@@ -314,21 +351,26 @@ impl Look<'_> {
         Transformer::new("EPSG:4326", crs).and_then(|t| envelope(extent, &t)).ok()
     }
 
-    fn left_out_of_the_layer(&self) -> Option<LeftOut> {
-        let layer = self.form.layer(self.layer)?;
+    fn left_out_of_the_layer(&self) -> Result<Option<LeftOut>, Fault> {
+        let layer = self.form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(self.form, layer, self.key, self.cancelled).remembering(self.together);
-        let session = server.open().ok()?;
+        let session = server.open()?;
         let filters = server.filters();
-        if !filters.iter().all(|f| session.filtered_there().contains(f)) || self.form.limits.max_area.is_some() {
-            return None;
+        if !session.has_the_whole_layer() && !filters.iter().all(|f| session.filtered_there().contains(f)) || self.form.limits.max_area.is_some() {
+            return Ok(None);
         }
-        let bbox = self.whole_box(session.area_crs())?;
-        let (of, kept) = (session.count_where(bbox, &[])?, session.count_where(bbox, &filters)?);
-        let with_an_empty = self.fields_that_drop_empty().into_iter().filter_map(|field| {
+        let Some(bbox) = self.whole_box(session.area_crs()) else { return Ok(None) };
+        let count = |filters: &[&Filter]| self.clock.time(|| Ok(session.count_where(bbox, filters)));
+        let Some(kept) = count(&filters)? else { return Ok(None) };
+        let Some(of) = count(&[])?.filter(|of| *of >= kept) else { return Ok(None) };
+        let mut with_an_empty = BTreeMap::new();
+        for field in self.fields_that_drop_empty() {
             let empty = Filter { field: field.clone(), op: Op::Null, value: None };
-            session.count_where(bbox, &[&empty]).filter(|n| *n > 0).map(|n| (field, n))
-        }).collect();
-        Some(LeftOut { objects: of.checked_sub(kept)?, of, with_an_empty, looked: Looked::WholeLayer })
+            if let Some(n) = count(&[&empty])?.filter(|n| *n > 0) {
+                with_an_empty.insert(field, n);
+            }
+        }
+        Ok(Some(LeftOut { objects: of - kept, of, with_an_empty, looked: Looked::WholeLayer }))
     }
 
     fn filters(&self) -> impl Iterator<Item = &Filter> {
@@ -343,7 +385,11 @@ impl Look<'_> {
         if self.form.filter.is_empty() && self.form.layer(self.layer)?.filter.is_empty() {
             return None;
         }
-        Some(self.left_out_of_the_layer().map_or_else(|| self.nearby().map(|rows| LeftOut {
+        let of_the_layer = match self.left_out_of_the_layer() {
+            Ok(counted) => counted,
+            Err(fault) => return Some(Err(fault.says())),
+        };
+        Some(of_the_layer.map_or_else(|| self.nearby().map(|rows| LeftOut {
             objects: rows.iter().filter(|row| !fetch::kept(self.form, self.layer, row)).count() as u64,
             of: rows.len() as u64,
             with_an_empty: self.fields_that_drop_empty().into_iter().filter_map(|field| {
@@ -360,13 +406,8 @@ impl Look<'_> {
         if fetch::askable(&filters).len() < filters.len() {
             return None;
         }
-        let told = |fault: Fault| fault.told(|says| server.clean(says));
-        let session = match server.open() {
-            Ok(session) => session,
-            Err(fault) => return Some(Err(told(fault))),
-        };
-        let tallied = session.tally(fields, &filters, most);
-        tallied.map(|tallied| tallied.map_err(told))
+        let tallied = self.clock.time(|| server.open()?.tally(fields, &filters, most).transpose());
+        tallied.map_err(|fault| fault.told(|says| server.clean(says))).transpose()
     }
 
     pub fn codes(&self, meaning: &Meaning) -> Vec<Codes> {
@@ -489,13 +530,12 @@ impl Look<'_> {
                 Ok(None) => return Some(Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into())),
             };
             for (row, id) in some.iter().zip(&ids) {
-                let Some(feature) = read.iter().find(|f| meaning::same(id, &f["properties"][identifier.as_str()])) else {
-                    again.gone += 1;
-                    continue;
-                };
-                let same = meaning::number(&feature["properties"][field]).is_some_and(|now| (now - row.value).abs() <= (1e-3 * row.value.abs()).max(0.0051));
-                again.another_value += usize::from(!same);
-                again.left_out_by_the_filter += usize::from(same && !fetch::kept(self.form, self.layer, feature));
+                let known_as: Vec<&Json> = read.iter().filter(|f| meaning::same(id, &f["properties"][identifier.as_str()])).collect();
+                let holds = |f: &&Json| meaning::number(&f["properties"][field]).is_some_and(|now| (now - row.value).abs() <= (1e-3 * row.value.abs()).max(0.0051));
+                let still: Vec<&Json> = known_as.iter().copied().filter(holds).collect();
+                again.gone += usize::from(known_as.is_empty());
+                again.another_value += usize::from(!known_as.is_empty() && still.is_empty());
+                again.left_out_by_the_filter += usize::from(!still.is_empty() && !still.iter().any(|f| fetch::kept(self.form, self.layer, f)));
             }
         }
         Some(Ok(again))
@@ -607,23 +647,23 @@ impl Look<'_> {
     }
 
     pub fn answers(&self, meaning: &Meaning) -> Vec<Beyond> {
-        let started = Instant::now();
         let mut unanswered: Vec<String> = Vec::new();
         let mut answers = Vec::new();
         for question in self.questions(meaning) {
             let (what, claim, field) = (question.what(), question.claim.clone(), question.field.clone());
             if let Some(values) = self.listed(&question) {
-                answers.push(Beyond { what, claim, field, looked: Looked::ListOfTheSupplier, values, more: false, error: None });
+                answers.push(Beyond { what, claim, field, looked: Looked::ListOfTheSupplier, values, more: false, error: None, refused: false });
                 continue;
             }
             if (self.cancelled)() {
                 break;
             }
+            let mut refused = false;
             let whole = match unanswered.last().filter(|_| unanswered.len() >= UNANSWERED) {
                 Some(error) => Err(error.clone()),
-                None if started.elapsed() > LONGEST => Err(tr("de dienst is te traag; niet meer gevraagd", "the service is too slow; not asked any more").to_owned()),
                 None => self.whole_layer(&question).map_err(|fault| {
                     let error = fault.says();
+                    refused = fault.is_refusal();
                     if matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 429 | 500.., .. }) {
                         unanswered.push(error.clone());
                     }
@@ -639,9 +679,9 @@ impl Look<'_> {
             answers.push(match outcome {
                 Ok((found, unfinished)) => {
                     let values = if what == What::LowerOrHigherThanTheSample { outermost(&found) } else { most_common(&found, SHOWN) };
-                    Beyond { what, claim, field, looked, more: unfinished || values.len() < found.len(), values: values.into_iter().cloned().collect(), error }
+                    Beyond { what, claim, field, looked, more: unfinished || values.len() < found.len(), values: values.into_iter().cloned().collect(), error, refused }
                 }
-                Err(error) => Beyond { what, claim, field, looked: Looked::NotAnswered, values: Vec::new(), more: true, error: Some(error) },
+                Err(error) => Beyond { what, claim, field, looked: Looked::NotAnswered, values: Vec::new(), more: true, error: Some(error), refused: false },
             });
         }
         answers
@@ -649,11 +689,11 @@ impl Look<'_> {
 }
 
 pub fn not_checked(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
-    answers.iter().filter_map(|a| Some(format!("{} ({}): {}", a.claim, a.field, a.error.as_ref()?)))
+    answers.iter().filter(|a| !a.refused).filter_map(|a| Some(format!("{} ({}): {}", a.claim, a.field, a.error.as_ref()?)))
 }
 
 pub fn only_around(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
-    answers.iter().filter(|a| a.looked == Looked::AroundTheSample && a.error.is_none()).map(|a| format!("{} ({})", a.claim, a.field))
+    answers.iter().filter(|a| a.looked == Looked::AroundTheSample && (a.refused || a.error.is_none())).map(|a| format!("{} ({})", a.claim, a.field))
 }
 
 pub fn without_meaning(answers: &[Beyond]) -> impl Iterator<Item = &Beyond> {

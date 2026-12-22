@@ -315,6 +315,12 @@ pub trait Session {
         false
     }
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part;
+    fn has_the_whole_layer(&self) -> bool {
+        false
+    }
+    fn fetch_where(&mut self, bbox: [f64; 4], room: u64, _filters: &[&Filter]) -> Part {
+        self.fetch(bbox, room)
+    }
     fn notes(&self) -> Vec<Note> {
         Vec::new()
     }

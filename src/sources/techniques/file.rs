@@ -812,9 +812,24 @@ impl Session for Download<'_> {
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        self.fetch_where(bbox, room, &[])
+    }
+
+    fn has_the_whole_layer(&self) -> bool {
+        true
+    }
+
+    fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched) = (Vec::new(), 0u64);
-        let read = read(&self.opening.opened.source, Some(bbox), &mut |feature| {
+        let read = read(&self.opening.opened.source, Some(bbox), &mut |mut feature| {
+            if !filters.is_empty() {
+                let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+                if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
+                    return true;
+                }
+                feature["properties"] = properties.into();
+            }
             matched += 1;
             if (features.len() as u64) < room {
                 features.push(feature);

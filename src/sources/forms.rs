@@ -631,6 +631,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let mut left_out = Vec::new();
     let mut codes = Vec::new();
     let mut read_again = Vec::new();
+    let clock = beyond::Clock::started();
     let mut doubts = Vec::new();
     let mut extents = Vec::new();
     let mut failures: Vec<String> = verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect();
@@ -664,7 +665,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         };
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, around: Default::default() };
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, clock: &clock, around: Default::default() };
             let answers = look.answers(meaning);
             only_around_the_sample.extend(beyond::only_around(&answers));
             match look.left_out() {
@@ -701,7 +702,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
                     }
                 }
             }
-            without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}", a.claim, a.field, a.values.join(", "))));
+            without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}{}", a.claim, a.field, a.values.join(", "), if a.more { tr(", en misschien meer", ", and maybe more") } else { "" })));
             not_checked.extend(beyond::not_checked(&answers));
             beyond_the_sample.push(json!({"layer": layer.name, "answers": answers}));
         }
@@ -781,6 +782,9 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let covers = form.coverage.as_ref().and_then(|c| strict::covers(c.bbox, &extents));
     failures.extend(covers.as_ref().and_then(strict::Covers::wrong));
     doubts.extend(covers.as_ref().and_then(strict::Covers::doubtful));
+    if clock.is_over() {
+        not_checked.push(beyond::Clock::too_slow().to_owned());
+    }
     let passed = failures.is_empty() && verdict.green;
     let answer = json!({
         "form": form.id,
