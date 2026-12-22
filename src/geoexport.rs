@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
 use std::io::Write;
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType};
-use ocs_plugin_api::host::codec::types::Matrix3;
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchPatternLine, HatchStyleType};
+use ocs_plugin_api::host::codec::types::{Matrix3, Vector2};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight, Vector3};
 use serde::ser::{Error, SerializeSeq};
 use serde::{Serialize, Serializer};
@@ -345,12 +346,13 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
             let mut v = if h.is_solid {
                 json!({"massief": true})
             } else {
+                let (angle, lines) = pattern_in_world(h);
                 json!({
                     "patroon": h.pattern.name,
                     "soort": h.pattern_type,
                     "schaal": h.pattern_scale,
-                    "hoek": deg(h.pattern_angle),
-                    "lijnen": h.pattern.lines.iter().map(|l| json!({
+                    "hoek": deg(angle),
+                    "lijnen": lines.iter().map(|l| json!({
                         "hoek": deg(l.angle),
                         "basis": site.from_drawing([l.base_point.x, l.base_point.y], f),
                         "verschuiving": [l.offset.x / f, l.offset.y / f],
@@ -545,6 +547,32 @@ fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
         let w = m * Vector3::new(p[0], p[1], p[2]);
         [w.x, w.y, w.z]
     }).collect()
+}
+
+fn pattern_in_world(h: &Hatch) -> (f64, Cow<'_, [HatchPatternLine]>) {
+    if h.normal == Vector3::UNIT_Z {
+        return (h.pattern_angle, Cow::Borrowed(&h.pattern.lines));
+    }
+    let m = Matrix3::arbitrary_axis(h.normal);
+    let seen_from_above = |x: f64, y: f64, z: f64| {
+        let w = m * Vector3::new(x, y, z);
+        Vector2::new(w.x, w.y)
+    };
+    let direction = |angle: f64| seen_from_above(angle.cos(), angle.sin(), 0.0);
+    let turned = |angle: f64| {
+        let d = direction(angle);
+        d.y.atan2(d.x).rem_euclid(2.0 * PI)
+    };
+    let lines = h.pattern.lines.iter().map(|l| {
+        let shortened = direction(l.angle).length();
+        HatchPatternLine {
+            angle: turned(l.angle),
+            base_point: seen_from_above(l.base_point.x, l.base_point.y, h.elevation),
+            offset: seen_from_above(l.offset.x, l.offset.y, 0.0),
+            dash_lengths: l.dash_lengths.iter().map(|d| d * shortened).collect(),
+        }
+    });
+    (turned(h.pattern_angle), Cow::Owned(lines.collect()))
 }
 
 fn plane(e: &EntityType) -> Vector3 {

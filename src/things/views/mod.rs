@@ -173,6 +173,7 @@ pub struct Look {
     pub linetype: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Looks {
     pub standard: Standard,
     pub scale: f64,
@@ -238,7 +239,7 @@ impl Looks {
         let nlcs_object = layer.filter(|_| self.standard == Standard::Nlcs).and_then(|l| l.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
             let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, status, &discipline, view.element()), paper, listed: true, linetype: status_linetype };
+            return Look { layer: nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
         }
         let base = layer.filter(|_| self.standard == Standard::Neutral).map_or_else(|| name.to_uppercase(), str::to_owned);
         let color = row.and_then(|r| r.color).unwrap_or(7);
@@ -425,6 +426,11 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
         _ => None,
     })?;
     parts.sort_by_key(|(part, ..)| *part);
+    let (length, area) = amounts(parts);
+    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+}
+
+pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
     let outers: Vec<u32> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).map(|(part, ..)| *part).collect();
     let (mut length, mut area) = (0.0, 0.0);
     for (_, ring, e) in parts.iter() {
@@ -436,7 +442,7 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
             _ => {}
         }
     }
-    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+    (length, area)
 }
 
 fn geometry(parts: &[(u32, Option<Ring>, &EntityType)]) -> Option<Geometry> {
@@ -549,21 +555,7 @@ pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType
 pub(super) type ViewPrint = (u64, u64, String);
 
 pub(super) fn view_print(e: &EntityType) -> ViewPrint {
-    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::{Left, Right}, TextVerticalAlignment::Middle};
-    let aligned = match e {
-        EntityType::Text(t) if matches!(t.vertical_alignment, Middle) && matches!(t.horizontal_alignment, Left | Right)
-            && crate::identity::view_record_of(e).is_some()
-            && crate::identity::view_of(e).is_some_and(|(_, role)| matches!(role.as_str(), "quantity" | "quantity-frame" | "quantity-total")) => {
-            t.alignment_point.map(|at| {
-                let mut text = t.clone();
-                text.insertion_point.x = at.x;
-                text.insertion_point.y = at.y;
-                EntityType::Text(text)
-            })
-        }
-        _ => None,
-    };
-    (bridge::geometry_print(aligned.as_ref().unwrap_or(e)), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
+    (bridge::geometry_print(e), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
 }
 
 fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn) -> bool {
@@ -793,7 +785,7 @@ pub fn create_quantities(kinds_wanted: Vec<String>, at: Option<XY>, scale: f64, 
     view.store()?;
     crate::things::follow::recounted(bases.into_iter().zip(shown).collect());
     let mut report = put(id, &doc, drawn, tr("Open Infra: hoeveelheden", "Open Infra: quantities"))?;
-    let path = csv.unwrap_or_else(|| bridge::beside_drawing("hoeveelheden.csv"));
+    let path = csv.unwrap_or_else(|| bridge::beside_drawing(tr("hoeveelhedenstaat.csv", "quantity-table.csv")));
     let written = crate::output::write(&path, quantity::csv(&rows.entries, &style))?;
     report["csv"] = json!(written.display().to_string());
     report["name"] = view.spec["name"].clone();

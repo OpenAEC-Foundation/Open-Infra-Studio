@@ -1,8 +1,16 @@
 use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{Outlines, SectionView};
+use super::{Ctx, Maaiveld};
+use crate::datum::Datum;
 use crate::gis::crs::XY;
+use crate::lang::{tr, tr_format};
 use crate::nlcs::{self, LayerSpec};
+use crate::things::ground::{datum_of, Ground};
+use crate::things::kinds::Kinds;
+use crate::things::shape::Geometry;
+use crate::things::views::section::{Nearby, Trace, Tracer, Untraced};
+use crate::things::views::{Looks, Shown};
 
 pub struct Cuttable {
     pub layer: LayerSpec,
@@ -203,6 +211,114 @@ fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
     }
     let (p, q) = (g[i - 1], g[i]);
     Some(if (q.0 - p.0).abs() < 1e-12 { q.1 } else { p.1 + (q.1 - p.1) * (d - p.0) / (q.0 - p.0) })
+}
+
+fn meets(s: &Shown, area: [f64; 4]) -> bool {
+    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut take = |x: f64, y: f64| b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    match &s.geometry {
+        Geometry::Point(p) => take(p[0], p[1]),
+        Geometry::Lines(lines) => lines.iter().flatten().for_each(|p| take(p[0], p[1])),
+        Geometry::Areas(areas) => areas.iter().flatten().flatten().for_each(|p| take(p[0], p[1])),
+    }
+    b[0] <= area[2] && b[2] >= area[0] && b[1] <= area[3] && b[3] >= area[1]
+}
+
+pub fn things_along(doc: &CadDocument, around: &CadDocument, area: [f64; 4]) -> Vec<Shown> {
+    let mut found = crate::things::views::things(doc);
+    let known: std::collections::HashSet<_> = found.iter().map(|s| s.id).collect();
+    found.extend(crate::things::views::things(around).into_iter().filter(|s| !known.contains(&s.id)));
+    found.retain(|s| meets(s, area));
+    found
+}
+
+pub fn things_fingerprint(shown: &[Shown]) -> Option<String> {
+    let mut parts: Vec<String> = shown.iter().map(|s| super::labels::fingerprint(&[], &[format!("{} {:?} {:?}", s.id, s.record, s.geometry)])).collect();
+    parts.sort();
+    (!parts.is_empty()).then(|| super::labels::fingerprint(&[], &parts))
+}
+
+pub struct Things {
+    shown: Vec<Shown>,
+    kinds: Kinds,
+    looks: Looks,
+    ground: Option<Ground>,
+    datum: Option<Datum>,
+}
+
+impl Things {
+    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld) -> Things {
+        let shown = things_along(doc, around, area);
+        let kinds = crate::things::copies::kinds_or_shipped();
+        let region = ctx.site.as_ref().map_or(crate::localisation::Region::International, |s| s.region);
+        let project = ctx.site.as_ref().and_then(crate::things::place::project_datum);
+        let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
+        let ground = if shown.is_empty() { None } else { Ground::read(doc, ctx.f).ok().flatten() };
+        Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, kinds, ground, datum }
+    }
+
+    pub fn fingerprint(&self) -> Option<String> {
+        things_fingerprint(&self.shown)
+    }
+
+    pub fn heights_said(&self, surface: &Maaiveld) -> String {
+        let ground = surface.reference();
+        match self.datum.filter(|_| !self.shown.is_empty()) {
+            _ if ground.known() => tr_format!("hoogtes in {}", "heights in {}", ground.label()),
+            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", objects.name()),
+            None => tr("maaiveld zonder genoemd peil", "ground without a named height datum").to_string(),
+        }
+    }
+
+    pub fn trace(&self, line: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
+        if self.shown.is_empty() {
+            return Default::default();
+        }
+        Tracer { shown: &self.shown, kinds: &self.kinds, looks: self.looks, ground: self.ground.as_ref(), datum: self.datum }.trace(line, near)
+    }
+}
+
+pub struct Label {
+    pub at: XY,
+    pub words: String,
+}
+
+pub fn stacked(mut labels: Vec<Label>, letter: f64, line: f64) -> Vec<Label> {
+    labels.sort_by(|a, b| a.at[0].total_cmp(&b.at[0]));
+    let half = |l: &Label| l.words.chars().count() as f64 * letter / 2.0;
+    let mut placed: Vec<Label> = Vec::new();
+    for mut l in labels {
+        while let Some(z) = placed.iter().filter(|p| (p.at[0] - l.at[0]).abs() < half(p) + half(&l) && (p.at[1] - l.at[1]).abs() < line * 0.999).map(|p| p.at[1]).reduce(f64::max) {
+            l.at[1] = z + line;
+        }
+        placed.push(l);
+    }
+    placed
+}
+
+const MOST_NAMED: usize = 30;
+
+pub fn not_drawn(untraced: &[Untraced]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let once: Vec<&Untraced> = untraced.iter().filter(|u| seen.insert((u.thing, &u.reason))).collect();
+    if once.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![format!("{} {}", tr("Niet getekend:", "Not drawn:"), once.len())];
+    out.extend(once.iter().take(MOST_NAMED).map(|u| format!("{}: {}", u.name, u.reason)));
+    if once.len() > MOST_NAMED {
+        out.push(tr_format!("en nog {} meer", "and {} more", once.len() - MOST_NAMED));
+    }
+    out
+}
+
+pub fn told(traced: usize, not_drawn: &[String]) -> String {
+    let drawn = if traced > 0 { tr_format!(" {} objecten uit bronnen getekend.", " {} objects from sources drawn.", traced) } else { String::new() };
+    let missing = match not_drawn {
+        [] => String::new(),
+        [head, rest @ ..] => format!(" {head} ({}{})", rest.iter().take(3).cloned().collect::<Vec<_>>().join("; "), if rest.len() > 3 { "; …" } else { "" }),
+    };
+    format!("{drawn}{missing}")
 }
 
 pub type Counts = (usize, usize, usize);

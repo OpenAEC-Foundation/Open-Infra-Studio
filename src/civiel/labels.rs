@@ -11,7 +11,7 @@ use super::bladen::aligned;
 use super::{api, data_value, record, station, CivielOptions, Ctx};
 use crate::bridge;
 use crate::gis::crs::XY;
-use crate::lang::tr;
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{Element, LayerSpec};
 
 fn t2(nl: String, en: String) -> String {
@@ -189,11 +189,11 @@ fn layer(ctx: &Ctx, spec: &str, el: Element) -> Result<LayerSpec, String> {
 }
 
 pub fn num(v: f64, decimals: usize) -> String {
-    format!("{v:.decimals$}").replace('.', ",")
+    format!("{v:.decimals$}").with_decimal_mark()
 }
 
 pub fn height(v: f64, decimals: usize) -> String {
-    format!("{v:+.decimals$}").replace('.', ",")
+    format!("{v:+.decimals$}").with_decimal_mark()
 }
 
 pub fn station_text(m: f64, s: &StationStyle, decimals: usize) -> String {
@@ -1006,14 +1006,14 @@ mod tests {
     }
 
     #[test]
-    fn texts_the_dutch_way() {
+    fn texts_follow_the_language() {
         let st = StationStyle::default();
         assert_eq!(station_text(1200.0, &st, 2), "1+200");
-        assert_eq!(station_text(123.456, &st, 2), "0+123,46");
+        assert_eq!(station_text(123.456, &st, 2), tr("0+123,46", "0+123.46"));
         let hm = StationStyle { formaat: "hectometer".into(), voorvoegsel: "km ".into(), ..st };
-        assert_eq!(station_text(12_300.0, &hm, 0), "km 12,3");
-        assert_eq!(height(2.4321, 2), "+2,43");
-        assert_eq!(height(-0.5, 1), "-0,5");
+        assert_eq!(station_text(12_300.0, &hm, 0), tr("km 12,3", "km 12.3"));
+        assert_eq!(height(2.4321, 2), tr("+2,43", "+2.43"));
+        assert_eq!(height(-0.5, 1), tr("-0,5", "-0.5"));
         assert_eq!(num(8000.4, 0), "8000");
     }
 
