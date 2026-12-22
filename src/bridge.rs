@@ -54,7 +54,11 @@ fn leaves_drawing_alone(req: &PluginRequest) -> bool {
             | Q::GetSelection | Q::SetSelection { .. } | Q::ReadXRecord { .. } | Q::ListXRecords { .. } | Q::GetEntitiesBatch { .. }
             | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
             | Q::TogglePanel { .. } | Q::PanelSnapshot { .. } | Q::SetStatusText { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
-    )
+    ) || matches!(req, Q::UpdateEntitiesTransaction { entities, .. } if never_written(entities))
+}
+
+fn never_written(entities: &[EntityType]) -> bool {
+    entities.last().is_some_and(|e| e.common().handle.is_null())
 }
 
 impl PluginRequestSender for DrawingSender {
@@ -2166,6 +2170,62 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
     })
 }
 
+enum Probe {
+    Locked,
+    Open,
+    Unsure,
+}
+
+fn probe(witnesses: &[EntityType]) -> Result<Probe, String> {
+    let Some(mut nowhere) = witnesses.first().cloned() else { return Ok(Probe::Open) };
+    nowhere.common_mut().handle = Handle::NULL;
+    let asked = witnesses.iter().cloned().chain([nowhere]).collect();
+    match request(PluginRequest::UpdateEntitiesTransaction { label: "Open Infra".into(), entities: asked })? {
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.ends_with("is on a locked layer") => Ok(Probe::Locked),
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.starts_with("null or duplicate entity handle") => Ok(Probe::Open),
+        PluginResponse::EntityTransactionResult(_) => Ok(Probe::Unsure),
+        other => Err(format!("UpdateEntitiesTransaction: {other:?}")),
+    }
+}
+
+pub(crate) fn witness_of(layer: &str) -> Result<Option<EntityType>, String> {
+    if !layer_exists(layer) {
+        return Ok(None);
+    }
+    Ok(query_page(&serde_json::json!({"layer": layer, "limit": 1}))?.entities.into_iter().find(|e| !matches!(e, EntityType::AttributeEntity(_))))
+}
+
+pub(crate) fn hand_locked<'a>(there: impl IntoIterator<Item = &'a EntityType>) -> Result<Vec<EntityType>, String> {
+    let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
+    for e in there.into_iter().filter(|e| !e.common().handle.is_null() && !matches!(e, EntityType::AttributeEntity(_))) {
+        on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
+    }
+    let witnesses: Vec<EntityType> = on.into_values().collect();
+    if matches!(probe(&witnesses)?, Probe::Open) {
+        return Ok(Vec::new());
+    }
+    let ours = locked_by_imports();
+    let mut locked = Vec::new();
+    for e in witnesses.into_iter().filter(|e| !ours.contains(&normalize_name(&e.common().layer))) {
+        if matches!(probe(std::slice::from_ref(&e))?, Probe::Locked) {
+            locked.push(e);
+        }
+    }
+    Ok(locked)
+}
+
+pub(crate) fn layer_names(witnesses: &[EntityType]) -> String {
+    witnesses.iter().map(|e| e.common().layer.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn unlock_and_repeat(names: &str) -> String {
+    crate::lang::tr_format!(
+        "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+        "Layer {} is locked: unlock it and give the command again.",
+        names
+    )
+}
+
 pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
     let mut seen = HashSet::new();
     let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
@@ -2433,11 +2493,7 @@ impl ImportLayers {
 
     fn locked_by_hand(&self) -> String {
         let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
-        crate::lang::tr_format!(
-            "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
-            "Layer {} is locked: unlock it and give the command again.",
-            names.join(", ")
-        )
+        unlock_and_repeat(&names.join(", "))
     }
 }
 

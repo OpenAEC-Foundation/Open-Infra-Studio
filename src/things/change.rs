@@ -10,6 +10,7 @@ use super::kinds::{Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Record, Status, Target, Value};
 use super::views::{self, Looks};
+use super::follow::Followed;
 use super::{copies, place, shape};
 use crate::bridge;
 use crate::lang::tr;
@@ -432,12 +433,24 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     Ok(Write { id: t.id, base_rev, record: Some(r), entities, adds, removes, layers, patch, views })
 }
 
-fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Vec<Json>), String> {
+fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
     commit_with(label, cause, writes, || Ok(()))
 }
 
-pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Vec<Json>), String> {
+pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
     bridge::as_one_step(label, || {
+        let mut in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
+        let mut removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
+        let mut adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
+        let removed: Vec<EntityType> = bridge::entities(&removes)?.into_iter().flatten().collect();
+        let (removed_views, removed_things): (Vec<&EntityType>, Vec<&EntityType>) = removed.iter().partition(|e| super::follow::is_view(e));
+        let things_locked = super::follow::locked_layers(
+            in_place.iter().filter(|e| !super::follow::is_view(e)).chain(removed_things),
+            adds.iter().filter(|e| !super::follow::is_view(e)).map(|e| e.common().layer.as_str()),
+        )?;
+        if !things_locked.is_empty() {
+            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&things_locked)));
+        }
         let mut made = HashSet::new();
         for spec in writes.iter().flat_map(|w| &w.layers) {
             if made.insert(spec.name.to_ascii_uppercase()) {
@@ -450,17 +463,32 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         wanted.extend(names.iter().map(String::as_str));
         let mut j = journal::read(&bridge::xrecords_read(&path(journal::PATH), &wanted)?)?;
         let person = super::person()?;
-        let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
-        let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
-        let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
         let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
         let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
         bridge::open_step(label)?;
         bridge::learn_model_space();
         super::follow::reindex(&in_place);
-        let views = match adds.is_empty() {
-            true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place, &removes)?.map(super::follow::Planned::layered),
+        let planned = match adds.is_empty() {
+            true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place, &removes)?,
             false => None,
+        };
+        let planned_removed = match &planned {
+            Some(p) => bridge::entities(p.removes())?.into_iter().flatten().collect(),
+            None => Vec::new(),
+        };
+        let views_locked = super::follow::locked_layers(
+            in_place.iter().filter(|e| super::follow::is_view(e)).chain(removed_views.iter().copied()).chain(planned.iter().flat_map(|p| p.updates())).chain(&planned_removed),
+            adds.iter().filter(|e| super::follow::is_view(e)).chain(planned.iter().flat_map(|p| p.adds())).map(|e| e.common().layer.as_str()),
+        )?;
+        let views = match views_locked.is_empty() {
+            true => planned.map(super::follow::Planned::layered),
+            false => {
+                let gone: HashSet<Handle> = removed_views.iter().map(|e| e.common().handle).collect();
+                in_place.retain(|e| !super::follow::is_view(e));
+                removes.retain(|h| !gone.contains(h));
+                adds.retain(|e| !super::follow::is_view(e));
+                None
+            }
         };
         for w in &writes {
             match &w.record {
@@ -495,16 +523,13 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             also()?;
             bridge::xrecords_write(&path(journal::PATH), records)?;
             let followed = match views.zip(view_added) {
+                _ if !views_locked.is_empty() => super::follow::views_locked(views_locked, &due),
                 Some((v, Ok(view_added))) => v.written(&view_added),
-                Some((_, Err(_))) => {
-                    super::follow::unsure_here();
-                    super::follow::later(&due);
-                    Vec::new()
-                }
-                None if added.is_empty() => Vec::new(),
+                Some((_, Err(_))) => super::follow::views_behind(&due),
+                None if added.is_empty() => Followed::default(),
                 None => {
                     let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
-                    super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?
+                    super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))
                 }
             };
             Ok((change.seq, followed))
@@ -687,7 +712,7 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
     if !adopted.is_empty() {
         says = format!("{}. {says}", adopted_says(&adopted));
     }
-    Ok((json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len(), "followed": followed}), says))
+    Ok(followed.tell(json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len()}), says))
 }
 
 pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
@@ -727,7 +752,7 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
     if !skipped.is_empty() {
         says.push_str(&format!(". {}", tr("De vorm gaat niet vanzelf terug: verplaats hem zelf.", "The shape does not return by itself: move it yourself.")));
     }
-    Ok((json!({"thing": id, "change": seq, "returned_from": to, "followed": followed}), says))
+    Ok(followed.tell(json!({"thing": id, "change": seq, "returned_from": to}), says))
 }
 
 #[derive(Serialize)]
@@ -988,5 +1013,5 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
     let n = writes.len();
     let (seq, followed) = commit(tr("Open Infra: vraag beantwoorden", "Open Infra: answer a question"), Cause::Answer, writes)?;
     let word = answers(question).into_iter().find(|(c, _)| *c == answer).map(|(_, w)| w).unwrap_or_default();
-    Ok((json!({"answered": n, "change": seq, "followed": followed}), format!("{} {}: {word} ({} {seq})", tr("Beantwoord voor", "Answered for"), count(n), tr("wijziging", "change"))))
+    Ok(followed.tell(json!({"answered": n, "change": seq}), format!("{} {}: {word} ({} {seq})", tr("Beantwoord voor", "Answered for"), count(n), tr("wijziging", "change"))))
 }

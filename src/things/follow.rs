@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant};
 
+use ocs_plugin_api::host::codec::tables::normalize_name;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{HostNotification, HostSettingValue};
 use serde_json::{json, Value as Json};
@@ -60,6 +61,138 @@ struct Tab {
     pasted: bool,
     count: Option<Arc<Count>>,
     removed: RemovedViews,
+    held: Option<Held>,
+    witness: HashMap<String, EntityType>,
+}
+
+#[derive(Default)]
+struct Held {
+    witnesses: Vec<EntityType>,
+    due: BTreeSet<Uuid>,
+    changed: BTreeSet<Handle>,
+    deleted: BTreeSet<Handle>,
+    everything: bool,
+    terrain_changed: bool,
+    told: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub struct Followed {
+    reports: Vec<Json>,
+    late: Option<String>,
+}
+
+impl Followed {
+    pub fn note(self, report: &mut Json) {
+        report["followed"] = json!(self.reports);
+        if let Some(late) = self.late {
+            report["views_follow"] = json!(late);
+        }
+    }
+
+    pub fn tell(self, mut answer: Json, says: String) -> (Json, String) {
+        let says = match &self.late {
+            Some(late) => format!("{}. {late}.", says.trim_end_matches('.')),
+            None => says,
+        };
+        self.note(&mut answer);
+        if answer["says"].is_string() {
+            answer["says"] = json!(says);
+        }
+        (answer, says)
+    }
+}
+
+fn locked_says(witnesses: &[EntityType]) -> String {
+    crate::lang::tr_format!(
+        "Laag {} is vergrendeld; labels, doorsneden en tabellen volgen zodra je hem ontgrendelt",
+        "Layer {} is locked; labels, sections and tables follow once you unlock it",
+        bridge::layer_names(witnesses)
+    )
+}
+
+pub fn is_view(e: &EntityType) -> bool {
+    crate::identity::view_of(e).is_some() || crate::identity::view_record_of(e).is_some()
+}
+
+pub fn locked_layers<'a>(there: impl IntoIterator<Item = &'a EntityType>, named: impl IntoIterator<Item = &'a str>) -> Result<Vec<EntityType>, String> {
+    let tab = here()?;
+    let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
+    for e in there.into_iter().filter(|e| !e.common().handle.is_null() && !matches!(e, EntityType::AttributeEntity(_))) {
+        on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
+    }
+    let cached: HashMap<String, EntityType> = TABS.lock().unwrap().get(&tab).map(|t| t.witness.clone()).unwrap_or_default();
+    for name in named {
+        let key = normalize_name(name);
+        if on.contains_key(&key) {
+            continue;
+        }
+        let found = match cached.get(&key) {
+            Some(e) => Some(e.clone()),
+            None => bridge::witness_of(name)?,
+        };
+        if let Some(e) = found {
+            on.insert(key, e);
+        }
+    }
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.witness.extend(on.iter().map(|(k, e)| (k.clone(), e.clone())));
+    }
+    bridge::hand_locked(on.values())
+}
+
+fn hold(tab: u64, witnesses: Vec<EntityType>, held: Held) -> Option<String> {
+    let mut tabs = TABS.lock().unwrap();
+    let t = tabs.get_mut(&tab)?;
+    let h = t.held.get_or_insert_with(Held::default);
+    let mut known: HashSet<String> = h.witnesses.iter().map(|e| normalize_name(&e.common().layer)).collect();
+    h.witnesses.extend(witnesses.into_iter().filter(|e| known.insert(normalize_name(&e.common().layer))));
+    h.due.extend(held.due);
+    h.changed.extend(held.changed);
+    h.deleted.extend(held.deleted);
+    h.everything |= held.everything;
+    h.terrain_changed |= held.terrain_changed;
+    h.told.extend(held.told);
+    let untold: Vec<EntityType> = h.witnesses.iter().filter(|e| !h.told.contains(&normalize_name(&e.common().layer))).cloned().collect();
+    h.told.extend(untold.iter().map(|e| normalize_name(&e.common().layer)));
+    (!untold.is_empty()).then(|| locked_says(&untold))
+}
+
+pub fn views_locked(witnesses: Vec<EntityType>, due: &BTreeSet<Uuid>) -> Followed {
+    let late = locked_says(&witnesses);
+    if let Ok(tab) = here() {
+        let told = witnesses.iter().map(|e| normalize_name(&e.common().layer)).collect();
+        hold(tab, witnesses, Held { due: due.clone(), told, ..Held::default() });
+    }
+    Followed { reports: Vec::new(), late: Some(late) }
+}
+
+pub fn views_behind(due: &BTreeSet<Uuid>) -> Followed {
+    unsure_here();
+    later(due);
+    Followed { reports: Vec::new(), late: Some(tr("Labels, doorsneden en tabellen volgen", "Labels, sections and tables follow").to_string()) }
+}
+
+fn release(tab: u64) -> Result<(), String> {
+    let witnesses = match TABS.lock().unwrap().get(&tab) {
+        Some(t) if !t.busy && !super::busy() => match &t.held {
+            Some(h) => h.witnesses.clone(),
+            None => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    if bridge::hand_locked(&witnesses)?.len() == witnesses.len() {
+        return Ok(());
+    }
+    let mut tabs = TABS.lock().unwrap();
+    let Some(t) = tabs.get_mut(&tab) else { return Ok(()) };
+    let Some(h) = t.held.take() else { return Ok(()) };
+    t.lost.extend(h.due);
+    t.everything |= h.everything;
+    t.terrain_changed |= h.terrain_changed;
+    t.changed.extend(h.changed.into_iter().filter(|c| !t.deleted.contains(c)));
+    t.deleted.extend(h.deleted.into_iter().filter(|d| !t.changed.contains(d)));
+    Ok(())
 }
 
 #[derive(Default)]
@@ -814,6 +947,7 @@ fn stale(tab: u64) {
         t.revision.changes += 1;
         t.refresh = t.index.is_some();
         t.layers.clear();
+        t.witness.clear();
         t.expected.clear();
     }
 }
@@ -893,6 +1027,18 @@ fn unsure(tab: u64) {
 }
 
 impl Planned {
+    pub fn removes(&self) -> &[Handle] {
+        &self.redraw.remove
+    }
+
+    pub fn updates(&self) -> &[EntityType] {
+        &self.redraw.update
+    }
+
+    pub fn adds(&self) -> &[EntityType] {
+        &self.redraw.add
+    }
+
     pub fn layered(self) -> ViewWrites {
         let made = view_layers(self.tab, &self.redraw.layers);
         let views::Redraw { update, remove, add, reports, .. } = self.redraw;
@@ -915,9 +1061,9 @@ pub fn unsure_here() {
 }
 
 impl ViewWrites {
-    pub fn written(mut self, added: &[Handle]) -> Vec<Json> {
+    pub fn written(mut self, added: &[Handle]) -> Followed {
         views_done(self.tab, self.made, &self.update, &self.remove, &mut self.add, added);
-        self.reports
+        Followed { reports: self.reports, late: None }
     }
 }
 
@@ -939,14 +1085,26 @@ pub fn views_written(remove: &[Handle], add: &mut [EntityType], handles: &[Handl
     }
 }
 
-pub fn redraw_written(label: &str, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: impl FnOnce() -> Result<Vec<EntityType>, String>) -> Result<Vec<Json>, String> {
-    let tab = here()?;
-    if setup(tab)?.views.is_empty() {
-        return Ok(Vec::new());
+pub fn redraw_written(label: &str, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: impl FnOnce() -> Result<Vec<EntityType>, String>) -> Followed {
+    let drawn = (|| {
+        let tab = here()?;
+        if setup(tab)?.views.is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
+        let redraw = redraw_now(tab, kinds, due, &fresh()?, &[])?;
+        let removed = bridge::entities(&redraw.remove)?;
+        let locked = locked_layers(redraw.update.iter().chain(removed.iter().flatten()), redraw.add.iter().map(|e| e.common().layer.as_str()))?;
+        if !locked.is_empty() {
+            return Ok(Err(locked));
+        }
+        write_views(tab, Some(label), redraw.layers, redraw.update, redraw.add, &redraw.remove)?;
+        Ok(Ok(redraw.reports))
+    })();
+    match drawn {
+        Ok(Ok(reports)) => Followed { reports, late: None },
+        Ok(Err(locked)) => views_locked(locked, due),
+        Err::<_, String>(_) => views_behind(due),
     }
-    let redraw = redraw_now(tab, kinds, due, &fresh()?, &[])?;
-    write_views(tab, Some(label), redraw.layers, redraw.update, redraw.add, &redraw.remove)?;
-    Ok(redraw.reports)
 }
 
 fn redraw_now(tab: u64, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType], gone: &[Handle]) -> Result<views::Redraw, String> {
@@ -1101,6 +1259,7 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
 }
 
 fn pass(tab: u64) -> Result<Option<Json>, String> {
+    release(tab)?;
     let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh);
     if TABS.lock().unwrap().get(&tab).is_none_or(waiting) || !crate::settings::things() {
         return Ok(None);
@@ -1362,6 +1521,15 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     update.extend(redraw.update);
     add.extend(redraw.add);
     remove.extend(redraw.remove);
+    let locked = locked_layers(update.iter().chain(remove.iter().filter_map(|h| drawn.get(h))), add.iter().map(|e| e.common().layer.as_str()))?;
+    if !locked.is_empty() {
+        let waiting = bridge::layer_names(&locked);
+        let things = due.len();
+        if let Some(says) = hold(tab, locked, Held { due, changed, deleted, everything, terrain_changed, ..Held::default() }) {
+            bridge::post_info(&format!("{says}."));
+        }
+        return Ok(Some(json!({"things": things, "followed": 0, "waiting": waiting, "read_ms": read_ms, "ms": started.elapsed().as_millis() as u64})));
+    }
     let applied = bridge::with_writes_held(|| {
         if !current(tab, &revision) {
             return Ok(false);
