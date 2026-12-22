@@ -357,7 +357,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let mut stride = 1u64;
     let mut seen = 0u64;
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut any_rgb, mut any_class, mut any_intensity) = (false, false, false);
+    let (mut any_rgb, mut any_class) = (false, false);
     progress(format!("{} …", path.display()));
     let pass = super::pointcloud::stream_file(path, None, 0.0, progress, &mut |s| {
         seen += 1;
@@ -367,12 +367,11 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         let Some(q) = to([s.xyz[0], s.xyz[1]]) else { return true };
         let d = site.to_drawing(q, f);
         xyz.push([d[0], d[1], s.xyz[2] * f]);
-        any_rgb |= s.rgb.is_some();
+        any_rgb |= s.rgb.is_some_and(|c| c != [0; 3]);
         rgb.push(s.rgb.unwrap_or([180, 180, 180]));
         let c = s.class.unwrap_or(0);
         any_class |= c > 1;
         class.push(c);
-        any_intensity |= s.intensity > 0;
         inten.push(s.intensity);
         if xyz.len() >= MAX_SCAN_POINTS {
             halve(&mut xyz);
@@ -391,10 +390,8 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     } else if any_class {
         let by_class = |c: u8| super::pointcloud::CLASSES.iter().find(|k| k.0 == c).map(|k| k.2).unwrap_or([160, 160, 160]);
         class.iter().map(|c| by_class(*c)).collect()
-    } else if any_intensity {
-        inten.iter().map(|i| [(i >> 8) as u8; 3]).collect()
     } else {
-        height_colours(&xyz)
+        intensity_greys(&inten).unwrap_or_else(|| height_colours(&xyz))
     };
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -428,6 +425,27 @@ fn halve<T>(v: &mut Vec<T>) {
         i += 1;
         i % 2 == 1
     });
+}
+
+fn intensity_greys(intensity: &[u16]) -> Option<Vec<[u8; 3]>> {
+    let white = bright_intensity(intensity);
+    let uses_all_bits = white > u16::MAX / 2;
+    let grey = |i: u16| if uses_all_bits { (i >> 8) as u8 } else { (u32::from(i) * 255 / u32::from(white)).min(255) as u8 };
+    (white > 0).then(|| intensity.iter().map(|i| [grey(*i); 3]).collect())
+}
+
+fn bright_intensity(intensity: &[u16]) -> u16 {
+    let mut counts = vec![0usize; usize::from(u16::MAX) + 1];
+    for i in intensity {
+        counts[usize::from(*i)] += 1;
+    }
+    let reflectors = intensity.len() / 100;
+    let mut brighter = 0;
+    let bright = (0..=u16::MAX).rev().find(|i| {
+        brighter += counts[usize::from(*i)];
+        brighter > reflectors
+    });
+    bright.unwrap_or(0)
 }
 
 fn height_colours(xyz: &[[f64; 3]]) -> Vec<[u8; 3]> {
