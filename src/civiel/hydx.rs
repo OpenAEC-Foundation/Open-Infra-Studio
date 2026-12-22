@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use super::riool::{Materiaal, Net, Stelsel};
 use crate::gis::site::Metric;
 use crate::gis::crs::XY;
+use crate::lang::tr;
+use crate::output;
 
 pub const FILES: [&str; 10] = ["Knooppunt", "Verbinding", "Profiel", "Kunstwerk", "Oppervlak", "Debiet", "Verloop", "Nwrw", "ItObject", "Meta"];
 
@@ -140,11 +142,30 @@ pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<
     let mut complete = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        let mut out = crate::output::create(&path)?;
+        let mut out = output::create(&path)?;
         out.write_all(tables.get(name).map(String::as_str).unwrap_or("").as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         complete.push(out.complete()?);
     }
-    complete.into_iter().map(crate::output::Complete::publish).collect()
+    publish(complete)
+}
+
+fn publish(complete: Vec<output::Complete>) -> Result<Vec<PathBuf>, String> {
+    let mut new: Vec<PathBuf> = Vec::new();
+    for file in complete {
+        match file.publish() {
+            Ok(path) => new.push(path),
+            Err(e) if new.is_empty() => return Err(e),
+            Err(e) => {
+                let names = new.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ");
+                return Err(format!(
+                    "{e}. {} {names}. {}",
+                    tr("Alleen deze bestanden zijn nieuw:", "Only these files are new:"),
+                    tr("Exporteer opnieuw voordat je de set gebruikt.", "Export again before you use the set.")
+                ));
+            }
+        }
+    }
+    Ok(new)
 }
 
 pub fn today() -> String {
