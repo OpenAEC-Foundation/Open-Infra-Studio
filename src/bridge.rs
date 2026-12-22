@@ -54,7 +54,11 @@ fn leaves_drawing_alone(req: &PluginRequest) -> bool {
             | Q::GetSelection | Q::SetSelection { .. } | Q::ReadXRecord { .. } | Q::ListXRecords { .. } | Q::GetEntitiesBatch { .. }
             | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
             | Q::TogglePanel { .. } | Q::PanelSnapshot { .. } | Q::SetStatusText { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
-    )
+    ) || matches!(req, Q::UpdateEntitiesTransaction { entities, .. } if never_written(entities))
+}
+
+fn never_written(entities: &[EntityType]) -> bool {
+    entities.last().is_some_and(|e| e.common().handle.is_null())
 }
 
 impl PluginRequestSender for DrawingSender {
@@ -347,6 +351,21 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
         }
         None => sheet,
     }))
+}
+
+pub(crate) fn learn_model_space() {
+    let Some(t) = target() else { return };
+    forget_the_sheet_after_a_pause();
+    if SHEET.with(|s| s.borrow().as_ref().is_none_or(|s| s.chosen || s.in_model_space)) {
+        return;
+    }
+    if sheet_in_paper_space(&t).is_none() {
+        SHEET.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
+                state.in_model_space = true;
+            }
+        });
+    }
 }
 
 pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
@@ -1175,8 +1194,8 @@ fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api:
         Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(crate::lang::tr(
-            "Open CAD Studio stuurde de tekening niet: ze is waarschijnlijk te groot voor één bericht (64 MB)",
-            "Open CAD Studio did not send the drawing: it is probably too large for one message (64 MB)",
+            "Open CAD Studio stuurde de tekening niet binnen een minuut. Er is niets gewijzigd; probeer het opnieuw.",
+            "Open CAD Studio did not send the drawing within a minute. Nothing was changed; try again.",
         )
         .into()),
     }
@@ -1192,22 +1211,11 @@ pub fn style_tables() -> Option<(
     ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>,
     ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::LineType>,
 )> {
-    small_drawing().map(|doc| (doc.layers, doc.line_types))
+    snapshot().ok().map(|doc| (doc.layers, doc.line_types))
 }
 
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    snapshot_with_partial().map(|(doc, _)| doc)
-}
-
-pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocument, bool), String> {
-    match view_entities(|size| size >= SNAPSHOT_SAFE) {
-        Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
-        Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
-        None => Err(crate::lang::tr(
-            "De gedeelde weergave van de tekening is niet beschikbaar. Probeer het opnieuw.",
-            "The shared drawing view is unavailable. Try again.",
-        ).into()),
-    }
+    full_snapshot().map(|doc| (*doc).into())
 }
 
 pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
@@ -1896,18 +1904,29 @@ pub fn nlcs_layers() -> Vec<crate::nlcs::LayerSpec> {
 thread_local! {
     static CREDITS_DUE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static CREDITED_WRITES: std::cell::RefCell<Vec<CreditedWrite>> = const { std::cell::RefCell::new(Vec::new()) };
-    static STEP_DREW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STEP_DREW: std::cell::RefCell<HashSet<Handle>> = std::cell::RefCell::new(HashSet::new());
 }
 
 struct CreditedWrite {
     credits: Vec<String>,
-    drew: bool,
+    drawn: HashSet<Handle>,
     held_by_import: bool,
 }
 
-fn drew_something() {
-    STEP_DREW.set(true);
-    CREDITED_WRITES.with(|writes| writes.borrow_mut().iter_mut().for_each(|write| write.drew = true));
+fn each_drawn_set(mut change: impl FnMut(&mut HashSet<Handle>)) {
+    STEP_DREW.with(|step| change(&mut step.borrow_mut()));
+    CREDITED_WRITES.with(|writes| writes.borrow_mut().iter_mut().for_each(|write| change(&mut write.drawn)));
+}
+
+fn drew(handles: &[Handle]) {
+    each_drawn_set(|drawn| drawn.extend(handles.iter().filter(|handle| !handle.is_null())));
+}
+
+fn took_back(handles: &[Handle]) {
+    each_drawn_set(|drawn| handles.iter().for_each(|handle| {
+        drawn.remove(handle);
+    }));
+    step_imports(|imports| imports.take_back(handles));
 }
 
 const CREDITS_RECORD: &str = "CREDITS";
@@ -1978,11 +1997,11 @@ fn crediting<R>(credits: impl IntoIterator<Item = String>, write: impl FnOnce() 
             CREDITED_WRITES.with(|writes| writes.borrow_mut().pop());
         }
     }
-    CREDITED_WRITES.with(|writes| writes.borrow_mut().push(CreditedWrite { credits: credits.into_iter().collect(), drew: false, held_by_import: false }));
+    CREDITED_WRITES.with(|writes| writes.borrow_mut().push(CreditedWrite { credits: credits.into_iter().collect(), drawn: HashSet::new(), held_by_import: false }));
     let _open = Open;
     let result = write();
     CREDITED_WRITES.with(|writes| {
-        if let Some(write) = writes.borrow().last().filter(|write| !write.held_by_import && (result.is_ok() || write.drew)) {
+        if let Some(write) = writes.borrow().last().filter(|write| !write.held_by_import && (result.is_ok() || !write.drawn.is_empty())) {
             CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().cloned()));
         }
     });
@@ -2080,7 +2099,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
-        STEP_DREW.set(false);
+        STEP_DREW.take();
         struct CloseUndo;
         impl Drop for CloseUndo {
             fn drop(&mut self) {
@@ -2101,7 +2120,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
 }
 
 fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
-    if result.is_err() && !STEP_DREW.get() {
+    if result.is_err() && STEP_DREW.with(|drawn| drawn.borrow().is_empty()) {
         CREDITS_DUE.take();
     }
 }
@@ -2153,6 +2172,10 @@ thread_local! {
     static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(crate) fn open_step(label: &str) -> Result<(), String> {
+    with_import_undo(label, || Ok(()))
+}
+
 pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
     if COMMAND_STEP.with(|s| s.borrow().is_some()) || IMPORT_UNDO_OPEN.get() {
         return f();
@@ -2180,7 +2203,7 @@ fn open_command_step(label: &str) -> Result<(), String> {
         return Err(e);
     }
     IMPORT_UNDO_OPEN.set(true);
-    STEP_DREW.set(false);
+    STEP_DREW.take();
     STEP_IMPORTS.set(Some(StepImports::default()));
     Ok(())
 }
@@ -2296,6 +2319,70 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
     })
 }
 
+enum Probe {
+    Locked,
+    Open,
+    Unsure,
+}
+
+fn probe(witnesses: &[EntityType]) -> Result<Probe, String> {
+    let Some(mut nowhere) = witnesses.first().cloned() else { return Ok(Probe::Open) };
+    nowhere.common_mut().handle = Handle::NULL;
+    let asked = witnesses.iter().cloned().chain([nowhere]).collect();
+    match request(PluginRequest::UpdateEntitiesTransaction { label: "Open Infra".into(), entities: asked })? {
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.ends_with("is on a locked layer") => Ok(Probe::Locked),
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.starts_with("null or duplicate entity handle") => Ok(Probe::Open),
+        PluginResponse::EntityTransactionResult(_) => Ok(Probe::Unsure),
+        other => Err(format!("UpdateEntitiesTransaction: {other:?}")),
+    }
+}
+
+pub(crate) fn witness_of(layer: &str) -> Result<Option<EntityType>, String> {
+    if !layer_exists(layer) {
+        return Ok(None);
+    }
+    Ok(query_page(&serde_json::json!({"layer": layer, "limit": 1}))?.entities.into_iter().find(|e| !matches!(e, EntityType::AttributeEntity(_))))
+}
+
+#[derive(Default)]
+pub(crate) struct Probed {
+    pub(crate) locked: Vec<EntityType>,
+    pub(crate) unsure: Vec<String>,
+}
+
+pub(crate) fn hand_locked<'a>(there: impl IntoIterator<Item = &'a EntityType>) -> Result<Probed, String> {
+    let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
+    for e in there.into_iter().filter(|e| !e.common().handle.is_null() && !matches!(e, EntityType::AttributeEntity(_))) {
+        on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
+    }
+    let witnesses: Vec<EntityType> = on.into_values().collect();
+    let mut probed = Probed::default();
+    if matches!(probe(&witnesses)?, Probe::Open) {
+        return Ok(probed);
+    }
+    let ours = locked_by_imports();
+    for e in witnesses.into_iter().filter(|e| !ours.contains(&normalize_name(&e.common().layer))) {
+        match probe(std::slice::from_ref(&e))? {
+            Probe::Locked => probed.locked.push(e),
+            Probe::Unsure => probed.unsure.push(e.common().layer.clone()),
+            Probe::Open => {}
+        }
+    }
+    Ok(probed)
+}
+
+pub(crate) fn layer_names(witnesses: &[EntityType]) -> String {
+    witnesses.iter().map(|e| e.common().layer.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn unlock_and_repeat(names: &str) -> String {
+    crate::lang::tr_format!(
+        "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+        "Layer {} is locked: unlock it and give the command again.",
+        names
+    )
+}
+
 pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
     let mut seen = HashSet::new();
     let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
@@ -2318,7 +2405,7 @@ pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), Str
     }
     let entities: Vec<(Handle, String)> = entities(handles)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
     let removed = remove_drawn_as(label, &entities, false)?;
-    step_imports(|imports| imports.take_back(&removed));
+    took_back(&removed);
     index_forget(&removed.into_iter().collect());
     Ok(())
 }
@@ -2563,11 +2650,7 @@ impl ImportLayers {
 
     fn locked_by_hand(&self) -> String {
         let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
-        crate::lang::tr_format!(
-            "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
-            "Layer {} is locked: unlock it and give the command again.",
-            names.join(", ")
-        )
+        unlock_and_repeat(&names.join(", "))
     }
 }
 
@@ -3175,6 +3258,8 @@ fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)
 
 const GROUP_NAME_LEN: usize = 60;
 
+pub(crate) const CODE_LEN: usize = "-FFFFFF".len();
+
 pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in key.trim().bytes() {
@@ -3429,12 +3514,11 @@ pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
 }
 
 fn take_back(label: &str, handles: &[Handle], error: String) -> String {
-    match remove_entities_as(label, handles, false) {
-        Ok(count) if count == handles.len() => {
-            step_imports(|imports| imports.take_back(handles));
-            error
-        }
-        _ => format!("{error}\n{}", crate::lang::tr(
+    let removed = remove_listed(label, handles, false).unwrap_or_default();
+    took_back(&removed);
+    match removed.len() == handles.len() {
+        true => error,
+        false => format!("{error}\n{}", crate::lang::tr(
             "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
             "OCS could not clean up all newly added copies. Use Undo.",
         )),
@@ -3457,9 +3541,7 @@ fn send_entities(entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     let count = entities.len();
     match request(PluginRequest::AddEntities(entities))? {
         PluginResponse::Handles(handles) if handles.len() == count => {
-            if handles.iter().any(|h| !h.is_null()) {
-                drew_something();
-            }
+            drew(&handles);
             DRAWN.with(|d| {
                 if let Some(drawn) = d.borrow_mut().as_mut() {
                     drawn.extend(handles.iter().filter(|h| !h.is_null()));
@@ -3758,7 +3840,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
     }
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
-        let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
+        let before: HashSet<Handle> = point_clouds(layer)?.iter().map(|e| e.common().handle).collect();
         with_import_layers(label, Some(group), |layers| crediting(credit, || {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
@@ -3783,7 +3865,6 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             let restore = current(&previous);
             match result? {
                 PluginResponse::CommandResult(Ok(outcome)) if outcome.added == 1 && outcome.error.is_none() => {
-                    drew_something();
                     drew_in_model_space();
                 }
                 PluginResponse::CommandResult(Ok(outcome)) => {
@@ -3799,14 +3880,19 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
                     return Err(format!("POINTCLOUDATTACH: {other:?}"));
                 }
             }
+            let attached = point_clouds(layer).map(|now| now.into_iter().find(|e| !before.contains(&e.common().handle)));
+            if let Ok(Some(cloud)) = &attached {
+                drew(&[cloud.common().handle]);
+            }
             restore?;
-            let Some(mut cloud) = point_clouds()?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
+            let Some(mut cloud) = attached? else {
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
             if !at_world_origin(&mut cloud) {
                 if let Err(error) = update_entities(label, vec![cloud.clone()]) {
                     let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
                     if removed {
+                        took_back(&[cloud.common().handle]);
                         return Err(error);
                     }
                     return Err(format!("{error}. {}", tr(
@@ -3819,16 +3905,16 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             Ok(())
         }))
         .map_err(|message| {
-            let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
+            let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }
         })
     })
 }
 
-fn point_clouds() -> Result<Vec<EntityType>, String> {
+fn point_clouds(layer: &str) -> Result<Vec<EntityType>, String> {
     use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 
-    let found = query(serde_json::json!({"type": "ACDBPOINTCLOUDEX"}))?;
+    let found = query(serde_json::json!({"layer": layer}))?;
     Ok(found
         .into_iter()
         .filter(|e| matches!(e, EntityType::Extended(x) if matches!(x.data, ExtendedEntityData::PointCloudEx(_))))
@@ -4043,7 +4129,7 @@ mod tests {
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(1))),
                     PluginRequest::QueryEntities { query } => {
-                        assert!(query.contains(r#""type":"ACDBPOINTCLOUDEX""#), "{query}");
+                        assert!(query.contains(r#""layer":"GIS-AHN5 PUNTENWOLK""#), "{query}");
                         let entities = self.clouds.lock().unwrap().clone();
                         PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
                     }
@@ -4698,7 +4784,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     });
                     let entities: Vec<EntityType> = match (query["layer"].as_str(), query["type"].as_str()) {
                         (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
-                        (None, Some("ACDBPOINTCLOUDEX")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Extended(_))).cloned().collect(),
                         (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
                         (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
