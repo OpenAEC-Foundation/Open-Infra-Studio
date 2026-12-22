@@ -40,7 +40,7 @@ fn hub(origin: &str, words: &[String]) -> Option<Listing> {
 fn hub_dataset(address: &str) -> Option<Listing> {
     let named = recognise::decoded(segment_after(address, "/datasets/")?);
     let origin = origin(address)?;
-    let by_id = named.len() >= 32 && named[..32].chars().all(|c| c.is_ascii_hexdigit());
+    let by_id = named.get(..32).is_some_and(|start| start.chars().all(|c| c.is_ascii_hexdigit()));
     let filter = match (by_id, named.contains('_')) {
         (true, false) => format!("filter%5Bid%5D={named}_{}", layer_asked(address).unwrap_or(0)),
         (true, true) => format!("filter%5Bid%5D={named}"),
