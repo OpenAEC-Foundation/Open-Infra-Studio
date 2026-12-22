@@ -65,6 +65,11 @@ impl Coverage for Image {
     }
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        let own = self.cell.filter(|n| cell <= n * 1.01).zip(self.extent);
+        let (b, cell) = own.map_or((b, cell), |(n, e)| {
+            let edge = |v: f64, from: f64, up: bool| from + if up { ((v - from) / n - 1e-6).ceil() } else { ((v - from) / n + 1e-6).floor() } * n;
+            ([edge(b[0], e[0], false), edge(b[1], e[3], false), edge(b[2], e[0], true), edge(b[3], e[3], true)], n)
+        });
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
         let interpolation = if self.cell.is_some_and(|n| cell > n * 1.01) { "RSP_BilinearInterpolation" } else { "RSP_NearestNeighbor" };
         let mut params = vec![
@@ -118,8 +123,8 @@ impl Grids for Reader {
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("arcgis_image · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("arcgis_image · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -139,8 +144,8 @@ impl Technique for Reader {
         }])
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let (image, json) = describe(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let (image, json) = describe(server)?;
         Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), said: image.said, ..Offered::default() })
     }
 

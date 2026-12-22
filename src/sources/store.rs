@@ -144,6 +144,14 @@ pub fn key(id: &str) -> Option<String> {
     settings["keys"][id].as_str().filter(|k| !k.is_empty()).map(str::to_owned)
 }
 
+pub fn key_for(form: &Form) -> Option<String> {
+    let trusted = open(&form.id).map_or(true, |(own, _)| {
+        let named = own.named_origins();
+        form.named_origins().iter().all(|o| named.contains(o))
+    });
+    trusted.then(|| key(&form.id)).flatten()
+}
+
 pub fn save_key(id: &str, value: &str) -> Result<(), String> {
     crate::settings::update(&crate::settings::path(), |settings| {
         let keys = settings.entry("keys").or_insert_with(|| serde_json::json!({}));

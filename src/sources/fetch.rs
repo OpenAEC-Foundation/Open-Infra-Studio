@@ -8,9 +8,10 @@ use serde_json::Value as Json;
 
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http;
+use crate::gis::secret::Secret;
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{meaning, techniques};
+use crate::sources::{heights, image, meaning, store, techniques};
 
 const DEEPEST: u32 = 12;
 const ATTEMPTS: u32 = 3;
@@ -38,7 +39,7 @@ pub enum Short {
     More { expected: u64, received: u64 },
     Capped { received: u64 },
     Repeated { received: u64 },
-    Failed { error: String },
+    Failed { error: Fault },
     Cancelled,
     Limit { most: u64 },
     Conflict { id: String },
@@ -70,9 +71,9 @@ pub enum Note {
     FilteredThere { fields: Vec<String> },
     Unchecked { field: String },
     AreaApproximate { from: String, to: String },
-    PageFailed { error: String },
+    PageFailed { error: Fault },
     Copy { from: String, at: String, size: u64, fresh: bool },
-    UpdatedUnread { error: String },
+    UpdatedUnread { error: Fault },
 }
 
 #[derive(Debug, Serialize)]
@@ -126,6 +127,24 @@ pub struct Offered {
     pub said: String,
 }
 
+impl Offered {
+    fn told(mut self, server: &Server) -> Offered {
+        for text in [&mut self.title, &mut self.description, &mut self.said].into_iter().chain(self.fields.iter_mut().filter_map(|f| f.description.as_mut())) {
+            *text = server.clean(text);
+        }
+        self
+    }
+}
+
+impl Part {
+    fn told(self, server: &Server) -> Part {
+        match self.end {
+            End::Failed(fault) => Part { end: End::Failed(server.told(fault)), ..self },
+            _ => self,
+        }
+    }
+}
+
 pub fn said(json: &Json) -> String {
     fn gather(json: &Json, out: &mut Vec<String>) {
         match json {
@@ -146,10 +165,10 @@ pub struct Answer<'a> {
 }
 
 pub trait Technique: Sync {
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String>;
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault>;
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
-    fn describe(&self, server: &Server) -> Result<Offered, String>;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault>;
     fn key(&self) -> Option<form::Key> {
         None
     }
@@ -192,13 +211,13 @@ pub fn date(value: &Json) -> Option<String> {
     Some(day.format("%Y-%m-%d").to_string())
 }
 
-fn updated_by_form(server: &Server, updated: &form::Updated) -> Result<String, String> {
-    let page = server.json(&updated.at).map_err(Fault::message)?;
+fn updated_by_form(server: &Server, updated: &form::Updated) -> Result<String, Fault> {
+    let page = server.json(&updated.at)?;
     let value = updated.path.split('.').try_fold(&page, |at, step| match step.parse::<usize>() {
         Ok(i) => at.get(i),
         Err(_) => at.get(step),
     });
-    value.and_then(date).ok_or_else(|| format!("{} · {}", updated.path, tr("geen datum op deze plaats", "no date at this place")))
+    value.and_then(date).ok_or_else(|| format!("{} · {}", updated.path, tr("geen datum op deze plaats", "no date at this place")).into())
 }
 
 #[derive(Debug, Default)]
@@ -214,14 +233,19 @@ pub enum End {
     All,
     Capped,
     Repeated,
-    Failed(String),
+    Failed(Fault),
     Cancelled,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Fault {
     Cancelled,
+    Keyless(String),
     Locked,
+    Withheld(String),
+    Answered { status: u16, says: String },
+    Unreachable(String),
+    Axes(String),
     Failed(String),
 }
 
@@ -230,7 +254,64 @@ impl Fault {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked => tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.").to_owned(),
-            Fault::Failed(error) => error,
+            Fault::Answered { says, .. } | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
+        }
+    }
+
+    pub fn says(&self) -> String {
+        self.clone().message()
+    }
+
+    pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
+        match self {
+            Fault::Cancelled | Fault::Locked | Fault::Keyless(_) => self,
+            Fault::Answered { status, says } => Fault::Answered { status, says: change(&says) },
+            Fault::Withheld(says) => Fault::Withheld(change(&says)),
+            Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
+            Fault::Axes(says) => Fault::Axes(change(&says)),
+            Fault::Failed(says) => Fault::Failed(change(&says)),
+        }
+    }
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.says())
+    }
+}
+
+impl Serialize for Fault {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&self.says())
+    }
+}
+
+impl From<String> for Fault {
+    fn from(says: String) -> Fault {
+        Fault::Failed(says)
+    }
+}
+
+impl From<&str> for Fault {
+    fn from(says: &str) -> Fault {
+        says.to_owned().into()
+    }
+}
+
+impl From<Fault> for String {
+    fn from(fault: Fault) -> String {
+        fault.message()
+    }
+}
+
+impl From<http::Error> for Fault {
+    fn from(error: http::Error) -> Fault {
+        match error.status {
+            _ if error.withheld => Fault::Withheld(error.into()),
+            Some(_) if error.is_locked() => Fault::Locked,
+            Some(status) => Fault::Answered { status, says: error.into() },
+            None if error.unanswered => Fault::Unreachable(error.into()),
+            None => Fault::Failed(error.into()),
         }
     }
 }
@@ -239,8 +320,7 @@ impl From<Fault> for End {
     fn from(fault: Fault) -> End {
         match fault {
             Fault::Cancelled => End::Cancelled,
-            Fault::Failed(error) => End::Failed(error),
-            locked => End::Failed(locked.message()),
+            fault => End::Failed(fault),
         }
     }
 }
@@ -249,12 +329,23 @@ pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
     pub area: Option<Area>,
-    key: Option<&'a str>,
+    caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     gap: Duration,
     last: Cell<Option<Instant>>,
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
+}
+
+pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
+    let Some(asked) = &form.key else { return http::Caller::ANONYMOUS };
+    let given = given.map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned);
+    http::Caller::with(given.or_else(|| store::key_for(form)).map(|value| http::Credential {
+        name: asked.name.clone(),
+        secret: Secret::new(&value),
+        in_query: asked.place == KeyIn::Query,
+        origins: form.named_origins(),
+    }))
 }
 
 fn origin(url: &str) -> &str {
@@ -268,7 +359,7 @@ impl<'a> Server<'a> {
             form,
             layer,
             area: None,
-            key,
+            caller: caller(form, key),
             cancelled,
             gap: form.limits.requests_per_minute.filter(|r| *r > 0).map_or(Duration::ZERO, |r| Duration::from_secs_f64(60.0 / r as f64)),
             last: Cell::new(None),
@@ -329,10 +420,59 @@ impl<'a> Server<'a> {
         }
     }
 
-    pub fn redact(&self, text: &str) -> String {
-        match self.key.filter(|k| !k.is_empty()) {
-            Some(key) => text.replace(&http::encode(key), "…").replace(key, "…"),
-            None => text.to_owned(),
+    pub fn caller(&self) -> &http::Caller {
+        &self.caller
+    }
+
+    pub fn clean(&self, text: &str) -> String {
+        self.caller.clean(text)
+    }
+
+    fn told(&self, fault: Fault) -> Fault {
+        fault.told(|says| self.clean(says))
+    }
+
+    fn technique(&self) -> Result<&'static dyn Technique, Fault> {
+        let technique = techniques::find(&self.form.technique)?;
+        match &self.form.key {
+            Some(key) if !self.caller.has_key() => Err(Fault::Keyless(format!("{} · {}", key.name, tr("deze bron vraagt een sleutel", "this source needs a key")))),
+            _ => Ok(technique),
+        }
+    }
+
+    pub fn open(&'a self) -> Result<Box<dyn Session + 'a>, Fault> {
+        self.technique()?.open(self).map_err(|f| self.told(f))
+    }
+
+    pub fn offer(&self, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let offered = self.technique()?.offer(self, here).map_err(|f| self.told(f))?;
+        Ok(offered.into_iter().map(|o| o.told(self)).collect())
+    }
+
+    pub fn describe(&self) -> Result<Offered, Fault> {
+        self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))
+    }
+
+    pub fn coverage(&self) -> Result<Box<dyn heights::Coverage>, Fault> {
+        let grids = self.technique()?.grids().ok_or_else(|| format!("{} · {}", self.form.technique, tr("levert geen hoogtes", "delivers no heights")))?;
+        grids.coverage(self).map_err(|f| self.told(f))
+    }
+
+    pub fn heights(&self, coverage: &mut dyn heights::Coverage, bbox: [f64; 4], cell: f64) -> Result<Vec<heights::Raw>, Fault> {
+        coverage.read(self, bbox, cell).map_err(|f| self.told(f))
+    }
+
+    pub fn pictures(&self, asked: &image::Asked) -> Result<image::Pictured, Fault> {
+        let pictures = self.technique()?.pictures().ok_or_else(|| format!("{} · {}", self.form.technique, tr("levert geen beelden", "delivers no images")))?;
+        pictures.pictures(self, asked).map_err(|f| self.told(f))
+    }
+
+    fn without_key_in_addresses(&self, value: &mut Json) {
+        match value {
+            Json::String(text) if text.contains("://") && self.caller.is_secret_in(text) => *text = self.clean(text),
+            Json::Array(items) => items.iter_mut().for_each(|v| self.without_key_in_addresses(v)),
+            Json::Object(fields) => fields.values_mut().for_each(|v| self.without_key_in_addresses(v)),
+            _ => {}
         }
     }
 
@@ -355,73 +495,53 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    fn credential(&self) -> Option<http::Credential<'_>> {
-        let (value, key) = (self.key?, self.form.key.as_ref()?);
-        let origins = std::iter::once(&self.form.url).chain(&key.origins).filter_map(|address| http::origin(address)).collect();
-        Some(http::Credential { name: &key.name, value, in_query: key.place == KeyIn::Query, origins })
+    fn asked<T>(&self, url: &str, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+        self.urls.borrow_mut().push(self.clean(url));
+        let mut attempt = 0;
+        loop {
+            self.pace()?;
+            if (self.cancelled)() {
+                return Err(Fault::Cancelled);
+            }
+            self.requests.set(self.requests.get() + 1);
+            let error = match ask() {
+                Ok(answer) => return Ok(answer),
+                Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
+                Err(error) => error,
+            };
+            attempt += 1;
+            if attempt == ATTEMPTS || !error.is_passing() {
+                return Err(error.into());
+            }
+            self.wait(Duration::from_millis(250 << attempt))?;
+        }
     }
 
     pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
-        self.urls.borrow_mut().push(self.redact(url));
-        let credential = self.credential();
-        let headers = [("Accept", "application/geo+json, application/json;q=0.9, */*;q=0.1")];
-        let mut last = String::new();
-        for attempt in 0..ATTEMPTS {
-            if attempt > 0 {
-                self.wait(Duration::from_millis(250 << attempt))?;
-            }
-            self.pace()?;
-            if (self.cancelled)() {
-                return Err(Fault::Cancelled);
-            }
-            self.requests.set(self.requests.get() + 1);
-            let answered = match http::get_signed(url, &headers, credential.as_ref()) {
-                Err(e) if e.starts_with("HTTP 404 ") || e.starts_with("HTTP 406 ") => http::get_signed(url, &[("Accept", "application/json")], credential.as_ref()).map_err(|_| e),
-                other => other,
-            };
-            match answered {
-                Ok(fetched) => return Ok(fetched),
-                Err(e) if e.starts_with("HTTP 401 ") || e.starts_with("HTTP 403 ") => return Err(Fault::Locked),
-                Err(e) if http::is_client_error(&e) && !e.starts_with("HTTP 429") => return Err(Fault::Failed(format!("{} · {}", self.redact(&e), self.redact(&url)))),
-                Err(e) => last = e,
-            }
-        }
-        Err(Fault::Failed(self.redact(&last)))
+        const WANTED: &str = "application/geo+json, application/json;q=0.9, */*;q=0.1";
+        let answer = self.asked(url, || match self.caller.get(url, &[("Accept", WANTED)]) {
+            Err(e) if matches!(e.status, Some(404 | 406)) => self.caller.get(url, &[("Accept", "application/json")]).map_err(|_| e),
+            other => other,
+        });
+        answer.map_err(|fault| match fault {
+            Fault::Answered { status, says } if status < 500 && status != 429 => Fault::Answered { status, says: format!("{says} · {}", self.clean(url)) },
+            fault => fault,
+        })
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        self.urls.borrow_mut().push(self.redact(url));
-        let credential = self.credential();
-        let mut last = String::new();
-        for attempt in 0..ATTEMPTS {
-            if attempt > 0 {
-                self.wait(Duration::from_millis(250 << attempt))?;
-            }
-            self.pace()?;
-            if (self.cancelled)() {
-                return Err(Fault::Cancelled);
-            }
-            self.requests.set(self.requests.get() + 1);
-            match http::download_to(url, headers, credential.as_ref(), to, self.cancelled) {
-                Ok(got) => return Ok(got),
-                Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
-                Err(e) if e.starts_with("HTTP 401 ") || e.starts_with("HTTP 403 ") => return Err(Fault::Locked),
-                Err(e) if http::is_client_error(&e) && !e.starts_with("HTTP 429") => return Err(Fault::Failed(self.redact(&e))),
-                Err(e) => last = e,
-            }
-        }
-        Err(Fault::Failed(self.redact(&last)))
+        self.asked(url, || self.caller.download_to(url, headers, to, self.cancelled))
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
         let fetched = self.get(url)?;
-        serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.redact(url)), tr("geen leesbare JSON", "no readable JSON"))))
+        serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.redact(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
+        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
         if http::origin(&to) != http::origin(from) {
-            return Err(Fault::Failed(format!("{} · {}", origin(&self.redact(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
+            return Err(Fault::Failed(format!("{} · {}", origin(&self.clean(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
         }
         Ok(to)
     }
@@ -603,7 +723,7 @@ struct Run<'s> {
     conflicts: BTreeSet<String>,
     duplicates: usize,
     splits: usize,
-    failed: Option<String>,
+    failed: Option<Fault>,
     short: Vec<Short>,
     stopped: bool,
 }
@@ -619,6 +739,7 @@ impl Run<'_> {
     }
 
     fn take(&mut self, mut feature: Json) -> String {
+        self.server.without_key_in_addresses(&mut feature);
         if self.north_first {
             if let Some(coordinates) = feature.get_mut("geometry").and_then(|g| g.get_mut("coordinates")) {
                 swap(coordinates);
@@ -645,7 +766,7 @@ impl Run<'_> {
             self.stop(Short::Limit { most: self.most });
             return None;
         }
-        let part = session.fetch(bbox, self.room());
+        let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
         let mut here = BTreeSet::new();
         for feature in part.features {
@@ -698,19 +819,15 @@ impl Run<'_> {
     }
 }
 
-pub fn fetch(request: Request) -> Result<Delivery, String> {
+pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let form = request.form;
     let layer = form.layer(request.layer).ok_or_else(|| {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();
         format!("{} · {} {}", request.layer, tr("geen laag van dit formulier; het kent", "not a layer of this form; it knows"), names.join(", "))
     })?;
-    let technique = techniques::find(&form.technique)?;
     let server = Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone()));
-    if form.key.is_some() && request.key.is_none_or(str::is_empty) {
-        return Err(format!("{} · {}", form.key.as_ref().map_or("", |k| k.name.as_str()), tr("deze bron vraagt een sleutel", "this source needs a key")));
-    }
-    let mut session = technique.open(&server).map_err(|e| server.redact(&e))?;
+    let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
     let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
     let reach = reach(&request, &crs);
@@ -755,7 +872,7 @@ pub fn fetch(request: Request) -> Result<Delivery, String> {
     }
     notes.extend(session.notes());
     let updated = match &form.updated {
-        Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.redact(&error) })).ok(),
+        Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.told(error) })).ok(),
         None => session.updated(),
     };
     if let Some(error) = run.failed.take() {
@@ -777,9 +894,9 @@ pub fn fetch(request: Request) -> Result<Delivery, String> {
     let fits = features.iter().filter(|f| inside(place(f, false))).count();
     let flipped = features.iter().filter(|f| inside(place(f, true))).count();
     if !features.is_empty() && fits == 0 && flipped > 0 {
-        return Err(format!("{crs} · {}", tr(
+        return Err(Fault::Axes(format!("{crs} · {}", tr(
             "De coördinaten komen met omgedraaide assen: geen enkel object ligt in het gebied, omgedraaid wel. Zet axis_order in het formulier.",
-            "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form.")));
+            "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form."))));
     }
     let into_area = request.form.placing(request.layer, &Placement::default(), &crs, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
     let in_area = |feature: &Json| match &into_area {

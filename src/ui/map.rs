@@ -137,7 +137,7 @@ impl MapView {
         let (slots, inflight) = (self.slots.clone(), self.inflight.clone());
         let url = BASEMAPS[key.0].url.replace("{z}", &key.1.to_string()).replace("{x}", &key.2.to_string()).replace("{y}", &key.3.to_string());
         std::thread::spawn(move || {
-            let slot = http::get_image(&url)
+            let slot = http::Caller::ANONYMOUS.get_image(&url)
                 .ok()
                 .and_then(|bytes| image::load_from_memory(&bytes).ok())
                 .map(|img| {

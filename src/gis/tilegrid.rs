@@ -1,7 +1,7 @@
 use image::RgbaImage;
 
 use super::downloads::{side_by_side, CONNECTIONS};
-use super::http;
+use super::http::{Caller, Error};
 use super::site::{envelope, Site};
 use crate::gis::crs::Placement;
 use crate::lang::tr;
@@ -27,6 +27,8 @@ pub struct Tiled {
     pub crs: String,
     pub bbox: [f64; 4],
     pub pixel: f64,
+    pub covered: f64,
+    pub coarser: bool,
 }
 
 struct Range {
@@ -84,10 +86,10 @@ const SPARSE: f64 = 0.25;
 
 enum Stop {
     Cancelled,
-    Refused(String),
+    Refused(Error),
 }
 
-pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<Tiled, String> {
+pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<Tiled, Error> {
     let grid = grid.sorted();
     let levels = &grid.levels;
     if levels.is_empty() {
@@ -100,6 +102,7 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
     while i > 0 && levels[i].range(b).count() > u64::from(max_tiles) {
         i -= 1;
     }
+    let asked = i;
     let mut best: Option<(f64, Tiled)> = None;
     let mut first = f64::INFINITY;
     loop {
@@ -116,7 +119,7 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
         let mut done = 0;
         let tiles = (range.rows[0]..=range.rows[1]).flat_map(|row| (range.columns[0]..=range.columns[1]).map(move |col| (row, col))).collect();
         let fetched = side_by_side(CONNECTIONS, tiles, |&(row, col)| {
-            http::get_image(&(grid.url)(level, row, col)).map(|bytes| image::load_from_memory(&bytes).ok().map(|t| t.to_rgba8()))
+            caller.get_image(&(grid.url)(level, row, col)).map(|bytes| image::load_from_memory(&bytes).ok().map(|t| t.to_rgba8()))
         }, |(row, col), tile| {
             if crate::things::stopping() {
                 return Err(Stop::Cancelled);
@@ -129,7 +132,7 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
                     delivered[(y as u32 * nx + x as u32) as usize] = true;
                     image::imageops::overlay(&mut canvas, &tile, x * level.tile[0] as i64, y * level.tile[1] as i64);
                 }
-                Err(e) if http::is_refused(&e) => return Err(Stop::Refused(e)),
+                Err(e) if e.is_refused() => return Err(Stop::Refused(e)),
                 _ => {}
             }
             Ok(Vec::new())
@@ -144,7 +147,7 @@ pub fn fetch(placement: &Placement, site: &Site, grid: TileGrid, resolution: f64
             true => canvas.get_pixel(x, y)[3] > 0,
             false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
         });
-        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution };
+        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, coarser: i < asked };
         if covered >= 1.0 {
             return Ok(tiled);
         }

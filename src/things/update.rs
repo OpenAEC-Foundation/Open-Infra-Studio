@@ -21,7 +21,7 @@ use crate::gis::site::Site;
 use crate::gis::vector::Rect;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
-use crate::sources::fetch::{self, Area};
+use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::Form;
 use crate::sources::meaning;
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
@@ -220,18 +220,14 @@ fn open(form: &Form) -> Form {
     open
 }
 
-fn unreachable(form: &Form, error: &str) -> String {
-    let lower = error.to_lowercase();
-    let what = if lower.contains("sleutel") || lower.contains("key") || lower.contains("401") || lower.contains("403") {
-        tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in bij het formulier (KEY=…) of vraag de leverancier om toegang.", "The source now asks for a key or a login. Give the key with the form (KEY=…) or ask the supplier for access.")
-    } else if lower.contains("asvolgorde") || lower.contains("axis") || lower.contains("axes") {
-        tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form.")
-    } else if lower.contains("404") || lower.contains("410") || lower.contains("resolve") || lower.contains("connect") || lower.contains("dns") || lower.contains("timed out") {
-        tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form.")
-    } else {
-        tr("De bron gaf geen bruikbaar antwoord.", "The source gave no usable answer.")
+fn unreachable(form: &Form, fault: &Fault) -> String {
+    let what = match fault {
+        Fault::Keyless(_) | Fault::Locked => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in bij het formulier (KEY=…) of vraag de leverancier om toegang.", "The source now asks for a key or a login. Give the key with the form (KEY=…) or ask the supplier for access."),
+        Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
+        Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
+        _ => tr("De bron gaf geen bruikbaar antwoord.", "The source gave no usable answer."),
     };
-    format!("{} · {what} ({error})", form.url)
+    format!("{} · {what} ({fault})", form.url)
 }
 
 fn tolerance(old_crs: &str, new_crs: &str) -> f64 {

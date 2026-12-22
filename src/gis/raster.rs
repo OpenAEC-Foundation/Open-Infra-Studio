@@ -7,7 +7,7 @@ use crate::lang::tr;
 use super::caps::{WmsCaps, WmsLayer};
 use super::crs::{northing_first, Placement, Transformer};
 use super::downloads::{side_by_side, CONNECTIONS};
-use super::http;
+use super::http::{self, Caller, Error};
 use super::servers::MapServer;
 use super::site::{envelope, Site};
 use super::tilegrid::{TileGrid, Tiled};
@@ -294,6 +294,7 @@ fn valid_resolution(resolution: f64) -> Result<(), String> {
 }
 
 pub fn import_wms(
+    caller: &Caller,
     placement: &Placement,
     site: &Site,
     caps: &WmsCaps,
@@ -301,8 +302,8 @@ pub fn import_wms(
     opt: &Options,
     out_dir: &Path,
     progress: &dyn Fn(String),
-) -> Result<WmsImport, String> {
-    import_wms_mosaic(placement, site, caps, layer, opt, false, out_dir, progress)
+) -> Result<WmsImport, Error> {
+    import_wms_mosaic(caller, placement, site, caps, layer, opt, false, out_dir, progress)
 }
 
 pub(crate) fn import_aerial_wms(
@@ -313,9 +314,9 @@ pub(crate) fn import_aerial_wms(
     finest: f64,
     out_dir: &Path,
     progress: &dyn Fn(String),
-) -> Result<WmsImport, String> {
+) -> Result<WmsImport, Error> {
     let opt = Options { resolution: finest, format: default_format(caps, &layer.name), confirmed_large: false };
-    import_wms_mosaic(placement, site, caps, layer, &opt, true, out_dir, progress)
+    import_wms_mosaic(&Caller::ANONYMOUS, placement, site, caps, layer, &opt, true, out_dir, progress)
 }
 
 fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64; 2]; 2], String> {
@@ -446,8 +447,8 @@ fn paste_wms_tile(
     }
 }
 
-fn fetch_wms_tile(url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> Result<RgbaImage, String> {
-    let bytes = http::get_image(url)?;
+fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> Result<RgbaImage, Error> {
+    let bytes = caller.get_image(url)?;
     if bytes.starts_with(&[0xff, 0xd8]) && !bytes.ends_with(&[0xff, 0xd9]) {
         return Err(tr("WMS-deel bevat een afgebroken JPEG.", "WMS part contains a truncated JPEG.").into());
     }
@@ -478,6 +479,7 @@ fn fetch_wms_tile(url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> 
 
 #[allow(clippy::too_many_arguments)]
 fn import_wms_mosaic(
+    caller: &Caller,
     placement: &Placement,
     site: &Site,
     caps: &WmsCaps,
@@ -486,7 +488,7 @@ fn import_wms_mosaic(
     automatic: bool,
     out_dir: &Path,
     progress: &dyn Fn(String),
-) -> Result<WmsImport, String> {
+) -> Result<WmsImport, Error> {
     wms_extent(site)?;
     valid_resolution(opt.resolution)?;
     let (identifier, transform) = wms_crs(&layer.crs, &site.crs);
@@ -519,7 +521,7 @@ fn import_wms_mosaic(
     let tiles: Vec<(u32, WmsTile)> = (1..).zip(wms_tiles(source_bbox, source_px, tile_size)).collect();
     let parts = tiles.len() as u32;
     let mut missing = Vec::new();
-    let mut last_error = String::new();
+    let mut last_error = None;
     let mut mosaic = RgbaImage::new(source_px[0], source_px[1]);
     let mut done = 0;
     let request = |tile: &WmsTile| {
@@ -533,11 +535,11 @@ fn import_wms_mosaic(
     side_by_side(CONNECTIONS, tiles, |(_, tile)| {
         let (request_bbox, width, height, _) = request(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
-        let fetch = || fetch_wms_tile(&url, width, height, pdok_orthophoto);
+        let fetch = || fetch_wms_tile(caller, &url, width, height, pdok_orthophoto);
         fetch().or_else(|_| fetch())
     }, |(part, tile), raster| {
         if crate::things::stopping() {
-            return Err(tr("Afgebroken.", "Cancelled.").to_string());
+            return Err(Error::from(tr("Afgebroken.", "Cancelled.")));
         }
         done += 1;
         progress(format!("{} {done}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
@@ -548,14 +550,15 @@ fn import_wms_mosaic(
             }
             Err(err) => {
                 missing.push(part);
-                last_error = err;
+                last_error = Some(err);
             }
         }
         Ok(Vec::new())
     })?;
     missing.sort_unstable();
     if missing.len() == parts as usize {
-        return Err(format!("{} ({parts}). {last_error}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying")));
+        let last_error = last_error.unwrap_or_else(|| "".into());
+        return Err(last_error.told(|says| format!("{} ({parts}). {says}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying"))));
     }
     if !direct {
         progress(format!("{} {}…", tr("Kaartbeeld herprojecteren naar", "Reprojecting map image to"), site.crs));
@@ -717,9 +720,9 @@ fn scaled_map_resolution(span: [f64; 2], [min_scale, max_scale]: [f64; 2], fits:
     Ok(edge(needed, one_pixel(needed), |res| pitch(res)[1] <= coarsest_pixel))
 }
 
-pub fn xyz_map_resolution(site: &Site, server: &MapServer) -> Result<f64, String> {
+pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> Result<f64, Error> {
     let finest = if super::arcgis::is_tile_cache(&server.url) {
-        let (crs, pixel) = super::arcgis::finest_level(&server.url)?;
+        let (crs, pixel) = super::arcgis::finest_level(caller, &server.url)?;
         drawing_pitch(site, &crs, pixel)?
     } else {
         drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?
@@ -1299,7 +1302,7 @@ fn tile_image_size(site: &Site, resolution: f64, pitch: f64) -> [u32; 2] {
 
 const MISSING_LEVELS: i32 = 3;
 
-fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) -> Result<RgbaImage, (bool, String)> {
+fn fetch_tiles(caller: &Caller, server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) -> Result<RgbaImage, Error> {
     let XyzPlan { z, x: [x0, x1], y: [y0, y1], .. } = *plan;
     let (nx, ny) = ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
     let mut canvas = RgbaImage::new(nx * 256, ny * 256);
@@ -1307,32 +1310,39 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     let mut done = 0;
     let mut tiles = (y0..=y1).flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty)));
     let first = tiles.next().into_iter().collect();
-    side_by_side(CONNECTIONS, first, |&(tx, ty)| http::get_image(&tile_url(&server.url, z, tx, ty)).and_then(|bytes| decode(&bytes)), |(tx, ty), tile| {
+    side_by_side(CONNECTIONS, first, |&(tx, ty)| caller.get_image(&tile_url(&server.url, z, tx, ty)).and_then(|bytes| decode(&bytes).map_err(Error::from)), |(tx, ty), tile| {
         if crate::things::stopping() {
-            return Err((false, tr("Afgebroken.", "Cancelled.").to_string()));
+            return Err(Error::from(tr("Afgebroken.", "Cancelled.")));
         }
         done += 1;
         progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
-        image::imageops::overlay(&mut canvas, &tile.map_err(|e| (http::is_missing(&e), e))?, (tx - x0) * 256, (ty - y0) * 256);
+        image::imageops::overlay(&mut canvas, &tile?, (tx - x0) * 256, (ty - y0) * 256);
         Ok(tiles.by_ref().collect())
     })?;
     Ok(canvas)
 }
 
-pub fn import_tiles(placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+#[derive(Debug)]
+pub struct Laid {
+    pub images: Vec<PlacedImage>,
+    pub covered: f64,
+    pub coarser: bool,
+}
+
+pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
-    let Tiled { canvas, crs, bbox: src_bbox, pixel } = super::tilegrid::fetch(placement, site, grid, opt.resolution, MAX_TILES, progress)?;
+    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, coarser } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, MAX_TILES, progress)?;
     let path = out_dir.join(format!("{}_{}.png", slug(name), stamp()));
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
         let px = [img.width(), img.height()];
-        return Ok(vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }]);
+        return Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }], covered, coarser });
     }
     progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }])
+    Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }], covered, coarser })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1347,23 +1357,23 @@ fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaIma
     (img, [src[0] + f64::from(x0) * sx, src[3] - f64::from(y1) * sy, src[0] + f64::from(x1) * sx, src[3] - f64::from(y0) * sy])
 }
 
-pub fn import_xyz(placement: &Placement, site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
-        return import_tiles(placement, site, super::arcgis::grid(&server.url)?, opt, &server.id, out_dir, progress);
+        return import_tiles(caller, placement, site, super::arcgis::grid(caller, &server.url)?, opt, &server.id, out_dir, progress);
     }
     let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, xyz_max_zoom(server))?;
     let min_zoom = server.min_zoom.unwrap_or(0) as i32;
     let deepest = plan.z;
     let canvas = loop {
-        match fetch_tiles(server, &plan, progress) {
+        match fetch_tiles(caller, server, &plan, progress) {
             Ok(canvas) => break canvas,
-            Err((true, _)) if plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
+            Err(e) if e.is_missing() && plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
                 progress(format!("Zoom {} {}…", plan.z, tr("niet beschikbaar, een niveau grover", "not available, one level coarser")));
                 plan = xyz_plan_upto(placement, site, server, opt.resolution, plan.z - 1)?;
             }
-            Err((_, e)) => return Err(e),
+            Err(e) => return Err(e),
         }
     };
     let XyzPlan { z, x: [x0, x1], y: [y0, y1], size: [w, h] } = plan;
@@ -1377,7 +1387,7 @@ pub fn import_xyz(placement: &Placement, site: &Site, server: &MapServer, opt: &
     progress(format!("Herprojecteren naar {}…", site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
-    Ok(vec![PlacedImage { path, bbox, px: [w, h] }])
+    Ok(Laid { images: vec![PlacedImage { path, bbox, px: [w, h] }], covered: 1.0, coarser: z < deepest })
 }
 
 #[cfg(test)]
@@ -1779,7 +1789,7 @@ pub fn preview_wms(site: &Site, caps: &WmsCaps, layer: &WmsLayer, format: &str, 
 pub fn preview_xyz(site: &Site, server: &MapServer) -> Result<Preview, String> {
     if super::arcgis::is_tile_cache(&server.url) {
         let res = site.width.max(site.height) / 768.0;
-        let Tiled { canvas, crs, bbox, .. } = super::tilegrid::fetch(&Placement::default(), site, super::arcgis::grid(&server.url)?, res, 9, &|_| {})?;
+        let Tiled { canvas, crs, bbox, .. } = super::tilegrid::fetch(&Caller::ANONYMOUS, &Placement::default(), site, super::arcgis::grid(&Caller::ANONYMOUS, &server.url)?, res, 9, &|_| {})?;
         return Ok(Preview { size: [canvas.width() as usize, canvas.height() as usize], rgba: canvas.into_raw(), corners: corners_lonlat(bbox, &crs)? });
     }
     let merc = envelope(site.bbox(), &Transformer::new(&site.crs, "EPSG:3857")?)?;

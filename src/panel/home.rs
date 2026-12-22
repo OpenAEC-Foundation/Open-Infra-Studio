@@ -163,7 +163,7 @@ pub fn count_now(host: &mut dyn HostApi) {
             for layer in layers_of(&form) {
                 match fetch::fetch(Request { form: &form, layer: &layer, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
                     Ok(d) => total = total.zip(d.count).map(|(a, b)| a + b),
-                    Err(e) => failed = Some(e),
+                    Err(e) => failed = Some(e.message()),
                 }
             }
             (total, failed, !left_out(&form).is_empty())

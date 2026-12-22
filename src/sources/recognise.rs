@@ -1,6 +1,7 @@
 use serde_json::Value as Json;
 
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
+use crate::gis::secret::Secret;
 use crate::lang::tr;
 use crate::sources::catalogue::{self, Listing};
 use crate::sources::fetch::Answer;
@@ -54,6 +55,7 @@ pub enum Found {
     BrowserOnly,
     NotRecognised(String),
     Unreachable(String),
+    Elsewhere(String),
     Closed(u16),
     Missing(u16),
     Failed(u16),
@@ -70,6 +72,7 @@ impl Found {
             Found::BrowserOnly => tr("Dit adres werkt alleen in een browser (inloggen of een cookie). Zoek bij de leverancier het adres van de dienst zelf.", "This address only works in a browser (a login or a cookie). Ask the supplier for the address of the service itself.").into(),
             Found::NotRecognised(got) => format!("{} {got}", tr("Niet herkend: dit adres geeft geen kaartdienst of bestand dat we kunnen lezen. Er kwam:", "Not recognised: this address gives no map service or file we can read. What came back:")),
             Found::Unreachable(error) => format!("{} {error}", tr("Het adres gaf geen antwoord. Controleer het adres en de verbinding:", "The address did not answer. Check the address and the connection:")),
+            Found::Elsewhere(why) => why.clone(),
             Found::Closed(status) => format!("{} (HTTP {status}). {}", tr("Dit is een webpagina die een programma niet binnenlaat", "This is a web page that does not let a program read it"),
                 tr("Zoek het adres van de kaartdienst zelf (met /rest/services/ of /collections erin), bijvoorbeeld in de catalogus van de leverancier.",
                    "Find the address of the map service itself (it contains /rest/services/ or /collections), for instance in the supplier's catalogue.")),
@@ -219,29 +222,18 @@ fn by_answer(fetched: &http::Fetched) -> Option<Service> {
     None
 }
 
-fn status(error: &str) -> Option<(u16, bool)> {
-    let rest = error.strip_prefix("HTTP ")?;
-    let code = rest.get(..3)?.parse().ok()?;
-    let page = rest.split_once(" — ").is_some_and(|(_, detail)| detail.trim_start().starts_with('<'));
-    Some((code, page))
-}
-
-fn refused(error: String) -> Found {
-    match status(&error) {
-        Some((code, true)) => Found::Closed(code),
-        Some((code @ (404 | 410), false)) => Found::Missing(code),
-        Some((code, false)) => Found::Failed(code),
-        None => Found::Unreachable(error),
+fn refused(error: http::Error) -> Found {
+    match error.status {
+        _ if error.withheld => Found::Elsewhere(error.into()),
+        Some(code) if error.markup => Found::Closed(code),
+        Some(code @ (404 | 410)) => Found::Missing(code),
+        Some(code) => Found::Failed(code),
+        None => Found::Unreachable(error.into()),
     }
 }
 
-fn asks_key(error: &str, json: Option<&Json>) -> bool {
-    let code = json.and_then(|j| j["error"]["code"].as_i64());
-    matches!(status(error), Some((401 | 403, false))) || matches!(code, Some(401 | 403 | 498 | 499))
-}
-
-fn shown(fetched: &http::Fetched) -> String {
-    let text = http::decode_text(fetched.body.clone());
+fn shown(caller: &Caller, fetched: &http::Fetched) -> String {
+    let text = caller.clean(&http::decode_text(fetched.body.clone()));
     let title = text.to_ascii_lowercase().find("<title>").and_then(|i| text.get(i + 7..)).and_then(|t| t.split('<').next()).map(str::trim).filter(|t| !t.is_empty());
     let kind = if fetched.content_type.is_empty() { "?".to_owned() } else { fetched.content_type.split(';').next().unwrap_or("").to_owned() };
     match title {
@@ -258,7 +250,9 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
     known(address, None).map(|spot| spot.technique)
 }
 
-pub fn recognise(text: &str, key: Option<(&str, &str)>) -> Found {
+pub const KEY_NAME: &str = "token";
+
+pub fn recognise(text: &str, key: Option<&str>) -> Found {
     let (addresses, layer) = clean(text);
     let with_layer = |mut spot: Spot| {
         if spot.layer.is_none() {
@@ -280,18 +274,24 @@ pub fn recognise(text: &str, key: Option<(&str, &str)>) -> Found {
     if let Some(service) = by_address(address) {
         return Found::Unsupported(service);
     }
+    let caller = Caller::with(key.filter(|k| !k.trim().is_empty()).map(|k| http::Credential {
+        name: KEY_NAME.into(),
+        secret: Secret::new(k),
+        in_query: true,
+        origins: http::origin(address).into_iter().collect(),
+    }));
     let asked = match key {
-        Some((name, value)) => http::with_params(address, &[("f", "json".into()), (name, value.to_owned())]),
+        Some(_) => http::with_params(address, &[("f", "json".into())]),
         None if address.contains('?') || !address.to_ascii_lowercase().contains("/rest/services") => address.clone(),
         None => format!("{address}?f=json"),
     };
-    let fetched = match http::get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
+    let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
         Ok(fetched) => fetched,
-        Err(error) if asks_key(&error, None) => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
-        Err(error) => return refused(redact(&error, key)),
+        Err(error) if error.is_locked() && !error.withheld && !error.markup => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
+        Err(error) => return refused(error),
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();
-    if asks_key("", json.as_ref()) {
+    if matches!(json.as_ref().and_then(|j| j["error"]["code"].as_i64()), Some(401 | 403 | 498 | 499)) {
         return Found::NeedsKey(None);
     }
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
@@ -306,7 +306,7 @@ pub fn recognise(text: &str, key: Option<(&str, &str)>) -> Found {
     }
     if head.contains("ExceptionReport") || head.contains("ServiceException") {
         let asked = http::with_params(address, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into())]);
-        if let Ok(capabilities) = http::get(&asked) {
+        if let Ok(capabilities) = caller.get(&asked, &[]) {
             let text = String::from_utf8_lossy(&capabilities.body[..capabilities.body.len().min(65_536)]);
             if let Some(spot) = known(&asked, Some(&Answer { json: &Json::Null, text: &text })) {
                 return Found::Recognised(with_layer(spot));
@@ -324,12 +324,5 @@ pub fn recognise(text: &str, key: Option<(&str, &str)>) -> Found {
             return Found::BrowserOnly;
         }
     }
-    Found::NotRecognised(shown(&fetched))
-}
-
-fn redact(text: &str, key: Option<(&str, &str)>) -> String {
-    match key {
-        Some((_, value)) if !value.is_empty() => text.replace(&http::encode(value), "…").replace(value, "…"),
-        _ => text.to_owned(),
-    }
+    Found::NotRecognised(shown(&caller, &fetched))
 }

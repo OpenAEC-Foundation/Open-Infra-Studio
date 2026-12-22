@@ -115,7 +115,7 @@ const BLOCK: u64 = 1 << 20;
 const KEEP_BLOCKS: usize = 48;
 
 impl RangeReader {
-    fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Self, String> {
+    fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Self, http::Error> {
         let len = http::content_length(url)?;
         Ok(Self { url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched })
     }
@@ -319,8 +319,8 @@ fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic
                 let copc = CopcReader::new(r).map_err(|e| format!("{}: {e}", edition.short()))?;
                 return Ok(Some((copc, i > 0)));
             }
-            Err(e) if e.contains("404") || e.contains("403") => continue,
-            Err(e) => return Err(e),
+            Err(e) if matches!(e.status, Some(403 | 404)) => continue,
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(None)

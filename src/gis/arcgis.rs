@@ -1,4 +1,4 @@
-use super::http;
+use super::http::{Caller, Error};
 use super::tilegrid::{Level, TileGrid};
 
 pub fn is_tile_cache(url: &str) -> bool {
@@ -12,9 +12,9 @@ pub fn wkid_crs(wkid: u64) -> String {
     }
 }
 
-pub fn grid(url: &str) -> Result<TileGrid, String> {
+pub fn grid(caller: &Caller, url: &str) -> Result<TileGrid, Error> {
     let base = url.split('?').next().unwrap_or(url).trim_end_matches('/').to_string();
-    grid_of(&base, &http::get_json(&format!("{base}?f=json"))?)
+    Ok(grid_of(&base, &caller.get_json(&format!("{base}?f=json"))?)?)
 }
 
 pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, String> {
@@ -32,8 +32,8 @@ pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, Stri
     Ok(TileGrid { crs: wkid_crs(wkid), levels, blank_is_missing: true, url: Box::new(move |level, row, col| format!("{base}/tile/{}/{row}/{col}", level.id)) })
 }
 
-pub fn finest_level(url: &str) -> Result<(String, f64), String> {
-    let grid = grid(url)?;
+pub fn finest_level(caller: &Caller, url: &str) -> Result<(String, f64), Error> {
+    let grid = grid(caller, url)?;
     let finest = grid.finest();
     Ok((grid.crs, finest))
 }

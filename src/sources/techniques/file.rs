@@ -121,7 +121,7 @@ fn fault(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn copy(server: &Server, url: &str) -> Result<Copy, String> {
+fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
     let folder = folder_for(&url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
@@ -137,7 +137,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, String> {
         }
     }
     let partial = folder.join("download.part");
-    let got = server.download(&url, &headers, &partial).map_err(Fault::message)?;
+    let got = server.download(&url, &headers, &partial)?;
     if let (true, Some(about)) = (got.unchanged, known.clone()) {
         return Ok(Copy { folder, about, fresh: false });
     }
@@ -160,9 +160,9 @@ fn copy(server: &Server, url: &str) -> Result<Copy, String> {
     let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
         (Some("zip"), Some(named), _) if named == "kmz" => named,
         (Some(found), _, _) => found.to_owned(),
-        (None, _, Some(what)) => return Err(format!("{} · {} {what}{}", file_name(&url), tr("het bestand is", "the file is"), tr("; dat lezen we niet.", ", which we do not read."))),
+        (None, _, Some(what)) => return Err(format!("{} · {} {what}{}", file_name(&url), tr("het bestand is", "the file is"), tr("; dat lezen we niet.", ", which we do not read.")).into()),
         (None, Some(named), None) => named,
-        (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read"))),
+        (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")).into()),
     };
     if let Some(old) = known {
         let _ = std::fs::remove_file(folder.join(&old.file));
@@ -181,7 +181,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, String> {
     }
     let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
     let about = About {
-        url,
+        url: server.caller().without_key(&url),
         from,
         at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
         size: got.size,
@@ -667,7 +667,7 @@ struct Opening<'a> {
     form_crs: Option<&'a str>,
 }
 
-fn opening<'a>(server: &'a Server, url: &str) -> Result<Opening<'a>, String> {
+fn opening<'a>(server: &'a Server, url: &str) -> Result<Opening<'a>, Fault> {
     let copy = copy(server, url)?;
     let (layer, said) = layer(&copy, &server.layer.name)?;
     let form_crs = server.form.crs.as_deref();
@@ -704,7 +704,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
-        let size = http::content_length(url).ok();
+        let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_for(url).join("about.json")).is_ok();
         if size.is_some_and(|s| s > LISTED_UNASKED) && !cached {
             let mb = size.unwrap_or(0) / (1024 * 1024);
@@ -716,32 +716,32 @@ impl Technique for Reader {
                 ..Offered::default()
             }]);
         }
-        offered(server, url, |name| name.to_owned()).map_err(Fault::Failed)
+        offered(server, url, |name| name.to_owned())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         described(server, &server.form.url)
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         Ok(Box::new(downloaded(server, &server.form.url)?))
     }
 }
 
-pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, String> {
+pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, Fault> {
     let copy = copy(server, url)?;
     let (found, said) = layers(&copy)?;
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 
-pub(super) fn downloaded<'a>(server: &'a Server, url: &str) -> Result<Download<'a>, String> {
+pub(super) fn downloaded<'a>(server: &'a Server, url: &str) -> Result<Download<'a>, Fault> {
     let opening = opening(server, url)?;
     let crs = opening.crs()?;
     Ok(Download { opening, crs })
 }
 
-pub(super) fn described(server: &Server, url: &str) -> Result<Offered, String> {
+pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let opening = opening(server, url)?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
@@ -799,7 +799,7 @@ impl Session for Download<'_> {
             true
         });
         let end = match read {
-            Err(error) => End::Failed(error),
+            Err(error) => End::Failed(error.into()),
             Ok(()) if matched > room => End::Capped,
             Ok(()) => End::All,
         };

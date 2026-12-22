@@ -34,9 +34,9 @@ struct View {
 }
 
 impl View {
-    fn get(server: &Server, id: &str) -> Result<View, String> {
+    fn get(server: &Server, id: &str) -> Result<View, Fault> {
         let at = format!("{}/api/views/{id}.json", server.form.url.trim_end_matches('/'));
-        Ok(View { json: server.json(&at).map_err(Fault::message)? })
+        Ok(View { json: server.json(&at)? })
     }
 
     fn columns(&self) -> impl Iterator<Item = &Json> {
@@ -174,7 +174,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         if !server.layer.name.is_empty() {
-            let view = View::get(server, &server.layer.name).map_err(Fault::Failed)?;
+            let view = View::get(server, &server.layer.name)?;
             return Ok(vec![view.offered(&server.layer.name)]);
         }
         let host = server.form.url.split("://").nth(1).unwrap_or_default().trim_end_matches('/');
@@ -191,14 +191,14 @@ impl Technique for Reader {
         })).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         Ok(View::get(server, &server.layer.name)?.offered(&server.layer.name))
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         if let Some(want) = server.form.request_crs.as_deref().filter(|c| *c != LONLAT) {
-            return Err(format!("{want} · {}", tr("een Socrata-portaal levert alleen in lengte en breedte (EPSG:4326)", "a Socrata portal delivers only in longitude and latitude (EPSG:4326)")));
+            return Err(format!("{want} · {}", tr("een Socrata-portaal levert alleen in lengte en breedte (EPSG:4326)", "a Socrata portal delivers only in longitude and latitude (EPSG:4326)")).into());
         }
         let id = &server.layer.name;
         let view = View::get(server, id)?;
@@ -253,7 +253,7 @@ impl Session for Dataset<'_> {
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
             let Some(features) = page.get_mut("features").and_then(Json::as_array_mut).map(std::mem::take) else {
-                return Part { end: End::Failed(tr("antwoord zonder features", "answer without features").into()), ..part };
+                return Part { end: End::Failed(Fault::Failed(tr("antwoord zonder features", "answer without features").into())), ..part };
             };
             let returned = features.len() as u64;
             let mut fresh = 0;

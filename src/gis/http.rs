@@ -3,6 +3,9 @@ use std::time::Duration;
 
 use ureq::Agent;
 
+use super::secret::Secret;
+use crate::lang::tr;
+
 const USER_AGENT: &str = concat!(
     "OpenInfra/",
     env!("CARGO_PKG_VERSION"),
@@ -34,33 +37,77 @@ pub struct Fetched {
 }
 
 fn host_of(url: &str) -> &str {
-    url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url)
+    url.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or(url)
 }
 
-fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, String>) -> Result<Fetched, String> {
-    use ureq::ResponseExt;
-    let mut resp = resp?;
-    let reached = resp.get_uri().to_string();
-    let status = resp.status().as_u16();
-    let content_type = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let content_crs = resp.headers().get("content-crs").and_then(|v| v.to_str().ok()).map(|v| v.trim().trim_matches(['<', '>']).to_string());
-    let body = resp
-        .body_mut()
-        .with_config()
-        .limit(MAX_BODY)
-        .read_to_vec()
-        .map_err(|e| format!("{}: {e}", host_of(url)))?;
-    if !(200..300).contains(&status) {
-        let text = String::from_utf8_lossy(&body);
-        let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
-        return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
+#[derive(Clone, Debug, PartialEq)]
+pub struct Error {
+    pub status: Option<u16>,
+    pub withheld: bool,
+    pub unanswered: bool,
+    pub markup: bool,
+    said: String,
+}
+
+impl Error {
+    fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
+        Error { status: None, withheld: false, unanswered: true, markup: false, said: format!("{}: {why}", host_of(url)) }
     }
-    Ok(Fetched { content_type, content_crs, body, url: reached })
+
+    fn answered(status: u16, url: &str, body: &str) -> Error {
+        let detail = service_error(body).unwrap_or_else(|| body.chars().take(160).collect());
+        let said = match detail.trim() {
+            "" => format!("HTTP {status} van {}", host_of(url)),
+            detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
+        };
+        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), said }
+    }
+
+    pub fn told(self, change: impl FnOnce(&str) -> String) -> Error {
+        Error { said: change(&self.said), ..self }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        matches!(self.status, Some(401 | 403))
+    }
+
+    pub fn is_refused(&self) -> bool {
+        self.is_locked() || matches!(self.status, Some(407 | 429))
+    }
+
+    pub fn is_passing(&self) -> bool {
+        self.unanswered || self.status.is_some_and(|s| s >= 500 || s == 429)
+    }
+
+    pub fn is_missing(&self) -> bool {
+        self.status.is_some_and(|s| (400..500).contains(&s)) && !self.is_refused()
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<String> for Error {
+    fn from(said: String) -> Error {
+        Error { status: None, withheld: false, unanswered: false, markup: false, said }
+    }
+}
+
+impl From<&str> for Error {
+    fn from(said: &str) -> Error {
+        said.to_owned().into()
+    }
+}
+
+impl From<Error> for String {
+    fn from(error: Error) -> String {
+        error.said
+    }
 }
 
 pub struct Downloaded {
@@ -86,119 +133,282 @@ fn download_agent() -> &'static Agent {
     })
 }
 
-pub fn download_to(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>, to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, String> {
-    use std::io::{Read, Write};
-    use ureq::ResponseExt;
-    const RESUMES: usize = 5;
-    let asked = |range: Option<String>| {
-        called(url, credential, |at| {
-            let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
-            match &range {
-                Some(range) => request.header("Range", range),
-                None => request,
-            }
-        })
-    };
-    let mut resp = asked(None)?;
-    let status = resp.status().as_u16();
-    let header = |resp: &ureq::http::Response<ureq::Body>, name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let mut got = Downloaded {
-        unchanged: status == 304,
-        from: resp.get_uri().to_string(),
-        size: 0,
-        etag: header(&resp, "etag"),
-        modified: header(&resp, "last-modified"),
-        content_type: header(&resp, "content-type").unwrap_or_default().to_ascii_lowercase(),
-    };
-    if got.unchanged {
-        return Ok(got);
-    }
-    if !(200..300).contains(&status) {
-        let mut head = Vec::new();
-        let _ = resp.body_mut().with_config().limit(4096).reader().read_to_end(&mut head);
-        let text = String::from_utf8_lossy(&head);
-        let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
-        return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
-    }
-    let resumable = header(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && header(&resp, "content-encoding").is_none_or(|e| e == "identity");
-    let mut file = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?);
-    let mut buffer = vec![0u8; 1 << 16];
-    let mut resumes = 0;
-    loop {
-        let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
-        let broke = loop {
-            if cancelled() {
-                return Err("cancelled".into());
-            }
-            match reader.read(&mut buffer) {
-                Ok(0) => break None,
-                Ok(n) => {
-                    file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
-                    got.size += n as u64;
-                }
-                Err(e) => break Some(format!("{}: {e}", host_of(url))),
-            }
-        };
-        let Some(error) = broke else { break };
-        if !resumable || resumes == RESUMES || got.size == 0 {
-            return Err(error);
-        }
-        resumes += 1;
-        resp = asked(Some(format!("bytes={}-", got.size)))?;
-        let continues = header(&resp, "content-range").is_some_and(|r| r.starts_with(&format!("bytes {}-", got.size)));
-        let same = header(&resp, "etag") == got.etag && header(&resp, "last-modified") == got.modified;
-        if resp.status().as_u16() != 206 || !continues || !same {
-            return Err(error);
-        }
-    }
-    file.flush().map_err(|e| format!("{}: {e}", to.display()))?;
-    Ok(got)
-}
-
-pub fn is_client_error(error: &str) -> bool {
-    error.starts_with("HTTP 4")
-}
-
-pub fn is_refused(error: &str) -> bool {
-    ["HTTP 401 ", "HTTP 403 ", "HTTP 407 ", "HTTP 429 "].iter().any(|code| error.starts_with(code))
-}
-
-pub fn is_missing(error: &str) -> bool {
-    is_client_error(error) && !is_refused(error)
-}
-
-pub fn get(url: &str) -> Result<Fetched, String> {
-    get_with(url, &[])
-}
-
-pub fn get_with(url: &str, headers: &[(&str, &str)]) -> Result<Fetched, String> {
-    get_signed(url, headers, None)
-}
-
-pub fn get_signed(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>) -> Result<Fetched, String> {
-    let response = called(url, credential, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)));
-    finish(url, response)
-}
-
-pub struct Credential<'a> {
-    pub name: &'a str,
-    pub value: &'a str,
+#[derive(Clone, Debug)]
+pub struct Credential {
+    pub name: String,
+    pub secret: Secret,
     pub in_query: bool,
     pub origins: Vec<String>,
 }
 
-impl<'a> Credential<'a> {
-    pub fn reaches(&self, url: &str) -> bool {
+impl Credential {
+    fn reaches(&self, url: &str) -> bool {
         origin(url).is_some_and(|o| self.origins.contains(&o))
     }
 
-    fn on(&self, url: &str) -> (String, Option<(&'a str, &'a str)>) {
-        match (self.reaches(url), self.in_query) {
-            (false, _) => (url.to_owned(), None),
-            (true, true) => (with_params(url, &[(self.name, self.value.to_owned())]), None),
-            (true, false) => (url.to_owned(), Some((self.name, self.value))),
-        }
+    fn taken_out_of(&self, url: &str) -> String {
+        let Some((path, query)) = url.split_once('?') else { return url.to_owned() };
+        let kept: Vec<&str> = query.split('&').filter(|pair| !pair.is_empty() && !self.secret.is_in(pair)).collect();
+        if kept.is_empty() { path.to_owned() } else { format!("{path}?{}", kept.join("&")) }
     }
+}
+
+type Request = ureq::RequestBuilder<ureq::typestate::WithoutBody>;
+type Response = ureq::http::Response<ureq::Body>;
+
+fn said_in(response: &Response, name: &str) -> Option<String> {
+    response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+}
+
+const HOPS: usize = 10;
+
+#[derive(Clone, Debug)]
+pub struct Caller {
+    credential: Option<Credential>,
+}
+
+impl Caller {
+    pub const ANONYMOUS: Caller = Caller { credential: None };
+
+    pub fn with(credential: Option<Credential>) -> Caller {
+        Caller { credential }
+    }
+
+    pub fn has_key(&self) -> bool {
+        self.credential.is_some()
+    }
+
+    pub fn clean(&self, text: &str) -> String {
+        self.credential.as_ref().map_or_else(|| text.to_owned(), |c| c.secret.hidden_in(text))
+    }
+
+    pub fn is_secret_in(&self, text: &str) -> bool {
+        self.credential.as_ref().is_some_and(|c| c.secret.is_in(text))
+    }
+
+    pub fn without_key(&self, url: &str) -> String {
+        self.credential.as_ref().map_or_else(|| url.to_owned(), |c| c.taken_out_of(url))
+    }
+
+    fn cleaned(&self, error: Error) -> Error {
+        Error { said: self.clean(&error.said), ..error }
+    }
+
+    fn refused(&self, status: u16, url: &str, body: &str) -> Error {
+        let error = Error::answered(status, url, &self.clean(body));
+        let withheld = error.is_locked() && self.credential.as_ref().is_some_and(|c| !c.reaches(url));
+        let said = match withheld {
+            true => format!("{} · {} {}", error.said, tr("de sleutel is niet meegestuurd, want key.origins noemt deze host niet:", "the key was not sent, because key.origins does not name this host:"), host_of(url)),
+            false => error.said,
+        };
+        self.cleaned(Error { withheld, said, ..error })
+    }
+
+    fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
+        let Some(credential) = &self.credential else {
+            return request(url).call().map_err(|e| Error::unanswered(url, e));
+        };
+        let unreadable = |at: &str| self.cleaned(Error::unanswered(at, tr("geen leesbaar adres", "not a readable address")));
+        let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
+        for _ in 0..=HOPS {
+            let asked = if !credential.reaches(&at) {
+                at = credential.taken_out_of(&at);
+                if credential.secret.is_in(&at) {
+                    let why = tr("dit adres bevat de sleutel, maar key.origins noemt deze host niet; niet opgevraagd", "this address holds the key, but key.origins does not name this host; not requested");
+                    return Err(self.cleaned(Error::unanswered(&at, why)));
+                }
+                request(&at)
+            } else if credential.in_query {
+                request(&with_params(&at, &[(&credential.name, credential.secret.value.clone())]))
+            } else {
+                request(&at).header(&credential.name, &credential.secret.value)
+            };
+            let response = asked.config().max_redirects(0).build().call().map_err(|e| self.cleaned(Error::unanswered(&at, e)))?;
+            let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
+            match onward {
+                Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
+                None => return Ok(response),
+            }
+        }
+        Err(self.cleaned(Error::unanswered(url, tr("te vaak doorgestuurd", "redirected too often"))))
+    }
+
+    fn reached(&self, response: &Response) -> String {
+        use ureq::ResponseExt;
+        self.without_key(&response.get_uri().to_string())
+    }
+
+    fn opened(&self, url: &str, mut response: Response) -> Result<Response, Error> {
+        use std::io::Read;
+        const EXPLANATION: u64 = 1 << 16;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(response);
+        }
+        let at = match &self.credential {
+            Some(_) => self.reached(&response),
+            None => url.to_owned(),
+        };
+        let mut body = Vec::new();
+        let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
+        Err(self.refused(status, &at, &String::from_utf8_lossy(&body)))
+    }
+
+    fn finish(&self, url: &str, response: Response) -> Result<Fetched, Error> {
+        self.read(url, response, None)
+    }
+
+    fn read(&self, url: &str, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
+        use std::io::Read;
+        let mut response = self.opened(url, response)?;
+        let content_type = said_in(&response, "content-type").unwrap_or_default().to_ascii_lowercase();
+        let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
+        let reached = self.reached(&response);
+        let body = response.body_mut().with_config();
+        let body = match most {
+            None => body.limit(MAX_BODY).read_to_vec().map_err(|e| self.cleaned(Error::unanswered(url, e)))?,
+            Some(most) => {
+                let mut start = Vec::new();
+                body.limit(u64::MAX).reader().take(most).read_to_end(&mut start).map_err(|e| self.cleaned(Error::unanswered(url, e)))?;
+                start
+            }
+        };
+        Ok(Fetched { content_type, content_crs, body, url: reached })
+    }
+
+    fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
+        self.call(url, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)))
+    }
+
+    pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
+        self.finish(url, self.ask(url, headers)?)
+    }
+
+    pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
+        self.read(url, self.ask(url, headers)?, Some(most))
+    }
+
+    pub fn get_text(&self, url: &str) -> Result<String, Error> {
+        self.get(url, &[]).map(|f| decode_text(f.body))
+    }
+
+    pub fn get_json(&self, url: &str) -> Result<serde_json::Value, Error> {
+        let text = self.get_text(url)?;
+        serde_json::from_str(&text).map_err(|e| self.cleaned(service_error(&text).map_or_else(|| Error::unanswered(url, format_args!("ongeldige JSON ({e})")), Error::from)))
+    }
+
+    pub fn get_image(&self, url: &str) -> Result<Vec<u8>, Error> {
+        let f = self.get(url, &[])?;
+        if f.content_type.starts_with("image/") {
+            return Ok(f.body);
+        }
+        let said = service_error(&String::from_utf8_lossy(&f.body)).unwrap_or_else(|| format!("server gaf geen afbeelding terug ({})", if f.content_type.is_empty() { "onbekend type" } else { &f.content_type }));
+        Err(self.cleaned(said.into()))
+    }
+
+    pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+        let range = format!("bytes={start}-{end}");
+        let once = || self.finish(url, self.call(url, |at| default_agent().get(at).header("Range", &range))?).map(|f| f.body);
+        let mut answer = once();
+        for attempt in 1..3 {
+            if answer.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500 * attempt));
+            answer = once();
+        }
+        answer
+    }
+
+    pub fn content_length(&self, url: &str) -> Result<u64, Error> {
+        let response = self.opened(url, self.call(url, |at| default_agent().head(at))?)?;
+        said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, "geen bestandsgrootte")))
+    }
+
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+        use std::io::{Read, Write};
+        const RESUMES: usize = 5;
+        let asked = |range: Option<String>| {
+            self.call(url, |at| {
+                let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
+                match &range {
+                    Some(range) => request.header("Range", range),
+                    None => request,
+                }
+            })
+        };
+        let mut resp = asked(None)?;
+        let status = resp.status().as_u16();
+        let mut got = Downloaded {
+            unchanged: status == 304,
+            from: self.reached(&resp),
+            size: 0,
+            etag: said_in(&resp, "etag"),
+            modified: said_in(&resp, "last-modified"),
+            content_type: said_in(&resp, "content-type").unwrap_or_default().to_ascii_lowercase(),
+        };
+        if got.unchanged {
+            return Ok(got);
+        }
+        resp = self.opened(url, resp)?;
+        let resumable = said_in(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && said_in(&resp, "content-encoding").is_none_or(|e| e == "identity");
+        let mut file = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?);
+        let mut buffer = vec![0u8; 1 << 16];
+        let mut resumes = 0;
+        loop {
+            let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
+            let broke = loop {
+                if cancelled() {
+                    return Err("cancelled".into());
+                }
+                match reader.read(&mut buffer) {
+                    Ok(0) => break None,
+                    Ok(n) => {
+                        file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
+                        got.size += n as u64;
+                    }
+                    Err(e) => break Some(self.cleaned(Error::unanswered(url, e))),
+                }
+            };
+            let Some(error) = broke else { break };
+            if !resumable || resumes == RESUMES || got.size == 0 {
+                return Err(error);
+            }
+            resumes += 1;
+            resp = asked(Some(format!("bytes={}-", got.size)))?;
+            let continues = said_in(&resp, "content-range").is_some_and(|r| r.starts_with(&format!("bytes {}-", got.size)));
+            let same = said_in(&resp, "etag") == got.etag && said_in(&resp, "last-modified") == got.modified;
+            if resp.status().as_u16() != 206 || !continues || !same {
+                return Err(error);
+            }
+        }
+        file.flush().map_err(|e| format!("{}: {e}", to.display()))?;
+        Ok(got)
+    }
+}
+
+pub(super) fn get(url: &str) -> Result<Fetched, Error> {
+    Caller::ANONYMOUS.get(url, &[])
+}
+
+pub(super) fn get_text(url: &str) -> Result<String, Error> {
+    Caller::ANONYMOUS.get_text(url)
+}
+
+pub(super) fn get_json(url: &str) -> Result<serde_json::Value, Error> {
+    Caller::ANONYMOUS.get_json(url)
+}
+
+pub(super) fn get_image(url: &str) -> Result<Vec<u8>, Error> {
+    Caller::ANONYMOUS.get_image(url)
+}
+
+pub(super) fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+    Caller::ANONYMOUS.get_range(url, start, end)
+}
+
+pub(super) fn content_length(url: &str) -> Result<u64, Error> {
+    Caller::ANONYMOUS.content_length(url)
 }
 
 pub fn origin(url: &str) -> Option<String> {
@@ -211,50 +421,6 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
     let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
     to.set_fragment(None);
     Some(to.into())
-}
-
-const HOPS: usize = 10;
-
-fn called(url: &str, credential: Option<&Credential>, request: impl Fn(&str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let Some(credential) = credential else {
-        return request(url).call().map_err(|e| format!("{}: {e}", host_of(url)));
-    };
-    let unreadable = |at: &str| format!("{}: {}", host_of(at), crate::lang::tr("geen leesbaar adres", "not a readable address"));
-    let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
-    for _ in 0..=HOPS {
-        let (sent, header) = credential.on(&at);
-        let asked = match header {
-            Some((name, value)) => request(&sent).header(name, value),
-            None => request(&sent),
-        };
-        let response = asked.config().max_redirects(0).build().call().map_err(|e| format!("{}: {e}", host_of(&at)))?;
-        let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
-            .then(|| response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned))
-            .flatten();
-        match onward {
-            Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
-            None => return Ok(response),
-        }
-    }
-    Err(format!("{}: {}", host_of(url), crate::lang::tr("te vaak doorgestuurd", "redirected too often")))
-}
-
-pub fn get_start(url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, String> {
-    use std::io::Read;
-    let request = headers.iter().fold(default_agent().get(url).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
-    let mut resp = request.call().map_err(|e| format!("{}: {e}", host_of(url)))?;
-    let reached = { use ureq::ResponseExt; resp.get_uri().to_string() };
-    let status = resp.status().as_u16();
-    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let (content_type, content_crs) = (header("content-type").unwrap_or_default().to_ascii_lowercase(), header("content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_string()));
-    let mut body = Vec::new();
-    resp.body_mut().with_config().limit(u64::MAX).reader().take(most).read_to_end(&mut body).map_err(|e| format!("{}: {e}", host_of(url)))?;
-    if !(200..300).contains(&status) {
-        let text = String::from_utf8_lossy(&body);
-        let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
-        return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
-    }
-    Ok(Fetched { content_type, content_crs, body, url: reached })
 }
 
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
@@ -285,14 +451,9 @@ pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<
         }
         body.extend_from_slice(&chunk[..n]);
         if !wanted(body.len() as u64, total) {
-            return Err(format!("{}: {}", host_of(url), crate::lang::tr("niet meer nodig", "no longer needed")));
+            return Err(format!("{}: {}", host_of(url), tr("niet meer nodig", "no longer needed")));
         }
     }
-}
-
-pub fn get_text(url: &str) -> Result<String, String> {
-    let f = get(url)?;
-    Ok(decode_text(f.body))
 }
 
 pub fn decode_text(body: Vec<u8>) -> String {
@@ -310,41 +471,6 @@ pub fn decode_text(body: Vec<u8>) -> String {
             }
         }
     }
-}
-
-pub fn get_json(url: &str) -> Result<serde_json::Value, String> {
-    let text = get_text(url)?;
-    serde_json::from_str(&text).map_err(|e| {
-        service_error(&text).unwrap_or_else(|| format!("{}: ongeldige JSON ({e})", host_of(url)))
-    })
-}
-
-pub fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
-    let range = format!("bytes={start}-{end}");
-    let mut last = String::new();
-    for attempt in 0..3 {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(500 * attempt));
-        }
-        match finish(url, default_agent().get(url).header("Range", &range).call().map_err(|e| format!("{}: {e}", host_of(url)))) {
-            Ok(f) => return Ok(f.body),
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
-}
-
-pub fn content_length(url: &str) -> Result<u64, String> {
-    let resp = default_agent().head(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status} van {}", host_of(url)));
-    }
-    resp.headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .ok_or_else(|| format!("{}: geen bestandsgrootte", host_of(url)))
 }
 
 pub struct Answer {
@@ -389,19 +515,9 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
     Ok(Answer { status, retry_after, body })
 }
 
-pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, String> {
-    finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()).map_err(|e| format!("{}: {e}", host_of(url))))
-}
-
-pub fn get_image(url: &str) -> Result<Vec<u8>, String> {
-    let f = get(url)?;
-    if !f.content_type.starts_with("image/") {
-        let text = String::from_utf8_lossy(&f.body);
-        return Err(service_error(&text).unwrap_or_else(|| {
-            format!("server gaf geen afbeelding terug ({})", if f.content_type.is_empty() { "onbekend type" } else { &f.content_type })
-        }));
-    }
-    Ok(f.body)
+pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
+    let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
+    Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
 }
 
 pub fn service_error(text: &str) -> Option<String> {
@@ -480,13 +596,12 @@ mod tests {
 
     #[test]
     fn missing_is_kept_apart_from_refused() {
-        assert!(is_missing("HTTP 404 van tiles.example — Not Found"));
-        assert!(is_missing("HTTP 400 van tiles.example — zoom out of range"));
+        let answered = |status| Error::answered(status, "https://tiles.example/1/2/3", "no");
+        assert!(answered(404).is_missing() && answered(400).is_missing());
         for code in [401, 403, 407, 429] {
-            let error = format!("HTTP {code} van tiles.example — no");
-            assert!(is_refused(&error) && !is_missing(&error), "{error}");
+            assert!(answered(code).is_refused() && !answered(code).is_missing(), "{code}");
         }
-        assert!(!is_missing("HTTP 500 van tiles.example — oops") && !is_missing("tiles.example: timeout"));
+        assert!(!answered(500).is_missing() && !Error::unanswered("https://tiles.example", "timeout").is_missing());
     }
 
     #[test]

@@ -948,6 +948,10 @@ pub fn subjects() -> Vec<Subject> {
 }
 
 impl Form {
+    pub fn named_origins(&self) -> Vec<String> {
+        std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
+    }
+
     pub fn answered_for(&self) -> Option<String> {
         let person = self.use_answered_by.as_deref().map(str::trim).filter(|p| !p.is_empty())?;
         Some(format!("{} {person} {}", tr("Gebruik niet vastgesteld uit de voorwaarden van de leverancier;", "Use not established from the supplier's terms;"), tr("staat ervoor in.", "answers for it.")))

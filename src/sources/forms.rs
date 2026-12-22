@@ -8,7 +8,7 @@ use serde_json::{json, Value as Json};
 
 use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Field, Offered, Request, Server};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
@@ -62,7 +62,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled:
         return crate::sources::heights::verdict(form, area.bbox, &area.crs, key).into();
     }
     if form.delivery == form::Delivery::Image {
-        return crate::sources::image::verdict(form, &area.crs, cancelled);
+        return crate::sources::image::verdict(form, &area.crs, key, cancelled);
     }
     if form.layers.is_empty() {
         return red(tr("Kies een laag.", "Choose a layer.").into());
@@ -74,7 +74,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled:
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
         let delivery = match fetch::fetch(Request { form, layer: &layer, area: area.clone(), key, most: Some(CHECKED), cancelled }) {
             Ok(d) => d,
-            Err(e) => return red(at(e)),
+            Err(e) => return red(at(e.message())),
         };
         match reaches(form, &layer, &delivery, &area) {
             Err(e) => return red(at(e)),
@@ -389,14 +389,14 @@ fn pdf_text(url: &str, body: &[u8]) -> Result<(String, Vec<String>), String> {
     Ok((text, found))
 }
 
-fn page_text(url: &str) -> Result<(String, String, Vec<String>), String> {
-    let fetched = http::get_with(url, &[("Accept", "text/html, application/json;q=0.9, text/plain;q=0.8, */*;q=0.1")])?;
+fn page_text(caller: &Caller, url: &str) -> Result<(String, String, Vec<String>), String> {
+    let fetched = caller.get(url, &[("Accept", "text/html, application/json;q=0.9, text/plain;q=0.8, */*;q=0.1")])?;
     let kind = fetched.content_type.split(';').next().unwrap_or("").trim().to_owned();
     if fetched.body.starts_with(b"%PDF") {
         return pdf_text(url, &fetched.body).map(|(text, found)| ("application/pdf".to_owned(), text, found));
     }
     let reached = fetched.url.clone();
-    let raw = http::decode_text(fetched.body);
+    let raw = caller.clean(&http::decode_text(fetched.body));
     let mut found = links(&raw);
     found.extend(relative_links(&raw, &reached).into_iter().filter(|l| !found.contains(l)).collect::<Vec<_>>());
     let markup = raw.trim_start().starts_with('<');
@@ -455,7 +455,10 @@ fn fields_of_claim(meaning: &form::Meaning, claim: &str) -> Vec<String> {
     }
 }
 
-struct Pages(BTreeMap<String, Result<(String, Vec<String>), String>>);
+struct Pages {
+    caller: Caller,
+    read: BTreeMap<String, Result<(String, Vec<String>), String>>,
+}
 
 impl Pages {
     fn read(&mut self, url: &str) -> Result<&String, &String> {
@@ -463,7 +466,8 @@ impl Pages {
     }
 
     fn read_with_links(&mut self, url: &str) -> Result<&(String, Vec<String>), &String> {
-        self.0.entry(url.to_owned()).or_insert_with(|| page_text(url).map(|(_, t, l)| (t, l))).as_ref()
+        let Pages { caller, read } = self;
+        read.entry(url.to_owned()).or_insert_with(|| page_text(caller, url).map(|(_, t, l)| (t, l))).as_ref()
     }
 }
 
@@ -552,11 +556,11 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     if !form.check.as_ref().is_some_and(|c| c.expect.values.iter().any(|v| can_fail(&form, v))) {
         return Err(failed(tr("check.expect.values kan niet mislukken: geef minstens één bekende waarde (geen unknown) van een eigenschap of status die het formulier uit een veld van de leverancier leest, niet uit een vaste waarde.", "check.expect.values cannot fail: give at least one known value (not unknown) of a property or status the form reads from a supplier's field, not from a fixed value.")));
     }
-    let mut pages = Pages(BTreeMap::new());
-    let key = store::key(&form.id);
+    let key = store::key_for(&form);
+    let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()), read: BTreeMap::new() };
     let titles: Vec<String> = form.layers.iter().filter_map(|layer| {
         let server = Server::new(&form, layer, key.as_deref(), cancelled);
-        techniques::find(&form.technique).and_then(|t| t.describe(&server)).ok().map(|d| d.title)
+        server.describe().ok().map(|d| d.title)
     }).collect();
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
@@ -565,10 +569,10 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         let layer = form.layers[0].name.clone();
         fetch::fetch(Request { form: &form, layer: &layer, area, key: key.as_deref(), most: Some(SAMPLE), cancelled })
             .map(|d| {
-                let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.clone()) } else { None });
+                let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
                 (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
             })
-            .unwrap_or_else(|e| (Vec::new(), String::new(), Err(e)))
+            .unwrap_or_else(|e| (Vec::new(), String::new(), Err(e.message())))
     };
     let mut evidence = Vec::new();
     let mut measured_here = Vec::new();
@@ -585,7 +589,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     for layer in &form.layers {
         let Some(meaning) = form.meaning(&layer.name) else { continue };
         let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(Area { crs: sample.crs.clone(), bbox: sample.area }));
-        let described = techniques::find(&form.technique).and_then(|t| t.describe(&server));
+        let described = server.describe().map_err(String::from);
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
         let own = kind.map(|k| measure::own(meaning, k, &sample_features)).unwrap_or_default();
         for (claim, why) in &meaning.contradicted {
@@ -770,7 +774,7 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
         Some(true) => (true, tr("staat op de pagina, waarnaar de vorige stap verwijst", "stands on the page, which the step before links to").to_owned()),
         Some(false) => (false, tr("de vorige stap verwijst niet naar deze pagina", "the step before does not link to this page").to_owned()),
         None if same_page(url, &form.url) => (true, tr("staat in de dienst zelf", "stands in the service itself").to_owned()),
-        None => match dataset_named(form, titles, url, &text) {
+        None => match dataset_named(&pages.caller, form, titles, url, &text) {
             Some(mark) if form.same_owner(url) => (true, format!("{} «{mark}»", tr("staat op een pagina op het domein van de dienst, die deze dataset noemt:", "stands on a page on the service's domain that names this dataset:"))),
             Some(mark) => (true, format!("{} «{mark}»; {}", tr("staat op een pagina buiten het domein van de dienst, die deze dataset noemt:", "stands on a page outside the service's domain that names this dataset:"), tr("de controleur bevestigt dat het de eigenaar is", "the checker confirms it is the owner"))),
             None => (false, tr("de eerste pagina noemt deze dataset niet: niet het adres van de dienst, niet de naam of titel van de laag en niet het item of de titel van de eigenaar; een pagina over een andere dataset bewijst niets", "the first page does not name this dataset: not the service's address, not the layer's name or title, not the owner's item or title; a page about another dataset proves nothing").to_owned()),
@@ -778,13 +782,13 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
     }
 }
 
-fn dataset_named(form: &Form, titles: &[String], page: &str, text: &str) -> Option<String> {
+fn dataset_named(caller: &Caller, form: &Form, titles: &[String], page: &str, text: &str) -> Option<String> {
     let text = normal(text);
     let bare = |address: &str| address.trim().trim_end_matches('/').trim_start_matches("https://").trim_start_matches("http://").to_owned();
     let service = bare(&form.url);
     let service = if bare(page).starts_with(&service) { String::new() } else { service };
     let layers = form.layers.iter().map(|l| l.name.clone()).chain(titles.iter().cloned()).filter(|n| n.len() >= 6 && n.chars().any(char::is_alphabetic));
-    let item = portal_item(form).into_iter().flat_map(|i| {
+    let item = portal_item(caller, form).into_iter().flat_map(|i| {
         let id = i["cite"].as_str().and_then(|c| c.rsplit("/items/").next()).map(|c| c.trim_end_matches("?f=json").to_owned());
         id.into_iter().chain(i["title"].as_str().map(str::to_owned))
     });
@@ -922,9 +926,13 @@ fn kinds_answer() -> Json {
     })
 }
 
+fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, Failed> {
+    let technique = techniques::find(spot.technique).map_err(failed)?;
+    Ok(technique.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
+}
+
 fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
-    let key_pair = key.map(|k| ("token", k));
-    let found = recognise::recognise(address, key_pair);
+    let found = recognise::recognise(address, key);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
         Found::NeedsKey(spot) => {
@@ -945,9 +953,9 @@ fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Are
     let mut form = draft::start(&spot);
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
-    let technique = techniques::find(spot.technique).map_err(failed)?;
+    form.key = key.map(|_| keyed_as(&spot)).transpose()?;
     let server = Server::new(&form, &layer, key, &|| false);
-    let offered = technique.offer(&server, here.as_ref()).map_err(|f| failed(f.message()))?;
+    let offered = server.offer(here.as_ref()).map_err(failed)?;
     let words = words_of(search);
     let all = offered.len();
     let offered: Vec<Offered> = offered.into_iter().filter(|o| {
@@ -1185,8 +1193,8 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
 
 const LICENCE_WORDS: &[&str] = &["licen", "terms", "conditions", "copyright", "©", "open data", "creative commons", "cc-by", "cc by", "public domain", "etalab", "odbl", "ogl", "gebruik", "nutzung", "artificial intelligence", "commercial", "rights reserved"];
 
-fn json_at(url: &str) -> Option<Json> {
-    http::get_with(url, &[("Accept", "application/json")]).ok().and_then(|f| serde_json::from_slice(&f.body).ok())
+fn json_at(caller: &Caller, url: &str) -> Option<Json> {
+    caller.get(url, &[("Accept", "application/json")]).ok().and_then(|f| serde_json::from_slice(&f.body).ok())
 }
 
 fn same_address(a: &str, b: &str) -> bool {
@@ -1194,38 +1202,39 @@ fn same_address(a: &str, b: &str) -> bool {
     tidy(a) == tidy(b)
 }
 
-fn portal_item(form: &Form) -> Option<Json> {
+fn portal_item(caller: &Caller, form: &Form) -> Option<Json> {
     let end = ["/MapServer", "/FeatureServer", "/ImageServer"].iter().filter_map(|s| form.url.find(s).map(|i| i + s.len())).min()?;
     let service = &form.url[..end];
     let layer = form.layers.first().map(|l| format!("{service}/{}", l.name)).unwrap_or_else(|| service.to_owned());
-    let about = json_at(&http::with_params(service, &[("f", "json".into())]))?;
+    let about = json_at(caller, &http::with_params(service, &[("f", "json".into())]))?;
     let server = service.find("/rest/services").map(|i| &service[..i + 5]);
-    let owning = server.and_then(|s| json_at(&format!("{s}/info?f=json"))).and_then(|i| i["owningSystemUrl"].as_str().map(str::to_owned));
+    let owning = server.and_then(|s| json_at(caller, &format!("{s}/info?f=json"))).and_then(|i| i["owningSystemUrl"].as_str().map(str::to_owned));
     let name = service.trim_end_matches(|c: char| c != '/').trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
     let portals: Vec<String> = owning.into_iter().chain(std::iter::once("https://www.arcgis.com".to_owned())).collect();
     for portal in portals {
         let search = http::with_params(&format!("{portal}/sharing/rest/search"), &[("q", name.clone()), ("f", "json".into()), ("num", "100".into())]);
-        let results = json_at(&search).map(|r| r["results"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
+        let results = json_at(caller, &search).map(|r| r["results"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
         let found = results.iter().find(|r| r["url"].as_str().is_some_and(|u| same_address(u, &layer)))
             .or_else(|| results.iter().find(|r| r["url"].as_str().is_some_and(|u| same_address(u, service)) || r["id"] == about["serviceItemId"]));
         let Some(id) = found.and_then(|r| r["id"].as_str()) else { continue };
         let address = format!("{portal}/sharing/rest/content/items/{id}?f=json");
-        let Some(item) = json_at(&address) else { continue };
+        let Some(item) = json_at(caller, &address) else { continue };
         let text = |key: &str| item[key].as_str().map(|t| readable(t).trim().to_owned()).filter(|t| !t.is_empty());
         return Some(json!({"cite": format!("page {address}"), "title": text("title"), "licenseInfo": text("licenseInfo"), "accessInformation": text("accessInformation"), "snippet": text("snippet"), "description": text("description")}));
     }
     None
 }
 
-fn metadata_links(form: &Form) -> Vec<String> {
+fn metadata_links(caller: &Caller, form: &Form) -> Vec<String> {
     let Some(layer) = form.layers.first() else { return Vec::new() };
-    let collection = json_at(&http::with_params(&format!("{}/collections/{}", form.url.trim_end_matches('/'), layer.name), &[("f", "json".into())]));
+    let collection = json_at(caller, &http::with_params(&format!("{}/collections/{}", form.url.trim_end_matches('/'), layer.name), &[("f", "json".into())]));
     collection.and_then(|c| c["links"].as_array().cloned()).unwrap_or_default().iter()
         .filter(|l| l["rel"].as_str().is_some_and(|r| matches!(r, "license" | "describedby" | "metadata" | "terms-of-service")))
         .filter_map(|l| l["href"].as_str().map(str::to_owned)).collect()
 }
 
-fn terms_seen(form: &Form, described: &Offered, item: &Option<Json>) -> Json {
+fn terms_seen(caller: &Caller, form: &Form, described: &Offered) -> Json {
+    let item = portal_item(caller, form);
     let mut said = described.said.clone();
     for text in item.iter().flat_map(|i| ["licenseInfo", "accessInformation", "description"].map(|k| i[k].as_str().map(str::to_owned))).flatten() {
         said.push('\n');
@@ -1235,7 +1244,7 @@ fn terms_seen(form: &Form, described: &Offered, item: &Option<Json>) -> Json {
     if form.technique == "arcgis_layer" {
         if let Some(end) = ["/MapServer", "/FeatureServer", "/ImageServer"].iter().filter_map(|s| form.url.find(s).map(|i| i + s.len())).min() {
             let info = format!("{}/info/itemInfo?f=json", &form.url[..end]);
-            if let Ok(fetched) = http::get_with(&info, &[("Accept", "application/json")]) {
+            if let Ok(fetched) = caller.get(&info, &[("Accept", "application/json")]) {
                 if let Ok(item) = serde_json::from_slice::<Json>(&fetched.body) {
                     let field = |name: &str| item[name].as_str().map(|t| readable(t).trim().to_owned()).filter(|t| !t.is_empty());
                     let (licence, access) = (field("licenseInfo"), field("accessInformation"));
@@ -1257,7 +1266,7 @@ fn terms_seen(form: &Form, described: &Offered, item: &Option<Json>) -> Json {
         ["licen", "terms", "condition", "legal", "copyright", "rights", "nutzung", "gebruik", "cgu", "disclaimer", "use"].iter().any(|w| lower.contains(w))
     }).collect();
     if form.technique == "ogcapi_features" {
-        documents.extend(metadata_links(form));
+        documents.extend(metadata_links(caller, form));
     }
     documents.sort();
     documents.dedup();
@@ -1278,10 +1287,10 @@ fn terms_seen(form: &Form, described: &Offered, item: &Option<Json>) -> Json {
 fn terms_of(reference: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let (form, path, _) = load(reference)?;
     let layer = form.layers.first().ok_or_else(|| failed(tr("Kies een laag.", "Choose a layer.")))?;
-    let key = store::key(&form.id);
+    let key = store::key_for(&form);
     let server = Server::new(&form, layer, key.as_deref(), cancelled);
-    let described = techniques::find(&form.technique).and_then(|t| t.describe(&server)).map_err(failed)?;
-    Ok(json!({"form": form.id, "file": path, "terms": form.terms, "note": form.terms_note(), "terms_first": terms_seen(&form, &described, &portal_item(&form))}))
+    let described = server.describe().map_err(failed)?;
+    Ok(json!({"form": form.id, "file": path, "terms": form.terms, "note": form.terms_note(), "terms_first": terms_seen(server.caller(), &form, &described)}))
 }
 
 fn terms_question() -> Question {
@@ -1296,22 +1305,19 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     let kind_name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {} {}", tr("één van", "one of"), kinds().ids().join(", "))))?;
     let kind = kinds().get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}", tr("één van", "one of"), kinds().ids().join(", "))))?;
     let key = args.str("KEY");
-    let spot = match recognise::recognise(address, key.map(|k| ("token", k))) {
+    let spot = match recognise::recognise(address, key) {
         Found::Recognised(spot) => spot,
         other => return Err(failed(other.says())),
     };
     let mut form = draft::start(&spot);
     let layer_name = args.str("LAYER").map(str::to_owned).or(spot.layer.clone()).ok_or_else(|| failed(tr("LAYER=… : GIS_FORM_FIND noemt de lagen", "LAYER=… : GIS_FORM_FIND names the layers")))?;
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    let technique = techniques::find(spot.technique).map_err(failed)?;
+    form.key = key.map(|_| keyed_as(&spot)).transpose()?;
     let described = {
         let server = Server::new(&form, &form.layers[0], key, cancelled).within(here.clone());
-        technique.describe(&server).map_err(failed)?
+        server.describe().map_err(failed)?
     };
     draft::choose_layer(&mut form, &described, here.as_ref());
-    if let Some(key) = technique.key().filter(|_| key.is_some()) {
-        form.key = Some(key);
-    }
     form.id = match args.str("FORM") {
         Some(id) => id.to_owned(),
         None => store::free(&draft::slug(if described.title.is_empty() { &described.name } else { &described.title })),
@@ -1328,7 +1334,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         return Ok(json!({
             "form": form.id,
             "file": path.display().to_string(),
-            "terms_first": terms_seen(&form, &described, &portal_item(&form)),
+            "terms_first": terms_seen(&fetch::caller(&form, key), &form, &described),
             "questions": form.questions,
             "next": format!("read the terms, fill in terms in the file, then GIS_FORM_DRAFT ADDRESS={address} LAYER={} KIND={kind_name} FORM={} BY={by}", form.layers[0].name, form.id),
         }));
@@ -1341,7 +1347,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
-    let item = portal_item(&form);
+    let item = portal_item(&fetch::caller(&form, key), &form);
     let [w, s, e, n] = area.bbox;
     let doubt = Transformer::new(&area.crs, &delivery.crs).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0]))
         .and_then(|c| Transformer::new(&delivery.crs, &area.crs).map(|t| t.doubt_near(c))).unwrap_or(0.0);
@@ -1392,7 +1398,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
 const PAGE_PART: usize = 20_000;
 
 fn page(url: &str, from: usize) -> Result<Json, Failed> {
-    let (kind, text, found) = page_text(url).map_err(failed)?;
+    let (kind, text, found) = page_text(&Caller::ANONYMOUS, url).map_err(failed)?;
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let total = text.chars().count();
     let shown: String = text.chars().skip(from).take(PAGE_PART).collect();
