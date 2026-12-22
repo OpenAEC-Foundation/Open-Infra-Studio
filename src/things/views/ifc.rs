@@ -172,7 +172,7 @@ pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<u32>, ground: Opti
     used.or_else(|| count.into_iter().max_by_key(|(d, n)| (*n, std::cmp::Reverse(*d))).map(|(d, _)| d)).or(ground).or(project)
 }
 
-fn layer_word(layer: Layer) -> &'static str {
+pub(crate) fn layer_word(layer: Layer) -> &'static str {
     match layer {
         Layer::Supplied => "supplied",
         Layer::Corrected => "corrected",
@@ -188,11 +188,11 @@ pub fn status(r: &Record) -> Option<(Status, Layer)> {
     [Layer::Designed, Layer::Corrected, Layer::Supplied].into_iter().find_map(|l| r.status.iter().find(|(at, _)| *at == l).map(|(_, s)| (*s, l)))
 }
 
-fn status_word(s: Status) -> String {
+pub(crate) fn status_word(s: Status) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-fn table_text(rows: &[Vec<Cell>]) -> String {
+pub(crate) fn table_text(rows: &[Vec<Cell>]) -> String {
     rows.iter()
         .map(|row| row.iter().map(|c| match c {
             Cell::Number(n) => format!("{n}"),

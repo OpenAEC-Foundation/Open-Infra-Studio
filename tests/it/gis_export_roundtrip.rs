@@ -99,12 +99,12 @@ fn export(doc: &CadDocument, ext: &str) -> PathBuf {
 
 fn export_in(doc: &CadDocument, ext: &str, s: &Site, unit_factor: f64) -> PathBuf {
     let feats = geoexport::features(doc, s, unit_factor, &geoexport::Options { round_trip: true, ..Default::default() });
-    let styles = geoexport::styles(doc, &feats, unit_factor);
+    let styles = geoexport::styles(doc, &feats, &[], unit_factor);
     let path = temp(&format!("export.{ext}"));
     if ext == "gpkg" {
-        geoexport::geopackage(&feats, s, &path, &styles).unwrap();
+        geoexport::geopackage(&feats, &[], s, &path, &styles).unwrap();
     } else {
-        geoexport::geojson(&feats, s, &styles, &mut std::fs::File::create(&path).unwrap()).unwrap();
+        geoexport::geojson(&feats, &[], s, &styles, &mut std::fs::File::create(&path).unwrap()).unwrap();
     }
     path
 }
@@ -247,7 +247,7 @@ fn survey_heights(ext: &str) {
     let read = open_infra::geoimport::read(&path, &site().crs).unwrap().unwrap();
     let a = read.features.iter().find(|f| f.props["puntnummer"] == "A").unwrap();
     let xy = path.with_extension("xy.gpkg");
-    geoexport::geopackage(std::slice::from_ref(a), &site(), &xy, &geoexport::Styles::default()).unwrap();
+    geoexport::geopackage(std::slice::from_ref(a), &[], &site(), &xy, &geoexport::Styles::default()).unwrap();
     let db = rusqlite::Connection::open(&xy).unwrap();
     let z: i32 = db.query_row("SELECT z FROM gpkg_geometry_columns WHERE table_name='punten'", [], |r| r.get(0)).unwrap();
     assert_eq!(z, 0, "A alone has no Z");

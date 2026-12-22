@@ -8,7 +8,7 @@ use uuid::Uuid;
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
-use open_infra::things::record::{Cell, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::record::{Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 use open_infra::things::shape::{self, Geometry};
 
 pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
@@ -227,6 +227,51 @@ fn things_survive_in_an_autocad_drawing() {
         let back = save_and_read(&doc, version, "autocad");
         assert_eq!(back.entities().count(), lines_before + drawn.things.iter().map(|t| t.handles.len()).sum::<usize>(), "{version:?}");
         check(&back, &drawn, version);
+    }
+}
+
+#[test]
+fn things_leave_as_whole_objects_and_come_back_with_their_values() {
+    use open_infra::geoexport;
+    let mut doc = CadDocument::new();
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
+        register(&mut doc, app);
+    }
+    let delivery = Uuid::new_v4();
+    let tree = put(&mut doc, &Geometry::Point([20.0, 80.0, 0.0]), every_kind_of_value(delivery), Some(1.5), Some("Pirus calleryana"));
+    let courtyard = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+    let shed = vec![vec![[100.0, 0.0], [110.0, 0.0], [110.0, 5.0], [100.0, 0.0]]];
+    let building = put(&mut doc, &Geometry::Areas(vec![courtyard, shed]), plain("building@1", delivery, "700101"), None, Some("B1"));
+    let mut pipe = plain("sewer_pipe@2", delivery, "P7");
+    pipe.set("diameter", Layer::Supplied, Value::Number(0.3));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(5709))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(5709))));
+    pipe.set("invert_end", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    let pipe = put(&mut doc, &Geometry::Lines(vec![vec![[60.0, 60.0, 0.0], [90.0, 60.0, 0.0]]]), pipe, None, Some("300"));
+    let mut site = open_infra::gis::site::Site::default();
+    site.crs = "EPSG:28992".into();
+    site.set_origin(104885.0, 425330.0).unwrap();
+    site.absolute = false;
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/things-dwg");
+    std::fs::create_dir_all(&folder).unwrap();
+    let options = geoexport::Options { round_trip: true, whole_things: true, ..Default::default() };
+    let report = geoexport::features_reporting(&doc, &site, 1.0, &options).unwrap();
+    assert_eq!((report.features.len(), report.things.len()), (0, 3), "one object for each thing, its label included");
+    let styles = geoexport::styles(&doc, &report.features, &report.things, 1.0);
+    let (gpkg, json) = (folder.join("things.gpkg"), folder.join("things.geojson"));
+    geoexport::geopackage(&report.features, &report.things, &site, &gpkg, &styles).unwrap();
+    geoexport::geojson(&report.features, &report.things, &site, &styles, &mut std::fs::File::create(&json).unwrap()).unwrap();
+    for file in [&gpkg, &json] {
+        let name = file.display();
+        let read = open_infra::gis::files::read(file, None).unwrap();
+        let of = |id: Uuid| read.features.iter().find(|f| f.props["thing_id"] == id.to_string().as_str()).unwrap_or_else(|| panic!("{name}: {id}"));
+        assert_eq!(read.features.len(), 3, "{name}");
+        assert!(of(tree.id).point_geometry, "{name}: a tree is a point, not its crown");
+        assert_eq!(of(building.id).areas.len(), 2, "{name}: a building of two parts");
+        let sewer = &of(pipe.id).props;
+        assert_eq!(sewer["invert_start"], -1.85, "{name}: the entered depth");
+        assert!(sewer.get("invert_end").is_none_or(|v| v.is_null()), "{name}: unknown stays empty");
+        assert!(sewer["values_from"].as_str().unwrap().contains("invert_start=corrected"), "{name}: {}", sewer["values_from"]);
     }
 }
 
