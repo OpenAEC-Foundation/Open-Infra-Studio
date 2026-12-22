@@ -841,17 +841,26 @@ fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Optio
         _ => None,
     };
     let area = |r: &[[f64; 2]]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
-    let mut outers: std::collections::HashMap<uuid::Uuid, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
-    for (i, (h, _)) in rings.iter().enumerate().filter(|(_, r)| r.1 == Some(Ring::Outer)) {
-        outers.entry(ids.get(*h).object).or_default().extend(ring(i).map(|r| (i, r)));
+    let identity = |i: usize| ids.get(rings[i].0);
+    let original = |i: usize| doc.get_entity(rings[i].0).and_then(identity::stored_id);
+    let mut outers: std::collections::HashMap<Option<uuid::Uuid>, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
+    for (i, _) in rings.iter().enumerate().filter(|(_, r)| r.1 == Some(Ring::Outer)) {
+        outers.entry(original(i)).or_default().extend(ring(i).map(|r| (i, r)));
     }
     let mut holes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (i, (h, _)) in rings.iter().enumerate().filter(|(_, r)| matches!(r.1, Some(Ring::Hole(_)))) {
-        let Some(hole) = ring(i) else { continue };
-        let around = outers.get(&ids.get(*h).object).into_iter().flatten().filter(|(_, o)| hole.iter().all(|p| crate::gis::vector::point_in_ring(*p, o)));
-        if let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) {
+    let mut loose: Vec<usize> = (0..rings.len()).filter(|i| matches!(rings[*i].1, Some(Ring::Hole(_)))).collect();
+    for in_the_same_copy in [true, false] {
+        loose.retain(|&i| {
+            let Some(hole) = ring(i) else { return true };
+            let fits = |outer: usize| match in_the_same_copy {
+                true => identity(outer).object == identity(i).object,
+                false => !holes.get(&outer).into_iter().flatten().any(|held| identity(*held).part == identity(i).part),
+            };
+            let around = outers.get(&original(i)).into_iter().flatten().filter(|(outer, o)| fits(*outer) && hole.iter().all(|p| crate::gis::vector::point_in_ring(*p, o)));
+            let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) else { return true };
             holes.entry(*outer).or_default().push(i);
-        }
+            false
+        });
     }
     let mut feats: Vec<Option<GeoFeature>> = feats.into_iter().map(Some).collect();
     for (outer, holes) in holes {

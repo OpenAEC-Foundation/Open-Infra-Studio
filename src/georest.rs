@@ -199,8 +199,14 @@ pub fn without_shape(rest: &mut Value, keep_sizes: bool) {
     let Some(rest) = rest.as_object_mut() else { return };
     rest.remove(WHOLE);
     if let Some(fields) = rest.get_mut(CHANGES).and_then(Value::as_object_mut) {
+        let measured_in_another_plane = fields.contains_key("normal");
+        let keep_sizes = keep_sizes && !measured_in_another_plane;
         fields.retain(|_, v| !v.is_object() && !v.is_array() && (keep_sizes || !v.is_f64()));
     }
+}
+
+pub fn holds_whole_shape(rest: &Value) -> bool {
+    rest.get(WHOLE).is_some()
 }
 
 pub fn attributes(rest: &Value) -> Vec<AttributeEntity> {

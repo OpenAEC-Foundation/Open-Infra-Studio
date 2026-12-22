@@ -596,7 +596,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 if kept_block.is_none() && kind == "symbool" {
                     out.without_block += 1;
                 }
-                if !exact && (!b.shape().is_null() || matches!(kind, "boog" | "cirkel" | "ellips" | "tekst" | "symbool" | "arcering")) {
+                if !exact && (!b.shape().is_null() || georest::holds_whole_shape(b.rest()) || matches!(kind, "boog" | "cirkel" | "ellips" | "tekst" | "symbool" | "arcering")) {
                     out.approximated += 1;
                 }
                 if kind == "cirkel" && !matches!(e, EntityType::Circle(_)) {

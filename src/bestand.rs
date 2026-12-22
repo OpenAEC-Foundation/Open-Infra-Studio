@@ -449,8 +449,8 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             export.shape_crs.as_deref().unwrap_or("?"),
             site.crs,
             tr(
-                "bogen en cirkels gaan door hun omgerekende punten, ellipsen werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
-                "arcs and circles pass through their transformed points, ellipses became polylines, sizes and angles follow the local scale and rotation."
+                "bogen en cirkels gaan door hun omgerekende punten, ellipsen en splines werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
+                "arcs and circles pass through their transformed points, ellipses and splines became polylines, sizes and angles follow the local scale and rotation."
             )
         ));
     }
