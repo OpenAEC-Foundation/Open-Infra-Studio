@@ -4,23 +4,36 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
-use crate::gis::http;
 use crate::gis::secret::Secret;
+use crate::gis::{http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
 use crate::sources::{heights, image, meaning, store, techniques};
+use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
+const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const ATTEMPTS: u32 = 3;
 const PAGE: u64 = 10_000;
+const PROBES: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Area {
     pub crs: String,
     pub bbox: [f64; 4],
+}
+
+impl Area {
+    pub fn within(&self, crs: &str) -> Result<[f64; 4], String> {
+        use crate::gis::crs::{normalize, Transformer};
+        if normalize(&self.crs) == normalize(crs) {
+            return Ok(self.bbox);
+        }
+        crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, crs)?)
+    }
 }
 
 pub struct Request<'a> {
@@ -66,6 +79,9 @@ impl Short {
 pub enum Note {
     Split { boxes: usize },
     Duplicates { dropped: usize },
+    Joined { parts: usize },
+    TakenAsOne { dropped: usize },
+    SamePlace { objects: usize },
     Outside { dropped: usize },
     FilteredHere { field: String, dropped: usize },
     FilteredThere { fields: Vec<String> },
@@ -164,6 +180,15 @@ pub struct Answer<'a> {
     pub text: &'a str,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct OwnerSays {
+    pub item: Option<Json>,
+    pub portal: Option<Json>,
+    pub words: Vec<String>,
+    pub names: Vec<String>,
+    pub documents: Vec<String>,
+}
+
 pub trait Technique: Sync {
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault>;
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
@@ -171,6 +196,18 @@ pub trait Technique: Sync {
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
     fn key(&self) -> Option<form::Key> {
         None
+    }
+    fn capabilities(&self) -> Option<&'static str> {
+        None
+    }
+    fn formats(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn request_crs(&self, _offered: &Offered, _here: &Area) -> Option<String> {
+        None
+    }
+    fn owner_says(&self, _form: &Form, _caller: &http::Caller) -> OwnerSays {
+        OwnerSays::default()
     }
     fn grids(&self) -> Option<&dyn crate::sources::heights::Grids> {
         None
@@ -237,11 +274,26 @@ pub enum End {
     Cancelled,
 }
 
+impl End {
+    fn answered(&self) -> bool {
+        matches!(self, End::All | End::Capped | End::Repeated)
+    }
+
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, End::Failed(fault) if fault.is_refusal())
+    }
+}
+
+pub fn may_be_cut_off(returned: u64, asked: u64) -> bool {
+    returned > 0 && (returned >= asked || returned.is_multiple_of(100))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fault {
     Cancelled,
     Keyless(String),
     Locked,
+    Refused(String),
     Withheld(String),
     Answered { status: u16, says: String },
     Unreachable(String),
@@ -254,7 +306,7 @@ impl Fault {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked => tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.").to_owned(),
-            Fault::Answered { says, .. } | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
         }
     }
 
@@ -262,11 +314,16 @@ impl Fault {
         self.clone().message()
     }
 
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Fault::Refused(_) | Fault::Answered { status: 400 | 413 | 414 | 422 | 431, .. })
+    }
+
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
         match self {
             Fault::Cancelled | Fault::Locked | Fault::Keyless(_) => self,
             Fault::Answered { status, says } => Fault::Answered { status, says: change(&says) },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
+            Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
             Fault::Axes(says) => Fault::Axes(change(&says)),
             Fault::Failed(says) => Fault::Failed(change(&says)),
@@ -366,6 +423,11 @@ impl<'a> Server<'a> {
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
         }
+    }
+
+    pub fn shape(&self) -> Option<Shape> {
+        let kinds = form::possible_kinds(self.form.meaning(&self.layer.name)?, crate::sources::forms::kinds()).ok()?;
+        kinds.first().map(|kind| kind.shape)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -662,9 +724,76 @@ fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
     e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1]
 }
 
+fn reaches(geometry: &Json, through: &dyn Fn([f64; 2]) -> Option<[f64; 2]>, area: [f64; 4]) -> Option<bool> {
+    let line = |points: &Json| -> Option<Vec<[f64; 2]>> {
+        points.as_array()?.iter().map(|p| through([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).collect()
+    };
+    let lines = |many: &Json| -> Option<Vec<Vec<[f64; 2]>>> { many.as_array()?.iter().map(line).collect() };
+    let crosses = |l: &Vec<[f64; 2]>| l.iter().any(|p| vector::inside(*p, area)) || !vector::clip_line(l, area).is_empty();
+    let covers = |rings: Vec<Vec<[f64; 2]>>| rings.iter().any(crosses) || !vector::clip_area(&vector::oriented(&rings), area).is_empty();
+    let coordinates = &geometry["coordinates"];
+    match geometry["type"].as_str()? {
+        "LineString" => Some(crosses(&line(coordinates)?)),
+        "MultiLineString" => Some(lines(coordinates)?.iter().any(crosses)),
+        "Polygon" => Some(covers(lines(coordinates)?)),
+        "MultiPolygon" => Some(coordinates.as_array()?.iter().map(lines).collect::<Option<Vec<_>>>()?.into_iter().any(covers)),
+        _ => None,
+    }
+}
+
 fn quarters(b: [f64; 4]) -> [[f64; 4]; 4] {
     let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
     [[b[0], b[1], x, y], [x, b[1], b[2], y], [b[0], y, x, b[3]], [x, y, b[2], b[3]]]
+}
+
+fn others_told_the_same(features: &mut Vec<Json>, server: &Server) -> Option<Note> {
+    let numbers = server.form.meaning(&server.layer.name).map(form::Meaning::mere_numbers).unwrap_or_default();
+    let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    let mut again = vec![false; features.len()];
+    let mut merged = 0;
+    let mut same = 0;
+    for i in 0..features.len() {
+        let feature = &features[i];
+        let id = meaning::text(&feature["id"]);
+        let rest: Vec<(&String, &Json)> = feature["properties"].as_object().into_iter().flatten()
+            .filter(|(name, value)| !numbers.contains(name) && (id.is_none() || meaning::text(value) != id)).collect();
+        let first = *told.entry(serde_json::json!([feature["geometry"], rest]).to_string()).or_insert(i);
+        if first == i {
+            continue;
+        }
+        let area = matches!(feature["geometry"]["type"].as_str(), Some("Polygon" | "MultiPolygon"));
+        if !area && !server.layer.one_per_place {
+            same += 1;
+            continue;
+        }
+        let key = |f: &Json| { let id = server.identity(f); (id.len(), id) };
+        if key(&features[i]) < key(&features[first]) {
+            features.swap(i, first);
+        }
+        again[i] = true;
+        merged += 1;
+    }
+    let mut at = 0;
+    features.retain(|_| { at += 1; !again[at - 1] });
+    match (merged, same) {
+        (0, 0) => None,
+        (0, objects) => Some(Note::SamePlace { objects }),
+        (dropped, _) => Some(Note::TakenAsOne { dropped }),
+    }
+}
+
+fn size(b: [f64; 4]) -> f64 {
+    (b[2] - b[0]) * (b[3] - b[1])
+}
+
+fn middle(b: [f64; 4]) -> [f64; 4] {
+    let (x, y, w, h) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, (b[2] - b[0]) / 16.0, (b[3] - b[1]) / 16.0);
+    [x - w, y - h, x + w, y + h]
+}
+
+fn square_metres(b: [f64; 4], crs: &str) -> Option<f64> {
+    let across = if crs::is_geographic(crs) { ((b[1] + b[3]) / 2.0).to_radians().cos() } else { 1.0 };
+    Some(size(b) * crs::metres_per_unit(crs)?.powi(2) * across)
 }
 
 fn reach(request: &Request, delivered: &str) -> Area {
@@ -717,15 +846,64 @@ fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
     Ok((boxes, approximate))
 }
 
+pub fn flat(properties: Map<String, Json>) -> Map<String, Json> {
+    let mut out = Map::new();
+    for (name, value) in properties {
+        match value {
+            Json::Object(geometry) if geometry.contains_key("coordinates") => {}
+            Json::Object(nested) => out.extend(flat(nested).into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value))),
+            value => {
+                out.insert(name, value);
+            }
+        }
+    }
+    out
+}
+
+enum Joined {
+    Already(usize),
+    Added,
+}
+
+fn parts(geometry: &Json) -> Option<(&'static str, Vec<Json>)> {
+    let coordinates = &geometry["coordinates"];
+    match geometry["type"].as_str()? {
+        "LineString" => Some(("MultiLineString", vec![coordinates.clone()])),
+        "MultiLineString" => Some(("MultiLineString", coordinates.as_array()?.clone())),
+        "Polygon" => Some(("MultiPolygon", vec![coordinates.clone()])),
+        "MultiPolygon" => Some(("MultiPolygon", coordinates.as_array()?.clone())),
+        _ => None,
+    }
+}
+
+fn join(held: &mut Json, other: &Json) -> Option<Joined> {
+    let ((kind, mut all), (other_kind, more)) = (parts(held)?, parts(other)?);
+    if kind != other_kind || more.is_empty() {
+        return None;
+    }
+    let missing: Vec<Json> = more.iter().filter(|part| !all.contains(part)).cloned().collect();
+    if missing.is_empty() {
+        return all.iter().position(|part| *part == more[0]).map(Joined::Already);
+    }
+    all.extend(missing);
+    *held = serde_json::json!({"type": kind, "coordinates": all});
+    Some(Joined::Added)
+}
+
 struct Run<'s> {
     server: &'s Server<'s>,
     north_first: bool,
     most: u64,
     features: Vec<Json>,
     seen: BTreeMap<String, usize>,
+    pieces: BTreeSet<String>,
     conflicts: BTreeSet<String>,
     duplicates: usize,
+    joined: usize,
     splits: usize,
+    largest_answered: f64,
+    answered: bool,
+    silent: bool,
     failed: Option<Fault>,
     short: Vec<Short>,
     stopped: bool,
@@ -743,52 +921,131 @@ impl Run<'_> {
 
     fn take(&mut self, mut feature: Json) -> String {
         self.server.without_key_in_addresses(&mut feature);
+        if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
+            *properties = flat(std::mem::take(properties));
+        }
         if self.north_first {
             if let Some(coordinates) = feature.get_mut("geometry").and_then(|g| g.get_mut("coordinates")) {
                 swap(coordinates);
             }
         }
         let id = self.server.identity(&feature);
-        match self.seen.get(&id) {
-            Some(&at) if self.features[at] == feature => self.duplicates += 1,
-            Some(_) => {
-                if self.conflicts.insert(id.clone()) {
-                    self.short.push(Short::Conflict { id: id.clone() });
-                }
+        let Some(&at) = self.seen.get(&id) else {
+            self.seen.insert(id.clone(), self.features.len());
+            self.features.push(feature);
+            return id;
+        };
+        let held = &mut self.features[at];
+        if *held == feature {
+            self.duplicates += 1;
+            return id;
+        }
+        let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
+        if self.pieces.contains(&piece) {
+            self.duplicates += 1;
+            return piece;
+        }
+        let joined = if held["properties"] == feature["properties"] { join(&mut held["geometry"], &feature["geometry"]) } else { None };
+        match joined {
+            Some(Joined::Already(0)) => {
+                self.duplicates += 1;
+                id
+            }
+            Some(Joined::Already(part)) => {
+                self.duplicates += 1;
+                format!("{id}\u{1e}{part}")
+            }
+            Some(Joined::Added) => {
+                self.joined += 1;
+                self.pieces.insert(piece.clone());
+                piece
             }
             None => {
-                self.seen.insert(id.clone(), self.features.len());
-                self.features.push(feature);
+                if self.conflicts.insert(id.clone()) {
+                    self.short.push(Short::Conflict { id: id.replace('\u{1f}', "/") });
+                }
+                format!("{UNDER_A_USED_NUMBER}{feature}")
             }
         }
-        id
     }
 
-    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, ids: &mut BTreeSet<String>) -> Option<u64> {
+    fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool, ids: &mut BTreeSet<String>) {
+        self.splits += 1;
+        for quarter in quarters(bbox) {
+            ids.extend(self.gather(session, quarter, depth + 1, counted).1);
+            if self.stopped {
+                break;
+            }
+        }
+    }
+
+    fn smaller_answers(&mut self, session: &mut dyn Session, bbox: [f64; 4], well: fn(&Part) -> bool) -> bool {
+        let mut inner = bbox;
+        for _ in 0..PROBES {
+            inner = middle(inner);
+            if well(&session.fetch(inner, 1)) {
+                self.largest_answered = self.largest_answered.max(size(inner));
+                return true;
+            }
+        }
+        false
+    }
+
+    fn silent_about(&mut self, session: &mut dyn Session, bbox: [f64; 4]) -> bool {
+        if size(bbox) <= self.largest_answered || self.server.form.limits.max_area.is_some() {
+            return false;
+        }
+        self.silent = self.silent || self.smaller_answers(session, bbox, |part| !part.features.is_empty());
+        self.silent
+    }
+
+    fn refused_for_size(&mut self, session: &mut dyn Session, bbox: [f64; 4]) -> bool {
+        self.answered = self.answered || self.smaller_answers(session, bbox, |part| part.end.answered());
+        self.answered
+    }
+
+    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool) -> (Option<u64>, BTreeSet<String>) {
+        let mut ids = BTreeSet::new();
         if self.room() == 0 {
             self.stop(Short::Limit { most: self.most });
-            return None;
+            return (None, ids);
+        }
+        let too_large = self.server.form.limits.max_area.zip(square_metres(bbox, session.area_crs())).is_some_and(|(most, asked)| asked > most);
+        if too_large && depth < DEEPEST {
+            self.split(session, bbox, depth, counted, &mut ids);
+            return (None, ids);
         }
         let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
-        let mut here = BTreeSet::new();
         for feature in part.features {
-            let id = self.take(feature);
-            ids.insert(id.clone());
-            here.insert(id);
+            ids.insert(self.take(feature));
         }
-        let received = here.len() as u64;
-        let short_of_count = part.matched.is_some_and(|n| received < n);
+        let received = ids.len() as u64;
+        self.answered |= part.end.answered();
+        if received > 0 {
+            self.largest_answered = self.largest_answered.max(size(bbox));
+        }
+        let empty = received == 0 && part.matched.unwrap_or_default() == 0;
+        let matched = part.matched.filter(|_| !empty);
+        let short_of_count = matched.is_some_and(|n| received < n);
         let repeated = part.end == End::Repeated;
         let split = match part.end {
             End::Cancelled => {
                 self.stop(Short::Cancelled);
                 false
             }
+            End::Failed(error) if error.is_refusal() => {
+                let smaller = depth < DEEPEST && self.refused_for_size(session, bbox);
+                if !smaller {
+                    self.stop(Short::Failed { error });
+                }
+                smaller
+            }
             End::Failed(error) if received == 0 || depth == DEEPEST => {
                 self.stop(Short::Failed { error });
                 false
             }
+            End::All if empty => depth < DEEPEST && self.silent_about(session, bbox),
             End::All if !short_of_count => false,
             _ if self.room() == 0 => {
                 self.stop(Short::Limit { most: self.most });
@@ -799,7 +1056,7 @@ impl Run<'_> {
                 true
             }
             _ if depth < DEEPEST => true,
-            _ if part.matched.is_some() => false,
+            _ if matched.is_some() => false,
             _ if repeated => {
                 self.short.push(Short::Repeated { received });
                 false
@@ -810,15 +1067,16 @@ impl Run<'_> {
             }
         };
         if split {
-            self.splits += 1;
-            for quarter in quarters(bbox) {
-                self.gather(session, quarter, depth + 1, ids);
-                if self.stopped {
-                    break;
-                }
-            }
+            self.split(session, bbox, depth, counted || matched.is_some(), &mut ids);
         }
-        part.matched
+        let received = ids.len() as u64;
+        let conflicting = ids.iter().filter(|id| id.starts_with(UNDER_A_USED_NUMBER)).count() as u64;
+        match matched.filter(|_| !counted) {
+            Some(expected) if received < expected => self.short.push(Short::Fewer { expected, received }),
+            Some(expected) if received - conflicting > expected => self.short.push(Short::More { expected, received }),
+            _ => {}
+        }
+        (if empty && !split { part.matched } else { matched }, ids)
     }
 }
 
@@ -842,23 +1100,21 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         most: [request.most, form.limits.max_objects].into_iter().flatten().min().unwrap_or(u64::MAX),
         features: Vec::new(),
         seen: BTreeMap::new(),
+        pieces: BTreeSet::new(),
         conflicts: BTreeSet::new(),
         duplicates: 0,
+        joined: 0,
         splits: 0,
+        largest_answered: 0.0,
+        answered: false,
+        silent: false,
         failed: None,
         short: Vec::new(),
         stopped: false,
     };
     let mut count = Some(0);
     for &b in &boxes {
-        let mut ids = BTreeSet::new();
-        let matched = run.gather(session.as_mut(), b, 0, &mut ids);
-        let received = ids.len() as u64;
-        match matched {
-            Some(expected) if received < expected => run.short.push(Short::Fewer { expected, received }),
-            Some(expected) if received > expected => run.short.push(Short::More { expected, received }),
-            _ => {}
-        }
+        let (matched, _) = run.gather(session.as_mut(), b, 0, false);
         count = count.zip(matched).map(|(a, b)| a + b);
         if run.stopped {
             break;
@@ -887,6 +1143,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     if run.duplicates > 0 {
         notes.push(Note::Duplicates { dropped: run.duplicates });
     }
+    if run.joined > 0 {
+        notes.push(Note::Joined { parts: run.joined });
+    }
     let mut features = run.features;
     let place = |feature: &Json, flip: bool| {
         let mut e = None;
@@ -905,8 +1164,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
             let mut e = None;
-            extent(&feature["geometry"]["coordinates"], &|p| t.probe(p).ok(), &mut e);
-            e.is_none_or(|e| meets(e, request.area.bbox))
+            let through = |p| t.probe(p).ok();
+            extent(&feature["geometry"]["coordinates"], &through, &mut e);
+            e.is_none_or(|e| meets(e, request.area.bbox) && reaches(&feature["geometry"], &through, request.area.bbox).unwrap_or(true))
         }
         None => inside(place(feature, false)),
     };
@@ -915,7 +1175,11 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     if features.len() < before {
         notes.push(Note::Outside { dropped: before - features.len() });
     }
-    let mut cut = before - features.len();
+    let mut cut = run.joined + before - features.len();
+    if let Some(note) = others_told_the_same(&mut features, &server) {
+        cut += if let Note::TakenAsOne { dropped } = note { dropped } else { 0 };
+        notes.push(note);
+    }
     for filter in server.filters() {
         let (before, mut unchecked) = (features.len(), false);
         features.retain(|f| match f["properties"].get(&filter.field) {

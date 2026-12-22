@@ -1,11 +1,19 @@
 pub mod gml;
-use super::{crs::XY, files::FileData, vector};
+use super::{
+    crs::XY,
+    downloads::{side_by_side, CONNECTIONS},
+    files::FileData,
+    vector,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 pub const BASE: &str =
     "https://ruimte.omgevingswet.overheid.nl/ruimtelijke-plannen/api/opvragen/v4";
+const ALLOWED_PER_SECOND: u32 = 20;
 pub const COLLECTIONS: &[&str] = &[
     "bestemmingsvlakken",
     "bouwvlakken",
@@ -155,6 +163,12 @@ mod tests {
         thread,
     };
     fn mock(responses: Vec<(u16, Value)>) -> (Client, thread::JoinHandle<Vec<String>>) {
+        mock_answering(responses.len(), move |turn, _| responses[turn].clone())
+    }
+    fn mock_answering(
+        requests: usize,
+        answer: impl Fn(usize, &str) -> (u16, Value) + Send + 'static,
+    ) -> (Client, thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = Client::new("synthetic-secret".into()).unwrap();
         client.base = format!(
@@ -162,7 +176,7 @@ mod tests {
             listener.local_addr().unwrap()
         );
         let worker = thread::spawn(move || {
-            responses.into_iter().map(|(status,body)|{
+            (0..requests).map(|turn|{
             let(mut stream,_)=listener.accept().unwrap();
             stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
             let mut request=Vec::new();let mut buf=[0;4096];
@@ -173,8 +187,10 @@ mod tests {
                     if request.len()>=end+4+len{break}
                 }
             }
+            let request=String::from_utf8(request).unwrap();
+            let(status,body)=answer(turn,request.lines().next().unwrap_or_default());
             let body=body.to_string();write!(stream,"HTTP/1.1 {status} Test\r\nContent-Type: application/hal+json\r\nContent-Crs: epsg:28992\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-            String::from_utf8(request).unwrap()
+            request
         }).collect()
         });
         (client, worker)
@@ -237,16 +253,16 @@ mod tests {
 
     #[test]
     fn download_fetches_contour_and_all_object_collections_with_status() {
-        let mut responses = vec![(
-            200,
-            json!({"id":"NL.IMRO.TEST","naam":"Testplan","isHistorisch":true,"planstatusInfo":{"planstatus":"vastgesteld","datum":"2026-01-01"},"geometrie":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,0]]]}}),
-        )];
-        for kind in COLLECTIONS {
+        let (c, t) = mock_answering(1 + COLLECTIONS.len(), |_, line| {
+            let path = line.split(['?', ' ']).nth(1).unwrap();
+            let kind = path.rsplit('/').next().unwrap();
+            if kind == "NL.IMRO.TEST" {
+                return (200, json!({"id":"NL.IMRO.TEST","naam":"Testplan","isHistorisch":true,"planstatusInfo":{"planstatus":"vastgesteld","datum":"2026-01-01"},"geometrie":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,0]]]}}));
+            }
             let mut embedded = Map::new();
-            embedded.insert((*kind).into(),if *kind=="bestemmingsvlakken" {json!([{"id":"zone","type":"enkelbestemming","bestemmingshoofdgroep":"wonen","geometrie":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,0]]]}}])}else{json!([])});
-            responses.push((200, json!({"_embedded":embedded})));
-        }
-        let (c, t) = mock(responses);
+            embedded.insert(kind.into(),if kind=="bestemmingsvlakken" {json!([{"id":"zone","type":"enkelbestemming","bestemmingshoofdgroep":"wonen","geometrie":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,0]]]}}])}else{json!([])});
+            (200, json!({"_embedded":embedded}))
+        });
         let data = c.download("NL.IMRO.TEST").unwrap();
         assert_eq!(data.objects.len(), 2);
         assert!(!data.warnings.is_empty());
@@ -441,6 +457,7 @@ pub struct Client {
     key: String,
     base: String,
     agent: ureq::Agent,
+    next_turn: Mutex<Instant>,
 }
 impl Client {
     pub fn new(key: String) -> Result<Self, String> {
@@ -450,6 +467,7 @@ impl Client {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(60)))
             .max_redirects(0)
+            .max_idle_connections_per_host(CONNECTIONS)
             .http_status_as_error(false)
             .build()
             .into();
@@ -457,12 +475,19 @@ impl Client {
             key,
             base: BASE.into(),
             agent,
+            next_turn: Mutex::new(Instant::now()),
         })
+    }
+    fn wait_for_turn(&self) {
+        let mut next = self.next_turn.lock().unwrap_or_else(PoisonError::into_inner);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        *next = Instant::now() + Duration::from_secs(1) / ALLOWED_PER_SECOND;
     }
     fn request(&self, url: &str, body: Option<&Value>) -> Result<Value, String> {
         if !url.starts_with(&format!("{}/", self.base)) {
             return Err("API-vervolglink buiten de officiële dienst geweigerd".into());
         }
+        self.wait_for_turn();
         let resp = if let Some(body) = body {
             self.agent
                 .post(url)
@@ -584,13 +609,26 @@ impl Client {
         )?;
         let plan = Plan::parse(&raw)?;
         let mut objects = vec![Object::from_api(&raw, "Plangebied", &plan)?];
-        for kind in COLLECTIONS {
-            for v in self.collection(
-                &format!("/plannen/{id}/{kind}?page=0&pageSize=100&expand=geometrie"),
-                kind,
-                None,
-            )? {
-                objects.push(Object::from_api(&v, kind, &plan)?);
+        let mut found: Vec<Vec<Value>> = vec![vec![]; COLLECTIONS.len()];
+        side_by_side(
+            CONNECTIONS,
+            (0..COLLECTIONS.len()).collect(),
+            |&i| {
+                let kind = COLLECTIONS[i];
+                self.collection(
+                    &format!("/plannen/{id}/{kind}?page=0&pageSize=100&expand=geometrie"),
+                    kind,
+                    None,
+                )
+            },
+            |i, collection| {
+                found[i] = collection?;
+                Ok::<_, String>(vec![])
+            },
+        )?;
+        for (kind, collection) in COLLECTIONS.iter().zip(&found) {
+            for v in collection {
+                objects.push(Object::from_api(v, kind, &plan)?);
             }
         }
         let mut warnings = vec![];

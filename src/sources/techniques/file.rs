@@ -9,7 +9,7 @@ use crate::gis::files;
 use crate::gis::http;
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
 use crate::sources::{gml, recognise};
 
 pub struct Reader;
@@ -413,7 +413,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
             let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
             let code = named.as_deref().map(crs::normalize);
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
-            let page = gml::read(&text, &metres)?;
+            let page = gml::read(&text, &metres, None)?;
             let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
             Ok(Opened { source: Source::Whole { features: page.features }, crs: code, north_first })
         }
@@ -643,8 +643,8 @@ fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> b
 fn fields(sample: &[Json]) -> Vec<Field> {
     let mut fields: Vec<Field> = Vec::new();
     for feature in sample {
-        for (name, value) in feature["properties"].as_object().into_iter().flatten() {
-            let at = match fields.iter().position(|f| &f.name == name) {
+        for (name, value) in flat(feature["properties"].as_object().cloned().unwrap_or_default()) {
+            let at = match fields.iter().position(|f| f.name == name) {
                 Some(at) => at,
                 None => {
                     fields.push(Field { name: name.clone(), number: true, ..Field::default() });
@@ -691,6 +691,10 @@ pub(super) struct Download<'a> {
 }
 
 impl Technique for Reader {
+    fn formats(&self) -> &'static [&'static str] {
+        SUFFIXES
+    }
+
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         let plain = address.split('#').next().unwrap_or(address).to_owned();
         let path = path_of(address);

@@ -1,0 +1,153 @@
+{
+  "attribution": "Source: Government of the Hong Kong SAR (Highways Department), CSDI Portal. Intellectual property rights in the data: Government of the Hong Kong SAR.",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-hk-lamppost",
+    "checked": "2026-12-22T15:08:23.049122552+01:00",
+    "digest": "1ce7402fc39ddf1d",
+    "expect": {
+      "count": [
+        40,
+        40
+      ],
+      "values": [
+        {
+          "equals": "835342.13 820014.98",
+          "id": "AA3194",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": "835375.682 820021.170",
+          "id": "AA3195",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835408.214 820027.981",
+          "id": "AA3197",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835343.708 819996.268",
+          "id": "BF0410",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835251.497 819976.119",
+          "id": "E0697",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835440.548 820030.732",
+          "id": "K7501",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "40 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        835242,
+        819914,
+        835442,
+        820114
+      ],
+      "crs": "EPSG:2326"
+    }
+  },
+  "countries": [
+    "HK"
+  ],
+  "coverage": {
+    "box": [
+      113.84856751000007,
+      22.194664490000036,
+      114.37627136000003,
+      22.559516790000032
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-hongkong",
+  "form": 1,
+  "id": "hk-lamppost",
+  "label": {
+    "nl": "Lichtmasten (Hongkong)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field LAMP_NO",
+        "says": "Lamp Post Number"
+      },
+      "kind": {
+        "at": "page https://portal.csdi.gov.hk/geoportal/rest/metadata/item/hyd_rcd_1629267205229_84645/html",
+        "says": "The data provides location information of public lighting lamp posts maintained by Lighting Division, Highways Department."
+      },
+      "status": {
+        "at": "page https://portal.csdi.gov.hk/geoportal/rest/metadata/item/hyd_rcd_1629267205229_84645/html",
+        "says": "The data provides location information of public lighting lamp posts maintained by Lighting Division, Highways Department."
+      }
+    },
+    "identifier": [
+      "LAMP_NO"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Public lighting lamp posts (Highways Department, Hong Kong)"
+  },
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/archivedDatasetFileListPage/hyd_rcd_1629267205229_84645",
+        "says": "Lamp Post Location Data"
+      },
+      {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "copies": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "public_sample": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://portal.csdi.gov.hk/csdi-webpage/archivedDatasetFileListPage/hyd_rcd_1629267205229_84645",
+      "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC"
+    ]
+  },
+  "url": "https://portal.csdi.gov.hk/server/rest/services/common/hyd_rcd_1629267205229_84645/FeatureServer"
+}

@@ -40,25 +40,20 @@ fn ring(v: &Value) -> Vec<XY> {
     v.as_array().map(|a| a.iter().filter_map(xy).collect()).unwrap_or_default()
 }
 
+fn list(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
 fn add_geometry(g: &Value, f: &mut Feature) {
     let c = &g["coordinates"];
-    let list = || c.as_array().cloned().unwrap_or_default();
     match g["type"].as_str().unwrap_or("") {
         "Point" => f.points.extend(xy(c)),
-        "MultiPoint" => f.points.extend(list().iter().filter_map(xy)),
+        "MultiPoint" => f.points.extend(list(c).filter_map(xy)),
         "LineString" => f.lines.push((ring(c), false)),
-        "MultiLineString" => f.lines.extend(list().iter().map(|l| (ring(l), false))),
-        "Polygon" => f.push_area(list().iter().map(ring)),
-        "MultiPolygon" => {
-            for p in list() {
-                f.push_area(p.as_array().cloned().unwrap_or_default().iter().map(ring));
-            }
-        }
-        "GeometryCollection" => {
-            for sub in g["geometries"].as_array().cloned().unwrap_or_default() {
-                add_geometry(&sub, f);
-            }
-        }
+        "MultiLineString" => f.lines.extend(list(c).map(|l| (ring(l), false))),
+        "Polygon" => f.push_area(list(c).map(ring)),
+        "MultiPolygon" => list(c).for_each(|p| f.push_area(list(p).map(ring))),
+        "GeometryCollection" => list(&g["geometries"]).for_each(|sub| add_geometry(sub, f)),
         _ => {}
     }
 }
@@ -73,24 +68,23 @@ pub(crate) fn more_results(v: &Value, received: usize) -> bool {
 }
 
 pub fn parse_geojson(v: &Value) -> Vec<Feature> {
-    v["features"]
-        .as_array()
-        .map(|fs| {
-            fs.iter()
-                .map(|f| {
-                    let mut out = Feature {
-                        point_geometry: f["geometry"]["type"] == "Point",
-                        props: f["properties"].as_object().cloned().unwrap_or_default(),
-                        ..Default::default()
-                    };
-                    if f["geometry"].is_object() {
-                        add_geometry(&f["geometry"], &mut out);
-                    }
-                    out
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    list(&v["features"]).map(|f| geojson_feature(f, f["properties"].as_object().cloned())).collect()
+}
+
+pub(crate) fn owned_geojson_feature(mut f: Value) -> Feature {
+    let props = match f.get_mut("properties").map(Value::take) {
+        Some(Value::Object(props)) => Some(props),
+        _ => None,
+    };
+    geojson_feature(&f, props)
+}
+
+fn geojson_feature(f: &Value, props: Option<serde_json::Map<String, Value>>) -> Feature {
+    let mut out = Feature { point_geometry: f["geometry"]["type"] == "Point", props: props.unwrap_or_default(), ..Default::default() };
+    if f["geometry"].is_object() {
+        add_geometry(&f["geometry"], &mut out);
+    }
+    out
 }
 
 fn sample(features: &[Feature]) -> Vec<XY> {
@@ -401,6 +395,15 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         }
     }
     out
+}
+
+pub fn oriented(rings: &[Vec<XY>]) -> Vec<Vec<XY>> {
+    rings
+        .iter()
+        .filter(|ring| ring.len() > 2)
+        .enumerate()
+        .map(|(i, ring)| if (signed_area(ring) > 0.0) == (i == 0) { ring.clone() } else { ring.iter().rev().copied().collect() })
+        .collect()
 }
 
 pub fn polygons_of(rings: Vec<Vec<XY>>) -> Vec<Vec<Vec<XY>>> {

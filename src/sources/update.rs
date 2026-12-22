@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::sources::meaning::{Geometry as Meant, Thing};
+use crate::things::kinds::without_revision;
 use crate::things::record::{Reason, Status, Value};
 
 pub type XY = [f64; 2];
@@ -234,11 +235,11 @@ fn place_key(s: &Supplied) -> String {
     let grid = |x: f64| (x * 100.0).round() as i64;
     let mut parts: Vec<Vec<(i64, i64)>> = rings(&s.shape).into_iter().map(|(r, c)| canonical(&tidy(&r, c, 0.005), c).into_iter().map(|p| (grid(p[0]), grid(p[1]))).collect()).collect();
     parts.sort();
-    format!("{}|{parts:?}", s.kind)
+    format!("{}|{parts:?}", without_revision(&s.kind))
 }
 
 fn content_key(s: &Supplied) -> String {
-    let mut out = format!("{}|{:?}", s.kind, s.status);
+    let mut out = format!("{}|{:?}", without_revision(&s.kind), s.status);
     for (name, v) in &s.properties {
         if nothing(Some(v)) {
             continue;
@@ -324,7 +325,7 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         let q = anchor(&new[j].shape);
         let contested = old_left.iter().any(|&i| {
             let p = anchor(&old[i].shape);
-            old[i].kind == new[j].kind && (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
+            without_revision(&old[i].kind) == without_revision(&new[j].kind) && (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
         });
         if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
     }

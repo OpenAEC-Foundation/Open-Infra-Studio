@@ -1,0 +1,1802 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-second",
+    "checked": "2026-12-22T12:10:04.957626871+01:00",
+    "digest": "b718392c14ad149c",
+    "expect": {
+      "values": [
+        {
+          "equals": 15,
+          "id": "578476",
+          "property": "roof_height",
+          "tolerance": 0
+        },
+        {
+          "equals": 18,
+          "id": "574125",
+          "property": "roof_height",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "578476",
+          "property": "status",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "77 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        542400,
+        6589000,
+        542600,
+        6589200
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "countries": ["EE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "ee-etak-building",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tyyp",
+          "op": "in",
+          "value": [
+            10,
+            20,
+            50
+          ]
+        }
+      ],
+      "name": "etak:e_401_hoone_ka"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_401_hoone_ka kood 401 – building"
+      },
+      "properties.roof_height": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "building maximum height value (calculated from DTM, in full meters)"
+      },
+      "properties.roof_height.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://livekluster.ehr.ee/api/building/v2/buildingData",
+              "unit": "m"
+            },
+            "by": "checker-baltic",
+            "expect": [
+              -2.0,
+              2.0
+            ],
+            "objects": 206,
+            "on": "2026-12-22",
+            "result": "Buildings of type 10, 20 or 50 whose korgus_m is 0, against the height (korgus) of the same building in the Estonian building register, joined on ehr_gid. Zeros drawn at random over the whole country, others in three areas (round Tallinn, Tartu and north of Tartu): of the 137 zeros with a height in the register, 136 are 2.5 m high or more; of 69 buildings with another value, 57 differ by at most 2 m from the register, against 1 of the zeros. The whole layer holds 1450 zeros, 1264 of them of these three types. The rows are 60 of the zeros and all 69 others.",
+            "rows": [
+              {
+                "id": "7792524",
+                "reference": 3.0,
+                "value": 0.0
+              },
+              {
+                "id": "7668395",
+                "reference": 4.1,
+                "value": 0.0
+              },
+              {
+                "id": "7771625",
+                "reference": 11.9,
+                "value": 0.0
+              },
+              {
+                "id": "7826674",
+                "reference": 4.4,
+                "value": 0.0
+              },
+              {
+                "id": "7673206",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7886566",
+                "reference": 4.4,
+                "value": 0.0
+              },
+              {
+                "id": "7905286",
+                "reference": 3.5,
+                "value": 0.0
+              },
+              {
+                "id": "7861912",
+                "reference": 5.4,
+                "value": 0.0
+              },
+              {
+                "id": "7668035",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7742275",
+                "reference": 2.8,
+                "value": 0.0
+              },
+              {
+                "id": "7677744",
+                "reference": 2.8,
+                "value": 0.0
+              },
+              {
+                "id": "8036110",
+                "reference": 3.8,
+                "value": 0.0
+              },
+              {
+                "id": "7902297",
+                "reference": 3.2,
+                "value": 0.0
+              },
+              {
+                "id": "7913354",
+                "reference": 4.8,
+                "value": 0.0
+              },
+              {
+                "id": "7678619",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7675196",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "7671025",
+                "reference": 3.8,
+                "value": 0.0
+              },
+              {
+                "id": "7811387",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "7905226",
+                "reference": 7.6,
+                "value": 0.0
+              },
+              {
+                "id": "7670640",
+                "reference": 6.7,
+                "value": 0.0
+              },
+              {
+                "id": "478693",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "7922633",
+                "reference": 6.8,
+                "value": 0.0
+              },
+              {
+                "id": "7825218",
+                "reference": 3.2,
+                "value": 0.0
+              },
+              {
+                "id": "7886988",
+                "reference": 7.3,
+                "value": 0.0
+              },
+              {
+                "id": "7670658",
+                "reference": 3.0,
+                "value": 0.0
+              },
+              {
+                "id": "7887505",
+                "reference": 9.0,
+                "value": 0.0
+              },
+              {
+                "id": "7680299",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7827098",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "7893470",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7721929",
+                "reference": 3.4,
+                "value": 0.0
+              },
+              {
+                "id": "7917791",
+                "reference": 7.9,
+                "value": 0.0
+              },
+              {
+                "id": "7686885",
+                "reference": 7.7,
+                "value": 0.0
+              },
+              {
+                "id": "7884169",
+                "reference": 8.6,
+                "value": 0.0
+              },
+              {
+                "id": "7804246",
+                "reference": 6.4,
+                "value": 0.0
+              },
+              {
+                "id": "7682229",
+                "reference": 3.7,
+                "value": 0.0
+              },
+              {
+                "id": "7678351",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7907728",
+                "reference": 3.5,
+                "value": 0.0
+              },
+              {
+                "id": "7681507",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "7685728",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7687899",
+                "reference": 3.5,
+                "value": 0.0
+              },
+              {
+                "id": "7680147",
+                "reference": 6.2,
+                "value": 0.0
+              },
+              {
+                "id": "7679680",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7677004",
+                "reference": 7.8,
+                "value": 0.0
+              },
+              {
+                "id": "7677688",
+                "reference": 6.9,
+                "value": 0.0
+              },
+              {
+                "id": "7677499",
+                "reference": 7.0,
+                "value": 0.0
+              },
+              {
+                "id": "7893459",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7861897",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "7677615",
+                "reference": 4.3,
+                "value": 0.0
+              },
+              {
+                "id": "7826626",
+                "reference": 7.3,
+                "value": 0.0
+              },
+              {
+                "id": "7672727",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "7681345",
+                "reference": 3.6,
+                "value": 0.0
+              },
+              {
+                "id": "7664777",
+                "reference": 3.3,
+                "value": 0.0
+              },
+              {
+                "id": "7678880",
+                "reference": 8.3,
+                "value": 0.0
+              },
+              {
+                "id": "7808778",
+                "reference": 5.6,
+                "value": 0.0
+              },
+              {
+                "id": "7825205",
+                "reference": 5.8,
+                "value": 0.0
+              },
+              {
+                "id": "7888171",
+                "reference": 2.9,
+                "value": 0.0
+              },
+              {
+                "id": "7886531",
+                "reference": 6.2,
+                "value": 0.0
+              },
+              {
+                "id": "7887224",
+                "reference": 4.1,
+                "value": 0.0
+              },
+              {
+                "id": "7887223",
+                "reference": 6.5,
+                "value": 0.0
+              },
+              {
+                "id": "7687185",
+                "reference": 7.0,
+                "value": 0.0
+              },
+              {
+                "id": "484210",
+                "reference": 3.2,
+                "value": 3.0
+              },
+              {
+                "id": "6706595",
+                "reference": 3.5,
+                "value": 3.0
+              },
+              {
+                "id": "6108824",
+                "reference": 0.0,
+                "value": 7.0
+              },
+              {
+                "id": "7528015",
+                "reference": 2.8,
+                "value": 3.0
+              },
+              {
+                "id": "478463",
+                "reference": 3.6,
+                "value": 4.0
+              },
+              {
+                "id": "7030775",
+                "reference": 2.8,
+                "value": 3.0
+              },
+              {
+                "id": "7107154",
+                "reference": 3.5,
+                "value": 4.0
+              },
+              {
+                "id": "584181",
+                "reference": 6.7,
+                "value": 7.0
+              },
+              {
+                "id": "480741",
+                "reference": 3.3,
+                "value": 3.0
+              },
+              {
+                "id": "7033273",
+                "reference": 3.9,
+                "value": 4.0
+              },
+              {
+                "id": "493492",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "6107928",
+                "reference": 6.6,
+                "value": 7.0
+              },
+              {
+                "id": "571252",
+                "reference": 6.8,
+                "value": 7.0
+              },
+              {
+                "id": "6135990",
+                "reference": 7.4,
+                "value": 7.0
+              },
+              {
+                "id": "476804",
+                "reference": 2.9,
+                "value": 3.0
+              },
+              {
+                "id": "533991",
+                "reference": 0.0,
+                "value": 6.0
+              },
+              {
+                "id": "718997",
+                "reference": 3.0,
+                "value": 4.0
+              },
+              {
+                "id": "722542",
+                "reference": 2.8,
+                "value": 5.0
+              },
+              {
+                "id": "6900808",
+                "reference": 8.5,
+                "value": 5.0
+              },
+              {
+                "id": "711958",
+                "reference": 1.6,
+                "value": 2.0
+              },
+              {
+                "id": "714125",
+                "reference": 3.9,
+                "value": 4.0
+              },
+              {
+                "id": "705466",
+                "reference": 3.2,
+                "value": 4.0
+              },
+              {
+                "id": "5694316",
+                "reference": 3.6,
+                "value": 4.0
+              },
+              {
+                "id": "737724",
+                "reference": 3.7,
+                "value": 4.0
+              },
+              {
+                "id": "729777",
+                "reference": 4.6,
+                "value": 5.0
+              },
+              {
+                "id": "6074372",
+                "reference": 2.5,
+                "value": 3.0
+              },
+              {
+                "id": "6074745",
+                "reference": 4.0,
+                "value": 5.0
+              },
+              {
+                "id": "731993",
+                "reference": 4.8,
+                "value": 5.0
+              },
+              {
+                "id": "705441",
+                "reference": 4.3,
+                "value": 4.0
+              },
+              {
+                "id": "5693036",
+                "reference": 3.5,
+                "value": 4.0
+              },
+              {
+                "id": "710831",
+                "reference": 3.9,
+                "value": 4.0
+              },
+              {
+                "id": "699281",
+                "reference": 4.5,
+                "value": 4.0
+              },
+              {
+                "id": "726173",
+                "reference": 3.4,
+                "value": 5.0
+              },
+              {
+                "id": "713266",
+                "reference": 3.8,
+                "value": 5.0
+              },
+              {
+                "id": "705663",
+                "reference": 4.3,
+                "value": 4.0
+              },
+              {
+                "id": "6726392",
+                "reference": 3.4,
+                "value": 4.0
+              },
+              {
+                "id": "737721",
+                "reference": 3.7,
+                "value": 4.0
+              },
+              {
+                "id": "7211681",
+                "reference": 4.1,
+                "value": 4.0
+              },
+              {
+                "id": "712652",
+                "reference": 4.7,
+                "value": 5.0
+              },
+              {
+                "id": "703334",
+                "reference": 5.0,
+                "value": 5.0
+              },
+              {
+                "id": "387834",
+                "reference": 4.0,
+                "value": 6.0
+              },
+              {
+                "id": "399018",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "399397",
+                "reference": 4.1,
+                "value": 5.0
+              },
+              {
+                "id": "409209",
+                "reference": 2.2,
+                "value": 3.0
+              },
+              {
+                "id": "388659",
+                "reference": 4.7,
+                "value": 5.0
+              },
+              {
+                "id": "394342",
+                "reference": 6.0,
+                "value": 7.0
+              },
+              {
+                "id": "398838",
+                "reference": 0.0,
+                "value": 9.0
+              },
+              {
+                "id": "513741",
+                "reference": 4.0,
+                "value": 4.0
+              },
+              {
+                "id": "389065",
+                "reference": 6.3,
+                "value": 6.0
+              },
+              {
+                "id": "398185",
+                "reference": 4.8,
+                "value": 6.0
+              },
+              {
+                "id": "396070",
+                "reference": 2.9,
+                "value": 3.0
+              },
+              {
+                "id": "516859",
+                "reference": 4.4,
+                "value": 5.0
+              },
+              {
+                "id": "390673",
+                "reference": 2.6,
+                "value": 6.0
+              },
+              {
+                "id": "392937",
+                "reference": 0.0,
+                "value": 9.0
+              },
+              {
+                "id": "387840",
+                "reference": 16.6,
+                "value": 12.0
+              },
+              {
+                "id": "398830",
+                "reference": 7.5,
+                "value": 9.0
+              },
+              {
+                "id": "398633",
+                "reference": 0.0,
+                "value": 8.0
+              },
+              {
+                "id": "448621",
+                "reference": 2.9,
+                "value": 6.0
+              },
+              {
+                "id": "396964",
+                "reference": 3.0,
+                "value": 3.0
+              },
+              {
+                "id": "388295",
+                "reference": 8.5,
+                "value": 9.0
+              },
+              {
+                "id": "395113",
+                "reference": 9.7,
+                "value": 10.0
+              },
+              {
+                "id": "541943",
+                "reference": 12.0,
+                "value": 11.0
+              },
+              {
+                "id": "6853288",
+                "reference": 2.9,
+                "value": 3.0
+              },
+              {
+                "id": "399287",
+                "reference": 8.8,
+                "value": 8.0
+              },
+              {
+                "id": "397005",
+                "reference": 0.0,
+                "value": 8.0
+              },
+              {
+                "id": "6370432",
+                "reference": 5.2,
+                "value": 8.0
+              },
+              {
+                "id": "402640",
+                "reference": 4.0,
+                "value": 4.0
+              },
+              {
+                "id": "6110004",
+                "reference": 3.5,
+                "value": 3.0
+              },
+              {
+                "id": "7710613",
+                "reference": 5.2,
+                "value": 6.0
+              }
+            ],
+            "sample": {
+              "area": [
+                365000,
+                6370000,
+                740000,
+                6635000
+              ],
+              "crs": "EPSG:3301"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://livekluster.ehr.ee/api/building/v2/buildingData",
+              "unit": "m"
+            },
+            "by": "checker-second",
+            "expect": [
+              -2.0,
+              2.0
+            ],
+            "objects": 188,
+            "on": "2026-12-22",
+            "result": "Buildings of type 10, 20 or 50, none of them among those of the first measurement, against the height (korgus) of the same building in the Estonian building register, joined on ehr_gid. Zeros drawn at random from all zeros in the layer over the whole country, in three draws, others in four areas (Viljandi, the north-east, Haapsalu and Saaremaa): of the 115 zeros with a height in the register, 114 are 2.5 m high or more and 1 lies within 2 m of 0; of 73 buildings with another value, 66 differ by at most 2 m from the register. The rows are all of them.",
+            "rows": [
+              {
+                "id": "7808807",
+                "reference": 7.5,
+                "value": 0.0
+              },
+              {
+                "id": "7673209",
+                "reference": 3.6,
+                "value": 0.0
+              },
+              {
+                "id": "7687004",
+                "reference": 5.5,
+                "value": 0.0
+              },
+              {
+                "id": "7672930",
+                "reference": 20.4,
+                "value": 0.0
+              },
+              {
+                "id": "7886564",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7680611",
+                "reference": 4.6,
+                "value": 0.0
+              },
+              {
+                "id": "7670950",
+                "reference": 6.2,
+                "value": 0.0
+              },
+              {
+                "id": "7826083",
+                "reference": 5.3,
+                "value": 0.0
+              },
+              {
+                "id": "485812",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "7825526",
+                "reference": 8.5,
+                "value": 0.0
+              },
+              {
+                "id": "7908629",
+                "reference": 6.3,
+                "value": 0.0
+              },
+              {
+                "id": "7899668",
+                "reference": 6.8,
+                "value": 0.0
+              },
+              {
+                "id": "7677665",
+                "reference": 8.4,
+                "value": 0.0
+              },
+              {
+                "id": "7685730",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7682291",
+                "reference": 3.8,
+                "value": 0.0
+              },
+              {
+                "id": "7771508",
+                "reference": 7.3,
+                "value": 0.0
+              },
+              {
+                "id": "7680087",
+                "reference": 4.4,
+                "value": 0.0
+              },
+              {
+                "id": "7682268",
+                "reference": 8.4,
+                "value": 0.0
+              },
+              {
+                "id": "7861899",
+                "reference": 9.3,
+                "value": 0.0
+              },
+              {
+                "id": "7867265",
+                "reference": 8.1,
+                "value": 0.0
+              },
+              {
+                "id": "7808812",
+                "reference": 3.7,
+                "value": 0.0
+              },
+              {
+                "id": "7888849",
+                "reference": 8.2,
+                "value": 0.0
+              },
+              {
+                "id": "7668663",
+                "reference": 3.6,
+                "value": 0.0
+              },
+              {
+                "id": "7827517",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7912553",
+                "reference": 3.5,
+                "value": 0.0
+              },
+              {
+                "id": "7683324",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7827155",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7804412",
+                "reference": 5.5,
+                "value": 0.0
+              },
+              {
+                "id": "7904225",
+                "reference": 8.3,
+                "value": 0.0
+              },
+              {
+                "id": "7677663",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7676503",
+                "reference": 8.5,
+                "value": 0.0
+              },
+              {
+                "id": "7883844",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7893401",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7676765",
+                "reference": 8.4,
+                "value": 0.0
+              },
+              {
+                "id": "6589667",
+                "reference": 4.0,
+                "value": 0.0
+              },
+              {
+                "id": "7656029",
+                "reference": 7.1,
+                "value": 0.0
+              },
+              {
+                "id": "7871509",
+                "reference": 8.8,
+                "value": 0.0
+              },
+              {
+                "id": "7670306",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "7681297",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "7682225",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "7677734",
+                "reference": 5.7,
+                "value": 0.0
+              },
+              {
+                "id": "7791436",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "7678138",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "7674033",
+                "reference": 6.6,
+                "value": 0.0
+              },
+              {
+                "id": "7826696",
+                "reference": 2.5,
+                "value": 0.0
+              },
+              {
+                "id": "7827242",
+                "reference": 4.7,
+                "value": 0.0
+              },
+              {
+                "id": "7912564",
+                "reference": 3.0,
+                "value": 0.0
+              },
+              {
+                "id": "7686679",
+                "reference": 4.8,
+                "value": 0.0
+              },
+              {
+                "id": "7677051",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7680096",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7672773",
+                "reference": 5.8,
+                "value": 0.0
+              },
+              {
+                "id": "9037095",
+                "reference": 6.9,
+                "value": 0.0
+              },
+              {
+                "id": "85707",
+                "reference": 7.4,
+                "value": 8.0
+              },
+              {
+                "id": "83994",
+                "reference": 7.1,
+                "value": 7.0
+              },
+              {
+                "id": "81305",
+                "reference": 3.2,
+                "value": 3.0
+              },
+              {
+                "id": "84937",
+                "reference": 3.1,
+                "value": 5.0
+              },
+              {
+                "id": "84963",
+                "reference": 3.5,
+                "value": 4.0
+              },
+              {
+                "id": "81455",
+                "reference": 7.5,
+                "value": 8.0
+              },
+              {
+                "id": "85134",
+                "reference": 11.0,
+                "value": 9.0
+              },
+              {
+                "id": "291688",
+                "reference": 15.0,
+                "value": 15.0
+              },
+              {
+                "id": "293519",
+                "reference": 12.4,
+                "value": 13.0
+              },
+              {
+                "id": "293960",
+                "reference": 4.6,
+                "value": 5.0
+              },
+              {
+                "id": "1508",
+                "reference": 2.5,
+                "value": 4.0
+              },
+              {
+                "id": "192415",
+                "reference": 2.6,
+                "value": 6.0
+              },
+              {
+                "id": "191999",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "190678",
+                "reference": 5.4,
+                "value": 6.0
+              },
+              {
+                "id": "192033",
+                "reference": 2.9,
+                "value": 7.0
+              },
+              {
+                "id": "190683",
+                "reference": 6.7,
+                "value": 7.0
+              },
+              {
+                "id": "174512",
+                "reference": 6.5,
+                "value": 8.0
+              },
+              {
+                "id": "172747",
+                "reference": 5.5,
+                "value": 6.0
+              },
+              {
+                "id": "170326",
+                "reference": 6.0,
+                "value": 7.0
+              },
+              {
+                "id": "170509",
+                "reference": 7.3,
+                "value": 8.0
+              },
+              {
+                "id": "171699",
+                "reference": 7.8,
+                "value": 9.0
+              },
+              {
+                "id": "7678370",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7861725",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7678478",
+                "reference": 3.4,
+                "value": 0.0
+              },
+              {
+                "id": "7681520",
+                "reference": 5.1,
+                "value": 0.0
+              },
+              {
+                "id": "7811165",
+                "reference": 6.6,
+                "value": 0.0
+              },
+              {
+                "id": "7911717",
+                "reference": 6.1,
+                "value": 0.0
+              },
+              {
+                "id": "7677741",
+                "reference": 3.7,
+                "value": 0.0
+              },
+              {
+                "id": "7687589",
+                "reference": 6.6,
+                "value": 0.0
+              },
+              {
+                "id": "7678512",
+                "reference": 9.1,
+                "value": 0.0
+              },
+              {
+                "id": "7825492",
+                "reference": 8.4,
+                "value": 0.0
+              },
+              {
+                "id": "7678334",
+                "reference": 5.8,
+                "value": 0.0
+              },
+              {
+                "id": "7673212",
+                "reference": 7.5,
+                "value": 0.0
+              },
+              {
+                "id": "7913306",
+                "reference": 4.2,
+                "value": 0.0
+              },
+              {
+                "id": "7774188",
+                "reference": 7.5,
+                "value": 0.0
+              },
+              {
+                "id": "7670657",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7811783",
+                "reference": 3.1,
+                "value": 0.0
+              },
+              {
+                "id": "7678509",
+                "reference": 7.1,
+                "value": 0.0
+              },
+              {
+                "id": "7827192",
+                "reference": 7.3,
+                "value": 0.0
+              },
+              {
+                "id": "7827516",
+                "reference": 3.5,
+                "value": 0.0
+              },
+              {
+                "id": "7826645",
+                "reference": 7.3,
+                "value": 0.0
+              },
+              {
+                "id": "7867768",
+                "reference": 5.3,
+                "value": 0.0
+              },
+              {
+                "id": "7826698",
+                "reference": 2.5,
+                "value": 0.0
+              },
+              {
+                "id": "7902876",
+                "reference": 5.8,
+                "value": 0.0
+              },
+              {
+                "id": "7675829",
+                "reference": 4.0,
+                "value": 0.0
+              },
+              {
+                "id": "9020996",
+                "reference": 4.1,
+                "value": 4.0
+              },
+              {
+                "id": "101427",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "8661668",
+                "reference": 11.0,
+                "value": 11.0
+              },
+              {
+                "id": "5386957",
+                "reference": 8.8,
+                "value": 8.0
+              },
+              {
+                "id": "89322",
+                "reference": 6.9,
+                "value": 8.0
+              },
+              {
+                "id": "9641705",
+                "reference": 8.7,
+                "value": 9.0
+              },
+              {
+                "id": "8660740",
+                "reference": 4.1,
+                "value": 4.0
+              },
+              {
+                "id": "8548447",
+                "reference": 6.9,
+                "value": 7.0
+              },
+              {
+                "id": "9058155",
+                "reference": 18.3,
+                "value": 19.0
+              },
+              {
+                "id": "8725096",
+                "reference": 2.6,
+                "value": 3.0
+              },
+              {
+                "id": "83340",
+                "reference": 8.5,
+                "value": 10.0
+              },
+              {
+                "id": "99926",
+                "reference": 5.3,
+                "value": 4.0
+              },
+              {
+                "id": "8985375",
+                "reference": 5.9,
+                "value": 6.0
+              },
+              {
+                "id": "91942",
+                "reference": 13.7,
+                "value": 14.0
+              },
+              {
+                "id": "8946873",
+                "reference": 7.0,
+                "value": 7.0
+              },
+              {
+                "id": "9138238",
+                "reference": 2.1,
+                "value": 2.0
+              },
+              {
+                "id": "87929",
+                "reference": 18.3,
+                "value": 18.0
+              },
+              {
+                "id": "6123794",
+                "reference": 11.7,
+                "value": 12.0
+              },
+              {
+                "id": "8660700",
+                "reference": 8.5,
+                "value": 9.0
+              },
+              {
+                "id": "6131590",
+                "reference": 7.6,
+                "value": 8.0
+              },
+              {
+                "id": "6130173",
+                "reference": 4.8,
+                "value": 5.0
+              },
+              {
+                "id": "512055",
+                "reference": 2.8,
+                "value": 6.0
+              },
+              {
+                "id": "4302936",
+                "reference": 3.3,
+                "value": 3.0
+              },
+              {
+                "id": "296177",
+                "reference": 4.3,
+                "value": 4.0
+              },
+              {
+                "id": "298199",
+                "reference": 5.7,
+                "value": 6.0
+              },
+              {
+                "id": "283024",
+                "reference": 7.0,
+                "value": 7.0
+              },
+              {
+                "id": "6130356",
+                "reference": 7.5,
+                "value": 7.0
+              },
+              {
+                "id": "294740",
+                "reference": 7.4,
+                "value": 7.0
+              },
+              {
+                "id": "197192",
+                "reference": 5.0,
+                "value": 6.0
+              },
+              {
+                "id": "192202",
+                "reference": 6.6,
+                "value": 7.0
+              },
+              {
+                "id": "191985",
+                "reference": 2.3,
+                "value": 4.0
+              },
+              {
+                "id": "191560",
+                "reference": 6.8,
+                "value": 6.0
+              },
+              {
+                "id": "195335",
+                "reference": 5.4,
+                "value": 5.0
+              },
+              {
+                "id": "195546",
+                "reference": 2.2,
+                "value": 4.0
+              },
+              {
+                "id": "186890",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "195543",
+                "reference": 5.5,
+                "value": 6.0
+              },
+              {
+                "id": "195119",
+                "reference": 6.3,
+                "value": 7.0
+              },
+              {
+                "id": "192068",
+                "reference": 7.1,
+                "value": 7.0
+              },
+              {
+                "id": "193837",
+                "reference": 6.3,
+                "value": 6.0
+              },
+              {
+                "id": "181576",
+                "reference": 7.0,
+                "value": 7.0
+              },
+              {
+                "id": "182322",
+                "reference": 12.0,
+                "value": 16.0
+              },
+              {
+                "id": "169636",
+                "reference": 7.7,
+                "value": 8.0
+              },
+              {
+                "id": "475078",
+                "reference": 0.0,
+                "value": 7.0
+              },
+              {
+                "id": "8673042",
+                "reference": 6.4,
+                "value": 7.0
+              },
+              {
+                "id": "8168994",
+                "reference": 5.0,
+                "value": 5.0
+              },
+              {
+                "id": "8672899",
+                "reference": 5.8,
+                "value": 6.0
+              },
+              {
+                "id": "539693",
+                "reference": 6.9,
+                "value": 7.0
+              },
+              {
+                "id": "183363",
+                "reference": 16.8,
+                "value": 20.0
+              },
+              {
+                "id": "189881",
+                "reference": 6.0,
+                "value": 5.0
+              },
+              {
+                "id": "175822",
+                "reference": 9.7,
+                "value": 5.0
+              },
+              {
+                "id": "8673065",
+                "reference": 6.7,
+                "value": 7.0
+              },
+              {
+                "id": "6473371",
+                "reference": 4.4,
+                "value": 4.0
+              },
+              {
+                "id": "7819961",
+                "reference": 1.8,
+                "value": 0.0
+              },
+              {
+                "id": "7690307",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "7811120",
+                "reference": 4.3,
+                "value": 0.0
+              },
+              {
+                "id": "7686673",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7687896",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7679762",
+                "reference": 6.7,
+                "value": 0.0
+              },
+              {
+                "id": "7860605",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "7677858",
+                "reference": 7.5,
+                "value": 0.0
+              },
+              {
+                "id": "7678567",
+                "reference": 6.5,
+                "value": 0.0
+              },
+              {
+                "id": "7899080",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "9037071",
+                "reference": 8.4,
+                "value": 0.0
+              },
+              {
+                "id": "7826642",
+                "reference": 5.8,
+                "value": 0.0
+              },
+              {
+                "id": "7673321",
+                "reference": 5.5,
+                "value": 0.0
+              },
+              {
+                "id": "7673631",
+                "reference": 4.9,
+                "value": 0.0
+              },
+              {
+                "id": "7680007",
+                "reference": 7.4,
+                "value": 0.0
+              },
+              {
+                "id": "7687995",
+                "reference": 4.7,
+                "value": 0.0
+              },
+              {
+                "id": "7672781",
+                "reference": 8.3,
+                "value": 0.0
+              },
+              {
+                "id": "7678516",
+                "reference": 4.4,
+                "value": 0.0
+              },
+              {
+                "id": "7681608",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7897573",
+                "reference": 4.8,
+                "value": 0.0
+              },
+              {
+                "id": "7921847",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "7825621",
+                "reference": 4.5,
+                "value": 0.0
+              },
+              {
+                "id": "596190",
+                "reference": 4.1,
+                "value": 0.0
+              },
+              {
+                "id": "7683635",
+                "reference": 3.1,
+                "value": 0.0
+              },
+              {
+                "id": "7876062",
+                "reference": 20.0,
+                "value": 0.0
+              },
+              {
+                "id": "7778222",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7812111",
+                "reference": 4.6,
+                "value": 0.0
+              },
+              {
+                "id": "7687997",
+                "reference": 3.3,
+                "value": 0.0
+              },
+              {
+                "id": "7682654",
+                "reference": 4.6,
+                "value": 0.0
+              },
+              {
+                "id": "7911652",
+                "reference": 4.8,
+                "value": 0.0
+              },
+              {
+                "id": "7894855",
+                "reference": 5.0,
+                "value": 0.0
+              },
+              {
+                "id": "7667887",
+                "reference": 6.7,
+                "value": 0.0
+              },
+              {
+                "id": "7826629",
+                "reference": 7.7,
+                "value": 0.0
+              },
+              {
+                "id": "7679103",
+                "reference": 4.0,
+                "value": 0.0
+              },
+              {
+                "id": "7912807",
+                "reference": 3.4,
+                "value": 0.0
+              },
+              {
+                "id": "7677682",
+                "reference": 4.3,
+                "value": 0.0
+              },
+              {
+                "id": "7827512",
+                "reference": 4.6,
+                "value": 0.0
+              },
+              {
+                "id": "7680393",
+                "reference": 7.8,
+                "value": 0.0
+              },
+              {
+                "id": "7807883",
+                "reference": 5.9,
+                "value": 0.0
+              }
+            ],
+            "sample": {
+              "area": [
+                365000,
+                6370000,
+                740000,
+                6635000
+              ],
+              "crs": "EPSG:3301"
+            }
+          }
+        }
+      },
+      "properties.roof_height.unit": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "building maximum height value (calculated from DTM, in full meters)"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "10 – dwelling or public building 20 – subsidiary building or production facility 30 – foundation 40 – ruins 50 – building under construction"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {
+      "roof_height": {
+        "from": "korgus_m",
+        "missing": [
+          0
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "field": "tyyp",
+      "map": {
+        "10": "existing",
+        "20": "existing",
+        "50": "under_construction"
+      }
+    }
+  },
+  "label": {"nl": "Gebouwen (Estland, ETAK)"},
+  "name": {
+    "en": "Buildings (Estonia, ETAK)",
+    "et": "Hooned (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

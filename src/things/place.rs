@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
-use super::kinds::{Kind, Kinds};
+use super::kinds::{without_revision, Kind, Kinds};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
@@ -186,14 +186,10 @@ struct Here {
     contents: HashMap<(String, String, u64), Uuid>,
 }
 
-fn kind_name(kind: &str) -> String {
-    kind.split('@').next().unwrap_or(kind).to_string()
-}
-
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
         let o = t.record.origin.as_ref()?;
-        let kind = kind_name(&t.kind);
+        let kind = without_revision(&t.kind).to_string();
         match (&o.source, t.stable) {
             (Some(source), true) => self.ids.get(&(kind, o.layer.clone(), source.clone())).copied(),
             _ => self.contents.get(&(kind, o.layer.clone(), o.content)).copied(),
@@ -241,11 +237,7 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn shape_look(kind: &Kind, r: &Record, looks: &Looks) -> Look {
-    let term = |p: &str| match r.effective(p) {
-        Some(Value::Term(t)) => Some(t.clone()),
-        _ => None,
-    };
-    looks.look(&kind.kind, View::Shape, status_of(r), &term)
+    looks.look(&kind.kind, View::Shape, status_of(r), &|p| r.effective(p).cloned())
 }
 
 pub(crate) fn wear(e: &mut EntityType, look: &Look) {
@@ -265,7 +257,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -341,7 +333,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut used: BTreeMap<String, Kind> = BTreeMap::new();
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-    let called = request.form.name.get(language).or_else(|| request.form.name.get("en")).cloned().unwrap_or_else(|| request.form.id.clone());
+    let called = request.form.called(language).to_owned();
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
@@ -543,7 +535,7 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
     for e in doc.entities() {
         let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
         if let Read::Thing(r) = Record::decode(data) {
-            let kind = kind_name(&r.kind);
+            let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {

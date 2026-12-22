@@ -41,7 +41,7 @@ fn step_one_sources_give_values_known_from_outside() {
 
     let trees = delivered("lyon-trees", &kinds);
     let tree = one(&trees, "209181");
-    assert_eq!(tree.kind, "tree@5");
+    assert_eq!(tree.kind, "tree@6");
     assert!((metres(&tree.properties["height"]) - 6.0).abs() < 1e-9);
     assert!((metres(&tree.properties["crown_diameter"]) - 3.0).abs() < 1e-9);
     assert!(matches!(tree.parts.as_slice(), [p] if matches!(p.geometry, Geometry::Point(_))));

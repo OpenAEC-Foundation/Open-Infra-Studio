@@ -333,7 +333,7 @@ fn read(handles: &[Handle]) -> Result<Option<Chosen>, String> {
             let meaning = here.as_ref().zip(r.origin.as_ref()).and_then(|(f, o)| f.meaning(&o.layer));
             let mut rows = rows_of(k, list, &|p| meaning.is_none_or(|m| m.properties.contains_key(p)));
             let known = PANEL.lock().unwrap().present.iter().find(|p| p.form == form).map(|p| p.name.clone());
-            let source = known.or_else(|| here.as_ref().and_then(|f| f.name.get(draft::language()).or_else(|| f.name.get("en")).cloned())).unwrap_or_default();
+            let source = known.or_else(|| here.as_ref().map(|f| f.called(draft::language()).to_owned())).unwrap_or_default();
             details(&mut rows, &shown, k, r, &source);
             let quality = quality_of(r)?;
             let source = r.origin.as_ref().and_then(|o| o.source.clone()).unwrap_or_default();

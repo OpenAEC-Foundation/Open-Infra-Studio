@@ -128,8 +128,7 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
     for present in &mut out {
         present.count = present.things.len();
         present.name = copies::form_here(&present.form, kinds)?
-            .and_then(|f| f.name.get(language()).or_else(|| f.name.get("en")).cloned())
-            .unwrap_or_else(|| present.form.clone());
+            .map_or_else(|| present.form.clone(), |f| f.called(language()).to_owned());
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
     Ok(out)

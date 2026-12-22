@@ -509,7 +509,7 @@ For the command line, scripts and automation:
 | NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
 | IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee]` |
 | Civiel tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
-| Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew |
+| Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew. `GIS_IMPORT_REMOVE FOLDERS` takes the folder names of a PC out of an older drawing |
 | Help | `GIS_HELP`, `CIV_HELP` |
 
 Command names are English. The older Dutch names of the same commands keep working as aliases, so existing scripts, macros and agents run unchanged; [`src/commands.rs`](src/commands.rs) lists every alias with the command it runs.
@@ -665,6 +665,9 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - GWSW-HydX column codes as in the test set of `nens/hydxlib` (Stichting RIONED, GWSW-Hyd).
 - 3D BAG: 3D geoinformation group, TU Delft, CC BY 4.0 (api.3dbag.nl).
 - Aerial photos: Beeldmateriaal.nl via PDOK, CC BY 4.0.
+- The spot heights kept as proof in [`br-saopaulo-spot-height.json`](assets/forms/br-saopaulo-spot-height.json): Prefeitura do Município de São Paulo, GeoSampa. They stay under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- The parish corners kept as proof in [`lisbon-parish.json`](assets/forms/lisbon-parish.json): Fonte: Direção-Geral do Território (DGT), CAOP, a selection of 60 corners, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- The tree positions kept as proof in [`co-sopo-tree.json`](assets/forms/co-sopo-tree.json): Alcaldía de Sopó, Cundinamarca. They stay under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - BRO cone penetration tests and boreholes (Basisregistratie Ondergrond, TNO): open data (CC0), via publiek.broservices.nl.
 
 Licence: GPL-3.0-only ([LICENSE](LICENSE)), the same as the Open CAD Studio plugin API.

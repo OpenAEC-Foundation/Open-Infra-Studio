@@ -2,6 +2,8 @@
   "form": 1,
   "id": "swisstopo-swissimage",
   "revision": 2,
+  "label": {"en": "SWISSIMAGE 10 cm", "nl": "SWISSIMAGE-luchtfoto 10 cm (Zwitserland)"},
+  "finest": 0.1,
   "name": {
     "en": "swisstopo SWISSIMAGE 10 cm (Switzerland, LV95)"
   },
@@ -64,6 +66,7 @@
   ],
   "axis_order": "auto",
   "limits": {},
+  "countries": ["CH"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

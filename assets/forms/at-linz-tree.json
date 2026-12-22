@@ -1,0 +1,214 @@
+{
+  "attribution": "Stadt Linz, data.linz.gv.at (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-last",
+    "checked": "2026-12-22T11:07:36.658933334+01:00",
+    "digest": "5ead9dc342448010",
+    "expect": {
+      "count": [
+        93,
+        93
+      ],
+      "values": [
+        {
+          "equals": 17.0,
+          "id": "1209/021",
+          "property": "height",
+          "tolerance": 0
+        },
+        {
+          "equals": 2.6,
+          "id": "1209/021",
+          "property": "trunk_circumference",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "Acer pseudoplatanus",
+          "id": "1209/021",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "839/028a",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "73627 346812",
+          "id": "1209/021",
+          "property": "position",
+          "tolerance": 1.0
+        }
+      ]
+    },
+    "result": "93 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        73544,
+        346776,
+        73744,
+        346976
+      ],
+      "crs": "EPSG:31255"
+    }
+  },
+  "coverage": {
+    "box": [
+      14.23,
+      48.21,
+      14.4,
+      48.36
+    ]
+  },
+  "countries": ["AT"],
+  "delivery": "objects",
+  "filled_by": "agent-s2",
+  "form": 1,
+  "id": "at-linz-tree",
+  "layers": [
+    {
+      "name": "Baumkataster.csv"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field BaumNr",
+        "except": {
+          "against": {
+            "address": "https://data.linz.gv.at/katalog/umwelt/baumkataster/Baumkataster.csv"
+          },
+          "by": "checker-eu",
+          "objects": 27004,
+          "on": "2026-12-22",
+          "result": "Of the 27,004 rows, 556/011 stands for two different trees 98 m apart (a Tilia cordata of 25 m and a Sophora of 4 m) and 916/008 is one tree given twice; every other pair of Flaeche and BaumNr is unique. Where both come in one delivery only the first arrives, the user is told, and the delivery counts as incomplete: it is placed only when the user asks for it.",
+          "sample": {
+            "area": [
+              69000,
+              349000,
+              75000,
+              357000
+            ],
+            "crs": "EPSG:31255"
+          }
+        },
+        "says": "BaumNr"
+      },
+      "kind": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Alle von der Stadt Linz betreuten Bäume mit Informationen zu Gattung, Art, Sorte, Höhe (Meter),"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Schirmdurchmesser (Meter)"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Schirmdurchmesser (Meter)"
+      },
+      "properties.height": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Höhe (Meter)"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Höhe (Meter)"
+      },
+      "properties.species": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Informationen zu Gattung, Art, Sorte"
+      },
+      "properties.species.missing": {
+        "at": "field Gattung",
+        "says": "nicht bestimmt"
+      },
+      "properties.trunk_circumference": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Stammumfang (Zentimeter)"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Stammumfang (Zentimeter)"
+      },
+      "status": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "Alle von der Stadt Linz betreuten Bäume mit Informationen zu Gattung, Art, Sorte, Höhe (Meter),"
+      }
+    },
+    "identifier": [
+      "Flaeche",
+      "BaumNr"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "properties": {
+      "crown_diameter": {
+        "from": "Schirmdurchmesser",
+        "unit": "m"
+      },
+      "height": {
+        "from": "Hoehe",
+        "unit": "m"
+      },
+      "species": {
+        "missing": [
+          "nicht bestimmt nicht bestimmt"
+        ],
+        "template": "{Gattung} {Art}"
+      },
+      "trunk_circumference": {
+        "from": "Stammumfang",
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Bomen (Linz)"},
+  "name": {
+    "de": "Baumkataster (Linz)",
+    "en": "Trees of the City of Linz"
+  },
+  "provider": "Stadt Linz",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+        "says": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.gv.at/api/hub/search/datasets/f660cf3f-afa9-4816-aafb-0098a36ca57d",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.linz.gv.at/katalog/umwelt/baumkataster/Baumkataster.csv"
+}

@@ -452,6 +452,44 @@ impl Ground {
         None
     }
 
+    pub fn lay(&mut self, t: [XY; 3]) -> Option<Vec<[P3; 3]>> {
+        let (lo, hi) = plan_box(&t);
+        let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
+        let (eps, min_area) = (size * 1e-9, size * size * 1e-12);
+        let poly = if area_centroid(&t).0 >= 0.0 { t.to_vec() } else { vec![t[0], t[2], t[1]] };
+        let whole = area_centroid(&poly).0;
+        let (mut covered, mut pieces, mut used) = (0.0, Vec::new(), Vec::new());
+        for (s, (_, deliveries)) in self.sets.iter().enumerate() {
+            for (i, d) in deliveries.iter().enumerate() {
+                for u in d.tin.triangles_near(lo, hi) {
+                    let corners = d.tin.corners(u);
+                    let common = clip_to_triangle(&poly, corners.map(|p| [p[0], p[1]]), eps);
+                    if common.len() < 3 {
+                        continue;
+                    }
+                    let (area, centre) = area_centroid(&common);
+                    let above = self.sets[..s].iter().flat_map(|(_, d)| d).chain(&deliveries[..i]).any(|e| e.tin.height(centre).is_some());
+                    if above {
+                        continue;
+                    }
+                    covered += area;
+                    if area <= min_area {
+                        continue;
+                    }
+                    let plane = Plane::of(corners);
+                    pieces.extend((1..common.len() - 1).map(|k| [common[0], common[k], common[k + 1]].map(|p| [p[0], p[1], plane.z(p)])));
+                    used.push((s, i));
+                }
+            }
+        }
+        for (s, i) in used {
+            if self.used.insert((s, i)) {
+                self.references.add(self.sets[s].1[i].tin.reference.clone());
+            }
+        }
+        (covered >= whole * (1.0 - 1e-6) - size * size * 1e-9).then_some(pieces)
+    }
+
     pub fn reset(&mut self) {
         self.used.clear();
         self.references = HeightReferences::default();
