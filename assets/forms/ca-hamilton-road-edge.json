@@ -1,10 +1,10 @@
 {
-  "attribution": "City of Hamilton",
+  "attribution": "Contains public sector Data made available under the City of Hamilton’s Open Data Licence",
   "axis_order": "auto",
   "check": {
-    "by": "checker-w2-images-east",
-    "checked": "2026-12-22T13:53:47.245589335+01:00",
-    "digest": "3dce0ed0c9e88815",
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T18:27:13.546080673+01:00",
+    "digest": "454ffa772ef93fe3",
     "expect": {
       "values": [
         {
@@ -151,11 +151,11 @@
       },
       "copies": {
         "at": "page https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
-        "says": "You may copy, modif"
+        "says": "You may copy, modify, publish, translate, adapt, distribute or otherwise use the Data in any medium, mode or format for any lawful purpose."
       },
       "public_sample": {
         "at": "page https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
-        "says": "You may copy, modif"
+        "says": "You may copy, modify, publish, translate, adapt, distribute or otherwise use the Data in any medium, mode or format for any lawful purpose."
       }
     },
     "public_sample": "yes",
