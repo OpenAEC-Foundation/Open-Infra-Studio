@@ -1442,6 +1442,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
             fields: Vec::new(),
             crs: g.crs.clone(),
             position: g.position.clone(),
+            routes_without_grid: Vec::new(),
             quality: g.form.meaning(&g.layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
             updated: g.updated.clone().unwrap_or_default(),
             said: originals::Said::of(g.form.meaning(&g.layer)),
@@ -1536,6 +1537,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
 }
 
 pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
+    Placement::for_command(|| drawn_again(ids))
+}
+
+fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let here = Here::read()?;
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
     let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
@@ -1543,6 +1548,8 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let mut writes = Vec::new();
     let mut without = 0usize;
     let mut unclear: Vec<String> = Vec::new();
+    let mut beside_neighbours = 0usize;
+    let mut shortfalls: BTreeSet<String> = BTreeSet::new();
     for t in here.things.iter().filter(|t| erased(t) && (ids.is_empty() || ids.contains(&t.id))) {
         let Some((delivery, row)) = here.rows_of.get(&t.id).copied() else {
             without += 1;
@@ -1586,8 +1593,11 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let placement = Placement::start();
         let transform = form.placing(&layer, &placement, crs.as_str().into(), &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-        if let Some(shortfall) = placement.shortfall(&site.crs) {
-            return Err(format!("{} · {} {shortfall}", header.form, tr("Niet opnieuw getekend, omdat het correctiegrid voor de juiste plek er niet is; de objecten zouden naast hun buren komen te staan.", "Not drawn again, because the correction grid for the right position is not here; the objects would stand beside their neighbours.")));
+        let as_its_neighbours = || placement.routes().iter().all(|route| header.routes_without_grid.contains(route));
+        if let Some(shortfall) = placement.shortfall(&site.crs).filter(|_| !as_its_neighbours()) {
+            beside_neighbours += 1;
+            shortfalls.insert(format!("{}: {shortfall}", header.form));
+            continue;
         }
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
@@ -1652,13 +1662,15 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         writes.push((w, shape_lost));
     }
     let unclear_says = (!unclear.is_empty()).then(|| format!("{}: {}: {}.", tr("Niet opnieuw getekend omdat de levering niet zegt uit welke laag van het formulier ze kwamen en meer dan één laag past", "Not drawn again because the delivery does not say which layer of the form they came from and more than one layer fits"), objects(unclear.len()), unclear.join("; ")));
+    let grid_says = (beside_neighbours > 0).then(|| format!("{}: {}. {}", tr("Niet opnieuw getekend omdat het correctiegrid voor de juiste plek er niet is, zodat ze naast hun buren zouden komen te staan", "Not drawn again because the correction grid for the right position is not here, so they would stand beside their neighbours"), objects(beside_neighbours), shortfalls.into_iter().collect::<Vec<_>>().join(" ")));
+    let left_out: Vec<String> = unclear_says.into_iter().chain(grid_says).collect();
     if writes.is_empty() {
-        let says = match &unclear_says {
-            Some(says) => says.clone(),
-            None if without > 0 => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
-            None => tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string(),
+        let says = match left_out.as_slice() {
+            [_, ..] => left_out.join(" "),
+            [] if without > 0 => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
+            [] => tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string(),
         };
-        return Ok((json!({"redrawn": 0, "without": without, "unclear": unclear, "says": says}), says));
+        return Ok((json!({"redrawn": 0, "without": without, "unclear": unclear, "without_grid": beside_neighbours, "says": says}), says));
     }
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
@@ -1672,8 +1684,8 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     if without > 0 {
         says.push_str(&format!(". {without} {}", tr("konden niet: hun levering is niet meer te vinden", "could not: their delivery cannot be found anymore")));
     }
-    if let Some(unclear_says) = unclear_says {
-        says.push_str(&format!(". {unclear_says}"));
+    for reason in left_out {
+        says.push_str(&format!(". {}", reason.trim_end_matches('.')));
     }
-    Ok(followed.tell(json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "unclear": unclear, "change": seq, "says": says}), says))
+    Ok(followed.tell(json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "unclear": unclear, "without_grid": beside_neighbours, "change": seq, "says": says}), says))
 }

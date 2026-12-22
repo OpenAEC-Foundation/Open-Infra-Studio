@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -1465,6 +1465,13 @@ impl Placement {
     pub fn shortfall(&self, site_crs: &str) -> Option<String> {
         let missed_a_grid = self.0.tallies.lock().unwrap().iter().any(|t| t.waiting.load(Ordering::Relaxed) != usize::MAX);
         missed_a_grid.then(|| self.note(site_crs)).flatten()
+    }
+
+    pub fn routes(&self) -> BTreeSet<String> {
+        let tallies = self.0.tallies.lock().unwrap();
+        tallies.iter()
+            .flat_map(|t| t.routes.iter().zip(&t.points).filter(|(_, n)| n.load(Ordering::Relaxed) > 0).map(|(route, _)| format!("{} {} {} {}", t.from, t.to, route.accuracy.metres(), route.grids.join(" "))))
+            .collect()
     }
 
     pub fn note(&self, site_crs: &str) -> Option<String> {
