@@ -222,7 +222,6 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<u32>, bool) {
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
-    r.datum = datum_of(thing).0;
     r.origin = Some(origin);
     for (name, v) in &thing.properties {
         r.set(name, Layer::Supplied, v.clone());
@@ -242,7 +241,7 @@ pub(crate) struct Built {
 
 pub(crate) fn shape_look(kind: &Kind, r: &Record, looks: &Looks) -> Look {
     let term = |p: &str| match r.effective(p) {
-        Some(Value::Term(t)) => Some(t.clone()),
+        Some(Value::Text(t)) => Some(t.clone()),
         _ => None,
     };
     looks.look(&kind.kind, View::Shape, status_of(r), &term)
@@ -273,7 +272,8 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     }
     let parts = shape::parts(&geometry, &look.layer.name, radius);
     r.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = r.encode()?;
+    r.classed(kind);
+    let node = r.node(id)?;
     let ltscale = looks.paper(1.0);
     let shapes = parts
         .into_iter()
@@ -283,10 +283,10 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             let c = e.common_mut();
             c.linetype_scale = ltscale;
             c.extended_data.add_record(crate::identity::thing_part(id, p.part, p.ring, p.path));
-            c.extended_data.add_record(data.clone());
-            (p.part, p.ring, e)
+            node.onto(&mut e)?;
+            Ok((p.part, p.ring, e))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
@@ -541,8 +541,7 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
     let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(|h| supplier(&h.address) == ours);
     let mut found = Here::default();
     for e in doc.entities() {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
-        if let Read::Thing(r) = Record::decode(data) {
+        if let Some(Read::Thing(r)) = record::of(e) {
             let kind = kind_name(&r.kind);
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
@@ -597,9 +596,9 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             if let Some(o) = t.record.origin.as_mut() {
                 if o.row != row as u32 {
                     o.row = row as u32;
-                    let data = t.record.encode()?;
+                    let node = t.record.node(t.id)?;
                     for e in &mut t.shapes {
-                        e.common_mut().extended_data.upsert_record(data.clone());
+                        node.onto(e)?;
                     }
                 }
             }

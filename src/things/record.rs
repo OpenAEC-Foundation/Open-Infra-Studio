@@ -1,17 +1,17 @@
+mod node;
+mod packed;
+
 use std::collections::BTreeMap;
 
-use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 use uuid::Uuid;
 
 use crate::lang::tr;
 
-pub const APP: &str = "OPENINFRA_THING";
-pub const MARK: &str = "OIT1";
-pub const BUDGET: usize = 4096;
-const CHUNK: usize = 127;
+pub use node::{carried_by, is_store, of, take_from, Node, APP};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
     Supplied,
@@ -107,7 +107,6 @@ pub enum Value {
     Number(f64),
     Elevation(Elevation),
     Text(String),
-    Term(String),
     Table(Vec<Vec<Cell>>),
     Unknown(Reason),
 }
@@ -147,12 +146,14 @@ pub struct Record {
     pub rev: u32,
     pub fp: u64,
     pub status: Vec<(Layer, Status)>,
-    pub datum: Option<u32>,
     pub origin: Option<Origin>,
-    pub owner: Option<(Uuid, u32)>,
     pub properties: BTreeMap<String, Vec<(Layer, Value)>>,
     pub relations: Vec<(String, Target)>,
     pub measured: BTreeMap<String, Option<f64>>,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub others: Map<String, Json>,
+    #[serde(skip)]
+    pub members: Map<String, Json>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -164,7 +165,17 @@ pub enum Read {
 
 impl Record {
     pub fn new(kind: &str) -> Record {
-        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), datum: None, origin: None, owner: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new() }
+        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), others: Map::new(), members: Map::new() }
+    }
+
+    pub fn datum(&self) -> Option<u32> {
+        let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+        for (_, value) in self.properties.values().flatten() {
+            if let Value::Elevation(Elevation { datum: Some(datum), .. }) = value {
+                *count.entry(*datum).or_default() += 1;
+            }
+        }
+        count.into_iter().max_by_key(|(_, n)| *n).map(|(datum, _)| datum)
     }
 
     pub fn effective(&self, property: &str) -> Option<&Value> {
@@ -230,328 +241,6 @@ impl Record {
     pub fn layer_of(&self, property: &str) -> Option<Layer> {
         self.properties.get(property)?.iter().map(|(l, _)| *l).max()
     }
-
-    pub fn encode(&self) -> Result<ExtendedDataRecord, String> {
-        let mut r = ExtendedDataRecord::new(APP);
-        let mut put = |v: XDataValue| r.add_value(v);
-        put(XDataValue::String(MARK.into()));
-        put(text(&self.kind)?);
-        put(XDataValue::Integer32(self.rev as i32));
-        put(XDataValue::BinaryData(self.fp.to_le_bytes().to_vec()));
-        for (layer, status) in &self.status {
-            put(XDataValue::String("s".into()));
-            put(XDataValue::Integer16(layer_code(*layer) * 16 + status_code(*status)));
-        }
-        if let Some(datum) = self.datum {
-            put(XDataValue::String("z".into()));
-            put(XDataValue::Integer32(datum as i32));
-        }
-        if let Some(o) = &self.origin {
-            put(XDataValue::String("o".into()));
-            put(text(&o.form)?);
-            put(text(&o.layer)?);
-            put(XDataValue::BinaryData(o.delivery.as_bytes().to_vec()));
-            put(XDataValue::Integer32(o.row as i32));
-            put(XDataValue::BinaryData(o.content.to_le_bytes().to_vec()));
-            if let Some(source) = &o.source {
-                put(XDataValue::String("i".into()));
-                put(text(source)?);
-            }
-            if let Some(version) = &o.version {
-                put(XDataValue::String("v".into()));
-                put(text(version)?);
-            }
-            if let Some(quality) = &o.quality {
-                put(XDataValue::String("q".into()));
-                put(text(quality)?);
-            }
-        }
-        if let Some((drawing, rev)) = self.owner {
-            put(XDataValue::String("w".into()));
-            put(XDataValue::BinaryData(drawing.as_bytes().to_vec()));
-            put(XDataValue::Integer32(rev as i32));
-        }
-        for (name, values) in &self.properties {
-            if !is_property(name) {
-                return Err(format!("property name {name:?}"));
-            }
-            put(XDataValue::String(name.clone()));
-            for (layer, value) in values {
-                let l = layer_code(*layer) * 16;
-                match value {
-                    Value::Number(n) => {
-                        put(XDataValue::Integer16(l));
-                        put(XDataValue::Real(*n));
-                    }
-                    Value::Elevation(e) if e.datum == self.datum => {
-                        put(XDataValue::Integer16(l + 4));
-                        put(XDataValue::Real(e.metres));
-                    }
-                    Value::Elevation(e) => {
-                        put(XDataValue::Integer16(l + 5));
-                        put(XDataValue::Real(e.metres));
-                        put(XDataValue::Integer32(e.datum.unwrap_or(0) as i32));
-                    }
-                    Value::Text(t) => {
-                        put(XDataValue::Integer16(l + 1));
-                        put(text(t)?);
-                    }
-                    Value::Term(t) => {
-                        put(XDataValue::Integer16(l + 2));
-                        put(text(t)?);
-                    }
-                    Value::Table(rows) => {
-                        put(XDataValue::Integer16(l + 3));
-                        let bytes = table_bytes(rows)?;
-                        put(XDataValue::Integer32(bytes.len() as i32));
-                        for c in bytes.chunks(CHUNK) {
-                            put(XDataValue::BinaryData(c.to_vec()));
-                        }
-                    }
-                    Value::Unknown(reason) => put(XDataValue::Integer16(l + 6 + reason.code() as i16)),
-                }
-            }
-        }
-        for (name, accuracy) in &self.measured {
-            put(XDataValue::String("m".into()));
-            put(text(name)?);
-            put(XDataValue::Real(accuracy.unwrap_or(-1.0)));
-        }
-        for (role, target) in &self.relations {
-            put(text(&format!("@{role}"))?);
-            match target {
-                Target::Thing(id) => put(XDataValue::BinaryData(id.as_bytes().to_vec())),
-                Target::Source(s) => put(text(s)?),
-            }
-        }
-        let size = bytes(&r);
-        if size > BUDGET {
-            return Err(format!("record of {size} bytes, more than {BUDGET}"));
-        }
-        Ok(r)
-    }
-
-    pub fn decode(r: &ExtendedDataRecord) -> Read {
-        match r.values.first() {
-            Some(XDataValue::String(m)) if m == MARK => {}
-            Some(XDataValue::String(m)) if m.starts_with("OIT") => return Read::Newer(m.clone()),
-            _ => return Read::Broken("no mark".into()),
-        }
-        match decode(&r.values[1..]) {
-            Ok(record) => Read::Thing(record),
-            Err(e) => Read::Broken(e),
-        }
-    }
-}
-
-fn decode(v: &[XDataValue]) -> Result<Record, String> {
-    let mut at = 0;
-    let mut next = || {
-        let value = v.get(at).ok_or("record ends early")?;
-        at += 1;
-        Ok::<&XDataValue, String>(value)
-    };
-    let kind = string(next()?)?;
-    let rev = int32(next()?)? as u32;
-    let fp = u64::from_le_bytes(binary(next()?)?.try_into().map_err(|_| "fingerprint size")?);
-    let mut record = Record::new(&kind);
-    record.rev = rev;
-    record.fp = fp;
-    let mut i = at;
-    let peek_string = |i: usize| match v.get(i) {
-        Some(XDataValue::String(s)) => Some(s.as_str()),
-        _ => None,
-    };
-    while i < v.len() {
-        let key = peek_string(i).ok_or_else(|| format!("value {i} is no key"))?;
-        i += 1;
-        let get = |i: &mut usize| {
-            let value = v.get(*i).ok_or_else(|| format!("{key} ends early"));
-            *i += 1;
-            value
-        };
-        match key {
-            "s" => {
-                let code = int16(get(&mut i)?)?;
-                record.status.push((layer_from(code / 16)?, status_from(code % 16)?));
-            }
-            "z" => record.datum = Some(int32(get(&mut i)?)? as u32),
-            "o" => {
-                let form = string(get(&mut i)?)?;
-                let layer = string(get(&mut i)?)?;
-                let delivery = uuid(get(&mut i)?)?;
-                let row = int32(get(&mut i)?)? as u32;
-                let content = u64::from_le_bytes(binary(get(&mut i)?)?.try_into().map_err(|_| "content size")?);
-                record.origin = Some(Origin { form, layer, delivery, row, content, source: None, version: None, quality: None });
-            }
-            "i" | "v" | "q" => {
-                let value = string(get(&mut i)?)?;
-                let o = record.origin.as_mut().ok_or_else(|| format!("{key} before o"))?;
-                match key {
-                    "i" => o.source = Some(value),
-                    "v" => o.version = Some(value),
-                    _ => o.quality = Some(value),
-                }
-            }
-            "m" => {
-                let name = string(get(&mut i)?)?;
-                let accuracy = real(get(&mut i)?)?;
-                record.measured.insert(name, (accuracy >= 0.0).then_some(accuracy));
-            }
-            "w" => {
-                let drawing = uuid(get(&mut i)?)?;
-                let rev = int32(get(&mut i)?)? as u32;
-                record.owner = Some((drawing, rev));
-            }
-            role if role.starts_with('@') => {
-                let target = match get(&mut i)? {
-                    XDataValue::BinaryData(b) => Target::Thing(Uuid::from_slice(b).map_err(|e| e.to_string())?),
-                    XDataValue::String(s) => Target::Source(s.clone()),
-                    other => return Err(format!("relation {other:?}")),
-                };
-                record.relations.push((role[1..].to_string(), target));
-            }
-            name if is_property(name) => {
-                let mut values = Vec::new();
-                while let Some(XDataValue::Integer16(tag)) = v.get(i) {
-                    i += 1;
-                    let layer = layer_from(tag / 16)?;
-                    let value = match tag % 16 {
-                        0 => Value::Number(real(get(&mut i)?)?),
-                        1 => Value::Text(string(get(&mut i)?)?),
-                        2 => Value::Term(string(get(&mut i)?)?),
-                        3 => {
-                            let len = int32(get(&mut i)?)? as usize;
-                            let mut bytes = Vec::with_capacity(len);
-                            while bytes.len() < len {
-                                bytes.extend_from_slice(binary(get(&mut i)?)?);
-                            }
-                            Value::Table(table_from(&bytes)?)
-                        }
-                        4 => Value::Elevation(Elevation::new(real(get(&mut i)?)?, record.datum)),
-                        5 => {
-                            let metres = real(get(&mut i)?)?;
-                            let datum = int32(get(&mut i)?)?;
-                            Value::Elevation(Elevation::new(metres, (datum != 0).then_some(datum as u32)))
-                        }
-                        r => Value::Unknown(Reason::from_code((r - 6) as u8)?),
-                    };
-                    values.push((layer, value));
-                }
-                record.properties.insert(name.to_string(), values);
-            }
-            other => return Err(format!("unknown key {other:?}")),
-        }
-    }
-    Ok(record)
-}
-
-fn is_property(name: &str) -> bool {
-    name.len() >= 2 && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && name.starts_with(|c: char| c.is_ascii_lowercase())
-}
-
-fn text(s: &str) -> Result<XDataValue, String> {
-    if s.len() > 255 {
-        return Err(format!("text of {} bytes, more than 255", s.len()));
-    }
-    Ok(XDataValue::String(s.into()))
-}
-
-pub fn bytes(r: &ExtendedDataRecord) -> usize {
-    2 + 8 + r.values.iter().map(value_bytes).sum::<usize>()
-}
-
-fn value_bytes(v: &XDataValue) -> usize {
-    1 + match v {
-        XDataValue::String(s) | XDataValue::ControlString(s) | XDataValue::LayerName(s) => 2 + 2 * s.encode_utf16().count(),
-        XDataValue::BinaryData(b) => 1 + b.len(),
-        XDataValue::Handle(_) => 8,
-        XDataValue::Point3D(_) | XDataValue::Position3D(_) | XDataValue::Displacement3D(_) | XDataValue::Direction3D(_) => 24,
-        XDataValue::Real(_) | XDataValue::Distance(_) | XDataValue::ScaleFactor(_) => 8,
-        XDataValue::Integer16(_) => 2,
-        XDataValue::Integer32(_) => 4,
-    }
-}
-
-fn string(v: &XDataValue) -> Result<String, String> {
-    match v {
-        XDataValue::String(s) => Ok(s.clone()),
-        other => Err(format!("expected text, found {other:?}")),
-    }
-}
-
-fn int16(v: &XDataValue) -> Result<i16, String> {
-    match v {
-        XDataValue::Integer16(n) => Ok(*n),
-        other => Err(format!("expected 1070, found {other:?}")),
-    }
-}
-
-fn int32(v: &XDataValue) -> Result<i32, String> {
-    match v {
-        XDataValue::Integer32(n) => Ok(*n),
-        other => Err(format!("expected 1071, found {other:?}")),
-    }
-}
-
-fn real(v: &XDataValue) -> Result<f64, String> {
-    match v {
-        XDataValue::Real(n) | XDataValue::Distance(n) | XDataValue::ScaleFactor(n) => Ok(*n),
-        other => Err(format!("expected 1040, found {other:?}")),
-    }
-}
-
-fn binary(v: &XDataValue) -> Result<&[u8], String> {
-    match v {
-        XDataValue::BinaryData(b) => Ok(b),
-        other => Err(format!("expected 1004, found {other:?}")),
-    }
-}
-
-fn uuid(v: &XDataValue) -> Result<Uuid, String> {
-    Uuid::from_slice(binary(v)?).map_err(|e| e.to_string())
-}
-
-fn layer_code(l: Layer) -> i16 {
-    match l {
-        Layer::Supplied => 0,
-        Layer::Corrected => 1,
-        Layer::Designed => 2,
-    }
-}
-
-fn layer_from(n: i16) -> Result<Layer, String> {
-    Ok(match n {
-        0 => Layer::Supplied,
-        1 => Layer::Corrected,
-        2 => Layer::Designed,
-        _ => return Err(format!("layer {n}")),
-    })
-}
-
-fn status_code(s: Status) -> i16 {
-    match s {
-        Status::Existing => 0,
-        Status::Planned => 1,
-        Status::Removed => 2,
-        Status::Unknown => 3,
-        Status::Disused => 4,
-        Status::Temporary => 5,
-        Status::UnderConstruction => 6,
-    }
-}
-
-fn status_from(n: i16) -> Result<Status, String> {
-    Ok(match n {
-        0 => Status::Existing,
-        1 => Status::Planned,
-        2 => Status::Removed,
-        3 => Status::Unknown,
-        4 => Status::Disused,
-        5 => Status::Temporary,
-        6 => Status::UnderConstruction,
-        _ => return Err(format!("status {n}")),
-    })
 }
 
 pub(super) fn table_bytes(rows: &[Vec<Cell>]) -> Result<Vec<u8>, String> {

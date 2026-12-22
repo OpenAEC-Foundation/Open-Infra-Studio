@@ -1,0 +1,431 @@
+use std::collections::BTreeMap;
+
+use ocs_plugin_api::host::codec::EntityType;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value as Json};
+use uuid::Uuid;
+
+use super::{packed, Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+
+pub const APP: &str = "IFCX";
+const BUDGET: usize = 7_500;
+const GROUP: usize = 250;
+
+const SUBJECT: &str = "subject";
+const KIND: &str = "openaec::infra::kind";
+const REVISION: &str = "openaec::infra::revision";
+const FINGERPRINT: &str = "openaec::infra::fingerprint";
+const STATUS: &str = "openaec::infra::status";
+const ORIGIN: &str = "openaec::infra::origin";
+const STATEMENTS: &str = "openaec::infra::statements";
+const LINKS: &str = "openaec::links";
+const LINKED: &str = "openaec::links::";
+const CLASS: &str = "bsi::ifc::class";
+const PREDEFINED: &str = "bsi::ifc::prop::PredefinedType";
+const CLASSES: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/";
+const NOT_IN_FILE: &str = "not-in-file";
+const NO_DATUM: &str = "unknown";
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Carried {
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    inherits: Map<String, Json>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<Subject>,
+    #[serde(flatten)]
+    own: Map<String, Json>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Subject {
+    attributes: Map<String, Json>,
+    #[serde(flatten)]
+    members: Map<String, Json>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Source {
+    delivery: Uuid,
+    form: String,
+    layer: String,
+    row: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quality: Option<String>,
+    content: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Measured {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    within: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Statement {
+    property: String,
+    layer: Layer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Measured>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    number: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    datum: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rows: Option<Vec<Vec<Field>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    none: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Field {
+    Number(f64),
+    Text(String),
+}
+
+fn text_of(r: &ExtendedDataRecord) -> String {
+    r.values.iter().filter_map(|v| if let XDataValue::String(s) = v { Some(s.as_str()) } else { None }).collect()
+}
+
+fn data(e: &EntityType) -> Option<String> {
+    e.common().extended_data.get_record(APP).map(text_of)
+}
+
+pub fn carried_by(e: &EntityType) -> bool {
+    e.common().extended_data.get_record(packed::APP).is_some() || data(e).is_some_and(|text| text.contains(KIND))
+}
+
+pub fn is_store(application: &str) -> bool {
+    application == APP || application == packed::APP
+}
+
+pub fn of(e: &EntityType) -> Option<Read> {
+    let text = data(e).filter(|text| text.contains(KIND));
+    match (text, e.common().extended_data.get_record(packed::APP)) {
+        (Some(text), _) => Some(match read(&text) {
+            Ok(record) => Read::Thing(record),
+            Err(why) => Read::Broken(why),
+        }),
+        (None, Some(old)) => Some(packed::read(old)),
+        (None, None) => None,
+    }
+}
+
+pub fn take_from(e: &mut EntityType) {
+    e.common_mut().extended_data.remove_record(packed::APP);
+    let Some(text) = data(e) else { return };
+    let mut carried: Carried = serde_json::from_str(&text).unwrap_or_default();
+    carried.inherits.remove(SUBJECT);
+    carried.subject = None;
+    if carried.inherits.is_empty() && carried.own.is_empty() {
+        e.common_mut().extended_data.remove_record(APP);
+    } else if let Ok(r) = groups(&carried) {
+        e.common_mut().extended_data.upsert_record(r);
+    }
+}
+
+fn groups(carried: &Carried) -> Result<ExtendedDataRecord, String> {
+    let text = serde_json::to_string(carried).map_err(|e| e.to_string())?;
+    if text.len() > BUDGET {
+        return Err(format!("record of {} bytes, more than {BUDGET}", text.len()));
+    }
+    let mut r = ExtendedDataRecord::new(APP);
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let mut end = rest.len().min(GROUP);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (group, after) = rest.split_at(end);
+        r.add_value(XDataValue::String(group.into()));
+        rest = after;
+    }
+    Ok(r)
+}
+
+pub struct Node(ExtendedDataRecord);
+
+impl Node {
+    pub fn onto(&self, e: &mut EntityType) -> Result<(), String> {
+        let own = data(e).and_then(|text| serde_json::from_str::<Carried>(&text).ok()).filter(|c| !c.own.is_empty() || c.inherits.keys().any(|k| k != SUBJECT));
+        let x = &mut e.common_mut().extended_data;
+        x.remove_record(packed::APP);
+        x.upsert_record(match own {
+            None => self.0.clone(),
+            Some(mut carried) => {
+                let node: Carried = serde_json::from_str(&text_of(&self.0)).map_err(|e| e.to_string())?;
+                carried.inherits.extend(node.inherits);
+                carried.subject = node.subject;
+                groups(&carried)?
+            }
+        });
+        Ok(())
+    }
+}
+
+fn number(n: f64) -> Result<Json, String> {
+    serde_json::Number::from_f64(n).map(Json::Number).ok_or_else(|| format!("{n} is no number to keep"))
+}
+
+fn word<T: Serialize>(value: T) -> String {
+    serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn meant<T: serde::de::DeserializeOwned>(word: &str) -> Result<T, String> {
+    serde_json::from_value(Json::String(word.into())).map_err(|e| e.to_string())
+}
+
+fn datum_text(datum: Option<u32>) -> Option<String> {
+    datum.map(|d| format!("EPSG:{d}"))
+}
+
+fn datum_from(text: Option<&str>) -> Option<u32> {
+    text?.strip_prefix("EPSG:")?.parse().ok()
+}
+
+fn fields(rows: &[Vec<Cell>]) -> Vec<Vec<Field>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| match cell {
+                    Cell::Number(n) => Field::Number(*n),
+                    Cell::Text(t) => Field::Text(t.clone()),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn cells(rows: Vec<Vec<Field>>) -> Vec<Vec<Cell>> {
+    rows.into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|field| match field {
+                    Field::Number(n) => Cell::Number(n),
+                    Field::Text(t) => Cell::Text(t),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+impl Statement {
+    fn new(property: &str, layer: Layer) -> Statement {
+        Statement { property: property.into(), layer, measured: None, number: None, datum: None, text: None, rows: None, none: None }
+    }
+
+    fn valued(property: &str, layer: Layer, value: &Value) -> Statement {
+        let mut s = Statement::new(property, layer);
+        match value {
+            Value::Number(n) => s.number = Some(*n),
+            Value::Elevation(e) => {
+                s.number = Some(e.metres);
+                s.datum = datum_text(e.datum).or_else(|| Some(NO_DATUM.into()));
+            }
+            Value::Text(t) => s.text = Some(t.clone()),
+            Value::Table(rows) => s.rows = Some(fields(rows)),
+            Value::Unknown(reason) => s.none = Some(word(reason)),
+        }
+        s
+    }
+
+    fn value(self) -> Result<Option<Value>, String> {
+        Ok(match self {
+            Statement { none: Some(reason), .. } => Some(Value::Unknown(meant::<Reason>(&reason)?)),
+            Statement { number: Some(n), datum: Some(datum), .. } => Some(Value::Elevation(Elevation::new(n, datum_from(Some(&datum))))),
+            Statement { number: Some(n), .. } => Some(Value::Number(n)),
+            Statement { text: Some(t), .. } => Some(Value::Text(t)),
+            Statement { rows: Some(rows), .. } => Some(Value::Table(cells(rows))),
+            _ => None,
+        })
+    }
+}
+
+fn attribute(value: &Value) -> Result<Option<Json>, String> {
+    Ok(Some(match value {
+        Value::Number(n) => number(*n)?,
+        Value::Text(t) => Json::String(t.clone()),
+        Value::Elevation(e) => match datum_text(e.datum) {
+            Some(datum) => json!({"value": number(e.metres)?, "datum": datum}),
+            None => json!({"value": number(e.metres)?}),
+        },
+        Value::Table(rows) => serde_json::to_value(fields(rows)).map_err(|e| e.to_string())?,
+        Value::Unknown(_) => return Ok(None),
+    }))
+}
+
+fn value_of(attribute: &Json) -> Option<Value> {
+    match attribute {
+        Json::Number(n) => n.as_f64().map(Value::Number),
+        Json::String(t) => Some(Value::Text(t.clone())),
+        Json::Object(level) => Some(Value::Elevation(Elevation::new(level.get("value")?.as_f64()?, datum_from(level.get("datum").and_then(Json::as_str))))),
+        Json::Array(_) => serde_json::from_value(attribute.clone()).ok().map(|rows| Value::Table(cells(rows))),
+        _ => None,
+    }
+}
+
+fn space(kind: &str) -> String {
+    format!("openaec::infra::{}::", kind.split('@').next().unwrap_or(kind))
+}
+
+impl Record {
+    pub fn classed(&mut self, kind: &crate::things::kinds::Kind) {
+        let Some(ifc) = &kind.ifc else { return };
+        self.others.insert(CLASS.into(), json!({"code": ifc.class, "uri": format!("{CLASSES}{}", ifc.class)}));
+        match &ifc.predefined {
+            Some(predefined) => self.others.insert(PREDEFINED.into(), json!(predefined)),
+            None => self.others.remove(PREDEFINED),
+        };
+    }
+
+    pub fn node(&self, thing: Uuid) -> Result<Node, String> {
+        let subject = Subject { attributes: self.attributes()?, members: self.members.clone() };
+        let mut carried = Carried { subject: Some(subject), ..Carried::default() };
+        carried.inherits.insert(SUBJECT.into(), json!(thing));
+        groups(&carried).map(Node)
+    }
+
+    fn attributes(&self) -> Result<Map<String, Json>, String> {
+        let mut out = self.others.clone();
+        let mut statements = Vec::new();
+        out.insert(KIND.into(), json!(self.kind));
+        out.insert(REVISION.into(), json!(self.rev));
+        out.insert(FINGERPRINT.into(), json!(format!("{:016x}", self.fp)));
+        if let Some(o) = &self.origin {
+            let source = Source { delivery: o.delivery, form: o.form.clone(), layer: o.layer.clone(), row: o.row, id: o.source.clone(), version: o.version.clone(), quality: o.quality.clone(), content: format!("{:016x}", o.content) };
+            out.insert(ORIGIN.into(), serde_json::to_value(source).map_err(|e| e.to_string())?);
+        }
+        let counting = self.status.iter().map(|(layer, _)| *layer).max();
+        for (layer, status) in &self.status {
+            if Some(*layer) == counting {
+                out.insert(STATUS.into(), json!(status));
+                if *layer != Layer::Supplied {
+                    statements.push(Statement::new(STATUS, *layer));
+                }
+            } else {
+                statements.push(Statement { text: Some(word(status)), ..Statement::new(STATUS, *layer) });
+            }
+        }
+        let space = space(&self.kind);
+        for (name, values) in &self.properties {
+            let property = format!("{space}{name}");
+            let counting = values.iter().map(|(layer, _)| *layer).max();
+            for (layer, value) in values {
+                let mut statement = Statement::valued(&property, *layer, value);
+                if Some(*layer) == counting {
+                    if let Some(json) = attribute(value)? {
+                        out.insert(property.clone(), json);
+                        statement = Statement::new(&property, *layer);
+                    }
+                }
+                statement.measured = self.measured.get(name).filter(|_| *layer == Layer::Supplied).map(|within| Measured { within: *within });
+                if *layer != Layer::Supplied || Some(*layer) != counting || statement.measured.is_some() || statement.none.is_some() {
+                    statements.push(statement);
+                }
+            }
+        }
+        let mut links = match out.remove(LINKS) {
+            Some(Json::Array(links)) => links,
+            _ => Vec::new(),
+        };
+        for (role, target) in &self.relations {
+            match target {
+                Target::Thing(id) => links.push(json!({"relation": role, "target": id})),
+                Target::Source(id) => statements.push(Statement { text: Some(id.clone()), none: Some(NOT_IN_FILE.into()), ..Statement::new(&format!("{LINKED}{role}"), Layer::Supplied) }),
+            }
+        }
+        if !links.is_empty() {
+            out.insert(LINKS.into(), Json::Array(links));
+        }
+        if !statements.is_empty() {
+            out.insert(STATEMENTS.into(), serde_json::to_value(statements).map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+}
+
+fn read(text: &str) -> Result<Record, String> {
+    let carried: Carried = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Subject { mut attributes, members } = carried.subject.ok_or("no subject")?;
+    let kind = match attributes.remove(KIND) {
+        Some(Json::String(kind)) => kind,
+        _ => return Err("no kind".into()),
+    };
+    let mut record = Record::new(&kind);
+    record.members = members;
+    if let Some(rev) = attributes.remove(REVISION).and_then(|v| v.as_u64()) {
+        record.rev = rev as u32;
+    }
+    if let Some(Json::String(fp)) = attributes.remove(FINGERPRINT) {
+        record.fp = hexadecimal(&fp)?;
+    }
+    if let Some(origin) = attributes.remove(ORIGIN) {
+        let s: Source = serde_json::from_value(origin).map_err(|e| format!("{ORIGIN}: {e}"))?;
+        record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality });
+    }
+    if let Some(Json::Array(links)) = attributes.remove(LINKS) {
+        let (ours, theirs): (Vec<_>, Vec<_>) = links.into_iter().map(|link| (linked(&link), link)).partition(|(ours, _)| ours.is_some());
+        record.relations.extend(ours.into_iter().filter_map(|(link, _)| link));
+        if !theirs.is_empty() {
+            attributes.insert(LINKS.into(), theirs.into_iter().map(|(_, link)| link).collect());
+        }
+    }
+    let statements: Vec<Statement> = attributes.remove(STATEMENTS).map(serde_json::from_value).transpose().map_err(|e| format!("{STATEMENTS}: {e}"))?.unwrap_or_default();
+    let space = space(&kind);
+    let mut counting: BTreeMap<String, Layer> = BTreeMap::new();
+    for mut s in statements {
+        let (property, layer) = (s.property.clone(), s.layer);
+        if let Some(role) = property.strip_prefix(LINKED) {
+            record.relations.push((role.into(), Target::Source(s.text.unwrap_or_default())));
+            continue;
+        }
+        let name = property.strip_prefix(&space);
+        if let (Some(name), Some(measured)) = (name, s.measured.take()) {
+            record.measured.insert(name.into(), measured.within);
+        }
+        match (name, s.value()?) {
+            (Some(name), Some(value)) => {
+                record.set(name, layer, value);
+            }
+            (None, Some(Value::Text(status))) if property == STATUS => record.status.push((layer, meant(&status)?)),
+            (_, None) => {
+                let known = counting.entry(property).or_insert(layer);
+                *known = layer.max(*known);
+            }
+            _ => return Err(format!("statement on {property}")),
+        }
+    }
+    if let Some(Json::String(status)) = attributes.remove(STATUS) {
+        record.status.push((counting.get(STATUS).copied().unwrap_or(Layer::Supplied), meant::<Status>(&status)?));
+        record.status.sort_by_key(|(layer, _)| *layer);
+    }
+    for (key, json) in attributes {
+        match key.strip_prefix(&space).and_then(|name| Some((name, value_of(&json)?))) {
+            Some((name, value)) => {
+                record.set(name, counting.get(&key).copied().unwrap_or(Layer::Supplied), value);
+            }
+            None => {
+                record.others.insert(key, json);
+            }
+        }
+    }
+    Ok(record)
+}
+
+fn linked(link: &Json) -> Option<(String, Target)> {
+    Some((link.get("relation")?.as_str()?.into(), Target::Thing(Uuid::parse_str(link.get("target")?.as_str()?).ok()?)))
+}
+
+fn hexadecimal(text: &str) -> Result<u64, String> {
+    u64::from_str_radix(text, 16).map_err(|e| format!("{text}: {e}"))
+}

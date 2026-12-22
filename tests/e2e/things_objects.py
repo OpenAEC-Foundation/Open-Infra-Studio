@@ -147,7 +147,7 @@ def check_values(name, thing, attributes):
         assert ground["type"] == "elevation" and abs(ground["value"]["metres"] - attributes["base_elev_ft"] * FOOT) < 1e-9 and ground["value"]["datum"] == 5703, ground
     else:
         assert value(thing, "diameter") == {"type": "unknown", "value": "unproven"}, thing["record"]
-        assert value(thing, "system") == {"type": "term", "value": "foul"}, thing["record"]
+        assert value(thing, "system") == {"type": "text", "value": "foul"}, thing["record"]
 
 
 def sources_in_their_place(root):

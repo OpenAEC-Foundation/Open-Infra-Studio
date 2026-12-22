@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
-use crate::things::kinds::{Footprint, Kind, Kinds, Quantity, Section, Shape};
+use crate::things::kinds::{Footprint, Kind, Kinds, Quantity, Section, Shape, ValueType};
 use crate::things::originals;
 use crate::things::record::{self, Cell, Layer, Read, Reason, Record, Status, Value};
 use crate::things::shape::Ring;
@@ -22,11 +22,13 @@ pub struct Thing<'a> {
 pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identities) -> (Vec<Thing<'a>>, usize) {
     let mut by_id: BTreeMap<Uuid, (Option<Record>, Vec<(u32, &'a EntityType)>)> = BTreeMap::new();
     for e in entities {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
+        if !record::carried_by(e) {
+            continue;
+        }
         let id = ids.get(e.common().handle);
         let entry = by_id.entry(id.object).or_default();
         if entry.0.is_none() {
-            if let Read::Thing(r) = Record::decode(data) {
+            if let Some(Read::Thing(r)) = record::of(e) {
                 entry.0 = Some(r);
             }
         }
@@ -46,7 +48,7 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identiti
 }
 
 pub fn is_thing(e: &EntityType) -> bool {
-    e.common().extended_data.get_record(record::APP).is_some() || crate::identity::view_of(e).is_some()
+    record::carried_by(e) || crate::identity::view_of(e).is_some()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,8 +239,8 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Optio
             Some(Quantity::Angle) => Measure::Angle(n),
             _ => Measure::Number(n),
         }), origin),
+        Value::Text(t) if kind.property(name).is_some_and(|p| p.value_type() == ValueType::Term) => (Some(Measure::Label(t)), origin),
         Value::Text(t) => (Some(Measure::Text(t)), origin),
-        Value::Term(t) => (Some(Measure::Label(t)), origin),
         Value::Table(rows) => (Some(Measure::Text(table_text(&rows))), origin),
     };
     Property { name: name.to_string(), value, note }

@@ -40,12 +40,12 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
     layer(doc, "OIS-THINGS");
     let parts = shape::parts(geometry, "OIS-THINGS", radius);
     record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = record.encode().expect("record fits");
+    let node = record.node(id).expect("record fits");
     let mut handles = Vec::new();
     for p in parts {
         let mut e = p.entity;
         e.common_mut().extended_data.add_record(open_infra::identity::thing_part(id, p.part, p.ring, p.path));
-        e.common_mut().extended_data.add_record(data.clone());
+        node.onto(&mut e).unwrap();
         handles.push(doc.add_entity(e).unwrap());
     }
     if let Some(text) = label {
@@ -59,16 +59,14 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.datum = Some(5709);
     r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
-    r.owner = Some((Uuid::new_v4(), 7));
     r.set("height", Layer::Supplied, Value::Number(6.0));
     r.set("height", Layer::Corrected, Value::Number(6.5));
     r.set("height", Layer::Designed, Value::Number(0.0));
     r.set("crown_diameter", Layer::Supplied, Value::Number(3.0));
     r.set("trunk_circumference", Layer::Supplied, Value::Number(0.42));
     r.set("species", Layer::Supplied, Value::Text("Poirier à fleurs 'Chanticleer'".into()));
-    r.set("health", Layer::Supplied, Value::Term("good".into()));
+    r.set("health", Layer::Supplied, Value::Text("good".into()));
     r.set("planted", Layer::Supplied, Value::Unknown(Reason::Sentinel));
     r.set("pit", Layer::Supplied, Value::Unknown(Reason::DeclaredEmpty));
     r.set("roots", Layer::Supplied, Value::Unknown(Reason::Conflict));
@@ -132,7 +130,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
             patch: vec![
                 Patch { property: "height".into(), layer: Layer::Designed, old: None, new: Some(Value::Number(0.0)) },
                 Patch { property: "layers".into(), layer: Layer::Corrected, old: Some(Value::Unknown(Reason::Absent)), new: things[0].record.effective("layers").cloned() },
-                Patch { property: "species".into(), layer: Layer::Supplied, old: Some(Value::Text("x".into())), new: Some(Value::Term("y".into())) },
+                Patch { property: "species".into(), layer: Layer::Supplied, old: Some(Value::Text("x".into())), new: Some(Value::Text("y".into())) },
             ],
         }],
     };
@@ -176,8 +174,7 @@ fn check(back: &CadDocument, drawn: &Drawn, version: DxfVersion) {
                 assert_eq!((view, tag.as_str()), (t.id, "label"), "{version:?}");
                 continue;
             }
-            let r = e.common().extended_data.get_record(open_infra::things::record::APP).unwrap_or_else(|| panic!("{version:?}: record of {} lost", t.id));
-            assert_eq!(Record::decode(r), Read::Thing(t.record.clone()), "{version:?}");
+            assert_eq!(open_infra::things::record::of(e), Some(Read::Thing(t.record.clone())), "{version:?}: record of {} lost", t.id);
             assert_eq!(open_infra::identity::part_of(e).map(|p| p.0), Some(t.id), "{version:?}");
         }
     }

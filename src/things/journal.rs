@@ -190,7 +190,6 @@ fn value_bytes(v: &Option<Value>, out: &mut Vec<u8>) -> Result<(), String> {
             out.extend_from_slice(&n.to_le_bytes());
         }
         Some(Value::Text(t)) => text(out, 2, t),
-        Some(Value::Term(t)) => text(out, 3, t),
         Some(Value::Table(rows)) => {
             let b = super::record::table_bytes(rows)?;
             out.push(4);
@@ -238,8 +237,7 @@ impl<'a> Cursor<'a> {
         Ok(match self.u8()? {
             0 => None,
             1 => Some(Value::Number(f64::from_le_bytes(self.take(8)?.try_into().unwrap()))),
-            2 => Some(Value::Text(self.text()?)),
-            3 => Some(Value::Term(self.text()?)),
+            2 | 3 => Some(Value::Text(self.text()?)),
             4 => {
                 let n = self.u32()? as usize;
                 Some(Value::Table(super::record::table_from(self.take(n)?)?))
