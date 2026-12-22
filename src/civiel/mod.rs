@@ -40,7 +40,7 @@ use crate::basisdata::NlcsOptions;
 use crate::bridge;
 use crate::gis::terrain::{Model, Source};
 use crate::gis::crs::{self, XY};
-use crate::gis::site::Site;
+use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
 
 #[derive(Clone, Debug)]
@@ -142,6 +142,22 @@ impl Ctx {
             Some(s) => s.from_drawing(p, self.f),
             None => [p[0] / self.f, p[1] / self.f],
         }
+    }
+
+    pub fn metric(&self, coordinates: XY) -> Metric {
+        self.site.as_ref().map_or(Metric::from_metres(coordinates), |s| s.metric(coordinates))
+    }
+
+    pub fn coordinates(&self, place: Metric) -> XY {
+        self.site.as_ref().map_or(place.metres(), |s| s.coordinates(place))
+    }
+
+    pub fn metric_at(&self, drawn: XY) -> Metric {
+        self.metric(self.from_drawing(drawn))
+    }
+
+    pub fn drawn_at(&self, place: Metric) -> XY {
+        self.to_drawing(self.coordinates(place))
     }
 
     pub fn layer(&self, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
@@ -474,14 +490,13 @@ impl Hoogtebron {
     }
 
     pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        let cell = spacing / self.src.unit_in_metres();
         let b = self.in_source(area)?;
-        let b = if beyond { [b[0] - cell, b[1] - cell, b[2] + cell, b[3] + cell] } else { b };
-        let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
+        let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
+        let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
         if cells > 200_000.0 {
             return Err(format!("{cells:.0} {} {spacing} m", crate::lang::tr("punten is te veel: kies een grotere puntafstand dan", "points is too many: choose a spacing larger than")));
         }
-        let grid = self.src.fetch(b, cell, progress)?;
+        let grid = self.src.fetch(b, spacing, progress)?;
         let to = crate::gis::vector::data_to_site(&self.site, &self.src.crs, &[])?;
         let rect = self.drawing_rect_of(area);
         let mut out = Vec::with_capacity(grid.w * grid.h);

@@ -9,6 +9,7 @@ use crate::civiel::as_profiel;
 use crate::civiel::terrein::Tin;
 use crate::civiel::{api, nice_step, record, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
+use crate::gis::site::Metric;
 use crate::hoogte::nap;
 use crate::lang::tr;
 use crate::nlcs::Element;
@@ -107,7 +108,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     if surface.len() < plan.len() / 2 || surface.len() < 4 {
         return Err(ground.error().unwrap_or_else(|| tr("geen hoogtes langs de doorsnede", "no heights along the section").into()));
     }
-    let project: Vec<XY> = plan.iter().map(|(_, p)| ctx.from_drawing(*p)).collect();
+    let project: Vec<Metric> = plan.iter().map(|(_, p)| ctx.metric_at(*p)).collect();
     progress(tr("Grondopbouw van de doorsnede…", "Soil of the section…").into());
     let sub = super::subsoil(&ctx, &req.soil, &project, true, progress)?;
     let mut index: BTreeMap<String, usize> = BTreeMap::new();

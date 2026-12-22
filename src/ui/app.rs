@@ -1092,6 +1092,7 @@ pub struct App {
     pub(super) widget_scope: u64,
     tab: Tab,
     draft: Site,
+    placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
     message: Option<(bool, String)>,
@@ -1584,6 +1585,7 @@ impl App {
             has_site: site.is_some(),
             map: MapView::new([draft.lon, draft.lat], 15.0),
             draft,
+            placed: false,
             saved_draft_base: site,
             fit_pending: true,
             message: None,
@@ -1631,7 +1633,15 @@ impl App {
         self.has_site = self.saved_draft_base.is_some();
         self.draft = self.saved_draft_base.clone()
             .unwrap_or_else(|| Site::for_region(crate::localisation::current()));
+        self.placed = false;
         self.fit_pending = true;
+    }
+
+    fn place_draft(&mut self, place: impl FnOnce(&mut Site) -> Result<(), String>) {
+        match place(&mut self.draft) {
+            Ok(()) => self.placed = true,
+            Err(e) => self.err(e),
+        }
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -1788,28 +1798,31 @@ impl App {
         if let Some(r) = poll(&mut self.loc.crs_job) {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
-                Ok(info) => {
-                    if let Err(e) = self.draft.use_crs(&info.code) {
-                        self.err(e);
-                    }
-                }
+                Ok(info) => self.place_draft(|site| site.use_crs(&info.code)),
                 Err(e) => self.err(e),
             }
         }
         if let Some(r) = poll(&mut self.loc.apply) {
             match r {
-                Ok(m) => self.ok(m),
+                Ok(m) => {
+                    self.reload_site();
+                    self.ok(m);
+                }
                 Err(e) => self.err(e),
             }
+        }
+        if self.loc.apply.is_some() {
+            ui.disable();
         }
 
         page_header(ui, "location", tr("Geografische locatie instellen", "Set geographic location"), tr("Kies de projectlocatie op de kaart of zoek een adres; teken of typ de begrenzing van het importgebied.", "Pick the project location on the map or search for an address. Draw or enter the import area bounds."));
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
-            Some(MapEvent::Clicked(ll)) => match self.draft.place_at(ll[0], ll[1]) {
-                Ok(()) => self.draft.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]),
-                Err(e) => self.err(e),
-            },
+            Some(MapEvent::Clicked(ll)) => self.place_draft(|site| {
+                site.place_at(ll[0], ll[1])?;
+                site.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
+                Ok(())
+            }),
             Some(MapEvent::RectDrawn(a, b)) => {
                 let corners = crs::transform("EPSG:4326", &self.draft.crs, a).and_then(|pa| Ok((pa, crs::transform("EPSG:4326", &self.draft.crs, b)?)));
                 let mut next = self.draft.clone();
@@ -1825,6 +1838,7 @@ impl App {
                 match drawn {
                     Ok(()) => {
                         self.draft = next;
+                        self.placed = true;
                         self.map.area_mode = false;
                     }
                     Err(e) => self.err(e),
@@ -1907,9 +1921,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        if let Err(e) = self.draft.use_crs(&c) {
-                            self.err(e);
-                        }
+                        self.place_draft(|site| site.use_crs(&c));
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1919,7 +1931,7 @@ impl App {
                 });
                 ui.end_row();
 
-                if let Some(caution) = self.draft.position_caution() {
+                if let Some(caution) = self.draft.position_caution(&crs::Placement::default()) {
                     ui.label("");
                     ui.colored_label(WARN, caution);
                     ui.end_row();
@@ -1931,9 +1943,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
                     let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        if let Err(e) = self.draft.place_at(lon, lat) {
-                            self.err(e);
-                        }
+                        self.place_draft(|site| site.place_at(lon, lat));
                     }
                 });
                 ui.end_row();
@@ -1971,9 +1981,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        if let Err(e) = self.draft.set_origin(e, n) {
-                            self.err(e);
-                        }
+                        self.place_draft(|site| site.set_origin(e, n));
                     }
                 });
                 ui.end_row();
@@ -2096,7 +2104,10 @@ impl App {
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
         let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
         match next.use_crs(&code) {
-            Ok(()) => self.draft = next,
+            Ok(()) => {
+                self.draft = next;
+                self.placed = true;
+            }
             Err(e) => self.err(e),
         }
         self.map.center = [h.lon, h.lat];
@@ -2596,33 +2607,34 @@ impl App {
         });
     }
 
+    fn apply_location(&mut self) {
+        let mut site = self.draft.clone();
+        let placed = self.placed;
+        let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
+        self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
+            if placed {
+                site.use_crs(&site.crs.clone())?;
+            }
+            bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+            let [width, height] = site.rounded_size_in_metres();
+            let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
+            out.extend(site.position_caution(&crs::Placement::current()));
+            if origin || aerial {
+                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
+                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);
+            }
+            Ok(out.join(" "))
+        }));
+    }
+
     fn location_actions(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let busy = self.loc.apply.is_some() || self.loc.crs_job.is_some() || self.loc.search.is_some();
         button_bar(ui, |ui| {
             if ui.add_enabled(!busy, primary_button("OK")).on_hover_text(tr("Projectlocatie opslaan in de tekening", "Save the project location in the drawing")).clicked() {
-                match bridge::save_site(&self.draft) {
-                    Ok(()) => {
-                        let site = self.draft.clone();
-                        self.set_draft_base(Some(site.clone()));
-                        let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
-                        let [width, height] = site.rounded_size_in_metres();
-                        let summary = tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height);
-                        if origin || aerial {
-                            self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
-                                let mut out = vec![summary];
-                                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);
-                                Ok(out.join(" "))
-                            }));
-                        } else {
-                            self.ok(summary);
-                        }
-                    }
-                    Err(e) => self.err(tr_format!("Opslaan mislukt: {e}", "Save failed: {e}")),
-                }
+                self.apply_location();
             }
-            if ui.button(tr("Annuleren", "Cancel")).on_hover_text(tr("Wijzigingen terugdraaien en het venster sluiten", "Discard changes and close the window")).clicked() {
+            if ui.add_enabled(self.loc.apply.is_none(), egui::Button::new(tr("Annuleren", "Cancel"))).on_hover_text(tr("Wijzigingen terugdraaien en het venster sluiten", "Discard changes and close the window")).clicked() {
                 self.reload_site();
                 self.loc.query.clear();
                 self.loc.hits.clear();

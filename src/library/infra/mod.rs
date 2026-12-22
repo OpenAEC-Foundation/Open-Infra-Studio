@@ -143,6 +143,30 @@ pub struct Placement {
     pub instance: String,
     pub item: String,
 }
+
+pub(crate) fn metres_per_unit() -> f64 {
+    crate::bridge::site().map_or(1., |s| s.drawing_metres_per_unit())
+}
+
+pub(crate) fn coordinates(metres: [f64; 3]) -> [f64; 3] {
+    let unit = metres_per_unit();
+    [metres[0] / unit, metres[1] / unit, metres[2]]
+}
+
+impl Placement {
+    pub(crate) fn local_path(&self, coordinates: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+        let unit = metres_per_unit();
+        let (s, c) = self.rotation.sin_cos();
+        coordinates
+            .into_iter()
+            .map(|v| {
+                let (x, y) = ((v[0] - self.at[0]) * unit, (v[1] - self.at[1]) * unit);
+                [c * x + s * y, -s * x + c * y]
+            })
+            .collect()
+    }
+}
+
 impl Default for Placement {
     fn default() -> Self {
         Self {

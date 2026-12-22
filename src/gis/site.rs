@@ -41,6 +41,40 @@ fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String,
     Ok(crs::known(&code).map_or(code, |info| info.code))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Metric(XY);
+
+impl Metric {
+    pub fn from_metres(metres: XY) -> Metric {
+        Metric(metres)
+    }
+
+    pub fn metres(self) -> XY {
+        self.0
+    }
+
+    pub fn distance(self, other: Metric) -> f64 {
+        (other[0] - self[0]).hypot(other[1] - self[1])
+    }
+
+    pub fn moved(self, east: f64, north: f64) -> Metric {
+        Metric([self[0] + east, self[1] + north])
+    }
+
+    pub fn towards(self, other: Metric, fraction: f64) -> Metric {
+        Metric([self[0] + (other[0] - self[0]) * fraction, self[1] + (other[1] - self[1]) * fraction])
+    }
+}
+
+impl std::ops::Index<usize> for Metric {
+    type Output = f64;
+
+    fn index(&self, axis: usize) -> &f64 {
+        &self.0[axis]
+    }
+}
+
 impl Default for Site {
     fn default() -> Self {
         let mut s = Site {
@@ -101,8 +135,11 @@ impl Site {
         Ok(())
     }
 
-    pub fn position_caution(&self) -> Option<String> {
-        let reason = match crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n])? {
+    pub fn position_caution(&self, conversions: &crs::Placement) -> Option<String> {
+        let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
+            return conversions.shortfall(&self.crs);
+        };
+        let reason = match left_out {
             crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
             crs::ShiftLeftOut::GridMissing => tr("het correctiegrid ontbrak. Maak verbinding met internet en kies het stelsel opnieuw", "the correction grid was missing. Connect to the internet and choose the CRS again"),
         };
@@ -178,7 +215,7 @@ impl Site {
     }
 
     pub fn crs_unit_in_metres(&self) -> f64 {
-        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
+        crs::plane_unit_in_metres(&self.crs)
     }
 
     fn legacy_scale(&self) -> bool {
@@ -228,6 +265,14 @@ impl Site {
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
         let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
         [p[0] / f + o[0], p[1] / f + o[1]]
+    }
+
+    pub fn metric(&self, coordinates: XY) -> Metric {
+        Metric(coordinates.map(|v| v * self.drawing_metres_per_unit()))
+    }
+
+    pub fn coordinates(&self, place: Metric) -> XY {
+        place.0.map(|v| v / self.drawing_metres_per_unit())
     }
 
     pub fn drawing_rect(&self, unit_factor: f64) -> [f64; 4] {

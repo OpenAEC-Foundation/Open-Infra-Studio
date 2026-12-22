@@ -369,7 +369,7 @@ impl Description {
             rows.push((point, fields));
         }
         if nearest > site.width.hypot(site.height) {
-            return Err(format!("{source_crs} → {} · {:.0} m · {}", site.crs, nearest,
+            return Err(format!("{source_crs} → {} · {:.0} m · {}", site.crs, nearest * site.crs_unit_in_metres(),
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
                     "The closest point is far outside the project area. Check X/Y order, source CRS and project area.")));
         }

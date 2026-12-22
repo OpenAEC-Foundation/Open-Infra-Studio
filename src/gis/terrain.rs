@@ -41,10 +41,10 @@ fn faithful(code: &str, site: &Site) -> bool {
 fn grid_crs(native: &str, site: &Site) -> String {
     if faithful(native, site) {
         native.to_owned()
-    } else if crs::is_geographic(&site.crs) {
-        crs::utm_code_for(site.lon, site.lat)
-    } else {
+    } else if crs::in_metres(&site.crs).unwrap_or(true) {
         site.crs.clone()
+    } else {
+        crs::utm_code_for(site.lon, site.lat)
     }
 }
 
@@ -72,7 +72,7 @@ impl Source {
         let native = if crs::normalize(&crs) == crs::normalize(&ground.crs) {
             ground.native
         } else {
-            let in_crs = ground.declared_cell().filter(|_| !crs::in_metres(&ground.crs).unwrap_or(false));
+            let in_crs = ground.declared_cell().filter(|_| crs::is_geographic(&ground.crs));
             match in_crs {
                 Some(degrees) => degrees * 111_320.0 * site.lat.to_radians().cos().abs().max(0.01),
                 None => ground.native * scale_at(&ground.crs, site.lon, site.lat).map_or(1.0, |k| 1.0 / k),
@@ -146,20 +146,14 @@ impl Source {
         Source::open(form, &layer, site, model)
     }
 
-    pub fn unit_in_metres(&self) -> f64 {
-        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
-    }
-
     pub fn thinned(&self, bbox: [f64; 4], metres: f64, budget: u64) -> (f64, Option<Note>) {
-        let unit = self.unit_in_metres();
-        let cells_with_one_beyond_each_side = |extent: f64, metres: f64| (extent * unit / metres).ceil().max(0.0) + 2.0;
+        let cells_with_one_beyond_each_side = |extent: f64, metres: f64| (extent / metres).ceil().max(0.0) + 2.0;
         let points = |metres: f64| (cells_with_one_beyond_each_side(bbox[2] - bbox[0], metres) * cells_with_one_beyond_each_side(bbox[3] - bbox[1], metres)) as u64;
-        let native = self.native * unit;
-        let asked = metres.max(native);
+        let asked = metres.max(self.native);
         if points(asked) <= budget {
             return (asked, None);
         }
-        let step = native.max(0.1);
+        let step = self.native.max(0.1);
         let mut used = ((asked * (points(asked) as f64 / budget as f64).sqrt()) / step).ceil() * step;
         while points(used) > budget {
             used += step;

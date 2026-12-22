@@ -11,7 +11,7 @@ use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight, Vector2, Vector
 use serde_json::Value;
 
 use crate::geoexport::{self, GeoFeature, Geom, LayerStyle, Layers, LinetypeDef, P3};
-use crate::gis::crs::Transformer;
+use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
 use crate::gis::site::Site;
 use crate::lang::tr;
@@ -311,10 +311,11 @@ impl Shift {
         Ok(Shift(Some(Transformer::new(from, to)?)))
     }
 
-    fn local(&self, p: [f64; 2]) -> (f64, f64) {
+    fn local(&self, p: [f64; 2], from_unit: f64, to_unit: f64) -> (f64, f64) {
         let Some(t) = &self.0 else { return (1.0, 0.0) };
-        let (Ok(o), Ok(x), Ok(y)) = (t.apply(p), t.apply([p[0] + 1.0, p[1]]), t.apply([p[0], p[1] + 1.0])) else { return (1.0, 0.0) };
-        let k = ((x[0] - o[0]).hypot(x[1] - o[1]) + (y[0] - o[0]).hypot(y[1] - o[1])) / 2.0;
+        let step = 1.0 / from_unit;
+        let (Ok(o), Ok(x), Ok(y)) = (t.apply(p), t.apply([p[0] + step, p[1]]), t.apply([p[0], p[1] + step])) else { return (1.0, 0.0) };
+        let k = ((x[0] - o[0]).hypot(x[1] - o[1]) + (y[0] - o[0]).hypot(y[1] - o[1])) * to_unit / 2.0;
         let gamma = (x[1] - o[1]).atan2(x[0] - o[0]);
         if k.is_finite() && k > 0.0 && gamma.is_finite() {
             (k, gamma)
@@ -552,6 +553,12 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let shift = Shift::new(shape_crs, &site.crs)?;
     let back = Shift::new(&site.crs, shape_crs)?;
     let exact = shift.0.is_none();
+    let site_unit = site.drawing_metres_per_unit();
+    let shape_unit = if exact {
+        site_unit
+    } else {
+        crs::plane_unit_in_metres(shape_crs)
+    };
     let mut out = Rebuilt::default();
     let rings: Vec<GeoFeature> = x
         .features
@@ -565,7 +572,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
         .collect();
     for feat in &rings {
         let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
-        let b = Builder { site, f, shift: &shift, back: &back, exact, version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
+        let b = Builder { site, f, site_unit, shape_unit, shift: &shift, back: &back, exact, version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
         match b.entity(block) {
             Some((mut e, kept_block)) => {
                 let kind = b.prop("cad_type").unwrap_or("");
@@ -596,6 +603,8 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
 struct Builder<'a> {
     site: &'a Site,
     f: f64,
+    site_unit: f64,
+    shape_unit: f64,
     shift: &'a Shift,
     back: &'a Shift,
     exact: bool,
@@ -635,7 +644,7 @@ impl Builder<'_> {
             return (1.0, 0.0);
         }
         let Some(p) = point(&self.feat.geom) else { return (1.0, 0.0) };
-        let (k, gamma) = self.back.local([p[0], p[1]]);
+        let (k, gamma) = self.back.local([p[0], p[1]], self.site_unit, self.shape_unit);
         (1.0 / k, -gamma)
     }
 
@@ -748,7 +757,7 @@ impl Builder<'_> {
                 if self.version >= 1 {
                     let own: Vec<P3> = v.iter().map(|p| self.back.apply(*p)).collect::<Result<_, _>>().ok()?;
                     let (oc, or) = arc_through(&own)?;
-                    let tol = 1e-6 + self.rounding_m + if self.exact { 0.0 } else { 1e-3 };
+                    let tol = (1e-6 + self.rounding_m + if self.exact { 0.0 } else { 1e-3 }) / self.shape_unit;
                     if !own.iter().all(|p| ((p[0] - oc[0]).hypot(p[1] - oc[1]) - or).abs() <= tol) {
                         return None;
                     }
@@ -770,6 +779,11 @@ impl Builder<'_> {
     fn circle(&self, shape: &Value) -> Option<EntityType> {
         if let (true, Some(c), Some(r)) = (self.exact, self.shape_at(&shape["middelpunt"]), shape["straal"].as_f64()) {
             return Some(EntityType::Circle(Circle::from_center_radius(c, r * self.f)));
+        }
+        if matches!(&self.feat.geom, Geom::Point(_) | Geom::Point2D(_)) && crate::nlcs::is_klic_detail(self.prop("laag").unwrap_or(""), &self.feat.props) {
+            let c = self.at(point(&self.feat.geom)?);
+            let radius = shape["straal"].as_f64()? * self.f * self.local().0;
+            return Some(EntityType::Circle(Circle::from_center_radius(c, radius)));
         }
         let r = open_ring(ring(&self.feat.geom)?);
         if r.len() < 3 {
@@ -843,8 +857,8 @@ impl Builder<'_> {
                 t.alignment_point = self.shape_at(&shape["uitlijnpunt"]).or_else(|| {
                     let d = shape["uitlijnverschil"].as_array()?;
                     let n = |i: usize| d.get(i).and_then(Value::as_f64).unwrap_or(0.0) * self.f;
-                    let (k, g) = self.local();
-                    Some(Vector3::new(p.x + k * (n(0) * g.cos() - n(1) * g.sin()), p.y + k * (n(0) * g.sin() + n(1) * g.cos()), p.z + n(2)))
+                    let (sin, cos) = gamma.sin_cos();
+                    Some(Vector3::new(p.x + k * (n(0) * cos - n(1) * sin), p.y + k * (n(0) * sin + n(1) * cos), p.z + n(2)))
                 });
             }
             Err(_) if shape.is_null() => {

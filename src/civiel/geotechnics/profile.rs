@@ -6,6 +6,7 @@ use crate::civiel::as_profiel::{self, Alignment};
 use crate::civiel::{api, nice_step, record, station, Ctx, Maaiveld, Out};
 use crate::gis::bro::Kind;
 use crate::gis::crs::XY;
+use crate::gis::site::Metric;
 use crate::hoogte::nap;
 use crate::lang::tr;
 use crate::nlcs::Element;
@@ -21,7 +22,7 @@ pub struct Request {
     pub at: Option<XY>,
 }
 
-pub fn line_of(ctx: &Ctx, al: &Alignment) -> Vec<XY> {
+pub fn line_of(ctx: &Ctx, al: &Alignment) -> Vec<Metric> {
     let f = ctx.f;
     let mut ss: Vec<f64> = al.seg_starts();
     let len = al.length();
@@ -36,7 +37,7 @@ pub fn line_of(ctx: &Ctx, al: &Alignment) -> Vec<XY> {
     }
     ss.sort_by(f64::total_cmp);
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6 * f);
-    ss.into_iter().map(|s| ctx.from_drawing(al.at(s).0)).collect()
+    ss.into_iter().map(|s| ctx.metric_at(al.at(s).0)).collect()
 }
 
 pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {

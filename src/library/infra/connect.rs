@@ -34,11 +34,11 @@ pub fn attach(
             .signum();
         let half = item.value(p, "width") / 2.;
         let mut out = p.clone();
-        out.at = [
+        out.at = super::coordinates([
             a[0] + signed * dy / len * half,
             a[1] - signed * dx / len * half,
             a[2],
-        ];
+        ]);
         out.rotation = dy.atan2(dx);
         out.path = vec![[0., 0.], [len, 0.]];
         out.elevation_known = target.elevation_known;
@@ -82,11 +82,11 @@ pub fn attach(
     let mut out = p.clone();
     out.rotation = rotation;
     out.elevation_known = target.elevation_known;
-    out.at = [
+    out.at = super::coordinates([
         a.at[0] - c * b.at[0] + s * b.at[1],
         a.at[1] - s * b.at[0] - c * b.at[1],
         a.at[2] - b.at[2],
-    ];
+    ]);
     Ok(out)
 }
 

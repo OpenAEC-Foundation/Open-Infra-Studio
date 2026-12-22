@@ -508,11 +508,24 @@ pub fn file_crs(path: &Path) -> Option<String> {
     }
 }
 
+fn height_unit_in_metres(header: &las::Header) -> f64 {
+    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
+    if let Some(wkt) = record(2112) {
+        let wkt = String::from_utf8_lossy(wkt);
+        let stated = wkt.split_once("VERT").and_then(|(_, vertical)| vertical.rsplit_once("UNIT[")).and_then(|(_, unit)| unit.split([',', ']']).nth(1)?.trim().parse::<f64>().ok());
+        return stated.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.0);
+    }
+    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
+    super::rasterbestand::height_unit_in_metres(&keys)
+}
+
 pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
+        let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
+        let height_unit = height_unit_in_metres(reader.header());
         if let Ok(mut copc) = CopcReader::from_path(path) {
             let lod = if spacing > 0.0 { LodSelection::Resolution(spacing) } else { LodSelection::All };
             let sel = match bbox {
@@ -524,7 +537,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
                 for p in points {
                     let p = p.map_err(|e| e.to_string())?;
                     pass.read += 1;
-                    let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
+                    let s = Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
                     if !visit(&s) {
                         pass.stopped = true;
                         break;
@@ -541,12 +554,11 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
                 Err(_) => Err(format!("{name}: {}", crate::lang::tr("de COPC-puntenwolk is onleesbaar", "the COPC point cloud is unreadable"))),
             };
         }
-        let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
         let total = reader.header().number_of_points();
         for p in reader.points() {
             let Ok(p) = p else { continue };
             pass.read += 1;
-            let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
+            let s = Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
             if !visit(&s) {
                 pass.stopped = true;
                 break;
