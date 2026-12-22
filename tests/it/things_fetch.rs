@@ -33,6 +33,7 @@ struct Quirks {
     geographic: bool,
     swapped: bool,
     key: bool,
+    withholds: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,6 +165,16 @@ impl Simulator {
         (self.quirks.fail_deep && offset > 0) || (self.quirks.fail_from > 0 && page >= self.quirks.fail_from)
     }
 
+    fn withheld(&self, area: [f64; 4]) -> usize {
+        if !self.quirks.withholds {
+            return 0;
+        }
+        let [w, s, e, n] = served_box(self);
+        let at = |x: f64, y: f64| [w + x * (e - w), s + y * (n - s)];
+        let points = (0..8).map(|i| at(0.06 + 0.13 * f64::from(i % 3), 0.06 + 0.13 * f64::from(i / 3)));
+        points.map(|p| (p, p)).chain([(at(0.01, 0.02), at(0.97, 0.93))]).filter(|(from, to)| crosses(*from, *to, area)).count()
+    }
+
     fn answer(&self, path: &str, query: &[(String, String)]) -> (u16, Json, Option<String>) {
         if self.quirks.key && param(query, "token") != Some(KEY) {
             return (401, json!({"error": {"code": 499, "message": "Token Required"}}), None);
@@ -259,7 +270,7 @@ impl Simulator {
         let mut chosen: Vec<&Record> = self.records.iter().filter(|r| (self.quirks.ignore_bbox || meets(r.extent, b)) && field_test(r)).collect();
         chosen.sort_by_key(|r| r.id.as_u64());
         if param(query, "returnCountOnly") == Some("true") {
-            return (200, json!({"count": chosen.len()}), None);
+            return (200, json!({"count": chosen.len() + self.withheld(b)}), None);
         }
         let offset: usize = if self.quirks.ignore_offset { 0 } else { param(query, "resultOffset").map_or(0, |o| o.parse().unwrap()) };
         if self.failing(offset) {
@@ -453,6 +464,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
         Case { name: "two objects share a number and arrive in different areas", source: "pipes-sharing-a-number", quirks: Quirks { cap: 10, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "area ignored and only a part sent", source: "invented-buildings", quirks: Quirks { cap: 20, count: true, ignore_bbox: true, silent: true, ..Quirks::default() }, change: none, most: None, complete: false, short: &["never-sent", "fewer"], notes: &["split"] },
+        Case { name: "one corner counts objects that are never sent", source: "invented-buildings", quirks: Quirks { cap: 10, count: true, silent: true, withholds: true, ..Quirks::default() }, change: none, most: None, complete: false, short: &["never-sent", "fewer"], notes: &["split"] },
         Case { name: "limit", source: "invented-sewer-pipes", quirks: paged, change: none, most: Some(30), complete: false, short: &["limit", "fewer"], notes: &[] },
         Case { name: "lat-first bbox, lon-first answer", source: "lyon-trees", quirks: Quirks { geographic: true, ..paged }, change: |f| f.request_crs = Some("EPSG:4326".into()), most: None, complete: true, short: &[], notes: &[] },
         Case { name: "key", source: "invented-buildings", quirks: Quirks { key: true, ..paged }, change: |f| f.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() }), most: None, complete: true, short: &[], notes: &[] },
@@ -475,7 +487,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         };
         let wanted = expected(&simulator, keep);
         assert!(!wanted.is_empty(), "{says}");
-        if case.complete {
+        if case.complete || case.quirks.withholds {
             assert_eq!(unique, wanted, "{says}");
         } else {
             assert!(unique.is_subset(&wanted), "{says}");
