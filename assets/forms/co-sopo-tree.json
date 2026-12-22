@@ -1,0 +1,895 @@
+{
+  "attribution": "Alcaldía de Sopó, Cundinamarca (CC BY-SA 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:24:34.619498797+01:00",
+    "digest": "8ef5f8f0f3653509",
+    "expect": {
+      "values": [
+        {
+          "equals": 2,
+          "id": "119",
+          "property": "height",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.0350140056,
+          "id": "119",
+          "property": "trunk_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "FICUS ANDICOLA",
+          "id": "119",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "4895522.96 2100408.641",
+          "id": "119",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "10046",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "119 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        4895337.131,
+        2100230.0,
+        4895637.131,
+        2100606.061
+      ],
+      "crs": "EPSG:9377"
+    }
+  },
+  "countries": [
+    "CO"
+  ],
+  "coverage": {
+    "box": [
+      -74.02,
+      4.85,
+      -73.88,
+      4.98
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-s2",
+  "form": 1,
+  "id": "co-sopo-tree",
+  "label": {
+    "nl": "Bomen in parken en straten (Sopó)"
+  },
+  "layers": [
+    {
+      "name": "kxnt-8x6c"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field no_de_elemento",
+        "says": "No. DE ELEMENTO"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Árboles en parques y vías en el Municipio de Sopó"
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.02,
+          "first": {
+            "against": {
+              "address": "https://www.datos.gov.co/resource/kxnt-8x6c.json?$limit=60",
+              "said": {
+                "at": "field ctm12_este",
+                "says": "CTM12_ESTE"
+              }
+            },
+            "by": "datum-audit",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "1",
+                "reference": [
+                  4895748.305,
+                  2100368.85
+                ],
+                "value": [
+                  -73.9406425859,
+                  4.90771415156
+                ]
+              },
+              {
+                "id": "2",
+                "reference": [
+                  4895750.917,
+                  2100368.716
+                ],
+                "value": [
+                  -73.9406190188,
+                  4.90771297219
+                ]
+              },
+              {
+                "id": "3",
+                "reference": [
+                  4895753.109,
+                  2100370.396
+                ],
+                "value": [
+                  -73.9405992639,
+                  4.90772820244
+                ]
+              },
+              {
+                "id": "4",
+                "reference": [
+                  4895753.034,
+                  2100368.605
+                ],
+                "value": [
+                  -73.9405999179,
+                  4.90771199465
+                ]
+              },
+              {
+                "id": "5",
+                "reference": [
+                  4895755.274,
+                  2100369.575
+                ],
+                "value": [
+                  -73.9405797209,
+                  4.90772080069
+                ]
+              },
+              {
+                "id": "6",
+                "reference": [
+                  4895755.124,
+                  2100367.336
+                ],
+                "value": [
+                  -73.9405810458,
+                  4.90770053798
+                ]
+              },
+              {
+                "id": "7",
+                "reference": [
+                  4895761.604,
+                  2100365.747
+                ],
+                "value": [
+                  -73.9405225633,
+                  4.90768624141
+                ]
+              },
+              {
+                "id": "8",
+                "reference": [
+                  4895768.245,
+                  2100364.779
+                ],
+                "value": [
+                  -73.940462636,
+                  4.90767756633
+                ]
+              },
+              {
+                "id": "9",
+                "reference": [
+                  4895778.922,
+                  2100363.096
+                ],
+                "value": [
+                  -73.940366287,
+                  4.90766247247
+                ]
+              },
+              {
+                "id": "10",
+                "reference": [
+                  4895805.734,
+                  2100361.588
+                ],
+                "value": [
+                  -73.9401243705,
+                  4.90764916717
+                ]
+              },
+              {
+                "id": "11",
+                "reference": [
+                  4895807.227,
+                  2100369.799
+                ],
+                "value": [
+                  -73.9401110047,
+                  4.90772348783
+                ]
+              },
+              {
+                "id": "12",
+                "reference": [
+                  4895808.421,
+                  2100373.979
+                ],
+                "value": [
+                  -73.9401002854,
+                  4.907761328
+                ]
+              },
+              {
+                "id": "13",
+                "reference": [
+                  4895810.362,
+                  2100381.743
+                ],
+                "value": [
+                  -73.940082872,
+                  4.90783160944
+                ]
+              },
+              {
+                "id": "14",
+                "reference": [
+                  4895815.289,
+                  2100399.359
+                ],
+                "value": [
+                  -73.9400386438,
+                  4.90799107999
+                ]
+              },
+              {
+                "id": "15",
+                "reference": [
+                  4895817.753,
+                  2100411.111
+                ],
+                "value": [
+                  -73.9400165625,
+                  4.90809745566
+                ]
+              },
+              {
+                "id": "16",
+                "reference": [
+                  4895765.693,
+                  2100377.251
+                ],
+                "value": [
+                  -73.9404858181,
+                  4.90779039357
+                ]
+              },
+              {
+                "id": "17",
+                "reference": [
+                  4895771.989,
+                  2100378.052
+                ],
+                "value": [
+                  -73.9404290259,
+                  4.90779772186
+                ]
+              },
+              {
+                "id": "18",
+                "reference": [
+                  4895777.539,
+                  2100374.379
+                ],
+                "value": [
+                  -73.9403789073,
+                  4.90776455525
+                ]
+              },
+              {
+                "id": "19",
+                "reference": [
+                  4895776.977,
+                  2100374.185
+                ],
+                "value": [
+                  -73.9403839752,
+                  4.9077627926
+                ]
+              },
+              {
+                "id": "20",
+                "reference": [
+                  4895771.541,
+                  2100372.662
+                ],
+                "value": [
+                  -73.9404329994,
+                  4.90774894183
+                ]
+              },
+              {
+                "id": "21",
+                "reference": [
+                  4895783.906,
+                  2100374.246
+                ],
+                "value": [
+                  -73.9403214627,
+                  4.90776343264
+                ]
+              },
+              {
+                "id": "22",
+                "reference": [
+                  4895778.096,
+                  2100381.089
+                ],
+                "value": [
+                  -73.9403739671,
+                  4.90782528141
+                ]
+              },
+              {
+                "id": "23",
+                "reference": [
+                  4895780.41,
+                  2100380.302
+                ],
+                "value": [
+                  -73.9403530803,
+                  4.90781818922
+                ]
+              },
+              {
+                "id": "24",
+                "reference": [
+                  4895782.314,
+                  2100380.418
+                ],
+                "value": [
+                  -73.9403359039,
+                  4.9078192631
+                ]
+              },
+              {
+                "id": "25",
+                "reference": [
+                  4895783.172,
+                  2100380.604
+                ],
+                "value": [
+                  -73.9403281654,
+                  4.90782095713
+                ]
+              },
+              {
+                "id": "26",
+                "reference": [
+                  4895784.74,
+                  2100381.015
+                ],
+                "value": [
+                  -73.9403140241,
+                  4.90782469621
+                ]
+              },
+              {
+                "id": "27",
+                "reference": [
+                  4895782.122,
+                  2100387.965
+                ],
+                "value": [
+                  -73.9403377317,
+                  4.90788755379
+                ]
+              },
+              {
+                "id": "28",
+                "reference": [
+                  4895797.401,
+                  2100384.004
+                ],
+                "value": [
+                  -73.9401998346,
+                  4.90785190467
+                ]
+              },
+              {
+                "id": "29",
+                "reference": [
+                  4895780.034,
+                  2100401.71
+                ],
+                "value": [
+                  -73.9403567438,
+                  4.90801190636
+                ]
+              },
+              {
+                "id": "30",
+                "reference": [
+                  4895784.976,
+                  2100399.885
+                ],
+                "value": [
+                  -73.940312134,
+                  4.90799545466
+                ]
+              }
+            ],
+            "result": "The municipality gives each tree in its own national grid columns CTM12_ESTE and CTM12_NORTE beside the published longitude and latitude. Over 60 trees the two agree within 0.000 m when the longitude and latitude are taken as MAGNA-SIRGAS without a shift. Not covered by this: 55 of the 1469 trees are published at longitude 1, latitude 1, so a drawing in Sopó lacks them; some of them do have a usable position in the columns.",
+            "sample": {
+              "area": [
+                4895748.0,
+                2100361.0,
+                4895818.0,
+                2100412.0
+              ],
+              "crs": "EPSG:9377"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://www.datos.gov.co/resource/kxnt-8x6c.json"
+            },
+            "by": "checker-datum",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 28,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "735",
+                "reference": [
+                  4889538.162,
+                  2102197.797
+                ],
+                "value": [
+                  -73.9966945176,
+                  4.92418280607
+                ]
+              },
+              {
+                "id": "655",
+                "reference": [
+                  4893280.727,
+                  2104277.002
+                ],
+                "value": [
+                  -73.9629558407,
+                  4.9430472011
+                ]
+              },
+              {
+                "id": "950",
+                "reference": [
+                  4893350.791,
+                  2104265.323
+                ],
+                "value": [
+                  -73.9623235382,
+                  4.94294243263
+                ]
+              },
+              {
+                "id": "915",
+                "reference": [
+                  4893450.003,
+                  2104270.369
+                ],
+                "value": [
+                  -73.9614284767,
+                  4.942989396
+                ]
+              },
+              {
+                "id": "991",
+                "reference": [
+                  4893405.115,
+                  2104203.735
+                ],
+                "value": [
+                  -73.9618326095,
+                  4.94238583663
+                ]
+              },
+              {
+                "id": "10292",
+                "reference": [
+                  4893290.319,
+                  2104098.098
+                ],
+                "value": [
+                  -73.9628669606,
+                  4.94142842906
+                ]
+              },
+              {
+                "id": "10255",
+                "reference": [
+                  4893433.236,
+                  2104166.867
+                ],
+                "value": [
+                  -73.9615784037,
+                  4.9420525865
+                ]
+              },
+              {
+                "id": "10221",
+                "reference": [
+                  4893643.396,
+                  2104271.64
+                ],
+                "value": [
+                  -73.9596836279,
+                  4.9430034243
+                ]
+              },
+              {
+                "id": "10304",
+                "reference": [
+                  4893754.009,
+                  2104302.96
+                ],
+                "value": [
+                  -73.9586860365,
+                  4.94328828357
+                ]
+              },
+              {
+                "id": "643",
+                "reference": [
+                  4894469.145,
+                  2101957.893
+                ],
+                "value": [
+                  -73.9522035423,
+                  4.92207705881
+                ]
+              },
+              {
+                "id": "763",
+                "reference": [
+                  4894854.797,
+                  2101441.909
+                ],
+                "value": [
+                  -73.9487175208,
+                  4.91741288137
+                ]
+              },
+              {
+                "id": "230",
+                "reference": [
+                  4895557.217,
+                  2099389.972
+                ],
+                "value": [
+                  -73.9423541616,
+                  4.89885381496
+                ]
+              },
+              {
+                "id": "89",
+                "reference": [
+                  4895762.56,
+                  2101326.57
+                ],
+                "value": [
+                  -73.9405261237,
+                  4.91638078101
+                ]
+              },
+              {
+                "id": "10282",
+                "reference": [
+                  4895687.307,
+                  2101264.539
+                ],
+                "value": [
+                  -73.9412042757,
+                  4.91581850165
+                ]
+              },
+              {
+                "id": "816",
+                "reference": [
+                  4895036.737,
+                  2100479.781
+                ],
+                "value": [
+                  -73.9470637466,
+                  4.9087088972
+                ]
+              },
+              {
+                "id": "10079",
+                "reference": [
+                  4895158.503,
+                  2100181.193
+                ],
+                "value": [
+                  -73.9459613736,
+                  4.90600851994
+                ]
+              },
+              {
+                "id": "10095",
+                "reference": [
+                  4895198.771,
+                  2100164.675
+                ],
+                "value": [
+                  -73.9455978675,
+                  4.90585956251
+                ]
+              },
+              {
+                "id": "10109",
+                "reference": [
+                  4895256.213,
+                  2100153.839
+                ],
+                "value": [
+                  -73.9450794911,
+                  4.9057622407
+                ]
+              },
+              {
+                "id": "611",
+                "reference": [
+                  4895319.877,
+                  2100095.707
+                ],
+                "value": [
+                  -73.9445043786,
+                  4.90523701477
+                ]
+              },
+              {
+                "id": "571",
+                "reference": [
+                  4895255.103,
+                  2100344.72
+                ],
+                "value": [
+                  -73.9450919353,
+                  4.90748951467
+                ]
+              },
+              {
+                "id": "10208",
+                "reference": [
+                  4895482.871,
+                  2100783.59
+                ],
+                "value": [
+                  -73.9430425971,
+                  4.91146377054
+                ]
+              },
+              {
+                "id": "553",
+                "reference": [
+                  4895294.506,
+                  2100362.132
+                ],
+                "value": [
+                  -73.9447366643,
+                  4.90764757951
+                ]
+              },
+              {
+                "id": "406",
+                "reference": [
+                  4895372.113,
+                  2100144.999
+                ],
+                "value": [
+                  -73.9440337352,
+                  4.90568372596
+                ]
+              },
+              {
+                "id": "1059",
+                "reference": [
+                  4896136.081,
+                  2100660.39
+                ],
+                "value": [
+                  -73.9371477564,
+                  4.91035723215
+                ]
+              },
+              {
+                "id": "1073",
+                "reference": [
+                  4896139.571,
+                  2100642.438
+                ],
+                "value": [
+                  -73.9371160443,
+                  4.91019482993
+                ]
+              },
+              {
+                "id": "1096",
+                "reference": [
+                  4896152.413,
+                  2100606.816
+                ],
+                "value": [
+                  -73.9369997315,
+                  4.90987264143
+                ]
+              },
+              {
+                "id": "1103",
+                "reference": [
+                  4896150.694,
+                  2100599.395
+                ],
+                "value": [
+                  -73.9370151484,
+                  4.90980547396
+                ]
+              },
+              {
+                "id": "450",
+                "reference": [
+                  4895383.869,
+                  2100221.679
+                ],
+                "value": [
+                  -73.943928648,
+                  4.90637775581
+                ]
+              }
+            ],
+            "result": "All 1469 rows: 1414 trees agree with their own CTM12 columns within 1 mm, in every part of the municipality; these 28 are spread over 16 places. The other 55 rows have longitude 1 and latitude 1 instead of a position.",
+            "sample": {
+              "area": [
+                4889538,
+                2099389,
+                4896153,
+                2104303
+              ],
+              "crs": "EPSG:9377"
+            }
+          }
+        }
+      },
+      "properties.crown_diameter": {
+        "at": "field diametro_de_copa_m",
+        "says": "DIAMETRO DE COPA (m)"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "field diametro_de_copa_m",
+        "says": "DIAMETRO DE COPA (m)"
+      },
+      "properties.height": {
+        "at": "field altura_mts",
+        "says": "ALTURA (mts)"
+      },
+      "properties.height.unit": {
+        "at": "field altura_mts",
+        "says": "ALTURA (mts)"
+      },
+      "properties.species": {
+        "at": "field nombre_cient_fico",
+        "says": "NOMBRE CIENTÍFICO"
+      },
+      "properties.species.missing": {
+        "at": "field nombre_cient_fico",
+        "says": "ERROR: #N/A"
+      },
+      "properties.trunk_diameter": {
+        "at": "field dap_cm",
+        "says": "DAP\n(Cm)"
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "field dap_cm",
+        "says": "DAP\n(Cm)"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Árboles en parques y vías en el Municipio de Sopó"
+      }
+    },
+    "identifier": [
+      "no_de_elemento"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:9377",
+      "published_by": "none"
+    },
+    "properties": {
+      "crown_diameter": {
+        "from": "diametro_de_copa_m",
+        "unit": "m"
+      },
+      "height": {
+        "from": "altura_mts",
+        "unit": "m"
+      },
+      "species": {
+        "from": "nombre_cient_fico",
+        "missing": [
+          "ERROR: #N/A",
+          "0"
+        ]
+      },
+      "trunk_diameter": {
+        "from": "dap_cm",
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees in parks and streets of Sopó",
+    "es": "Árboles en parques y vías en el Municipio de Sopó"
+  },
+  "provider": "Alcaldía de Sopó, Cundinamarca",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "socrata",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.datos.gov.co/api/views/kxnt-8x6c.json",
+        "says": "http://creativecommons.org/licenses/by-sa/4.0/legalcode"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.datos.gov.co/api/views/kxnt-8x6c.json",
+      "https://creativecommons.org/licenses/by-sa/4.0/"
+    ]
+  },
+  "url": "https://www.datos.gov.co"
+}

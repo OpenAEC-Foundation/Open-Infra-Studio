@@ -3,7 +3,7 @@ use serde_json::Value as Json;
 use crate::gis::http::{self, Caller};
 use crate::gis::secret::Secret;
 use crate::lang::tr;
-use crate::sources::catalogue::{self, Listing};
+use crate::sources::portals::{self, Listing};
 use crate::sources::fetch::Answer;
 use crate::sources::techniques;
 
@@ -14,43 +14,11 @@ pub struct Spot {
     pub layer: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Service {
-    Wfs,
-    Wms,
-    Wmts,
-    Wcs,
-    Tiles,
-    Stac,
-    Image,
-    Catalogue,
-    Raster,
-}
-
-impl Service {
-    pub fn says(self) -> String {
-        let (nl, en) = match self {
-            Service::Wfs => ("Dit is een WFS-dienst (objecten van het web)", "This is a WFS service (objects from the web)"),
-            Service::Wms => ("Dit is een kaartbeeld-dienst (WMS)", "This is a map image service (WMS)"),
-            Service::Wmts => ("Dit is een tegeldienst (WMTS)", "This is a tile service (WMTS)"),
-            Service::Wcs => ("Dit is een rasterdienst (WCS)", "This is a raster service (WCS)"),
-            Service::Tiles => ("Dit is een adres van kaarttegels", "This is an address of map tiles"),
-            Service::Stac => ("Dit is een catalogus van beelden (STAC)", "This is a catalogue of images (STAC)"),
-            Service::Image => ("Dit is een beelddienst van ArcGIS", "This is an ArcGIS image service"),
-            Service::Catalogue => ("Dit is een lijst van ArcGIS-diensten", "This is a list of ArcGIS services"),
-            Service::Raster => ("Dit is een rasterbestand (GeoTIFF)", "This is a raster file (GeoTIFF)"),
-        };
-        let then = if self == Service::Catalogue { "" } else { tr("; die kunnen we nog niet met een formulier lezen.", "; we cannot read that by form yet.") };
-        format!("{}{then}", tr(nl, en))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
     Recognised(Spot),
     Choose(Vec<Spot>),
     Dataset(Listing),
-    Unsupported(Service),
     NeedsKey(Option<Spot>),
     BrowserOnly,
     NotRecognised(String),
@@ -66,8 +34,7 @@ impl Found {
         match self {
             Found::Recognised(_) => tr("Herkend.", "Recognised.").into(),
             Found::Choose(spots) => format!("{} {}", spots.len(), tr("diensten gevonden; kies er één.", "services found; choose one.")),
-            Found::Dataset(listing) => format!("{} {}", tr("Dit is een dataset in een catalogus; GIS_FORM_FIND noemt wat ze aanbiedt:", "This is a dataset in a catalogue; GIS_FORM_FIND names what it offers:"), listing.entries.len()),
-            Found::Unsupported(service) => service.says(),
+            Found::Dataset(listing) => format!("{} {}", tr("Dit is een dataset in een portaal; GIS_FORM_FIND noemt wat ze aanbiedt:", "This is a dataset in a portal; GIS_FORM_FIND names what it offers:"), listing.entries.len()),
             Found::NeedsKey(_) => tr("Deze bron vraagt een sleutel. Geef hem mee met KEY; hij komt niet in het formulier.", "This source needs a key. Pass it with KEY; it does not go into the form.").into(),
             Found::BrowserOnly => tr("Dit adres werkt alleen in een browser (inloggen of een cookie). Zoek bij de leverancier het adres van de dienst zelf.", "This address only works in a browser (a login or a cookie). Ask the supplier for the address of the service itself.").into(),
             Found::NotRecognised(got) => format!("{} {got}", tr("Niet herkend: dit adres geeft geen kaartdienst of bestand dat we kunnen lezen. Er kwam:", "Not recognised: this address gives no map service or file we can read. What came back:")),
@@ -159,69 +126,6 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
     (found, layer)
 }
 
-fn path_of(address: &str) -> String {
-    let rest = address.split_once("://").map_or(address, |(_, r)| r);
-    rest.find('/').map_or(String::new(), |i| rest[i..].split('?').next().unwrap_or("").to_ascii_lowercase())
-}
-
-fn query_has(address: &str, key: &str, value: &str) -> bool {
-    address.split_once('?').is_some_and(|(_, q)| q.split('&').any(|kv| {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        k.eq_ignore_ascii_case(key) && v.eq_ignore_ascii_case(value)
-    }))
-}
-
-fn by_address(address: &str) -> Option<Service> {
-    let path = path_of(address);
-    let lower = address.to_ascii_lowercase();
-    for (value, service) in [("wfs", Service::Wfs), ("wms", Service::Wms), ("wmts", Service::Wmts), ("wcs", Service::Wcs)] {
-        if query_has(address, "service", value) {
-            return Some(service);
-        }
-    }
-    let ends = |exts: &[&str]| exts.iter().any(|e| path.ends_with(e));
-    if lower.contains("{z}") || lower.contains("{x}") || lower.contains("{-y}") {
-        return Some(Service::Tiles);
-    }
-    if path.contains("/imageserver") {
-        return Some(Service::Image);
-    }
-    if path.ends_with("/wmts") || path.contains("/wmts/") {
-        return Some(Service::Wmts);
-    }
-    if ends(&[".tif", ".tiff"]) {
-        return Some(Service::Raster);
-    }
-    None
-}
-
-fn by_answer(fetched: &http::Fetched) -> Option<Service> {
-    let body = &fetched.body;
-    if body.starts_with(b"II*\0") || body.starts_with(b"MM\0*") {
-        return Some(Service::Raster);
-    }
-    let head = String::from_utf8_lossy(&body[..body.len().min(4096)]).to_ascii_lowercase();
-    for (tag, service) in [("wfs_capabilities", Service::Wfs), ("wms_capabilities", Service::Wms), ("wmt_ms_capabilities", Service::Wms), ("wcs:capabilities", Service::Wcs), ("coveragedescriptions", Service::Wcs)] {
-        if head.contains(tag) {
-            return Some(service);
-        }
-    }
-    if head.contains("<capabilities") && head.contains("wmts") {
-        return Some(Service::Wmts);
-    }
-    let json: Json = serde_json::from_slice(body).ok()?;
-    if json.get("stac_version").is_some() {
-        return Some(Service::Stac);
-    }
-    if json.get("currentVersion").is_some() && (json.get("folders").is_some() || json.get("services").is_some()) && json.get("layers").is_none() {
-        return Some(Service::Catalogue);
-    }
-    if json.get("currentVersion").is_some() && (json.get("bandCount").is_some() || json["serviceDataType"].as_str().is_some_and(|t| t.contains("Image"))) {
-        return Some(Service::Image);
-    }
-    None
-}
-
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.into()),
@@ -246,6 +150,16 @@ fn known(address: &str, answer: Option<&Answer>) -> Option<Spot> {
     techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer }))
 }
 
+fn by_capabilities(caller: &Caller, address: &str) -> Option<Spot> {
+    techniques::recognisers().into_iter().find_map(|(name, technique)| {
+        let asked = http::with_params(address, &[("SERVICE", technique.capabilities()?.into()), ("REQUEST", "GetCapabilities".into())]);
+        let fetched = caller.get(&asked, &[]).ok()?;
+        let text = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
+        let (url, layer) = technique.recognise(address, Some(&Answer { json: &Json::Null, text: &text }))?;
+        Some(Spot { technique: name, url, layer })
+    })
+}
+
 pub fn technique_of(address: &str) -> Option<&'static str> {
     known(address, None).map(|spot| spot.technique)
 }
@@ -268,12 +182,9 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
         _ => {}
     }
     if addresses.len() > 1 {
-        return Found::Choose(addresses.iter().filter(|a| by_address(a).is_none()).map(|a| Spot { technique: "", url: a.clone(), layer: None }).collect());
+        return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None }).collect());
     }
     let address = &addresses[0];
-    if let Some(service) = by_address(address) {
-        return Found::Unsupported(service);
-    }
     let caller = Caller::with(key.filter(|k| !k.trim().is_empty()).map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
@@ -298,28 +209,21 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
         return Found::Recognised(with_layer(spot));
     }
-    if let Some(service) = by_answer(&fetched) {
-        return Found::Unsupported(service);
-    }
-    if let Some(listing) = catalogue::dataset(address, json.as_ref(), &fetched.body) {
+    let whole = http::decode_text(fetched.body.clone());
+    if let Some(listing) = portals::dataset(address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
         return Found::Dataset(listing);
     }
     if head.contains("ExceptionReport") || head.contains("ServiceException") {
-        let asked = http::with_params(address, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into())]);
-        if let Ok(capabilities) = caller.get(&asked, &[]) {
-            let text = String::from_utf8_lossy(&capabilities.body[..capabilities.body.len().min(65_536)]);
-            if let Some(spot) = known(&asked, Some(&Answer { json: &Json::Null, text: &text })) {
-                return Found::Recognised(with_layer(spot));
-            }
+        if let Some(spot) = by_capabilities(&caller, address) {
+            return Found::Recognised(with_layer(spot));
         }
     }
     if fetched.content_type.contains("html") {
-        let text = http::decode_text(fetched.body.clone());
-        let linked: Vec<Spot> = clean(&text).0.iter().filter_map(|a| known(a, None)).collect();
+        let linked: Vec<Spot> = clean(&whole).0.iter().filter_map(|a| known(a, None)).collect();
         if !linked.is_empty() {
             return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
         }
-        let lower = text.to_ascii_lowercase();
+        let lower = whole.to_ascii_lowercase();
         if lower.contains("type=\"password\"") || lower.contains("login") && lower.contains("<form") {
             return Found::BrowserOnly;
         }

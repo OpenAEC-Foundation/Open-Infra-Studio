@@ -1,0 +1,186 @@
+kind	language	words
+tree	nl	bomen;boompje;laanboom;beplanting
+tree	en	trees;street tree;urban tree
+tree	fr	arbres
+tree	de	Bäume;Baumkataster
+tree	es	árboles;arbolado
+green_area	nl	groen;gras;gazon;parken;plantsoen;beplanting
+green_area	en	green;grass;lawn;parks;park;planting
+green_area	fr	espaces verts;parcs;pelouse
+green_area	de	Grünflächen;Parks;Rasen
+green_area	es	zonas verdes;parques;césped
+open_ground	nl	onbegroeid;erf;erven;zand;terrein
+open_ground	en	bare ground;yard;yards;sand;beach
+open_ground	fr	sol nu;terrain;cour;sable;plage
+open_ground	de	unbewachsen;Hof;Sand;Gelände
+open_ground	es	suelo desnudo;patio;arena;playa
+hedge	nl	hagen;heggen;haag
+hedge	en	hedges;hedgerow
+hedge	fr	haies
+hedge	de	Hecken
+hedge	es	setos
+sewer_pipe	nl	riool;riolen;riolering;rioolleiding;rioolbuis;vuilwater;hemelwater
+sewer_pipe	en	sewer;sewers;sewerage;drainage;storm drain;stormwater;wastewater
+sewer_pipe	fr	assainissement;égout;égouts
+sewer_pipe	de	Kanal;Kanalisation;Abwasser
+sewer_pipe	es	alcantarillado;saneamiento
+manhole	nl	putten;rioolput;rioolputten;inspectieputten
+manhole	en	manholes;inspection chamber;sewer manhole
+manhole	fr	regards;regard de visite
+manhole	de	Schächte;Schacht;Kanalschacht
+manhole	es	pozos;pozo de registro
+gully	nl	kolken;straatkolken;afvoer
+gully	en	gullies;catch basin;catch basins;storm inlet
+gully	fr	avaloirs;bouche d'égout
+gully	de	Straßenabläufe;Gully
+gully	es	sumideros;imbornales
+culvert	nl	duikers
+culvert	en	culverts
+culvert	fr	buses;ponceau
+culvert	de	Durchlässe
+culvert	es	alcantarillas
+parcel	nl	percelen;kavel;kavels;kadaster;kadastraal;grondeigendom
+parcel	en	parcels;lots;cadastre;cadastral;property;title
+parcel	fr	parcelles;cadastre;cadastral
+parcel	de	Flurstücke;Kataster;Grundstücke
+parcel	es	parcelas;catastro
+boundary	nl	grenzen;erfgrens;gemeentegrens;plangrens
+boundary	en	boundaries;border;limits
+boundary	fr	limites;frontière
+boundary	de	Grenzen
+boundary	es	límites;linderos
+building	nl	gebouwen;panden;pand;huizen;bebouwing
+building	en	buildings;houses;footprints;building footprint
+building	fr	bâtiments;maisons;bâti
+building	de	Gebäude;Häuser
+building	es	edificios;casas;construcciones
+street_light	nl	lantaarnpalen;lantaarn;lichtmasten;lichtmast;verlichting;straatverlichting
+street_light	en	street lights;lighting;lamp posts;lamppost;streetlights
+street_light	fr	éclairage;lampadaires
+street_light	de	Straßenlaternen;Straßenbeleuchtung
+street_light	es	farolas;alumbrado;luminarias
+power_cable	nl	stroom;elektriciteit;elektra;stroomkabel;kabels;hoogspanning
+power_cable	en	electricity;power;cables;power line;power lines
+power_cable	fr	électricité;câbles;ligne électrique
+power_cable	de	Strom;Stromkabel;Stromleitung
+power_cable	es	electricidad;cables;línea eléctrica
+gas_main	nl	gas;gasleidingen;leidingen;gasbuis
+gas_main	en	gas;gas pipes;pipes;gas pipeline
+gas_main	fr	gaz;conduites de gaz
+gas_main	de	Gas;Gasleitungen
+gas_main	es	gas;tuberías de gas
+water_main	nl	drinkwater;waterleidingen;leidingen;waterbuis
+water_main	en	drinking water;water pipes;pipes;water supply
+water_main	fr	eau potable;conduites d'eau;adduction
+water_main	de	Trinkwasser;Wasserleitungen
+water_main	es	agua potable;tuberías de agua
+telecom_cable	nl	telecom;internet;glasvezel;kabels;datakabel
+telecom_cable	en	telecom;fibre;fiber;cables;internet
+telecom_cable	fr	télécom;fibre;fibre optique
+telecom_cable	de	Telekom;Glasfaser
+telecom_cable	es	telecomunicaciones;fibra óptica
+heat_pipe	nl	warmte;stadsverwarming;warmtenet;leidingen
+heat_pipe	en	district heating;heating;heat network;pipes
+heat_pipe	fr	chauffage urbain;réseau de chaleur
+heat_pipe	de	Fernwärme
+heat_pipe	es	calefacción urbana
+valve	nl	afsluiters;kranen
+valve	en	valves
+valve	fr	vannes
+valve	de	Schieber;Ventile
+valve	es	válvulas
+hydrant	nl	brandkranen;brandkraan;hydranten
+hydrant	en	hydrants;fire hydrant;fire hydrants
+hydrant	fr	bouches d'incendie;poteaux d'incendie
+hydrant	de	Hydranten
+hydrant	es	hidrantes;bocas de incendio
+road_surface	nl	wegen;weg;straat;straten;rijbaan;verharding;asfalt
+road_surface	en	roads;road;streets;street;carriageway;pavement;paving
+road_surface	fr	routes;rues;chaussée
+road_surface	de	Straßen;Fahrbahn;Straße
+road_surface	es	carreteras;calles;calzada
+footway	nl	paden;voetpaden;stoep;trottoir;fietspad
+footway	en	paths;sidewalk;sidewalks;footpath;footpaths;pavement
+footway	fr	trottoirs;chemins
+footway	de	Gehwege;Bürgersteig
+footway	es	aceras;senderos
+road_edge	nl	wegkanten;kant verharding
+road_edge	en	road edges;edge of pavement
+road_edge	fr	bords de route
+road_edge	de	Fahrbahnränder
+road_edge	es	bordes de calzada
+kerb	nl	trottoirbanden;stoepranden;opsluitbanden;banden
+kerb	en	kerbs;curb;curbs;kerbstone
+kerb	fr	bordures
+kerb	de	Bordsteine
+kerb	es	bordillos
+rail_track	nl	rails;spoorlijn;spoor;tram;trein;metro
+rail_track	en	rails;railway;railways;tram;train;tracks
+rail_track	fr	voies ferrées;tram;train
+rail_track	de	Gleise;Bahn;Straßenbahn
+rail_track	es	vías;tranvía;tren;ferrocarril
+bridge	nl	bruggen;viaduct;viaducten
+bridge	en	bridges;viaduct;overpass
+bridge	fr	ponts;viaduc
+bridge	de	Brücken
+bridge	es	puentes;viaducto
+furniture	nl	banken;bankjes;straatmeubilair;meubilair;prullenbak;prullenbakken
+furniture	en	benches;bench;street furniture;litter bins
+furniture	fr	bancs;mobilier urbain;poubelles
+furniture	de	Bänke;Stadtmobiliar;Mülleimer
+furniture	es	bancos;mobiliario urbano;papeleras
+sign	nl	borden;verkeersborden;verkeersbord
+sign	en	signs;traffic signs;road signs
+sign	fr	panneaux;signalisation
+sign	de	Schilder;Verkehrszeichen
+sign	es	señales;señales de tráfico
+wall	nl	muren;keerwand;kademuur;damwand
+wall	en	walls;retaining wall;quay
+wall	fr	murs;mur de soutènement;quai
+wall	de	Mauern;Stützmauer
+wall	es	muros;muro de contención
+wall_area	nl	muren;muur;kademuur;keerwand
+wall_area	en	walls;wall;quay
+wall_area	fr	murs;quai
+wall_area	de	Mauern
+wall_area	es	muros
+fence	nl	hekken;hekwerk;afrastering;schutting
+fence	en	fences;railing;guard rail
+fence	fr	clôtures;grillage
+fence	de	Zäune
+fence	es	vallas;cercas
+borehole	nl	boringen;sonderingen;grondonderzoek;bodemonderzoek
+borehole	en	boreholes;cpt;site investigation;soil survey
+borehole	fr	forages;sondages
+borehole	de	Bohrungen;Baugrund
+borehole	es	sondeos;perforaciones
+contour	nl	hoogtelijnen;isolijnen
+contour	en	contours;contour lines
+contour	fr	courbes de niveau
+contour	de	Höhenlinien
+contour	es	curvas de nivel
+spot_height	nl	hoogtepunten;hoogte;meetpunten;peilmerken
+spot_height	en	heights;height;elevation;benchmarks;survey marks
+spot_height	fr	points cotés;altitude;repères
+spot_height	de	Höhenpunkte;Höhe
+spot_height	es	puntos de cota;altura
+water_body	nl	water;vijver;vijvers;meer;meren;plas
+water_body	en	water;pond;ponds;lake;lakes
+water_body	fr	eau;étang;lacs
+water_body	de	Gewässer;Teich;See
+water_body	es	agua;estanque;lagos
+water_course	nl	sloten;sloot;beken;beek;rivier;rivieren;watergang;kanaal
+water_course	en	streams;stream;rivers;river;ditch;ditches;canal
+water_course	fr	cours d'eau;rivières;fossés;canal
+water_course	de	Bäche;Flüsse;Gräben
+water_course	es	ríos;arroyos;acequias;canal
+bank	nl	oevers;taluds;slootkant;dijk
+bank	en	banks;slopes;embankment
+bank	fr	berges;talus
+bank	de	Böschungen;Ufer
+bank	es	taludes;orillas
+map_text	nl	straatnamen;huisnummers;teksten;labels;adressen
+map_text	en	street names;house numbers;labels;text;addresses
+map_text	fr	noms de rue;numéros;adresses
+map_text	de	Straßennamen;Hausnummern;Beschriftung
+map_text	es	nombres de calles;números;rótulos

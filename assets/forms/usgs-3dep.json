@@ -122,6 +122,7 @@
     "max_pixels": 4000000
   },
   "cell": 1.0,
+  "countries": ["US"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

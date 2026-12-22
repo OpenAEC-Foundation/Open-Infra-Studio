@@ -1,0 +1,18 @@
+{
+  "kind": "wall",
+  "revision": 2,
+  "name": {"en": "Wall", "nl": "Muur", "fr": "Mur", "de": "Mauer", "es": "Muro"},
+  "shape": "line",
+  "subject": "structures",
+  "properties": {
+    "wall_type": {"type": "term", "terms": ["free_standing", "retaining", "noise_barrier", "quay", "sheet_pile", "parapet", "bank_protection"], "names": {"en": {"free_standing": "free-standing wall", "retaining": "retaining wall", "noise_barrier": "noise barrier", "quay": "quay wall", "sheet_pile": "sheet pile", "parapet": "parapet", "bank_protection": "bank protection"}, "nl": {"free_standing": "muur", "retaining": "keerwand", "noise_barrier": "geluidsscherm", "quay": "kademuur", "sheet_pile": "damwand", "parapet": "borstwering", "bank_protection": "walbescherming"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use"]]},
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht"]], "defined": {"en": "Height above the ground"}},
+    "width": {"quantity": "length", "name": {"en": "Thickness", "nl": "Dikte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth", "thickness", "dikte", "epaisseur", "dicke", "espesor"]], "defined": {"en": "Thickness of the wall"}},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]}
+  },
+  "plan": [],
+  "section": {"recipe": "line_box", "height": "height", "width": "width", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["wall_type", "material", "status"]}],
+  "ifc": {"class": "IfcWall", "predefined": "NOTDEFINED", "body": "line_box"},
+  "geometry_defined": {"en": "The wall's centre line"}
+}

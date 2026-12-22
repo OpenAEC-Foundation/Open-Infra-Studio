@@ -55,6 +55,7 @@
   "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
   "layers": [
     {
+      "label": {"en": "Ground", "nl": "Maaiveld"},
       "name": "dtm_05m",
       "meaning": {
         "identity": "unknown",
@@ -97,6 +98,7 @@
       }
     },
     {
+      "label": {"en": "Surface with buildings and trees", "nl": "Oppervlak met gebouwen en bomen"},
       "name": "dsm_05m",
       "meaning": {
         "identity": "unknown",
@@ -145,6 +147,7 @@
   },
   "crs": "EPSG:28992",
   "cell": 0.5,
+  "countries": ["NL"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

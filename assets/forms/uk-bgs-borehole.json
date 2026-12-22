@@ -1,0 +1,815 @@
+{
+  "attribution": "Contains British Geological Survey materials © UKRI",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west6",
+    "checked": "2026-12-22T12:26:39.995013163+01:00",
+    "digest": "d66768a816558fd6",
+    "expect": {
+      "values": [
+        {
+          "equals": 62.48,
+          "id": "SK53NE24/224312.0",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 6.7,
+          "id": "SK53NE259/224550.0",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 4.87,
+          "id": "SK53NE260/224551.0",
+          "property": "depth",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "32 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        457000,
+        339700,
+        457400,
+        340100
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "coverage": {
+    "box": [
+      -8.7,
+      49.8,
+      1.8,
+      60.9
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "uk-bgs-borehole",
+  "layers": [
+    {
+      "name": "onshoreboreholeindex"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://map.bgs.ac.uk/arcgis/rest/services/SDDS/Onshore_Borehole_Records/MapServer/0",
+        "says": "shows the location of records of boreholes, shafts and wells from all forms of drilling and site investigation work"
+      },
+      "identifier": {
+        "at": "field bgs_id",
+        "says": "bgs_id"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "borehole"
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.05,
+          "first": {
+            "against": {
+              "address": "https://ogcapi.bgs.ac.uk/collections/onshoreboreholeindex/items",
+              "said": {
+                "at": "page https://map.bgs.ac.uk/arcgis/rest/services/SDDS/Onshore_Borehole_Records/MapServer/0",
+                "says": "GRID_REF ( nullable: true, length: 14, alias: GRID_REF, type: esriFieldTypeString ) EASTING"
+              }
+            },
+            "by": "agent-west",
+            "expect": [
+              0.0,
+              0.05
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "SK53NE12",
+                "reference": [
+                  458100.0,
+                  339700.0
+                ],
+                "value": [
+                  -1.136693448166,
+                  52.951542502961
+                ]
+              },
+              {
+                "id": "SK53NE161",
+                "reference": [
+                  457050.0,
+                  338820.0
+                ],
+                "value": [
+                  -1.152474208649,
+                  52.943745275524
+                ]
+              },
+              {
+                "id": "SK53NE241",
+                "reference": [
+                  457900.0,
+                  338870.0
+                ],
+                "value": [
+                  -1.139817821751,
+                  52.944103847678
+                ]
+              },
+              {
+                "id": "SK53NE530",
+                "reference": [
+                  457400.0,
+                  339300.0
+                ],
+                "value": [
+                  -1.147181596996,
+                  52.948022394289
+                ]
+              },
+              {
+                "id": "SK53NE909",
+                "reference": [
+                  456680.0,
+                  339490.0
+                ],
+                "value": [
+                  -1.157862689319,
+                  52.949806540783
+                ]
+              },
+              {
+                "id": "SK53NE1147",
+                "reference": [
+                  457250.0,
+                  339140.0
+                ],
+                "value": [
+                  -1.149441930097,
+                  52.946600264811
+                ]
+              },
+              {
+                "id": "SK54SE242",
+                "reference": [
+                  457310.0,
+                  340330.0
+                ],
+                "value": [
+                  -1.148339080105,
+                  52.957289884486
+                ]
+              },
+              {
+                "id": "SK54SE349",
+                "reference": [
+                  456800.0,
+                  341000.0
+                ],
+                "value": [
+                  -1.155812706276,
+                  52.963366142485
+                ]
+              },
+              {
+                "id": "SK54SE389",
+                "reference": [
+                  456800.0,
+                  341000.0
+                ],
+                "value": [
+                  -1.155812706276,
+                  52.963366142485
+                ]
+              },
+              {
+                "id": "SK54SE429",
+                "reference": [
+                  456800.0,
+                  341000.0
+                ],
+                "value": [
+                  -1.155812706276,
+                  52.963366142485
+                ]
+              },
+              {
+                "id": "SK53NE1359",
+                "reference": [
+                  458240.0,
+                  339260.0
+                ],
+                "value": [
+                  -1.134688872254,
+                  52.947572540747
+                ]
+              },
+              {
+                "id": "SK53NE1398",
+                "reference": [
+                  457890.0,
+                  339340.0
+                ],
+                "value": [
+                  -1.139882852296,
+                  52.948329393764
+                ]
+              },
+              {
+                "id": "SK53NE1439",
+                "reference": [
+                  458290.0,
+                  339300.0
+                ],
+                "value": [
+                  -1.133937660131,
+                  52.947926651554
+                ]
+              },
+              {
+                "id": "SK54SE816",
+                "reference": [
+                  456993.0,
+                  340293.0
+                ],
+                "value": [
+                  -1.153063826556,
+                  52.956991022677
+                ]
+              },
+              {
+                "id": "SK53NE1475",
+                "reference": [
+                  458409.0,
+                  338795.0
+                ],
+                "value": [
+                  -1.132257654899,
+                  52.943374689235
+                ]
+              },
+              {
+                "id": "NT27SE6",
+                "reference": [
+                  325450.0,
+                  674140.0
+                ],
+                "value": [
+                  -3.195498672721,
+                  55.954477527747
+                ]
+              },
+              {
+                "id": "NT27SE137/12",
+                "reference": [
+                  326271.0,
+                  673658.0
+                ],
+                "value": [
+                  -3.182221497115,
+                  55.950274651502
+                ]
+              },
+              {
+                "id": "NT27SE215",
+                "reference": [
+                  326390.0,
+                  672700.0
+                ],
+                "value": [
+                  -3.180054564596,
+                  55.941687349582
+                ]
+              },
+              {
+                "id": "NT27SE311",
+                "reference": [
+                  326055.0,
+                  674056.0
+                ],
+                "value": [
+                  -3.185788841043,
+                  55.953816582611
+                ]
+              },
+              {
+                "id": "NT27SE7/9",
+                "reference": [
+                  325182.0,
+                  672772.0
+                ],
+                "value": [
+                  -3.199409617626,
+                  55.94214737141
+                ]
+              },
+              {
+                "id": "NT27SE132/1",
+                "reference": [
+                  325409.0,
+                  673286.0
+                ],
+                "value": [
+                  -3.195918570645,
+                  55.946799853617
+                ]
+              },
+              {
+                "id": "NT27SE470/2",
+                "reference": [
+                  325237.0,
+                  673900.0
+                ],
+                "value": [
+                  -3.198842394265,
+                  55.952288522699
+                ]
+              },
+              {
+                "id": "NT27SE635/7",
+                "reference": [
+                  326013.0,
+                  673634.0
+                ],
+                "value": [
+                  -3.18634534066,
+                  55.950019358871
+                ]
+              },
+              {
+                "id": "NT27SE1350/7",
+                "reference": [
+                  325457.0,
+                  673715.0
+                ],
+                "value": [
+                  -3.195268931015,
+                  55.950660929677
+                ]
+              },
+              {
+                "id": "NT27SE1585/3",
+                "reference": [
+                  325538.0,
+                  673626.0
+                ],
+                "value": [
+                  -3.193947546924,
+                  55.949874034996
+                ]
+              },
+              {
+                "id": "NT27SE1793/B3",
+                "reference": [
+                  326179.0,
+                  673276.0
+                ],
+                "value": [
+                  -3.183589657893,
+                  55.946829066661
+                ]
+              },
+              {
+                "id": "NT27SE6999/7",
+                "reference": [
+                  326257.0,
+                  673363.0
+                ],
+                "value": [
+                  -3.182364850743,
+                  55.947622563643
+                ]
+              },
+              {
+                "id": "NT27SE8418/D",
+                "reference": [
+                  326206.0,
+                  672961.0
+                ],
+                "value": [
+                  -3.183071145079,
+                  55.944003623929
+                ]
+              },
+              {
+                "id": "NT27SE8994/7",
+                "reference": [
+                  325885.0,
+                  673461.0
+                ],
+                "value": [
+                  -3.18834692332,
+                  55.94844558175
+                ]
+              },
+              {
+                "id": "NT27SE12631/C",
+                "reference": [
+                  325740.0,
+                  673960.0
+                ],
+                "value": [
+                  -3.190805790921,
+                  55.952905589957
+                ]
+              }
+            ],
+            "result": "The same record holds the National Grid easting and northing and a longitude and latitude. Undoing OSGB36 to WGS 84 (6), EPSG 1314, brings the published position back to the grid position within 1 mm (median) for 614 records in Nottingham and 300 each in London and Edinburgh; every other published conversion misses by 1 to 17 m.",
+            "sample": {
+              "area": [
+                -3.2,
+                52.94,
+                -1.13,
+                55.955
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://ogcapi.bgs.ac.uk/collections/onshoreboreholeindex/items",
+              "said": {
+                "at": "page https://map.bgs.ac.uk/arcgis/rest/services/SDDS/Onshore_Borehole_Records/MapServer/0",
+                "says": "GRID_REF ( nullable: true, length: 14, alias: GRID_REF, type: esriFieldTypeString ) EASTING"
+              }
+            },
+            "by": "checker-west3",
+            "expect": [
+              0.0,
+              0.05
+            ],
+            "objects": 24,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "SW84SW1",
+                "reference": [
+                  183030.0,
+                  43950.0
+                ],
+                "value": [
+                  -5.04515821745,
+                  50.255594506499
+                ]
+              },
+              {
+                "id": "SW84SW5",
+                "reference": [
+                  182710.0,
+                  44550.0
+                ],
+                "value": [
+                  -5.049985028187,
+                  50.260865240269
+                ]
+              },
+              {
+                "id": "SW84SW8",
+                "reference": [
+                  182770.0,
+                  44580.0
+                ],
+                "value": [
+                  -5.049161694452,
+                  50.261156735556
+                ]
+              },
+              {
+                "id": "SW84SW17",
+                "reference": [
+                  182800.0,
+                  44640.0
+                ],
+                "value": [
+                  -5.048775845556,
+                  50.26170660981
+                ]
+              },
+              {
+                "id": "SW84SW20",
+                "reference": [
+                  182920.0,
+                  44180.0
+                ],
+                "value": [
+                  -5.046830929057,
+                  50.257619637215
+                ]
+              },
+              {
+                "id": "SW84NW10",
+                "reference": [
+                  182320.0,
+                  45100.0
+                ],
+                "value": [
+                  -5.055764905392,
+                  50.265660915238
+                ]
+              },
+              {
+                "id": "TG20NW3",
+                "reference": [
+                  622489.0,
+                  309721.0
+                ],
+                "value": [
+                  1.286898413761,
+                  52.639587311294
+                ]
+              },
+              {
+                "id": "TG20NW93/A-S",
+                "reference": [
+                  623300.0,
+                  308510.0
+                ],
+                "value": [
+                  1.298045044151,
+                  52.628385978646
+                ]
+              },
+              {
+                "id": "TG20NW238",
+                "reference": [
+                  624010.0,
+                  307830.0
+                ],
+                "value": [
+                  1.308056358632,
+                  52.621990899016
+                ]
+              },
+              {
+                "id": "TG20NW338",
+                "reference": [
+                  623910.0,
+                  308610.0
+                ],
+                "value": [
+                  1.30710981461,
+                  52.629032417196
+                ]
+              },
+              {
+                "id": "TG20NW406",
+                "reference": [
+                  622820.0,
+                  308800.0
+                ],
+                "value": [
+                  1.29116077201,
+                  52.631185753921
+                ]
+              },
+              {
+                "id": "TG20NW518",
+                "reference": [
+                  623920.0,
+                  309020.0
+                ],
+                "value": [
+                  1.307535033524,
+                  52.632707940066
+                ]
+              },
+              {
+                "id": "ST17NE50",
+                "reference": [
+                  317980.0,
+                  177318.0
+                ],
+                "value": [
+                  -3.182714670595,
+                  51.488838763074
+                ]
+              },
+              {
+                "id": "ST17NE236",
+                "reference": [
+                  318520.0,
+                  175990.0
+                ],
+                "value": [
+                  -3.174632038764,
+                  51.476978757377
+                ]
+              },
+              {
+                "id": "ST17NE589",
+                "reference": [
+                  318230.0,
+                  176580.0
+                ],
+                "value": [
+                  -3.178943620662,
+                  51.482240711634
+                ]
+              },
+              {
+                "id": "ST17NE752",
+                "reference": [
+                  318640.0,
+                  176890.0
+                ],
+                "value": [
+                  -3.173112160213,
+                  51.485086698693
+                ]
+              },
+              {
+                "id": "ST17NE956",
+                "reference": [
+                  319310.0,
+                  176050.0
+                ],
+                "value": [
+                  -3.163272988494,
+                  51.477631533023
+                ]
+              },
+              {
+                "id": "ST17NE1145",
+                "reference": [
+                  318820.0,
+                  175830.0
+                ],
+                "value": [
+                  -3.170276452235,
+                  51.475583609889
+                ]
+              },
+              {
+                "id": "NH64SE1",
+                "reference": [
+                  266680.0,
+                  844760.0
+                ],
+                "value": [
+                  -4.224771329843,
+                  57.473437018119
+                ]
+              },
+              {
+                "id": "NH64NE13",
+                "reference": [
+                  266529.0,
+                  845173.0
+                ],
+                "value": [
+                  -4.227512788047,
+                  57.477099575808
+                ]
+              },
+              {
+                "id": "NH64NE724/1A",
+                "reference": [
+                  266506.0,
+                  845157.0
+                ],
+                "value": [
+                  -4.227887275899,
+                  57.476949191896
+                ]
+              },
+              {
+                "id": "NH64NE2783/B15",
+                "reference": [
+                  266748.0,
+                  845757.0
+                ],
+                "value": [
+                  -4.22418243884,
+                  57.482405842775
+                ]
+              },
+              {
+                "id": "NH64NE7078/3",
+                "reference": [
+                  266172.0,
+                  846189.0
+                ],
+                "value": [
+                  -4.234018159104,
+                  57.486113638538
+                ]
+              },
+              {
+                "id": "NH64NE7284/4",
+                "reference": [
+                  266325.0,
+                  845314.0
+                ],
+                "value": [
+                  -4.230989083664,
+                  57.47830504627
+                ]
+              }
+            ],
+            "result": "Repeated in Truro (27 records), Norwich (520), Cardiff (868) and Inverness (191): undoing OSGB36 to WGS 84 (6), EPSG 1314, brings every published position back to the National Grid position of the same record within 1 mm; each other published conversion that needs no grid file misses by 0.6 to 19 m. The text grid reference agrees with the easting and northing in all of them.",
+            "sample": {
+              "area": [
+                -5.07,
+                50.255,
+                1.31,
+                57.49
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.depth": {
+        "at": "field length",
+        "says": "length"
+      },
+      "properties.depth.defined": {
+        "at": "page https://metadata.bgs.ac.uk/geonetwork/srv/api/records/9df8df52-d7c7-37a8-e044-0003ba9b0d98/formatters/xml",
+        "says": "the position of most boreholes can be given but no other index information such as depth"
+      },
+      "properties.depth.missing": {
+        "at": "page https://map.bgs.ac.uk/arcgis/rest/services/SDDS/Onshore_Borehole_Records/MapServer/0",
+        "says": "Unknown Length"
+      },
+      "properties.depth.unit": {
+        "at": "layer",
+        "says": "ranging from one to several thousand metres deep"
+      },
+      "status": {
+        "at": "layer",
+        "says": "borehole"
+      }
+    },
+    "identifier": [
+      "reference",
+      "bgs_id"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": {
+      "kept_in": "EPSG:27700",
+      "published_by": "EPSG:1314"
+    },
+    "properties": {
+      "depth": {
+        "from": "length",
+        "missing": [
+          -1,
+          -2,
+          0
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "BGS-boringen met diepte (Groot-Brittannië)"},
+  "countries": ["GB"],
+  "name": {
+    "en": "BGS onshore boreholes with their depth (Great Britain)"
+  },
+  "provider": "British Geological Survey",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.bgs.ac.uk/datasets/boreholes-index/",
+        "says": "Free for commercial, research and public use under the Open Government Licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.bgs.ac.uk/datasets/boreholes-index/",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://ogcapi.bgs.ac.uk"
+}

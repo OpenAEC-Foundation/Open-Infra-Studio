@@ -1,0 +1,827 @@
+{
+  "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west4",
+    "checked": "2026-12-22T12:12:49.548855716+01:00",
+    "digest": "f6d74a7ced1b68a3",
+    "expect": {
+      "count": [
+        20,
+        32
+      ],
+      "values": [
+        {
+          "datum": "EPSG:5710",
+          "equals": 9.5,
+          "id": "316523",
+          "layer": "GRB:WRI",
+          "property": "cover_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "104683.238 193555.857",
+          "id": "316523",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "26 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        104500,
+        193500,
+        104700,
+        193700
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "coverage": {
+    "box": [
+      2.53,
+      50.67,
+      5.92,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-vlaanderen-grb-manhole-cover",
+  "layers": [
+    {
+      "name": "GRB:WRI"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "een unieke objectID"
+      },
+      "identity": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "De waarde voor deze ID blijft steeds dezelfde tussen verschillende productversies."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Een putdeksel (wri) is een deksel of luik van ondergrondse leidingen en installaties."
+      },
+      "properties.cover_level": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1722415457/steekkaart_wri_nbisnm.pdf",
+        "says": "het putdeksel (Wri) wordt aangemeten in het centrum van het luik of deksel"
+      },
+      "properties.cover_level.datum": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701850/Data_GRBcad_7.1.0_DigitaalVlaanderen_vzpg1h.pdf",
+        "says": "waarvan de TAW-hoogtewaarde “H” gekend is. Dit zijn de DXF-layers putdeksel (WRI1-2)"
+      },
+      "properties.cover_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://geo.api.vlaanderen.be/DHMV/wcs",
+              "datum": "EPSG:5710",
+              "said": {
+                "at": "page https://geo.api.vlaanderen.be/DHMV/wms?service=WMS&request=GetCapabilities&version=1.3.0",
+                "says": "De hoogtewaarden betreffen de hoogte van het maaiveld en zijn uitgedrukt in meter TAW (Tweede Algemene Waterpassing, NGI)."
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 52,
+            "on": "2026-12-22",
+            "result": "131 of the covers of Flanders carry H = 0. 28 of them, drawn at random over the region, against the 1 m ground model of the same administration: 0 within 0.5 m of the ground, which stands at 4 to 44 m there. Of 24 neighbouring covers with another value 23 are within 0.5 m, median 0.00 m. -888.88 is the marker the supplier's object sheet names (-888,88: niet gekend); no cover carried it in the samples.",
+            "rows": [
+              {
+                "id": "1102252",
+                "reference": 31.42,
+                "value": 0.0
+              },
+              {
+                "id": "1107592",
+                "reference": 43.94,
+                "value": 0.0
+              },
+              {
+                "id": "1242370",
+                "reference": 32.32,
+                "value": 0.0
+              },
+              {
+                "id": "1260551",
+                "reference": 37.25,
+                "value": 0.0
+              },
+              {
+                "id": "1346130",
+                "reference": 4.44,
+                "value": 0.0
+              },
+              {
+                "id": "812162",
+                "reference": 17.78,
+                "value": 0.0
+              },
+              {
+                "id": "1344281",
+                "reference": 26.4,
+                "value": 0.0
+              },
+              {
+                "id": "1107629",
+                "reference": 44.33,
+                "value": 0.0
+              },
+              {
+                "id": "481822",
+                "reference": 43.24,
+                "value": 0.0
+              },
+              {
+                "id": "1107595",
+                "reference": 43.84,
+                "value": 0.0
+              },
+              {
+                "id": "1220640",
+                "reference": 15.14,
+                "value": 0.0
+              },
+              {
+                "id": "1262550",
+                "reference": 37.41,
+                "value": 0.0
+              },
+              {
+                "id": "1214510",
+                "reference": 16.44,
+                "value": 0.0
+              },
+              {
+                "id": "1107605",
+                "reference": 43.93,
+                "value": 0.0
+              },
+              {
+                "id": "1242371",
+                "reference": 32.44,
+                "value": 0.0
+              },
+              {
+                "id": "1346140",
+                "reference": 4.34,
+                "value": 0.0
+              },
+              {
+                "id": "1226134",
+                "reference": 26.06,
+                "value": 0.0
+              },
+              {
+                "id": "1220649",
+                "reference": 14.35,
+                "value": 0.0
+              },
+              {
+                "id": "1107619",
+                "reference": 44.24,
+                "value": 0.0
+              },
+              {
+                "id": "1347040",
+                "reference": 126.57,
+                "value": 0.0
+              },
+              {
+                "id": "481821",
+                "reference": 42.86,
+                "value": 0.0
+              },
+              {
+                "id": "1107611",
+                "reference": 43.81,
+                "value": 0.0
+              },
+              {
+                "id": "1127030",
+                "reference": 30.53,
+                "value": 0.0
+              },
+              {
+                "id": "1226138",
+                "reference": 29.85,
+                "value": 0.0
+              },
+              {
+                "id": "1346132",
+                "reference": 4.07,
+                "value": 0.0
+              },
+              {
+                "id": "1218100",
+                "reference": 4.31,
+                "value": 0.0
+              },
+              {
+                "id": "1163601",
+                "reference": 31.26,
+                "value": 0.0
+              },
+              {
+                "id": "1220648",
+                "reference": 15.61,
+                "value": 0.0
+              },
+              {
+                "id": "601511",
+                "reference": 31.36,
+                "value": 31.46
+              },
+              {
+                "id": "1107590",
+                "reference": 44.06,
+                "value": 43.91
+              },
+              {
+                "id": "1188577",
+                "reference": 32.33,
+                "value": 32.3
+              },
+              {
+                "id": "103542",
+                "reference": 35.18,
+                "value": 35.18
+              },
+              {
+                "id": "1342437",
+                "reference": 4.11,
+                "value": 4.1
+              },
+              {
+                "id": "1097253",
+                "reference": 16.78,
+                "value": 18.11
+              },
+              {
+                "id": "1076636",
+                "reference": 25.74,
+                "value": 25.94
+              },
+              {
+                "id": "481572",
+                "reference": 44.07,
+                "value": 43.98
+              },
+              {
+                "id": "481824",
+                "reference": 43.55,
+                "value": 43.49
+              },
+              {
+                "id": "1344659",
+                "reference": 15.31,
+                "value": 15.35
+              },
+              {
+                "id": "564487",
+                "reference": 37.21,
+                "value": 37.23
+              },
+              {
+                "id": "1212072",
+                "reference": 16.38,
+                "value": 16.36
+              },
+              {
+                "id": "948134",
+                "reference": 32.3,
+                "value": 32.07
+              },
+              {
+                "id": "1342434",
+                "reference": 4.08,
+                "value": 4.4
+              },
+              {
+                "id": "1159350",
+                "reference": 25.93,
+                "value": 26.06
+              },
+              {
+                "id": "1191890",
+                "reference": 14.44,
+                "value": 14.54
+              },
+              {
+                "id": "602431",
+                "reference": 117.65,
+                "value": 117.63
+              },
+              {
+                "id": "481819",
+                "reference": 42.99,
+                "value": 42.93
+              },
+              {
+                "id": "481618",
+                "reference": 44.01,
+                "value": 43.95
+              },
+              {
+                "id": "95723",
+                "reference": 30.4,
+                "value": 30.4
+              },
+              {
+                "id": "1342448",
+                "reference": 4.15,
+                "value": 4.4
+              },
+              {
+                "id": "676163",
+                "reference": 4.58,
+                "value": 4.72
+              },
+              {
+                "id": "649155",
+                "reference": 31.55,
+                "value": 31.5
+              },
+              {
+                "id": "1077470",
+                "reference": 14.51,
+                "value": 14.9
+              }
+            ],
+            "sample": {
+              "area": [
+                35721,
+                164435,
+                251204,
+                209781
+              ],
+              "crs": "EPSG:31370"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://geo.api.vlaanderen.be/DHMV/wcs",
+              "datum": "EPSG:5710",
+              "said": {
+                "at": "page https://geo.api.vlaanderen.be/DHMV/wms?service=WMS&request=GetCapabilities&version=1.3.0",
+                "says": "De hoogtewaarden betreffen de hoogte van het maaiveld en zijn uitgedrukt in meter TAW (Tweede Algemene Waterpassing, NGI)."
+              },
+              "unit": "m"
+            },
+            "by": "checker-west4",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 70,
+            "on": "2026-12-22",
+            "result": "All 103 covers with H = 0 that the first measurement did not use were compared with the 1 m ground model: 0 of 103 within 0.5 m, ground from 2.55 to 54.79 m, median 36.84 m. Of 50 covers with another value within 600 m of them, 50 are within 0.5 m, median 0.005 m. The rows are 40 of the first and 30 of the second, drawn at random.",
+            "rows": [
+              {
+                "id": "1107612",
+                "reference": 43.81,
+                "value": 0.0
+              },
+              {
+                "id": "1102253",
+                "reference": 31.4,
+                "value": 0.0
+              },
+              {
+                "id": "1110094",
+                "reference": 11.7,
+                "value": 0.0
+              },
+              {
+                "id": "1262552",
+                "reference": 37.255,
+                "value": 0.0
+              },
+              {
+                "id": "1107596",
+                "reference": 44.0,
+                "value": 0.0
+              },
+              {
+                "id": "1107637",
+                "reference": 44.24,
+                "value": 0.0
+              },
+              {
+                "id": "1333711",
+                "reference": 19.69,
+                "value": 0.0
+              },
+              {
+                "id": "1107600",
+                "reference": 44.25,
+                "value": 0.0
+              },
+              {
+                "id": "1107627",
+                "reference": 43.75,
+                "value": 0.0
+              },
+              {
+                "id": "1226140",
+                "reference": 31.11,
+                "value": 0.0
+              },
+              {
+                "id": "1107628",
+                "reference": 44.44,
+                "value": 0.0
+              },
+              {
+                "id": "1220644",
+                "reference": 14.62,
+                "value": 0.0
+              },
+              {
+                "id": "1107602",
+                "reference": 43.96,
+                "value": 0.0
+              },
+              {
+                "id": "1102251",
+                "reference": 31.36,
+                "value": 0.0
+              },
+              {
+                "id": "1107617",
+                "reference": 44.02,
+                "value": 0.0
+              },
+              {
+                "id": "1213492",
+                "reference": 2.55,
+                "value": 0.0
+              },
+              {
+                "id": "1163602",
+                "reference": 31.3,
+                "value": 0.0
+              },
+              {
+                "id": "1107597",
+                "reference": 44.23,
+                "value": 0.0
+              },
+              {
+                "id": "1107625",
+                "reference": 43.81,
+                "value": 0.0
+              },
+              {
+                "id": "1260550",
+                "reference": 34.7,
+                "value": 0.0
+              },
+              {
+                "id": "180413",
+                "reference": 52.48,
+                "value": 0.0
+              },
+              {
+                "id": "1163603",
+                "reference": 25.35,
+                "value": 0.0
+              },
+              {
+                "id": "1346135",
+                "reference": 4.28,
+                "value": 0.0
+              },
+              {
+                "id": "1226133",
+                "reference": 25.69,
+                "value": 0.0
+              },
+              {
+                "id": "1107632",
+                "reference": 44.36,
+                "value": 0.0
+              },
+              {
+                "id": "1107599",
+                "reference": 44.26,
+                "value": 0.0
+              },
+              {
+                "id": "1346138",
+                "reference": 4.36,
+                "value": 0.0
+              },
+              {
+                "id": "1226130",
+                "reference": 30.85,
+                "value": 0.0
+              },
+              {
+                "id": "1226139",
+                "reference": 29.99,
+                "value": 0.0
+              },
+              {
+                "id": "1346134",
+                "reference": 4.37,
+                "value": 0.0
+              },
+              {
+                "id": "1346142",
+                "reference": 4.3,
+                "value": 0.0
+              },
+              {
+                "id": "1226135",
+                "reference": 25.73,
+                "value": 0.0
+              },
+              {
+                "id": "1107616",
+                "reference": 44.23,
+                "value": 0.0
+              },
+              {
+                "id": "1102250",
+                "reference": 31.43,
+                "value": 0.0
+              },
+              {
+                "id": "481823",
+                "reference": 43.09,
+                "value": 0.0
+              },
+              {
+                "id": "1262553",
+                "reference": 40.88,
+                "value": 0.0
+              },
+              {
+                "id": "1107618",
+                "reference": 44.06,
+                "value": 0.0
+              },
+              {
+                "id": "1226132",
+                "reference": 25.48,
+                "value": 0.0
+              },
+              {
+                "id": "1107626",
+                "reference": 43.8,
+                "value": 0.0
+              },
+              {
+                "id": "1107630",
+                "reference": 44.22,
+                "value": 0.0
+              },
+              {
+                "id": "1162601",
+                "reference": 45.16,
+                "value": 45.05
+              },
+              {
+                "id": "1342424",
+                "reference": 4.2,
+                "value": 4.12
+              },
+              {
+                "id": "296585",
+                "reference": 5.06,
+                "value": 5.09
+              },
+              {
+                "id": "1401197",
+                "reference": 13.49,
+                "value": 13.61
+              },
+              {
+                "id": "564494",
+                "reference": 29.93,
+                "value": 29.86
+              },
+              {
+                "id": "296636",
+                "reference": 7.41,
+                "value": 7.46
+              },
+              {
+                "id": "425306",
+                "reference": 17.36,
+                "value": 17.34
+              },
+              {
+                "id": "1134651",
+                "reference": 45.19,
+                "value": 45.3
+              },
+              {
+                "id": "302743",
+                "reference": 19.79,
+                "value": 19.65
+              },
+              {
+                "id": "1204061",
+                "reference": 36.7,
+                "value": 36.6
+              },
+              {
+                "id": "180602",
+                "reference": 62.89,
+                "value": 62.82
+              },
+              {
+                "id": "902932",
+                "reference": 50.11,
+                "value": 50.08
+              },
+              {
+                "id": "481407",
+                "reference": 42.3,
+                "value": 42.28
+              },
+              {
+                "id": "481615",
+                "reference": 43.18,
+                "value": 43.08
+              },
+              {
+                "id": "1226136",
+                "reference": 26.37,
+                "value": 26.4
+              },
+              {
+                "id": "812015",
+                "reference": 48.43,
+                "value": 48.57
+              },
+              {
+                "id": "180412",
+                "reference": 49.79,
+                "value": 49.81
+              },
+              {
+                "id": "343836",
+                "reference": 16.92,
+                "value": 17.06
+              },
+              {
+                "id": "1133013",
+                "reference": 27.64,
+                "value": 27.61
+              },
+              {
+                "id": "599559",
+                "reference": 33.45,
+                "value": 33.53
+              },
+              {
+                "id": "1256272",
+                "reference": 43.05,
+                "value": 42.96
+              },
+              {
+                "id": "1134659",
+                "reference": 41.88,
+                "value": 42.04
+              },
+              {
+                "id": "302092",
+                "reference": 19.67,
+                "value": 19.78
+              },
+              {
+                "id": "295675",
+                "reference": 3.86,
+                "value": 3.86
+              },
+              {
+                "id": "481778",
+                "reference": 41.74,
+                "value": 41.66
+              },
+              {
+                "id": "343594",
+                "reference": 14.45,
+                "value": 14.37
+              },
+              {
+                "id": "180379",
+                "reference": 48.2,
+                "value": 48.24
+              },
+              {
+                "id": "987365",
+                "reference": 37.5,
+                "value": 37.47
+              },
+              {
+                "id": "481779",
+                "reference": 41.72,
+                "value": 41.65
+              },
+              {
+                "id": "649173",
+                "reference": 33.8,
+                "value": 33.68
+              }
+            ],
+            "sample": {
+              "area": [
+                43651,
+                166019,
+                230914,
+                215607
+              ],
+              "crs": "EPSG:31370"
+            }
+          }
+        }
+      },
+      "properties.cover_level.unit": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1722415457/steekkaart_wri_nbisnm.pdf",
+        "says": "hoogteligging in m, precies tot op cm"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Een putdeksel (wri) is een deksel of luik van ondergrondse leidingen en installaties."
+      }
+    },
+    "identifier": [
+      "OIDN"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "manhole",
+    "position": null,
+    "properties": {
+      "cover_level": {
+        "datum": "EPSG:5710",
+        "from": "H",
+        "missing": [
+          -888.88,
+          0
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "countries": ["BE"],
+  "name": {
+    "en": "GRB manhole covers with their level (Flanders)",
+    "nl": "GRB putdeksels met hoogte (Vlaanderen)"
+  },
+  "provider": "Digitaal Vlaanderen",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+        "says": "Modellicentie voor gratis hergebruik"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "public_sample": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
+    ]
+  },
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?service=WFS"
+}

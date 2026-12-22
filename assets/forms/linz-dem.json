@@ -101,6 +101,7 @@
   },
   "crs": "EPSG:2193",
   "cell": 1.0,
+  "countries": ["NZ"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

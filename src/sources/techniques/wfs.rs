@@ -6,9 +6,10 @@ use serde_json::Value as Json;
 use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, may_be_cut_off};
 use crate::sources::form::{AxisOrder, Filter, Op};
 use crate::sources::{gml, meaning};
+use crate::things::kinds::Shape;
 
 pub struct Reader;
 
@@ -38,7 +39,7 @@ struct Type {
 
 #[derive(Default)]
 struct Schema {
-    geometry: Option<String>,
+    geometries: Vec<(String, Option<Shape>)>,
     fields: Vec<Field>,
     said: String,
 }
@@ -204,7 +205,7 @@ fn parse_schema(text: &str, name: &str) -> Result<Schema, String> {
         let Some(field) = element.attribute("name") else { continue };
         let kind = element.attribute("type").unwrap_or_default();
         if kind.contains("PropertyType") && (kind.starts_with("gml:") || ["Geometry", "Point", "Curve", "Surface", "Polygon", "LineString", "MultiPoint", "MultiCurve", "MultiSurface", "MultiPolygon", "MultiLineString", "MultiGeometry", "Solid"].iter().any(|g| local(kind).starts_with(g))) {
-            schema.geometry.get_or_insert_with(|| field.to_owned());
+            schema.geometries.push((field.to_owned(), gml::shape_named(local(kind))));
             continue;
         }
         let restriction = element.descendants().find(|d| d.tag_name().name() == "restriction");
@@ -219,6 +220,12 @@ fn parse_schema(text: &str, name: &str) -> Result<Schema, String> {
         });
     }
     Ok(schema)
+}
+
+impl Schema {
+    fn geometry(&self, wanted: Option<Shape>) -> Option<&String> {
+        self.geometries.iter().find(|(_, shape)| wanted.is_some() && *shape == wanted).or(self.geometries.first()).map(|(name, _)| name)
+    }
 }
 
 fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
@@ -316,7 +323,7 @@ fn within(p: [f64; 2], b: [f64; 4]) -> bool {
 }
 
 impl Features<'_> {
-    fn params(&self, bbox: Option<[f64; 4]>, count: Option<u64>, start: u64, hits: bool, filtered: bool) -> Vec<(&'static str, String)> {
+    fn params(&self, bbox: Option<[f64; 4]>, count: Option<u64>, start: u64, hits: bool, sorted: bool) -> Vec<(&'static str, String)> {
         let v2 = self.version.starts_with('2');
         let mut params = vec![
             ("SERVICE", "WFS".to_owned()),
@@ -336,12 +343,12 @@ impl Features<'_> {
         if start > 0 {
             params.push(("STARTINDEX", start.to_string()));
         }
-        if let Some(sort) = self.sort.as_ref().filter(|_| !hits) {
+        if let Some(sort) = self.sort.as_ref().filter(|_| sorted) {
             params.push(("SORTBY", format!("{sort} ASC")));
         }
         let ordered = |b: [f64; 4]| if self.area_north_first { [b[1], b[0], b[3], b[2]] } else { b };
         match (&self.filter, bbox) {
-            (Some((filters, geometry)), b) if filtered => {
+            (Some((filters, geometry)), b) => {
                 let fes = Fes::of(&self.version).expect("filters are kept only where FES is known");
                 params.push(("FILTER", fes.filter(filters, b.map(|b| (geometry.as_str(), ordered(b), self.answer.srs.as_str())))));
             }
@@ -370,7 +377,7 @@ impl Features<'_> {
                 .ok_or_else(|| tr("antwoord zonder features", "answer without features").to_owned())?;
             return Ok((features, matched, returned));
         }
-        let page = gml::read(&http::decode_text(fetched.body), &*self.metres)?;
+        let page = gml::read(&http::decode_text(fetched.body), &*self.metres, self.server.shape())?;
         let mut features = page.features;
         for feature in &mut features {
             if let Some(properties) = feature["properties"].as_object_mut() {
@@ -386,28 +393,41 @@ impl Features<'_> {
 
     fn get(&self, params: &[(&'static str, String)]) -> Result<(Vec<Json>, Option<u64>, Option<u64>), End> {
         let fetched = self.server.get(&self.url(params)).map_err(End::from)?;
-        self.read(fetched).map_err(|e| End::Failed(e.into()))
+        self.read(fetched).map_err(|e| Fault::Refused(e).into())
     }
 
     fn first(&mut self, bbox: [f64; 4]) -> Result<Vec<Json>, End> {
-        loop {
-            match self.get(&self.params(Some(bbox), Some(1), 0, false, true)) {
-                Ok((features, _, _)) => return Ok(features),
-                Err(End::Failed(_)) if self.filter.is_some() => self.filter = None,
-                Err(End::Failed(_)) if self.sort.is_some() => self.sort = None,
-                Err(End::Failed(_)) if self.format.is_some() => self.format = None,
-                Err(end) => return Err(end),
+        let refused = match self.get(&self.params(Some(bbox), Some(1), 0, false, false)) {
+            Err(refused) if refused.is_refusal() => refused,
+            answered => return answered.map(|(features, _, _)| features),
+        };
+        let (filter, format) = (self.filter.take(), self.format.clone());
+        let simpler = [filter.is_some().then(|| format.clone()), format.is_some().then_some(None)];
+        for format in simpler.into_iter().flatten() {
+            self.format = format;
+            if let Ok((features, _, _)) = self.get(&self.params(Some(bbox), Some(1), 0, false, false)) {
+                return Ok(features);
             }
         }
+        (self.filter, self.format) = (filter, format);
+        Err(refused)
     }
 
     fn settle(&mut self, bbox: [f64; 4]) -> Result<(), End> {
         let stated = self.server.form.axis_order != AxisOrder::Auto;
         let said = self.server.north_first(false);
         let mut seen = None;
+        let mut refused = None;
         for area_north_first in if stated { vec![said] } else { vec![self.table, !self.table] } {
             self.area_north_first = area_north_first;
-            let found = self.first(bbox)?;
+            let found = match self.first(bbox) {
+                Err(refusal) if refusal.is_refusal() && (area_north_first == self.table || stated) => {
+                    refused = Some(refusal);
+                    continue;
+                }
+                Err(refusal) if refusal.is_refusal() => continue,
+                other => other?,
+            };
             let Some(feature) = found.first() else { continue };
             let m = (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]) * 0.01;
             let near = [bbox[0] - m, bbox[1] - m, bbox[2] + m, bbox[3] + m];
@@ -418,7 +438,11 @@ impl Features<'_> {
                 (false, true) => seen = Some(true),
                 _ => continue,
             }
+            refused = None;
             break;
+        }
+        if let Some(refused) = refused {
+            return Err(refused);
         }
         match (seen, stated) {
             (Some(north_first), true) if north_first != said || self.area_north_first != said => {
@@ -438,7 +462,7 @@ impl Features<'_> {
 
     fn hits(&self, bbox: [f64; 4]) -> Option<u64> {
         let fetched = self.server.get(&self.url(&self.params(Some(bbox), None, 0, true, true))).ok()?;
-        let page = gml::read(&http::decode_text(fetched.body), &*self.metres).ok()?;
+        let page = gml::read(&http::decode_text(fetched.body), &*self.metres, None).ok()?;
         page.matched.or(page.counted)
     }
 }
@@ -450,6 +474,10 @@ impl Technique for Reader {
         }
         let text = answer?.text;
         text.contains("WFS_Capabilities").then(|| (bare(address), None))
+    }
+
+    fn capabilities(&self) -> Option<&'static str> {
+        Some("WFS")
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
@@ -520,7 +548,7 @@ impl Technique for Reader {
         };
         session.page = server.page(Some(caps.count_default.unwrap_or(u64::MAX).min(if session.format.is_some() { 5000 } else { 1000 })));
         let filters = server.filters();
-        if let (false, Some(geometry), Some(_)) = (filters.is_empty(), schema.as_ref().and_then(|s| s.geometry.clone()), Fes::of(&version)) {
+        if let (false, Some(geometry), Some(_)) = (filters.is_empty(), schema.as_ref().and_then(|s| s.geometry(server.shape()).cloned()), Fes::of(&version)) {
             session.filter = Some((filters, geometry));
         }
         Ok(Box::new(session))
@@ -550,30 +578,44 @@ impl Session for Features<'_> {
         let mut part = Part::default();
         let mut seen = BTreeSet::new();
         let mut start = 0;
+        let mut sorted = false;
         loop {
-            let (features, matched, counted) = match self.get(&self.params(Some(bbox), Some(limit), start, false, true)) {
+            let (features, matched, counted) = match self.get(&self.params(Some(bbox), Some(limit), start, false, sorted)) {
                 Ok(page) => page,
+                Err(refusal) if sorted && refusal.is_refusal() => {
+                    self.sort = None;
+                    (sorted, start) = (false, 0);
+                    part.features.clear();
+                    seen.clear();
+                    continue;
+                }
                 Err(end) => return Part { end, ..part },
             };
-            part.matched = part.matched.or(matched);
-            if start == 0 && part.matched.is_none() && self.counts {
-                part.matched = self.hits(bbox);
-                self.counts = part.matched.is_some();
-            }
             let returned = features.len() as u64;
-            if counted.is_some_and(|c| c != returned) {
-                return Part { end: End::Failed(format!("{} {} {returned}", tr("de server zegt dat hij", "the server says it sent"), counted.unwrap_or_default()).into()), ..part };
+            let truncated = counted.is_some_and(|said| said > returned);
+            let cut_off = truncated || may_be_cut_off(returned, limit) || self.count_default == Some(returned);
+            part.matched = part.matched.or(matched.filter(|m| !(cut_off && *m == returned)));
+            if start == 0 && part.matched.is_none() && self.counts {
+                let hits = self.hits(bbox);
+                self.counts = hits.is_some();
+                part.matched = hits.filter(|m| !(cut_off && *m <= returned));
             }
             let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
             if returned > 0 && fresh == 0 {
+                self.paging = false;
                 return Part { end: End::Repeated, ..part };
             }
-            part.features.extend(features);
             let total = start + returned;
             let more = match part.matched {
                 Some(m) => total < m && returned > 0,
-                None => returned >= limit || self.count_default.is_some_and(|c| returned == c),
+                None => cut_off,
             };
+            if more && self.paging && self.sort.is_some() && !sorted && total < room {
+                sorted = true;
+                seen.clear();
+                continue;
+            }
+            part.features.extend(features);
             if !more {
                 return part;
             }

@@ -165,15 +165,12 @@ pub fn followed(tag: &str) -> bool {
 }
 
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
-    let term = |p: &str| match value(p) {
-        Value::Term(t) => Some(t),
-        _ => None,
-    };
+    let said = |p: &str| Some(value(p));
     let mut out = Vec::new();
     for recipe in &kind.plan {
         match recipe {
             Plan::Label { text, rotation } => {
-                let look = looks.look(&kind.kind, View::Label, status, &term);
+                let look = looks.look(&kind.kind, View::Label, status, &said);
                 let height = looks.paper(look.paper);
                 if let Some(mut e) = label(kind, text, rotation.as_deref(), looks, placed, &look.layer, height, value, status) {
                     let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
@@ -183,7 +180,7 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
             }
             Plan::Outline => {
                 let (Placed::Point { at, .. }, Some(footprint)) = (placed, kind.footprint(value)) else { continue };
-                let look = looks.look(&kind.kind, View::Shape, status, &term);
+                let look = looks.look(&kind.kind, View::Shape, status, &said);
                 let f = looks.unit_factor;
                 let mut e = match footprint {
                     Footprint::Round { diameter } => crate::emit::marker(*at, &look.layer.name, diameter / 2.0 * f, None),
@@ -194,7 +191,7 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
             }
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
-                let look = looks.look(&kind.kind, View::Hatch, status, &term);
+                let look = looks.look(&kind.kind, View::Hatch, status, &said);
                 let spacing = looks.paper(look.paper);
                 for rings in polygons {
                     let mut e = hatch(rings, spacing, &look.layer.name);

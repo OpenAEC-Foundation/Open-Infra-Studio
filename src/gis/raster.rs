@@ -720,12 +720,18 @@ fn scaled_map_resolution(span: [f64; 2], [min_scale, max_scale]: [f64; 2], fits:
     Ok(edge(needed, one_pixel(needed), |res| pitch(res)[1] <= coarsest_pixel))
 }
 
-pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> Result<f64, Error> {
-    let finest = if super::arcgis::is_tile_cache(&server.url) {
+pub fn stated_pitch(caller: &Caller, site: &Site, server: &MapServer) -> Result<Option<f64>, Error> {
+    if super::arcgis::is_tile_cache(&server.url) {
         let (crs, pixel) = super::arcgis::finest_level(caller, &server.url)?;
-        drawing_pitch(site, &crs, pixel)?
-    } else {
-        drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?
+        return Ok(Some(drawing_pitch(site, &crs, pixel)?));
+    }
+    Ok(server.max_zoom.map(|z| drawing_pitch(site, "EPSG:3857", mercator_pixel(z as i32))).transpose()?)
+}
+
+pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> Result<f64, Error> {
+    let finest = match stated_pitch(caller, site, server)? {
+        Some(stated) => stated,
+        None => drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?,
     };
     let unit = site.crs_unit_in_metres();
     Ok(map_resolution(site.size_in_metres(), finest * unit) / unit)

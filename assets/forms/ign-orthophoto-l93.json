@@ -2,6 +2,7 @@
   "form": 1,
   "id": "ign-orthophoto-l93",
   "revision": 2,
+  "label": {"en": "IGN orthophoto HR", "nl": "IGN-luchtfoto, hoge resolutie (Frankrijk)"},
   "name": {
     "en": "IGN orthophoto, high resolution (France, Lambert 93)"
   },
@@ -58,6 +59,7 @@
   "tiles": {
     "matrix_set": "2154_10cm_6_20"
   },
+  "countries": ["FR"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

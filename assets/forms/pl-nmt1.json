@@ -1,0 +1,129 @@
+{
+  "attribution": "Główny Urząd Geodezji i Kartografii, geoportal.gov.pl",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-second",
+    "checked": "2026-12-22T11:51:40.068358221+01:00",
+    "digest": "9525ea2d19ced86f",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:9650",
+          "equals": 210.44,
+          "id": "567050.5 244050.5",
+          "layer": "DTM_PL-KRON86-NH_TIFF",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40200 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        567000,
+        244000,
+        567300,
+        244300
+      ],
+      "crs": "EPSG:2180"
+    }
+  },
+  "coverage": {
+    "box": [
+      14.0,
+      49.0,
+      24.2,
+      54.9
+    ]
+  },
+  "countries": ["PL"],
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": 0.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "pl-nmt1",
+  "layers": [
+    {
+      "name": "DTM_PL-KRON86-NH_TIFF"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "cyfrowa reprezentacja ukształtowania powierzchni terenu"
+      },
+      "properties.height": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "cyfrowa reprezentacja ukształtowania powierzchni terenu w postaci zbioru danych wysokościowych"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "PL-KRON86-NH"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "wysoko"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:9650",
+        "unit": "m"
+      }
+    }
+  },
+  "label": {"nl": "NMT-hoogtemodel 1 m (Polen)"},
+  "name": {
+    "en": "NMT terrain model 1 m (Poland)",
+    "pl": "Numeryczny model terenu, siatka 1 m"
+  },
+  "provider": "Główny Urząd Geodezji i Kartografii (GUGiK)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "Dane NMT są dostępne bezpłatnie i możliwe do dowolnego wykorzystania"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "Dane NMT są dostępne bezpłatnie i możliwe do dowolnego wykorzystania"
+      },
+      "copies": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "Dane NMT są dostępne bezpłatnie i możliwe do dowolnego wykorzystania"
+      },
+      "public_sample": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/",
+        "says": "Dane NMT są dostępne bezpłatnie i możliwe do dowolnego wykorzystania"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.gov.pl/pl/dane/numeryczny-model-terenu-nmt/"
+    ]
+  },
+  "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF"
+}

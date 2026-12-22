@@ -34,6 +34,7 @@
       46.0
     ]
   },
+  "countries": ["JP"],
   "delivery": "image",
   "filled_by": "filler",
   "form": 1,
@@ -44,6 +45,7 @@
     }
   ],
   "limits": {},
+  "label": {"en": "GSI standard map", "nl": "GSI-standaardkaart (Japan)"},
   "name": {
     "en": "GSI standard map (Japan)"
   },

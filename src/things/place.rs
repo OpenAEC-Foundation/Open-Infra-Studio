@@ -241,11 +241,7 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn shape_look(kind: &Kind, r: &Record, looks: &Looks) -> Look {
-    let term = |p: &str| match r.effective(p) {
-        Some(Value::Term(t)) => Some(t.clone()),
-        _ => None,
-    };
-    looks.look(&kind.kind, View::Shape, status_of(r), &term)
+    looks.look(&kind.kind, View::Shape, status_of(r), &|p| r.effective(p).cloned())
 }
 
 pub(crate) fn wear(e: &mut EntityType, look: &Look) {
@@ -265,7 +261,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -341,7 +337,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut used: BTreeMap<String, Kind> = BTreeMap::new();
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-    let called = request.form.name.get(language).or_else(|| request.form.name.get("en")).cloned().unwrap_or_else(|| request.form.id.clone());
+    let called = request.form.called(language).to_owned();
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();

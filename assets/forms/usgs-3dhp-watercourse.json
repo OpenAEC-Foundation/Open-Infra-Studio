@@ -1,0 +1,155 @@
+{
+  "attribution": "USGS TNM / NGTOC – 3D National Hydrography Program (3DHP)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-second",
+    "checked": "2026-12-22T12:12:12.159898893+01:00",
+    "digest": "e29945c8dc3967f0",
+    "expect": {
+      "count": [
+        13,
+        13
+      ],
+      "values": [
+        {
+          "equals": "Boulder Creek",
+          "id": "1DL0P",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "canal",
+          "id": "A4YH9",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Farmers Ditch",
+          "id": "A4YH9",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "13 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -105.29,
+        40.0,
+        -105.26,
+        40.02
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "coverage": {
+    "box": [
+      -179.3,
+      -14.6,
+      179.8,
+      71.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "usgs-3dhp-watercourse",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "featuretype",
+          "op": "in",
+          "value": [
+            1,
+            2,
+            3
+          ]
+        }
+      ],
+      "name": "50"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id3dhp",
+        "says": "id3dhp"
+      },
+      "kind": {
+        "at": "page https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer?f=json",
+        "says": "a national network of flowlines, hydrolocations, and water bodies"
+      },
+      "properties.name": {
+        "at": "field gnisidlabel",
+        "says": "gnisidlabel"
+      },
+      "properties.water_type": {
+        "at": "field featuretypelabel",
+        "says": "Canal"
+      }
+    },
+    "identifier": [
+      "id3dhp"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {
+      "name": {
+        "from": "gnisidlabel"
+      },
+      "water_type": {
+        "from": "featuretypelabel",
+        "map": {
+          "Canal": "canal"
+        }
+      }
+    }
+  },
+  "label": {"nl": "Waterlopen, zonder de lijnen door brede rivieren en meren (VS, 3DHP)"},
+  "countries": ["US"],
+  "name": {
+    "en": "Streams, canals and drainageways, without the lines through wide rivers and lakes, USGS 3D Hydrography Program"
+  },
+  "provider": "U.S. Geological Survey, 3D Hydrography Program",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer?f=json",
+        "says": "The USGS 3D Hydrography Program (3DHP) ArcGIS REST service (3DHP_all) from The National Map"
+      },
+      {
+        "at": "page https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "says": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "says": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"
+      },
+      "copies": {
+        "at": "page https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "says": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"
+      },
+      "public_sample": {
+        "at": "page https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "says": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer?f=json",
+      "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits"
+    ]
+  },
+  "url": "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/FeatureServer"
+}

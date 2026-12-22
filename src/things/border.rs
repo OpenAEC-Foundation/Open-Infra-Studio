@@ -245,14 +245,13 @@ impl Border {
     pub(crate) fn cut_areas(&self, polygons: &[Vec<Vec<XY>>]) -> Result<Vec<Vec<Vec<XY>>>, String> {
         let mut out = Vec::new();
         for rings in polygons {
+            let rings = vector::oriented(rings);
             let mut cut = match &self.outline {
-                Outline::Straight(r) => vector::clip_area(rings, *r),
-                Outline::Bent(b) => b.cut_area(rings, self.seen)?,
+                Outline::Straight(r) => vector::clip_area(&rings, *r),
+                Outline::Bent(b) => b.cut_area(&rings, self.seen)?,
             };
             cut.retain(|r| r.len() > 2 && mean_width(r) > self.seen);
-            if !cut.is_empty() {
-                out.push(cut);
-            }
+            out.extend(vector::polygons_of(cut));
         }
         Ok(out)
     }
