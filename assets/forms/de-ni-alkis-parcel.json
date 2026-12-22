@@ -118,7 +118,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Nedersaksen, ALKIS)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "de": "Flurstücke (Niedersachsen, ALKIS)",
     "en": "Cadastral parcels (Lower Saxony, ALKIS)"

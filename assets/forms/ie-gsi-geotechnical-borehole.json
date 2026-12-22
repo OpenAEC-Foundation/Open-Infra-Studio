@@ -110,7 +110,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Geotechnische boringen met diepte (Ierland)"},
+  "label": {
+    "en": "Boreholes with depth",
+    "nl": "Boringen met diepte"
+  },
   "countries": ["IE"],
   "name": {
     "en": "Geotechnical boreholes with their depth (Ireland)"

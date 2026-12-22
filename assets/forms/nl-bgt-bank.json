@@ -39,6 +39,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-bank",
+  "label": {
+    "en": "Banks",
+    "nl": "Oevers en slootkanten"
+  },
   "layers": [
     {
       "filter": [

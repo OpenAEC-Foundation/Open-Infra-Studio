@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,9 @@ use crate::sources::{heights, image, meaning, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
+const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
+const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
@@ -29,12 +31,33 @@ pub struct Area {
 }
 
 impl Area {
-    pub fn within(&self, crs: &str) -> Result<[f64; 4], String> {
-        use crate::gis::crs::{normalize, Transformer};
-        if normalize(&self.crs) == normalize(crs) {
+    pub fn given(text: &str, here: Option<&Area>) -> Result<Area, String> {
+        let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+        let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+        let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
+        let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
+        let bbox = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        if let Some(code) = parts.get(4) {
+            return Ok(Area { crs: code.to_ascii_uppercase(), bbox });
+        }
+        let crs = here.map(|h| h.crs.clone()).ok_or_else(|| format!("{}: {}", wrong(), tr("geef het stelsel: de tekening heeft geen locatie", "give the CRS: the drawing has no location")))?;
+        let looks_like_degrees = bbox[0] >= -180.0 && bbox[2] <= 180.0 && bbox[1] >= -90.0 && bbox[3] <= 90.0;
+        if looks_like_degrees && !crs::is_geographic(&crs) {
+            return Err(format!("AREA={text}: {} {crs}. {} AREA={text},EPSG:4326 {} AREA={text},{crs}", tr("deze getallen lijken lengte en breedte, maar zonder code gelden ze in het stelsel van de tekening,", "these numbers look like longitude and latitude, but without a code they are read in the drawing's system,"),
+                tr("Zijn het graden, geef dan", "If they are degrees, give"), tr("en anders", "and otherwise")));
+        }
+        Ok(Area { crs, bbox })
+    }
+
+    pub fn lonlat(&self) -> Option<[f64; 4]> {
+        self.within("EPSG:4326").ok()
+    }
+
+    pub fn within(&self, to: &str) -> Result<[f64; 4], String> {
+        if crs::normalize(&self.crs) == crs::normalize(to) {
             return Ok(self.bbox);
         }
-        crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, crs)?)
+        crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, to)?)
     }
 }
 
@@ -67,6 +90,7 @@ pub enum Short {
     More { expected: u64, received: u64 },
     Capped { received: u64 },
     Repeated { received: u64 },
+    NeverSent,
     Failed { error: Fault },
     Cancelled,
     Limit { most: u64 },
@@ -81,6 +105,7 @@ impl Short {
             Short::More { expected, received } => fill(tr("Er kwamen {r} objecten, maar de server telde er {e}.", "{r} objects arrived, but the server counted {e}."), &[("{e}", expected.to_string()), ("{r}", received.to_string())]),
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
+            Short::NeverSent => tr("De server telt meer objecten dan hij stuurt, ook voor kleine stukken van het gebied. Wat hij niet stuurt, ontbreekt.", "The server counts more objects than it sends, also for small parts of the area. What it does not send is missing.").to_owned(),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -100,11 +125,14 @@ pub enum Note {
     Outside { dropped: usize },
     FilteredHere { field: String, dropped: usize },
     FilteredThere { fields: Vec<String> },
+    EmptyFiltered { field: String, count: Option<u64> },
     Unchecked { field: String },
     AreaApproximate { from: String, to: String },
     PageFailed { error: Fault },
     Copy { from: String, at: String, size: u64, fresh: bool },
     UpdatedUnread { error: Fault },
+    PassingIds { example: String },
+    NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
     CodePageAssumed { says: String },
@@ -112,10 +140,23 @@ pub enum Note {
 
 impl Delivery {
     pub fn nothing_here(&self) -> Option<String> {
-        self.notes.iter().find_map(|note| match note {
-            Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
+        let (covers, beside, filtered) = self.notes.iter().find_map(|note| match note {
+            Note::NothingHere { covers, beside, filtered } => Some((covers, *beside, *filtered)),
             _ => None,
-        })
+        })?;
+        let outside = covers.map(|[w, s, e, n]| format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
+            tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees")));
+        let came = beside + filtered;
+        let sent = match (beside, filtered) {
+            (0, 0) => None,
+            (_, 0) => Some(format!("{came} {}", tr("objecten stuurde de leverancier; ze liggen allemaal buiten het gebied.", "objects came from the supplier; all of them lie outside the area."))),
+            (0, _) => Some(format!("{came} {}", tr("objecten stuurde de leverancier; geen ervan voldoet aan het filter van het formulier.", "objects came from the supplier; none of them passes the form's filter."))),
+            _ => Some(format!("{came} {}: {beside} {}, {filtered} {}.", tr("objecten stuurde de leverancier", "objects came from the supplier"),
+                tr("liggen buiten het gebied", "lie outside the area"), tr("voldoen niet aan het filter van het formulier", "do not pass the form's filter"))),
+        };
+        let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
+        let why: Vec<String> = outside.into_iter().chain(sent).chain(unseen).collect();
+        Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
     }
 
     pub fn code_page_assumed(&self) -> Option<String> {
@@ -269,8 +310,11 @@ pub trait Session {
         self.crs()
     }
     fn north_first(&self) -> bool;
-    fn filtered_there(&self) -> bool {
-        false
+    fn filtered_there(&self) -> Vec<&Filter> {
+        Vec::new()
+    }
+    fn count_where(&self, _bbox: [f64; 4], _filters: &[&Filter]) -> Option<u64> {
+        None
     }
     fn divisible(&self) -> bool {
         true
@@ -416,11 +460,11 @@ impl From<Fault> for String {
 impl From<http::Error> for Fault {
     fn from(error: http::Error) -> Fault {
         match error.status {
-            _ if error.withheld => Fault::Withheld(error.into()),
+            _ if error.withheld => Fault::Withheld(error.in_plain_words()),
             Some(_) if error.is_locked() => Fault::Locked,
-            Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.into() },
-            None if error.unanswered => Fault::Unreachable(error.into()),
-            None => Fault::Failed(error.into()),
+            Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.in_plain_words() },
+            None if error.unanswered => Fault::Unreachable(error.in_plain_words()),
+            None => Fault::Failed(error.in_plain_words()),
         }
     }
 }
@@ -541,6 +585,24 @@ impl<'a> Server<'a> {
         match parts {
             Some(parts) if !parts.is_empty() => parts.join("\u{1f}"),
             _ => feature.to_string(),
+        }
+    }
+
+    pub fn told_by(feature: &Json) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut told = DefaultHasher::new();
+        feature["geometry"].to_string().hash(&mut told);
+        feature["properties"].to_string().hash(&mut told);
+        told.finish()
+    }
+
+    fn known_as(&self, feature: &Json) -> String {
+        let fields = self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default();
+        let parts: Option<Vec<String>> = fields.iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        match parts {
+            Some(parts) if !parts.is_empty() => parts.join("\u{1f}"),
+            _ if fields.is_empty() => self.identity(feature),
+            _ => format!("{WITHOUT_ITS_NUMBER}{}", self.identity(feature)),
         }
     }
 
@@ -716,21 +778,50 @@ fn name(field: &str) -> String {
     if plain { field.to_owned() } else { format!("\"{}\"", field.replace('"', "\"\"")) }
 }
 
-pub fn condition(filters: &[&Filter]) -> Option<String> {
-    let parts: Vec<String> = filters.iter().map(|f| {
-        let value = f.value.as_ref().unwrap_or(&Json::Null);
-        let field = name(&f.field);
-        match f.op {
-            Op::Equal => format!("{field} = {}", literal(value)),
-            Op::NotEqual => format!("({field} <> {} OR {field} IS NULL)", literal(value)),
-            Op::Less => format!("{field} < {}", literal(value)),
-            Op::Greater => format!("{field} > {}", literal(value)),
-            Op::In => format!("{field} IN ({})", value.as_array().into_iter().flatten().map(literal).collect::<Vec<_>>().join(", ")),
-            Op::Null => format!("{field} IS NULL"),
-            Op::NotNull => format!("{field} IS NOT NULL"),
+pub fn with_one_for_any(text: &str, special: &[char], one: char) -> String {
+    text.chars().map(|c| if special.contains(&c) { one } else { c }).collect()
+}
+
+fn beginning(text: &str) -> String {
+    literal(&Json::from(with_one_for_any(text, &['%', '_', '\\'], '_') + "%"))
+}
+
+pub fn askable<'a>(filters: &[&'a Filter]) -> Vec<&'a Filter> {
+    filters.iter().copied().filter(|f| f.op != Op::NotStartsWith).collect()
+}
+
+fn sql(filter: &Filter) -> Option<String> {
+    let value = filter.value.as_ref().unwrap_or(&Json::Null);
+    let field = name(&filter.field);
+    Some(match filter.op {
+        Op::Equal => format!("{field} = {}", literal(value)),
+        Op::NotEqual => format!("({field} <> {} OR {field} IS NULL)", literal(value)),
+        Op::Less => format!("{field} < {}", literal(value)),
+        Op::Greater => format!("{field} > {}", literal(value)),
+        Op::In => {
+            let listed = format!("{field} IN ({})", filter.accepted().map(literal).collect::<Vec<_>>().join(", "));
+            if filter.accepts_null() { format!("({listed} OR {field} IS NULL)") } else { listed }
         }
-    }).collect();
+        Op::Null => format!("{field} IS NULL"),
+        Op::NotNull => format!("{field} IS NOT NULL"),
+        Op::StartsWith => format!("({})", filter.beginnings().into_iter().map(|b| format!("{field} LIKE {}", beginning(b))).collect::<Vec<_>>().join(" OR ")),
+        Op::NotStartsWith => return None,
+    })
+}
+
+pub fn condition(filters: &[&Filter]) -> Option<String> {
+    let parts: Vec<String> = filters.iter().filter_map(|f| sql(f)).collect();
     (!parts.is_empty()).then(|| parts.join(" AND "))
+}
+
+fn left_out_for_being_empty(session: &dyn Session, there: &[&Filter], boxes: &[[f64; 4]]) -> Vec<Note> {
+    let fields: BTreeSet<&str> = there.iter().filter(|f| f.drops_empty()).map(|f| f.field.as_str()).collect();
+    fields.into_iter().filter(|field| !there.iter().any(|f| f.field == *field && f.op == Op::NotNull)).filter_map(|field| {
+        let empty = Filter { field: field.to_owned(), op: Op::Null, value: None };
+        let asked: Vec<&Filter> = there.iter().copied().filter(|f| f.field != field).chain([&empty]).collect();
+        let count = boxes.iter().map(|b| session.count_where(*b, &asked)).sum::<Option<u64>>();
+        (count != Some(0)).then(|| Note::EmptyFiltered { field: field.to_owned(), count })
+    }).collect()
 }
 
 fn compare(value: Option<&Json>, raw: &Json) -> Option<Ordering> {
@@ -748,14 +839,17 @@ pub(crate) fn kept(form: &Form, layer: &str, feature: &Json) -> bool {
 pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
     let value = filter.value.as_ref();
     let equal = |v: &Json| meaning::same(v, raw);
+    let starts = || meaning::text(raw).is_some_and(|text| filter.beginnings().iter().any(|b| text.starts_with(b.trim_start())));
     match filter.op {
         Op::Null => raw.is_null(),
         Op::NotNull => !raw.is_null(),
         Op::Equal => value.is_some_and(equal),
         Op::NotEqual => !value.is_some_and(equal),
-        Op::In => value.and_then(Json::as_array).is_some_and(|values| values.iter().any(equal)),
+        Op::In => filter.accepted().any(equal) || raw.is_null() && filter.accepts_null(),
         Op::Less => compare(value, raw) == Some(Ordering::Less),
         Op::Greater => compare(value, raw) == Some(Ordering::Greater),
+        Op::StartsWith => starts(),
+        Op::NotStartsWith => !starts(),
     }
 }
 
@@ -834,6 +928,29 @@ fn reaches(geometry: &Json, through: &dyn Fn([f64; 2]) -> Option<[f64; 2]>, area
 fn quarters(b: [f64; 4]) -> [[f64; 4]; 4] {
     let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
     [[b[0], b[1], x, y], [x, b[1], b[2], y], [b[0], y, x, b[3]], [x, y, b[2], b[3]]]
+}
+
+fn number_by_own_id(features: &mut [Json]) -> Result<(), Note> {
+    if let Some(example) = features.iter().filter_map(|f| meaning::text(&f["id"])).find(|id| made_up_for_this_answer(id)) {
+        return Err(Note::PassingIds { example });
+    }
+    for feature in features {
+        let id = meaning::text(&feature["id"]);
+        if let (Some(properties), Some(id)) = (feature["properties"].as_object_mut(), id) {
+            properties.insert(form::OWN_ID.into(), Json::String(id));
+        }
+    }
+    Ok(())
+}
+
+pub fn numbered(features: &[Json]) -> bool {
+    let ids: Vec<String> = features.iter().filter_map(|f| meaning::text(&f["id"])).filter(|id| !made_up_for_this_answer(id)).collect();
+    !ids.is_empty() && ids.len() == features.len() && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+}
+
+fn made_up_for_this_answer(id: &str) -> bool {
+    let own = id.rsplit('.').next().unwrap_or(id);
+    own.strip_prefix("fid-").is_some_and(|rest| rest.contains('_') && rest.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, '_' | '-')))
 }
 
 fn others_told_the_same(features: &mut Vec<Json>, server: &Server) -> Option<Note> {
@@ -966,6 +1083,10 @@ fn parts(geometry: &Json) -> Option<(&'static str, Vec<Json>)> {
     }
 }
 
+fn joinable(one: &Json, other: &Json) -> bool {
+    parts(&one["geometry"]).zip(parts(&other["geometry"])).is_some_and(|((kind, _), (other_kind, _))| kind == other_kind) && one["properties"] == other["properties"]
+}
+
 fn join(held: &mut Json, other: &Json) -> Option<Joined> {
     let ((kind, mut all), (other_kind, more)) = (parts(held)?, parts(other)?);
     if kind != other_kind || more.is_empty() {
@@ -980,17 +1101,38 @@ fn join(held: &mut Json, other: &Json) -> Option<Joined> {
     Some(Joined::Added)
 }
 
+struct Held {
+    at: usize,
+    answer: usize,
+    called: String,
+}
+
+struct Apart {
+    number: String,
+    first: usize,
+    at: usize,
+}
+
 struct Run<'s> {
     server: &'s Server<'s>,
     north_first: bool,
     most: u64,
     features: Vec<Json>,
-    seen: BTreeMap<String, usize>,
-    pieces: BTreeSet<String>,
+    seen: BTreeMap<String, Held>,
+    copies: BTreeMap<String, usize>,
+    told: BTreeMap<String, Vec<Option<String>>>,
+    crowded: BTreeSet<String>,
+    apart: Vec<Apart>,
+    renumbers: bool,
+    whole_answer: Option<HashSet<String>>,
+    answers: usize,
+    sent_twice: bool,
     conflicts: BTreeSet<String>,
     duplicates: usize,
     joined: usize,
     splits: usize,
+    full_without_gain: u32,
+    fullest: usize,
     largest_answered: f64,
     answered: bool,
     silent: bool,
@@ -1009,7 +1151,7 @@ impl Run<'_> {
         self.short.push(why);
     }
 
-    fn take(&mut self, mut feature: Json) -> String {
+    fn read(&self, mut feature: Json) -> Json {
         self.server.without_key_in_addresses(&mut feature);
         if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
             *properties = flat(std::mem::take(properties));
@@ -1019,20 +1161,85 @@ impl Run<'_> {
                 swap(coordinates);
             }
         }
-        let id = self.server.identity(&feature);
-        let Some(&at) = self.seen.get(&id) else {
-            self.seen.insert(id.clone(), self.features.len());
+        feature
+    }
+
+    fn notice_shared_numbers(&mut self, answer: &[Json]) {
+        let mut first: BTreeMap<String, &Json> = BTreeMap::new();
+        for feature in answer.iter().filter(|f| !f["id"].is_null()) {
+            let number = self.server.known_as(feature);
+            match first.get(&number) {
+                Some(other) if other["id"] != feature["id"] && (other["geometry"] != feature["geometry"] || other["properties"] != feature["properties"]) => {
+                    self.crowded.insert(number);
+                }
+                Some(_) => {}
+                None => {
+                    first.insert(number, feature);
+                }
+            }
+        }
+    }
+
+    fn held_under(&self, number: &str, feature: &Json, own: Option<&str>) -> String {
+        let with_id = own.filter(|_| !self.apart.is_empty()).map(|own| format!("{number}\u{1e}{own}"));
+        with_id.filter(|key| self.seen.get(key).is_some_and(|held| self.features[held.at]["properties"] == feature["properties"])).unwrap_or_else(|| number.to_owned())
+    }
+
+    fn take(&mut self, feature: Json) -> String {
+        let number = self.server.known_as(&feature);
+        let own = meaning::text(&feature["id"]);
+        self.renumbers |= own.as_deref().is_some_and(made_up_for_this_answer);
+        let key = self.held_under(&number, &feature, own.as_deref());
+        let Some(known) = self.seen.get_mut(&key) else {
+            self.seen.insert(key, Held { at: self.features.len(), answer: self.answers, called: number.clone() });
             self.features.push(feature);
-            return id;
+            return number;
         };
-        let held = &mut self.features[at];
-        if *held == feature {
+        let (first, id) = (known.at, known.called.clone());
+        let held = &mut self.features[first];
+        if *held == feature && !self.crowded.contains(&number) {
+            known.answer = self.answers;
             self.duplicates += 1;
             return id;
         }
-        let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
-        if self.pieces.contains(&piece) {
+        let told_as = own.clone().filter(|_| !self.sent_twice);
+        let holds_this = held["geometry"] == feature["geometry"] && held["properties"] == feature["properties"];
+        let another_id = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
+        if holds_this && another_id {
+            let gone = meaning::text(&held["id"]).zip(self.whole_answer.as_ref()).is_some_and(|(id, here)| !here.contains(&id));
+            self.renumbers |= gone;
+        }
+        let piece = format!("{number}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
+        let told = self.told.entry(piece.clone()).or_default();
+        if holds_this && told.is_empty() && known.answer == self.answers {
+            told.push(meaning::text(&held["id"]).filter(|_| !self.sent_twice));
+        }
+        let nth = told.iter().position(|o| *o == told_as).unwrap_or_else(|| {
+            told.push(told_as);
+            told.len() - 1
+        });
+        let copies = self.copies.entry(piece.clone()).or_insert(usize::from(holds_this));
+        let called = match nth {
+            0 if holds_this => id.clone(),
+            0 => piece.clone(),
+            nth => format!("{piece}\u{1e}{nth}"),
+        };
+        if nth < *copies {
             self.duplicates += 1;
+            return called;
+        }
+        if nth > 0 || another_id && (self.crowded.contains(&number) || !joinable(held, &feature)) {
+            *copies += 1;
+            self.crowded.insert(number);
+            self.features.push(feature);
+            return called;
+        }
+        if let Some(own) = own.filter(|_| another_id && !self.renumbers) {
+            *copies = 1;
+            let at = self.features.len();
+            self.seen.insert(format!("{number}\u{1e}{own}"), Held { at, answer: self.answers, called: piece.clone() });
+            self.apart.push(Apart { number, first, at });
+            self.features.push(feature);
             return piece;
         }
         let joined = if held["properties"] == feature["properties"] { join(&mut held["geometry"], &feature["geometry"]) } else { None };
@@ -1047,22 +1254,62 @@ impl Run<'_> {
             }
             Some(Joined::Added) => {
                 self.joined += 1;
-                self.pieces.insert(piece.clone());
+                *copies = 1;
                 piece
             }
             None => {
-                if self.conflicts.insert(id.clone()) {
-                    self.short.push(Short::Conflict { id: id.replace('\u{1f}', "/") });
+                if self.conflicts.insert(number.clone()) {
+                    self.short.push(Short::Conflict { id: number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
                 }
                 format!("{UNDER_A_USED_NUMBER}{feature}")
             }
         }
     }
 
-    fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool, ids: &mut BTreeSet<String>) {
+    fn join_what_was_renumbered(&mut self) {
+        if !self.renumbers {
+            return;
+        }
+        let mut gone = BTreeSet::new();
+        for Apart { number, first, at } in std::mem::take(&mut self.apart) {
+            if self.crowded.contains(&number) {
+                continue;
+            }
+            let piece = self.features[at]["geometry"].take();
+            match join(&mut self.features[first]["geometry"], &piece) {
+                Some(Joined::Added) => self.joined += 1,
+                Some(Joined::Already(_)) => self.duplicates += 1,
+                None => {
+                    self.features[at]["geometry"] = piece;
+                    continue;
+                }
+            }
+            gone.insert(at);
+        }
+        let mut at = 0;
+        self.features.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+    }
+
+    fn cutting_helps(&mut self, room_to_spare: bool, barren: u32) -> bool {
+        let helps = if room_to_spare {
+            barren <= CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE
+        } else {
+            self.full_without_gain += 1;
+            self.full_without_gain <= DEEPEST
+        };
+        if !helps && !self.short.contains(&Short::NeverSent) {
+            self.short.push(Short::NeverSent);
+        }
+        helps
+    }
+
+    fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, barren: u32, counted: bool, ids: &mut BTreeSet<String>) {
         self.splits += 1;
         for quarter in quarters(bbox) {
-            ids.extend(self.gather(session, quarter, depth + 1, counted).1);
+            ids.extend(self.gather(session, quarter, depth + 1, barren, counted).1);
             if self.stopped {
                 break;
             }
@@ -1094,7 +1341,7 @@ impl Run<'_> {
         self.answered
     }
 
-    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool) -> (Option<u64>, BTreeSet<String>) {
+    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, barren: u32, counted: bool) -> (Option<u64>, BTreeSet<String>) {
         let mut ids = BTreeSet::new();
         if self.room() == 0 {
             self.stop(Short::Limit { most: self.most });
@@ -1102,15 +1349,30 @@ impl Run<'_> {
         }
         let too_large = self.server.form.limits.max_area.zip(square_metres(bbox, session.area_crs())).is_some_and(|(most, asked)| asked > most);
         if too_large && depth < DEEPEST {
-            self.split(session, bbox, depth, counted, &mut ids);
+            self.split(session, bbox, depth, barren, counted, &mut ids);
             return (None, ids);
         }
         let divisible = depth < DEEPEST && session.divisible();
         let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
-        for feature in part.features {
+        self.answers += 1;
+        self.told.clear();
+        let room_to_spare = part.end == End::All && part.features.len() < self.fullest;
+        self.fullest = self.fullest.max(part.features.len());
+        self.sent_twice = part.matched.is_some_and(|counted| part.features.len() as u64 > counted);
+        let whole = part.end == End::All && part.matched.is_none_or(|counted| part.features.len() as u64 == counted);
+        let features: Vec<Json> = part.features.into_iter().map(|f| self.read(f)).collect();
+        self.whole_answer = whole.then(|| features.iter().filter_map(|f| meaning::text(&f["id"])).collect());
+        self.notice_shared_numbers(&features);
+        let known = self.features.len() + self.joined;
+        for feature in features {
             ids.insert(self.take(feature));
         }
+        let gained = self.features.len() + self.joined > known;
+        if gained {
+            self.full_without_gain = 0;
+        }
+        let barren = if gained { 0 } else { barren + 1 };
         let received = ids.len() as u64;
         self.answered |= part.end.answered();
         if received > 0 {
@@ -1157,8 +1419,9 @@ impl Run<'_> {
                 false
             }
         };
+        let split = split && (empty || gained || self.cutting_helps(room_to_spare, barren));
         if split {
-            self.split(session, bbox, depth, counted || matched.is_some(), &mut ids);
+            self.split(session, bbox, depth, barren, counted || matched.is_some(), &mut ids);
         }
         let received = ids.len() as u64;
         let conflicting = ids.iter().filter(|id| id.starts_with(UNDER_A_USED_NUMBER)).count() as u64;
@@ -1221,11 +1484,20 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         most: [request.most, form.limits.max_objects].into_iter().flatten().min().unwrap_or(u64::MAX),
         features: Vec::new(),
         seen: BTreeMap::new(),
-        pieces: BTreeSet::new(),
+        copies: BTreeMap::new(),
+        told: BTreeMap::new(),
+        crowded: BTreeSet::new(),
+        apart: Vec::new(),
+        renumbers: false,
+        whole_answer: None,
+        answers: 0,
+        sent_twice: false,
         conflicts: BTreeSet::new(),
         duplicates: 0,
         joined: 0,
         splits: 0,
+        full_without_gain: 0,
+        fullest: 0,
         largest_answered: 0.0,
         answered: false,
         silent: false,
@@ -1235,7 +1507,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     };
     let mut count = Some(0);
     for &b in &boxes {
-        let (matched, _) = run.gather(session.as_mut(), b, 0, false);
+        let (matched, _) = run.gather(session.as_mut(), b, 0, 0, false);
         count = count.zip(matched).map(|(a, b)| a + b);
         if run.stopped {
             break;
@@ -1246,9 +1518,11 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             return Err(error.clone());
         }
     }
+    run.join_what_was_renumbered();
     let mut notes = Vec::new();
-    if session.filtered_there() {
-        notes.push(Note::FilteredThere { fields: server.filters().iter().map(|f| f.field.clone()).collect() });
+    let there = session.filtered_there();
+    if !there.is_empty() {
+        notes.push(Note::FilteredThere { fields: there.iter().map(|f| f.field.clone()).collect() });
     }
     for (approximate, to) in [(approximate, &area_crs), (approximately && area_crs != crs, &crs)] {
         if approximate {
@@ -1260,6 +1534,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.told(error) })).ok(),
         None => session.updated(),
     };
+    let struggled = run.failed.is_some();
     if let Some(error) = run.failed.take() {
         notes.push(Note::PageFailed { error });
     }
@@ -1298,15 +1573,21 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     };
     let before = features.len();
     features.retain(in_area);
-    if features.len() < before {
-        notes.push(Note::Outside { dropped: before - features.len() });
+    let beside = before - features.len();
+    if beside > 0 {
+        notes.push(Note::Outside { dropped: beside });
     }
-    let mut cut = run.joined + before - features.len();
+    let mut cut = run.joined + beside;
+    let mut filtered = 0;
     if let Some(note) = others_told_the_same(&mut features, &server) {
         cut += if let Note::TakenAsOne { dropped } = note { dropped } else { 0 };
         notes.push(note);
     }
     for filter in server.filters() {
+        let empty = features.iter().filter(|f| filter.drops_empty() && f["properties"].get(&filter.field).is_some_and(Json::is_null)).count();
+        if empty > 0 {
+            notes.push(Note::EmptyFiltered { field: filter.field.clone(), count: Some(empty as u64) });
+        }
         let (before, mut unchecked) = (features.len(), false);
         features.retain(|f| match f["properties"].get(&filter.field) {
             Some(raw) => passes(filter, raw),
@@ -1317,14 +1598,26 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         });
         if features.len() < before {
             notes.push(Note::FilteredHere { field: filter.field.clone(), dropped: before - features.len() });
-            cut += before - features.len();
+            filtered += before - features.len();
         }
         if unchecked {
             notes.push(Note::Unchecked { field: filter.field.clone() });
         }
     }
-    if features.is_empty() && run.short.is_empty() && session.misses_enclosing_areas() {
-        notes.push(Note::EnclosingAreaUnseen);
+    cut += filtered;
+    let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
+    if !struggled && !run.stopped && honoured {
+        notes.extend(left_out_for_being_empty(session.as_ref(), &there, &boxes));
+    }
+    if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {
+        notes.extend(number_by_own_id(&mut features).err());
+    }
+    if features.is_empty() && (run.short.is_empty() || beside + filtered > 0) {
+        let covers = form.coverage.as_ref().map(|c| c.bbox);
+        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
+        let unseen = covers.is_none() && run.short.is_empty() && session.misses_enclosing_areas();
+        notes.push(Note::NothingHere { covers, beside, filtered });
+        notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
     let asked = Asked {
         area: request.area,

@@ -112,7 +112,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Elektriciteitsnet Enedis (Lyon)"},
+  "label": {
+    "en": "Power network",
+    "nl": "Elektriciteitsnet"
+  },
   "name": {
     "en": "Réseaux électriques Enedis"
   },

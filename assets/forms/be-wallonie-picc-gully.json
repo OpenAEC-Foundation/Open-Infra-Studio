@@ -771,7 +771,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kolken met hoogte (Wallonië, PICC)"},
+  "label": {
+    "en": "Gullies with level",
+    "nl": "Kolken met hoogte"
+  },
   "countries": ["BE"],
   "name": {
     "en": "PICC road gullies with their level (Wallonia)",

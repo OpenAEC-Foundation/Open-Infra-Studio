@@ -39,6 +39,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-wall",
+  "label": {
+    "en": "Walls narrower than 30 cm",
+    "nl": "Muren smaller dan 30 cm"
+  },
   "layers": [
     {
       "filter": [

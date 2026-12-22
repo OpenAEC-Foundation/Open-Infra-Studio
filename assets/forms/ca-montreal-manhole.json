@@ -118,7 +118,10 @@
       }
     }
   },
-  "label": {"nl": "Rioolputten (Montréal)"},
+  "label": {
+    "en": "Manholes",
+    "nl": "Rioolputten"
+  },
   "countries": ["CA"],
   "name": {
     "en": "Sewer manholes, Montréal",

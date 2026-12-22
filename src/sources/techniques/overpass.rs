@@ -36,18 +36,24 @@ fn condition(filter: &Filter) -> Option<String> {
         value => value.into_iter().filter_map(meaning::text).collect(),
     };
     let word = || quoted(&words().concat());
+    let beginnings = || quoted(&format!("^({})", filter.beginnings().into_iter().map(literally).collect::<Vec<_>>().join("|")));
     match filter.op {
-        _ if filter.field.starts_with('@') => None,
+        _ if filter.field.starts_with('@') || filter.accepts_null() => None,
         Op::NotNull | Op::Less | Op::Greater => Some(format!("[{key}]")),
         Op::Null => Some(format!("[!{key}]")),
         Op::Equal => Some(format!("[{key}={}]", word())),
         Op::NotEqual => Some(format!("[{key}!={}]", word())),
         Op::In => Some(format!("[{key}~{}]", quoted(&format!("^({})$", words().iter().map(|w| literally(w)).collect::<Vec<_>>().join("|"))))),
+        Op::StartsWith => Some(format!("[{key}~{}]", beginnings())),
+        Op::NotStartsWith => Some(format!("[{key}!~{}]", beginnings())),
     }
 }
 
-fn settled_there(filter: &Filter) -> bool {
-    filter.field == ELEMENT || !(filter.field.starts_with('@') || matches!(filter.op, Op::Less | Op::Greater))
+fn decided_there(filter: &Filter) -> bool {
+    match filter.field.strip_prefix('@') {
+        Some(_) => filter.field == ELEMENT,
+        None => !filter.accepts_null() && !matches!(filter.op, Op::Less | Op::Greater),
+    }
 }
 
 fn elements(filters: &[&Filter]) -> Vec<&'static str> {
@@ -56,7 +62,7 @@ fn elements(filters: &[&Filter]) -> Vec<&'static str> {
 
 fn statements(filters: &[&Filter]) -> Vec<String> {
     let mut conditions: Vec<String> = filters.iter().filter_map(|f| condition(f)).collect();
-    if !filters.iter().any(|f| !f.field.starts_with('@') && !matches!(f.op, Op::Null | Op::NotEqual)) {
+    if !filters.iter().any(|f| !f.field.starts_with('@') && !f.accepts_null() && !matches!(f.op, Op::Null | Op::NotEqual | Op::NotStartsWith)) {
         conditions.insert(0, "[~\".\"~\".\"]".into());
     }
     elements(filters).into_iter().map(|element| format!("{element}{};", conditions.concat())).collect()
@@ -81,7 +87,7 @@ fn counts(server: &Server) -> Result<Counted, Fault> {
         let total = &answer["elements"][own]["tags"]["total"];
         meaning::number(total).map(|n| n as u64).ok_or_else(|| tr("de server telt niet", "the server does not count").into())
     }).sum::<Result<u64, Fault>>()?;
-    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(settled_there) })
+    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there) })
 }
 
 fn filters_of<'a>(form: &'a Form, layer: &'a Layer) -> Vec<&'a Filter> {
@@ -286,8 +292,8 @@ impl Session for Extract<'_> {
         false
     }
 
-    fn filtered_there(&self) -> bool {
-        true
+    fn filtered_there(&self) -> Vec<&Filter> {
+        self.server.filters().into_iter().filter(|f| decided_there(f)).collect()
     }
 
     fn divisible(&self) -> bool {

@@ -13278,7 +13278,10 @@
       }
     }
   },
-  "label": {"nl": "Rioolputten (Christchurch)"},
+  "label": {
+    "en": "Wastewater manholes",
+    "nl": "Vuilwaterputten"
+  },
   "name": {
     "en": "Christchurch wastewater manholes"
   },

@@ -78,6 +78,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "gsi-dem5a",
+  "label": {
+    "en": "Ground heights, 5 m",
+    "nl": "Maaiveldhoogte, 5 m"
+  },
   "layers": [
     {
       "meaning": {

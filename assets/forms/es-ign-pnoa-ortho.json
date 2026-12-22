@@ -1,0 +1,100 @@
+{
+  "attribution": "PNOA, CC BY 4.0 scne.es",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west13",
+    "checked": "2026-12-22T13:58:02.943704361+01:00",
+    "digest": "98ffc069a6380283",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=OI.OrthoimageCoverage&STYLES=&CRS=EPSG:25830&BBOX=440000,4474000,440256,4474256&WIDTH=512&HEIGHT=512&FORMAT=image/jpeg",
+          "id": "440000 4474000 440256 4474256",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        440000,
+        4474000,
+        440256,
+        4474256
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -18.3,
+      27.5,
+      4.5,
+      43.9
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-ign-pnoa-ortho",
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
+  "layers": [
+    {
+      "name": "OI.OrthoimageCoverage"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Spain orthophoto PNOA, newest (25 to 50 cm)",
+    "es": "Ortofoto PNOA máxima actualidad"
+  },
+  "provider": "Instituto Geográfico Nacional (Spain)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.ign.es/wms-inspire/pnoa-ma?service=WMS&request=GetCapabilities&version=1.3.0",
+        "says": "CC BY 4.0 scne.es"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.ign.es/wms-inspire/pnoa-ma?service=WMS&request=GetCapabilities&version=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/jpeg"
+  },
+  "url": "https://www.ign.es/wms-inspire/pnoa-ma"
+}

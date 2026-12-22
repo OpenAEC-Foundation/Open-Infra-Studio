@@ -96,7 +96,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Estland)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "en": "Cadastral units (Estonia)",
     "et": "Katastriüksused"

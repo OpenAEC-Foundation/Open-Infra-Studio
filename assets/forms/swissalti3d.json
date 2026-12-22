@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "swissalti3d",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 2,
   "name": {
     "en": "swissALTI3D elevation model",

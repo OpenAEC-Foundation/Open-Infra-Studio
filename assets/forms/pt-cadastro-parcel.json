@@ -117,7 +117,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Portugal, vasteland)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "countries": ["PT"],
   "name": {
     "en": "Cadastral parcels of mainland Portugal",
