@@ -189,7 +189,7 @@ impl Site {
     }
 
     pub fn crs_unit_in_metres(&self) -> f64 {
-        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
+        crs::plane_unit_in_metres(&self.crs)
     }
 
     fn legacy_scale(&self) -> bool {

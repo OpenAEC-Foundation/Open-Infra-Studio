@@ -541,6 +541,10 @@ pub fn rounding(points: &[XY], code: &str) -> f64 {
     (step(0) * per_unit * across).hypot(step(1) * per_unit)
 }
 
+pub fn plane_unit_in_metres(code: &str) -> f64 {
+    metres_per_unit(code).filter(|m| *m > 0.0 && !is_geographic(code)).unwrap_or(1.0)
+}
+
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
