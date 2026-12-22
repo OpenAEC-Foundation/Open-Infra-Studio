@@ -392,13 +392,14 @@ fn is_pdok_orthophoto(caps: &WmsCaps, layer: &WmsLayer) -> bool {
 
 fn pdok_request_step(pitch: [f64; 2]) -> [f64; 2] {
     let native = super::foto::Photo::Pdok.finest();
-    pitch.map(|res| {
-        if res >= native {
-            native * (res / native).floor()
+    let [x, y] = pitch.map(|res| {
+        if res >= native * (1.0 - 1e-6) {
+            native * (res / native * (1.0 + 1e-6)).floor()
         } else {
-            native / (native / res).ceil()
+            native / (native / res * (1.0 - 1e-6)).ceil()
         }
-    })
+    });
+    [x.min(y); 2]
 }
 
 fn aligned_request(tile: &WmsTile, [sx, sy]: [f64; 2]) -> ([f64; 4], u32, u32) {
@@ -1590,6 +1591,7 @@ mod tests {
         assert!(is_pdok_orthophoto(&caps, &caps.layers[0]));
         let step = pdok_request_step(pitch);
         assert_eq!(step, [0.08; 2]);
+        assert_eq!(pdok_request_step([0.08 - 1e-12; 2]), step);
         let tiles: Vec<_> = wms_tiles([west, south, east, north], px, [2045, 2046]).collect();
         let left = &tiles[7];
         let right = &tiles[9];
