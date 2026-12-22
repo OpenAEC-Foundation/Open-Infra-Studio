@@ -486,14 +486,13 @@ impl Hoogtebron {
     }
 
     pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        let cell = spacing / self.src.unit_in_metres();
         let b = self.in_source(area)?;
-        let b = if beyond { [b[0] - cell, b[1] - cell, b[2] + cell, b[3] + cell] } else { b };
-        let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
+        let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
+        let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
         if cells > 200_000.0 {
             return Err(format!("{cells:.0} {} {spacing} m", crate::lang::tr("punten is te veel: kies een grotere puntafstand dan", "points is too many: choose a spacing larger than")));
         }
-        let grid = self.src.fetch(b, cell, progress)?;
+        let grid = self.src.fetch(b, spacing, progress)?;
         let to = crate::gis::vector::data_to_site(&self.site, &self.src.crs, &[])?;
         let rect = self.drawing_rect_of(area);
         let mut out = Vec::with_capacity(grid.w * grid.h);

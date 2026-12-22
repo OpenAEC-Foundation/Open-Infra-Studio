@@ -525,7 +525,7 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
             }
             let datum = meaning.and_then(|m| m.properties.get("height")).and_then(|h| h.datum.clone());
             let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
-            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c });
+            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c * form.crs.as_deref().and_then(crs::metres_per_unit).unwrap_or(1.0) });
             found.push((form.clone(), Offer { form: form.id.clone(), layer: layer.name.clone(), name, cell, model: layer_model, datum, covers, own: own.contains(&form.id) }));
         }
     }
