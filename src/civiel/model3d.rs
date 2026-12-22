@@ -658,17 +658,48 @@ fn ring_area(r: &[XY]) -> f64 {
     a / 2.0
 }
 
+fn right_of(p: XY, a: XY, b: XY) -> bool {
+    (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+}
+
+fn side_before(r: &[XY], i: usize) -> [XY; 2] {
+    [r[i], r[(i + r.len() - 1) % r.len()]]
+}
+
 fn in_ring(p: XY, r: &[XY]) -> bool {
-    let mut inside = false;
-    let mut j = r.len() - 1;
-    for i in 0..r.len() {
-        let (a, b) = (r[i], r[j]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
-            inside = !inside;
+    (0..r.len()).filter(|&i| { let [a, b] = side_before(r, i); right_of(p, a, b) }).count() % 2 == 1
+}
+
+struct Outline {
+    south: f64,
+    row_height: f64,
+    sides_per_row: Vec<Vec<[XY; 2]>>,
+}
+
+impl Outline {
+    const MOST_ROWS: usize = 1000;
+
+    fn new(r: &[XY]) -> Outline {
+        let (south, north) = r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+        let rows = r.len().clamp(1, Self::MOST_ROWS);
+        let row_height = ((north - south) / rows as f64).max(f64::MIN_POSITIVE);
+        let mut outline = Outline { south, row_height, sides_per_row: vec![Vec::new(); rows] };
+        for i in 0..r.len() {
+            let [a, b] = side_before(r, i);
+            for row in outline.row(a[1].min(b[1]))..=outline.row(a[1].max(b[1])) {
+                outline.sides_per_row[row].push([a, b]);
+            }
         }
-        j = i;
+        outline
     }
-    inside
+
+    fn row(&self, y: f64) -> usize {
+        (((y - self.south) / self.row_height) as usize).min(self.sides_per_row.len() - 1)
+    }
+
+    fn contains(&self, p: XY) -> bool {
+        self.sides_per_row[self.row(p[1])].iter().filter(|[a, b]| right_of(p, *a, *b)).count() % 2 == 1
+    }
 }
 
 pub fn clip_ring(r: &[XY], b: [f64; 4]) -> Vec<XY> {
@@ -737,10 +768,6 @@ pub fn polygons(rings: &[Vec<XY>]) -> Vec<(Vec<XY>, Vec<Vec<XY>>)> {
     out
 }
 
-fn inside_polygon(p: XY, outer: &[XY], holes: &[Vec<XY>]) -> bool {
-    in_ring(p, outer) && !holes.iter().any(|h| in_ring(p, h))
-}
-
 fn densify(r: &[XY], step: f64, closed: bool) -> Vec<XY> {
     let mut out = Vec::new();
     let n = if closed { r.len() } else { r.len() - 1 };
@@ -764,7 +791,30 @@ fn flat_triangles(outer: &[XY], holes: &[Vec<XY>]) -> Vec<[XY; 3]> {
     bag3d::triangulate(&s).into_iter().map(|t| [[t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]]]).collect()
 }
 
-fn draped_triangles(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Vec<[XY; 3]> {
+struct Draped {
+    points: Vec<XY>,
+    triangles: Vec<[usize; 3]>,
+}
+
+impl Draped {
+    fn flat(outer: &[XY], holes: &[Vec<XY>]) -> Draped {
+        let points: Vec<XY> = flat_triangles(outer, holes).into_iter().flatten().collect();
+        let triangles = (0..points.len() / 3).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+        Draped { points, triangles }
+    }
+
+    fn corners(&self) -> impl Iterator<Item = [XY; 3]> + '_ {
+        self.triangles.iter().map(|t| t.map(|i| self.points[i]))
+    }
+
+    fn centres(&self) -> impl Iterator<Item = XY> + '_ {
+        self.corners().map(|[a, b, c]| [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0])
+    }
+}
+
+fn draped(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Draped {
+    let (around, gaps) = (Outline::new(outer), holes.iter().map(|h| Outline::new(h)).collect::<Vec<_>>());
+    let inside = |p: XY| around.contains(p) && !gaps.iter().any(|h| h.contains(p));
     let mut pts: Vec<XY> = densify(outer, step, true);
     for h in holes {
         pts.extend(densify(h, step, true));
@@ -778,7 +828,7 @@ fn draped_triangles(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Vec<[XY; 3]> 
     while y < hi[1] {
         let mut x = (lo[0] / step).ceil() * step;
         while x < hi[0] {
-            if inside_polygon([x, y], outer, holes) {
+            if inside([x, y]) {
                 pts.push([x, y]);
             }
             x += step;
@@ -786,24 +836,16 @@ fn draped_triangles(outer: &[XY], holes: &[Vec<XY>], step: f64) -> Vec<[XY; 3]> 
         y += step;
     }
     if pts.len() < 3 {
-        return flat_triangles(outer, holes);
+        return Draped::flat(outer, holes);
     }
     let c = [lo[0], lo[1]];
     let d: Vec<delaunator::Point> = pts.iter().map(|p| delaunator::Point { x: p[0] - c[0], y: p[1] - c[1] }).collect();
     let t = delaunator::triangulate(&d);
-    let mut out = Vec::new();
-    for tri in t.triangles.chunks_exact(3) {
-        let (a, b, cc) = (pts[tri[0]], pts[tri[1]], pts[tri[2]]);
-        let m = [(a[0] + b[0] + cc[0]) / 3.0, (a[1] + b[1] + cc[1]) / 3.0];
-        if inside_polygon(m, outer, holes) {
-            out.push([a, b, cc]);
-        }
-    }
-    if out.is_empty() {
-        flat_triangles(outer, holes)
-    } else {
-        out
-    }
+    let mut mesh = Draped { points: pts, triangles: t.triangles.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect() };
+    let kept: Vec<bool> = mesh.centres().map(inside).collect();
+    let mut kept = kept.into_iter();
+    mesh.triangles.retain(|_| kept.next() == Some(true));
+    if mesh.triangles.is_empty() { Draped::flat(outer, holes) } else { mesh }
 }
 
 pub fn natural_colour(collection: &str, props: &serde_json::Map<String, serde_json::Value>) -> (u8, u8, u8) {
@@ -1033,17 +1075,17 @@ fn object_3d(
                 Shape::Draped => {
                     let area = ring_area(&outer).abs() / (f * f);
                     let s = if area > 50_000.0 { 6.0 * f } else if area > 5_000.0 { 4.0 * f } else { step };
-                    for t in draped_triangles(&outer, &holes, s) {
-                        let mut z = |p: XY| smooth_ground(bron, p, f).unwrap_or(ground_mid) * f;
-                        let (za, zb, zc) = (z(t[0]), z(t[1]), z(t[2]));
-                        m.tri([t[0][0], t[0][1], za], [t[1][0], t[1][1], zb], [t[2][0], t[2][1], zc]);
+                    let mesh = draped(&outer, &holes, s);
+                    let on_ground: Vec<P3> = mesh.points.iter().map(|p| [p[0], p[1], smooth_ground(bron, *p, f).unwrap_or(ground_mid) * f]).collect();
+                    for [a, b, c] in mesh.triangles {
+                        m.tri(on_ground[a], on_ground[b], on_ground[c]);
                     }
                 }
                 Shape::Level | Shape::Deck => {
                     let z = if shape == Shape::Level {
                         if edge.is_empty() { 0.0 } else { ground_min + 0.05 }
                     } else {
-                        let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
+                        let mut s: Vec<f64> = draped(&outer, &holes, step * 2.0).centres().filter_map(|p| bron.surface(p)).collect();
                         s.sort_by(f64::total_cmp);
                         s.get(s.len() / 2).copied().unwrap_or(ground_mid)
                     } * f;
@@ -1053,7 +1095,7 @@ fn object_3d(
                 }
                 Shape::Extruded => {
                     let base = if edge.is_empty() { 0.0 } else { ground_min };
-                    let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
+                    let mut s: Vec<f64> = draped(&outer, &holes, step.min(2.0 * f)).centres().filter_map(|p| bron.surface(p)).collect();
                     s.sort_by(f64::total_cmp);
                     let default_h = if collection == "pand" { 6.0 } else { 1.0 };
                     let top = s.get(s.len() * 7 / 10).copied().filter(|t| *t > base + 0.2).unwrap_or(base + default_h);
@@ -1641,7 +1683,7 @@ mod tests {
         let p = polygons(&[hole.clone(), outer.clone(), other.clone()]);
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].1.len(), 1, "the small square is the big one's hole");
-        let tris = draped_triangles(&p[0].0, &p[0].1, 3.0);
+        let tris: Vec<[XY; 3]> = draped(&p[0].0, &p[0].1, 3.0).corners().collect();
         let area: f64 = tris.iter().map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0).sum();
         assert!((area - 375.0).abs() < 1.0, "{area}");
         assert!(tris.len() > 20, "inner points make it follow the ground");
