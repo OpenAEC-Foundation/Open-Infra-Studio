@@ -94,6 +94,7 @@ pub struct Element {
     pub body: Result<Vec<Solid>, String>,
     pub standing: Option<Vec<Solid>>,
     pub foot: Option<Foot>,
+    pub symbol: Option<SymbolLevel>,
     pub pset: String,
     pub values: Vec<Property>,
     pub source: Vec<Property>,
@@ -544,9 +545,12 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
             (solids, None)
         }
         Section::Mark { level, base } => match kind.shape {
-            _ if kind.ifc.as_ref().is_some_and(|i| i.class == "IfcAnnotation") => (Ok(Vec::new()), None),
             Shape::Area => (lying(kind, r, level.as_ref(), *base, shapes, cx), None),
-            _ => (Err(missing(tr("de bron geeft geen hoogte", "the source gives no height").into(), tr("een hoogte", "a height").into())), None),
+            Shape::Line if level.is_none() => (Ok(Vec::new()), None),
+            shape => match foot(kind, r, level.as_ref(), None, base.filter(|_| shape == Shape::Point), shapes, cx) {
+                Ok(at) => (Ok(Vec::new()), Some(at)),
+                Err(why) => (Err(why), None),
+            },
         },
         Section::PointVertical { top, bottom, crown, base, .. } => {
             let foot = match foot(kind, r, bottom.as_ref(), Some(top), *base, shapes, cx) {
@@ -628,7 +632,27 @@ fn plan(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> Plan {
     }
 }
 
-fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, standing: bool) -> Vec<Property> {
+pub struct SymbolLevel {
+    pub level: f64,
+    of: String,
+}
+
+fn symbol_level(kind: &Kind, r: &Record, foot: Option<Foot>, shapes: &[&EntityType], cx: &Context) -> Option<SymbolLevel> {
+    let own = |name: &String| Some(SymbolLevel { level: known_level(kind, r, name, cx.datum).ok()?, of: kind.property_name(name, "en") });
+    let ground = |level: f64| SymbolLevel { level, of: "existing ground".into() };
+    match kind.section.as_ref()? {
+        Section::Mark { level, .. } => match foot? {
+            Foot::Own(_) => own(level.as_ref()?),
+            Foot::Ground(z, _) => Some(ground(z)),
+        },
+        Section::PointVertical { top, bottom, base, .. } => own(top)
+            .or_else(|| self::foot(kind, r, None, None, *base, shapes, cx).ok().map(|f| ground(f.level())))
+            .or_else(|| own(bottom.as_ref()?)),
+        _ => None,
+    }
+}
+
+fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Option<&SymbolLevel>, standing: bool) -> Vec<Property> {
     let say = |name: &str, value: String| Property { name: name.into(), value: Some(Measure::Label(value)), note: String::new() };
     let mut out = vec![say("Kind", kind.id()), say("Revision", r.rev.to_string())];
     if standing {
@@ -640,6 +664,13 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, standing: b
             name: "BaseLevel".into(),
             value: Some(Measure::Length(z)),
             note: format!("existing ground{part}: {}; EPSG:{}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+        });
+    }
+    if let Some(at) = symbol {
+        out.push(Property {
+            name: "SymbolLevel".into(),
+            value: Some(Measure::Length(at.level)),
+            note: format!("{}; EPSG:{}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
     if let Some((s, layer)) = status(r) {
@@ -700,6 +731,11 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
     };
     let (body, foot) = body(kind, r, &thing.shapes, cx);
     let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
+    let gain = if matches!(kind.section, Some(Section::Mark { .. })) && kind.shape != Shape::Area {
+        tr("zou het op zijn hoogte zetten", "would put it at its level")
+    } else {
+        tr("zou een 3D-lichaam geven", "would give it a 3D body")
+    };
     let body = body.map_err(|m| {
         format!(
             "{}: {}, {} {}; {} {}",
@@ -708,10 +744,11 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
             tr("want", "because"),
             m.what,
             m.needed,
-            tr("zou een 3D-lichaam geven", "would give it a 3D body")
+            gain
         )
     });
     let foot = foot.filter(|_| body.is_ok());
+    let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, r, foot, &thing.shapes, cx) } else { None };
     let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
     let values = kind.properties.keys().map(|name| property(kind, r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
@@ -727,9 +764,10 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         body,
         pset: pset_name(kind),
         values,
-        source: source(r, kind, cx, foot, standing.is_some()),
+        source: source(r, kind, cx, foot, symbol.as_ref(), standing.is_some()),
         standing,
-        in_datum: lies || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        in_datum: lies || symbol.is_some() || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
         foot,
+        symbol,
     })
 }

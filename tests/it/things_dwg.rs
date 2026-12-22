@@ -266,13 +266,48 @@ fn things_leave_as_whole_objects_and_come_back_with_their_values() {
         let read = open_infra::gis::files::read(file, None).unwrap();
         let of = |id: Uuid| read.features.iter().find(|f| f.props["thing_id"] == id.to_string().as_str()).unwrap_or_else(|| panic!("{name}: {id}"));
         assert_eq!(read.features.len(), 3, "{name}");
-        assert!(of(tree.id).point_geometry, "{name}: a tree is a point, not its crown");
+        assert!(of(tree.id).points.len() == 1 && of(tree.id).lines.is_empty(), "{name}: a tree is a point, not its crown");
         assert_eq!(of(building.id).areas.len(), 2, "{name}: a building of two parts");
         let sewer = &of(pipe.id).props;
         assert_eq!(sewer["invert_start"], -1.85, "{name}: the entered depth");
         assert!(sewer.get("invert_end").is_none_or(|v| v.is_null()), "{name}: unknown stays empty");
         assert!(sewer["values_from"].as_str().unwrap().contains("invert_start=corrected"), "{name}: {}", sewer["values_from"]);
     }
+}
+
+#[test]
+fn a_symbol_stands_at_its_level_in_ifc() {
+    use open_infra::ifc;
+    let mut doc = CadDocument::new();
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
+        register(&mut doc, app);
+    }
+    let delivery = Uuid::new_v4();
+    let symbols = [("gully@1", "grate_level", 12.34), ("manhole@4", "cover_level", 12.75), ("spot_height@1", "elevation", 11.5), ("hydrant@1", "", 0.0)];
+    for (i, (kind, level, z)) in symbols.into_iter().enumerate() {
+        let mut record = plain(kind, delivery, &format!("S{i}"));
+        if !level.is_empty() {
+            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(5709))));
+        }
+        put(&mut doc, &Geometry::Point([10.0 * i as f64, 5.0, 0.0]), record, Some(0.5), None);
+    }
+    let src = ifc::Source { doc: &doc, f: 1.0, site: None, name: "symbols.dwg".into(), drawing: open_infra::identity::drawing_of(&doc) };
+    let mut report = ifc::Report::default();
+    let out = String::from_utf8(ifc::export(&src, &ifc::Options { things: true, ..ifc::Options::default() }, Vec::new(), &mut report).unwrap()).unwrap();
+    let lines: HashMap<&str, &str> = out.lines().filter_map(|l| l.split_once('=')).collect();
+    let referred = |line: &str, at: usize| {
+        let ids: Vec<String> = line.split('#').skip(1).map(|p| format!("#{}", p.chars().take_while(char::is_ascii_digit).collect::<String>())).collect();
+        lines[ids[at].as_str()].to_string()
+    };
+    let level = |class: &str| {
+        let product = lines.values().find(|l| l.starts_with(&format!("{class}("))).unwrap_or_else(|| panic!("no {class}"));
+        let axes = referred(&referred(product, 0), 1);
+        let point = referred(&axes, 0);
+        point.trim_end_matches([')', ';']).rsplit(',').next().unwrap().parse::<f64>().unwrap()
+    };
+    let levels = ["IFCWASTETERMINAL", "IFCDISTRIBUTIONCHAMBERELEMENT", "IFCANNOTATION", "IFCFIRESUPPRESSIONTERMINAL"].map(level);
+    assert_eq!(levels, symbols.map(|(_, _, z)| z));
+    assert_eq!(report.without_body.values().sum::<usize>(), 2, "the manhole without depth and the hydrant without ground are told: {:?}", report.without_body);
 }
 
 #[test]
