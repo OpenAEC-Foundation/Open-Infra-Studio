@@ -431,7 +431,10 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
         let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
         let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
-        let lines: Vec<(Vec<XY>, bool)> = polygons.iter().flatten().map(|r| (r.clone(), true)).chain(rest_lines).collect();
+        let lines: vector::Drawn = polygons.iter().flat_map(|rings| {
+            let area = vector::AreaId::of(rings);
+            rings.iter().enumerate().map(move |(i, r)| (r.clone(), vector::Stroke::of_ring(area, i)))
+        }).chain(rest_lines).collect();
         let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;

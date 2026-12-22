@@ -166,10 +166,10 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             let anchor = points
                 .first()
                 .copied()
-                .or_else(|| lines.iter().find(|(_, closed)| *closed).and_then(|(r, _)| vector::label_point(r)))
+                .or_else(|| lines.iter().find(|(_, stroke)| stroke.is_closed()).and_then(|(r, _)| vector::label_point(r)))
                 .or_else(|| lines.first().and_then(|(l, _)| emit::label_spot(l).map(|(p, _)| p)));
             if let Some(at) = anchor {
-                let rot = if points.is_empty() && lines.iter().all(|(_, c)| !c) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
+                let rot = if points.is_empty() && lines.iter().all(|(_, stroke)| !stroke.is_closed()) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
                 out.push(emit::text(at, &text, text_h, rot, &layer, Some(&record)));
             }
         }

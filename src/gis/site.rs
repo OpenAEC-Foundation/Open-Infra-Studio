@@ -16,11 +16,15 @@ pub enum DrawingScale {
 #[serde(default)]
 pub struct Site {
     pub region: crate::localisation::Region,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub region_chosen: bool,
     pub label: String,
     pub lon: f64,
     pub lat: f64,
     #[serde(deserialize_with = "catalogue_code")]
     pub crs: String,
+    #[serde(default = "chosen_unless_it_says_otherwise")]
+    pub crs_chosen: bool,
     #[serde(default)]
     pub crs_proj4: String,
     #[serde(default)]
@@ -36,6 +40,15 @@ pub struct Site {
     pub absolute: bool,
     #[serde(default)]
     pub drawing_scale: Option<DrawingScale>,
+}
+
+fn chosen_unless_it_says_otherwise() -> bool {
+    true
+}
+
+pub enum Place<'a> {
+    Degrees { lon: f64, lat: f64, country: &'a str },
+    Coordinates(XY),
 }
 
 fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String, D::Error> {
@@ -82,11 +95,13 @@ impl Default for Site {
         let rd = crs::ensure("EPSG:28992").expect("RD New is built in");
         Site {
             region: crate::localisation::Region::Netherlands,
+            region_chosen: false,
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
             crs_frame: crs::known_frame(&rd.code).unwrap_or_default(),
             crs: rd.code,
+            crs_chosen: false,
             crs_proj4: rd.proj4,
             crs_name: rd.name,
             origin_e: 104_897.46,
@@ -187,9 +202,29 @@ impl Site {
         Ok(())
     }
 
-    pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
-        let mut next = Site { lon, lat, ..self.clone() };
-        next.reproject_origin()?;
+    pub fn choose_crs(&mut self, code: &str) -> Result<(), String> {
+        self.use_crs(code)?;
+        self.crs_chosen = true;
+        Ok(())
+    }
+
+    pub fn place(&mut self, at: Place, still_open: bool) -> Result<(), String> {
+        let mut next = self.clone();
+        match at {
+            Place::Degrees { lon, lat, country } => {
+                (next.lon, next.lat, next.origin_given) = (lon, lat, false);
+                let code = if still_open && !next.crs_chosen { crs::suggest_for(country, lon, lat) } else { next.crs.clone() };
+                next.use_crs(&code)?;
+            }
+            Place::Coordinates([e, n]) => {
+                next.set_origin(e, n)?;
+                next.reproject_origin()?;
+                next.set_origin(e, n)?;
+            }
+        }
+        if still_open && !next.region_chosen {
+            next.region = crate::localisation::Region::at(next.lon, next.lat);
+        }
         *self = next;
         Ok(())
     }
