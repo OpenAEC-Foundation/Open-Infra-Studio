@@ -112,6 +112,10 @@ pub fn is_sheet_entity(layer: &str, data: &BTreeMap<String, String>) -> bool {
 
 pub const ANNOTATION_ELEMENTS: &[&str] = &["T", "M", "L"];
 
+pub fn element_for(obj: &Object, wanted: Element) -> Element {
+    [wanted, Element::G, Element::S, Element::A].into_iter().find(|e| element_allowed(obj, e.code())).unwrap_or(wanted)
+}
+
 pub fn element_allowed(obj: &Object, element: &str) -> bool {
     ANNOTATION_ELEMENTS.contains(&element) || obj.element.split('/').any(|e| e.trim() == element) || (obj.element.trim().is_empty() && element == "G")
 }

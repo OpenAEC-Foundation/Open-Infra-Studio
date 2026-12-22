@@ -148,7 +148,7 @@ fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
     })
 }
 
-fn epsg(r: &HeightReference) -> Option<u32> {
+pub(crate) fn epsg(r: &HeightReference) -> Option<u32> {
     let named = [r.datum.trim(), r.system.trim()];
     for text in named {
         let upper = text.to_ascii_uppercase();

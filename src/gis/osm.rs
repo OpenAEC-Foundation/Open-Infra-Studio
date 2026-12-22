@@ -257,6 +257,30 @@ fn coords(geom: &Value) -> Vec<[f64; 2]> {
         .unwrap_or_default()
 }
 
+fn is_ring(c: &[[f64; 2]]) -> bool {
+    c.len() > 3 && c.first() == c.last()
+}
+
+type Lines = Vec<Vec<[f64; 2]>>;
+
+fn joined_into_rings(ways: Lines) -> (Lines, Lines) {
+    let (mut rings, mut loose): (Lines, Lines) = ways.into_iter().partition(|way| is_ring(way));
+    let mut unclosed = Vec::new();
+    while !loose.is_empty() {
+        let mut line = loose.remove(0);
+        while let (false, Some(end)) = (is_ring(&line), line.last().copied()) {
+            let Some(next) = loose.iter().position(|way| way.first() == Some(&end) || way.last() == Some(&end)) else { break };
+            let mut way = loose.remove(next);
+            if way.first() != Some(&end) {
+                way.reverse();
+            }
+            line.extend(way.into_iter().skip(1));
+        }
+        if is_ring(&line) { rings.push(line) } else { unclosed.push(line) }
+    }
+    (rings, unclosed)
+}
+
 fn to_feature(el: &Value) -> Option<Feature> {
     let mut f = Feature { props: el["tags"].as_object().cloned().unwrap_or_default(), ..Default::default() };
     match el["type"].as_str()? {
@@ -266,17 +290,21 @@ fn to_feature(el: &Value) -> Option<Feature> {
             if c.len() < 2 {
                 return None;
             }
-            let closed = c.len() > 3 && c.first() == c.last();
+            let closed = is_ring(&c);
             f.lines.push((c, closed));
         }
         "relation" => {
-            for m in el["members"].as_array()? {
-                let c = coords(&m["geometry"]);
-                if c.len() > 1 {
-                    let closed = c.len() > 3 && c.first() == c.last();
-                    f.lines.push((c, closed));
-                }
-            }
+            let members = |inner: bool| {
+                el["members"].as_array().into_iter().flatten()
+                    .filter(move |m| (m["role"] == "inner") == inner)
+                    .map(|m| coords(&m["geometry"]))
+                    .filter(|c| c.len() > 1)
+                    .collect::<Vec<_>>()
+            };
+            let (outlines, mut unclosed) = joined_into_rings(members(false));
+            let (holes, inner_unclosed) = joined_into_rings(members(true));
+            unclosed.extend(f.push_areas(outlines, holes));
+            f.lines.extend(unclosed.into_iter().chain(inner_unclosed).map(|line| (line, false)));
             if f.lines.is_empty() {
                 return None;
             }
