@@ -321,7 +321,7 @@ const HARDLY: f64 = 1e-3;
 pub fn left_behind(view: &EntityType, placed: &Placed) -> bool {
     let apart = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) > HARDLY;
     match view {
-        EntityType::Text(_) => crate::identity::marks_of(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(a, m.of)) && !went_with(view, placed),
+        EntityType::Text(_) => crate::identity::marks_of(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(a, m.of)),
         EntityType::Hatch(h) => {
             let Placed::Areas(polygons) = placed else { return true };
             let drawn: Vec<Vec<XY>> = h.paths.iter().map(|p| match p.edges.first() {
@@ -351,7 +351,7 @@ pub fn twin(view: &EntityType, shown: &[EntityType], placed: &Placed) -> bool {
     near(a, m.of) && near(p, m.at) && shown.iter().any(|o| o.common().handle.value() < view.common().handle.value() && crate::identity::view_record_of(o) == record && spot(o).is_some_and(|q| near(p, q)))
 }
 
-pub fn put_by_hand(view: &EntityType) -> Option<EntityType> {
+pub fn put_by_hand(view: &EntityType, placed: &Placed) -> Option<EntityType> {
     let (thing, _) = crate::identity::view_of(view)?;
     let (marks, at) = crate::identity::marks_of(view).zip(spot(view))?;
     if near(at, marks.at) {
@@ -359,7 +359,7 @@ pub fn put_by_hand(view: &EntityType) -> Option<EntityType> {
     }
     let record = crate::identity::view_record_of(view).unwrap_or_default();
     let mut n = view.clone();
-    n.common_mut().extended_data.upsert_record(crate::identity::label_view(thing, record, &Marks { at, of: marks.of, hand: true }));
+    n.common_mut().extended_data.upsert_record(crate::identity::label_view(thing, record, &Marks { at, of: anchor(placed)?, hand: true }));
     Some(n)
 }
 

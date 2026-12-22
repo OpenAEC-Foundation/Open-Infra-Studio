@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::kinds::Kinds;
 use super::record::{self, Read, Record};
 use super::shape::{self, Ring};
-use super::views::{self, plan};
+use super::views::{self, plan, plan::Placed};
 use crate::identity;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -74,6 +74,12 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
         }
     }
     placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
+}
+
+pub fn placed<'a>(shapes: impl IntoIterator<Item = &'a EntityType>) -> Option<Placed> {
+    let parts = shapes.into_iter().filter_map(|e| Some((identity::part_of(e)?.1, identity::ring_of(e), e))).collect();
+    let placement = Placement { parts, views: Vec::new() };
+    if placement.exploded() { None } else { plan::placed_of(&placement.own()) }
 }
 
 pub fn stated<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> HashMap<Uuid, u64> {
