@@ -530,7 +530,7 @@ fn can_fail(form: &Form, expected: &form::Expected) -> bool {
     }
 }
 
-fn repeated_identifiers(meaning: &form::Meaning, sample: &[Json]) -> Option<String> {
+fn repeated_identifiers(form: &Form, layer: &str, meaning: &form::Meaning, sample: &[Json]) -> Option<String> {
     if meaning.identifier.is_empty() || sample.is_empty() {
         return None;
     }
@@ -544,7 +544,8 @@ fn repeated_identifiers(meaning: &form::Meaning, sample: &[Json]) -> Option<Stri
         }
     }
     let repeated: Vec<(String, usize)> = seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, n)| (k.join("/"), n)).collect();
-    if repeated.is_empty() && empty == 0 {
+    let only_copies = || meaning::objects(form, layer, kinds(), sample).is_ok_and(|read| read.repeated.is_empty());
+    if empty == 0 && (repeated.is_empty() || only_copies()) {
         return None;
     }
     let shown: Vec<String> = repeated.iter().take(3).map(|(k, n)| format!("{k} ×{n}")).collect();
@@ -628,6 +629,9 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let mut not_checked = Vec::new();
     let mut only_around_the_sample = Vec::new();
     let mut left_out = Vec::new();
+    let mut codes = Vec::new();
+    let mut read_again = Vec::new();
+    let mut doubts = Vec::new();
     let mut extents = Vec::new();
     let mut failures: Vec<String> = verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect();
     for chosen in &form.alternatives {
@@ -660,13 +664,42 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         };
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, around: Default::default() };
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, around: Default::default() };
             let answers = look.answers(meaning);
             only_around_the_sample.extend(beyond::only_around(&answers));
             match look.left_out() {
-                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked})),
+                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked, "with_an_empty": dropped.with_an_empty})),
                 Some(Err(why)) => not_checked.push(format!("filter: {why}")),
                 None => {}
+            }
+            let said = look.codes(meaning);
+            doubts.extend(look.read_otherwise(&said));
+            doubts.extend(look.standing_for_nothing(meaning));
+            doubts.extend(look.on_each_other());
+            codes.push(json!({"layer": layer.name, "codes": said}));
+            let one_object_each = meaning.identity == form::Identity::StableAcrossDeliveries || !kind.is_some_and(|k| k.text_only);
+            match look.repeats(meaning).filter(|_| one_object_each) {
+                Some(Ok(found)) if !found.on_different_objects.is_empty() => failures.push(format!("identifier · {}: {}", tr("buiten het voorbeeld hebben verschillende objecten hetzelfde nummer", "beyond the sample different objects have the same identifier"), found.on_different_objects.join(", "))),
+                Some(Ok(found)) if !found.most_repeated.is_empty() => doubts.push(format!("identifier · {}: {}", tr("de laag bevat kopieën van hetzelfde object; er wordt er één getekend", "the layer holds copies of the same object; one is drawn"),
+                    found.most_repeated.iter().map(|(id, n)| format!("{id} ×{n}")).collect::<Vec<_>>().join(", "))),
+                Some(Ok(_)) => {}
+                Some(Err(why)) => not_checked.push(format!("identifier: {why}")),
+                None => only_around_the_sample.push("identifier".to_owned()),
+            }
+            for (claim, measured) in meaning.evidence.iter().filter_map(|(claim, e)| Some((claim, e.measured.as_ref()?))) {
+                for m in [Some(&measured.first), measured.repeated.as_ref()].into_iter().flatten() {
+                    match look.read_again(meaning, claim, m) {
+                        Some(Ok(again)) => {
+                            if !again.mostly_holds() {
+                                failures.push(format!("{claim} · {} {}: {} {}, {} {}, {} {}", again.rows, tr("gemeten rijen opnieuw gelezen", "measured rows read again"), again.gone, tr("weg", "gone"), again.another_value, tr("met een andere waarde", "with another value"),
+                                    again.left_out_by_the_filter, tr("die het eigen filter weglaat", "that the form's own filter leaves out")));
+                            }
+                            read_again.push(json!({"layer": layer.name, "claim": claim, "by": m.by, "rows": again}));
+                        }
+                        Some(Err(why)) => not_checked.push(format!("{claim} ({}): {why}", tr("gemeten rijen", "measured rows"))),
+                        None => {}
+                    }
+                }
             }
             without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}", a.claim, a.field, a.values.join(", "))));
             not_checked.extend(beyond::not_checked(&answers));
@@ -677,7 +710,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
             failures.push(format!("{claim} · {}: {why}; {}", tr("tegengesproken", "contradicted"), tr("verbeter de bewering of haal haar weg", "correct the claim or remove it")));
         }
         let written_more_than_once = meaning.identity != form::Identity::StableAcrossDeliveries && kind.is_some_and(|k| k.text_only);
-        if let Some(repeats) = repeated_identifiers(meaning, &sample_features).filter(|_| !written_more_than_once) {
+        if let Some(repeats) = repeated_identifiers(&form, &layer.name, meaning, &sample_features).filter(|_| !written_more_than_once) {
             failures.push(format!("identifier · {repeats}"));
         }
         for found in &own {
@@ -747,7 +780,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }
     let covers = form.coverage.as_ref().and_then(|c| strict::covers(c.bbox, &extents));
     failures.extend(covers.as_ref().and_then(strict::Covers::wrong));
-    let doubts: Vec<String> = covers.as_ref().and_then(strict::Covers::doubtful).into_iter().collect();
+    doubts.extend(covers.as_ref().and_then(strict::Covers::doubtful));
     let passed = failures.is_empty() && verdict.green;
     let answer = json!({
         "form": form.id,
@@ -766,6 +799,8 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         "not_checked_beyond_the_sample": not_checked,
         "only_around_the_sample": only_around_the_sample,
         "left_out_by_the_filter": left_out,
+        "codes": codes,
+        "measured_rows_read_again": read_again,
         "coverage": covers,
         "doubts": doubts,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},

@@ -7,13 +7,21 @@ use serde_json::{json, Value as Json};
 
 use super::fetch::{self, Area, End, Fault, Offered, Request, Server, Together};
 use super::form::{Filter, Form, Meaning, Op, PropertySource};
+use super::form::Measurement;
 use super::meaning;
+use super::propose;
 use crate::gis::crs::Transformer;
 use crate::gis::site::envelope;
 use crate::lang::tr;
+use crate::things::kinds::Kind;
 
 const ROOM: u64 = 200;
-const ROUNDS: usize = 4;
+const ROUNDS: usize = 8;
+const MOST_VALUES: u64 = 1000;
+const MOST_COMMON: u64 = 100;
+const MOST_REPEATS: u64 = 5;
+const ROWS_READ_AGAIN: usize = 60;
+const ROWS_AT_ONCE: usize = 30;
 const SHOWN: usize = 20;
 const ENDS: usize = 5;
 const UNANSWERED: usize = 2;
@@ -61,13 +69,56 @@ struct Question {
     field: String,
     wanted: Wanted,
     past_the_filter: bool,
+    becomes: BTreeMap<String, String>,
+    addresses: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LeftOut {
     pub objects: u64,
     pub of: u64,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub with_an_empty: BTreeMap<String, u64>,
     pub looked: Looked,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Code {
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub becomes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Codes {
+    pub claim: String,
+    pub field: String,
+    pub counted: bool,
+    pub codes: Vec<Code>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Repeats {
+    pub most_repeated: Vec<(String, u64)>,
+    pub on_different_objects: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ReadAgain {
+    pub rows: usize,
+    pub gone: usize,
+    pub another_value: usize,
+    pub left_out_by_the_filter: usize,
+}
+
+impl ReadAgain {
+    pub fn mostly_holds(&self) -> bool {
+        (self.gone + self.another_value + self.left_out_by_the_filter) * 5 <= self.rows
+    }
 }
 
 struct Rows {
@@ -92,6 +143,7 @@ pub struct Look<'a> {
     pub key: Option<&'a str>,
     pub together: &'a Together,
     pub cancelled: &'a dyn Fn() -> bool,
+    pub kind: Option<&'a Kind>,
     pub around: OnceCell<Result<Vec<Json>, String>>,
 }
 
@@ -130,7 +182,24 @@ fn ordered(a: &Json, b: &Json) -> std::cmp::Ordering {
     }
 }
 
+fn stands_for_nothing(raw: &Json) -> bool {
+    const WORDS: &[&str] = &["unknown", "unk", "not known", "no name", "none", "null", "nan", "n/a", "na", "tbd", "onbekend", "niet bekend", "geen", "geen naam", "nvt", "n.v.t.",
+        "unbekannt", "ohne name", "keine angabe", "k.a.", "inconnu", "inconnue", "sans nom", "non renseigné", "indéterminé", "desconocido", "sin nombre", "desconhecido", "sem nome",
+        "sconosciuto", "non noto", "ukjent", "okänd", "ukendt", "-", "--", "?", "x", "xx", "xxx"];
+    const DAYS: &[&str] = &["0001-01-01", "1800-01-01", "1899-12-30", "1899-12-31", "1900-01-01", "9999-12-31", "2999-12-31"];
+    let Some(text) = meaning::text(raw) else { return false };
+    let text = text.to_lowercase();
+    let whole = text.trim_start_matches('-').split('.').next().unwrap_or_default();
+    let nines = whole.len() >= 3 && text.chars().all(|c| matches!(c, '9' | '.' | '-' | '0')) && whole.chars().all(|c| c == '9') && meaning::number(raw).is_some();
+    nines || WORDS.contains(&text.as_str()) || DAYS.iter().any(|day| text.starts_with(day))
+}
+
 impl Question {
+    fn knows(&self, word: &Json, raw: &Json) -> bool {
+        let ending = || meaning::text(raw).and_then(|text| text.rsplit(['/', '#']).next().map(str::to_owned));
+        meaning::same(word, raw) || self.addresses && meaning::text(word) == ending()
+    }
+
     fn what(&self) -> What {
         match self.wanted {
             Wanted::Outermost { .. } => What::LowerOrHigherThanTheSample,
@@ -152,18 +221,18 @@ impl Look<'_> {
             let claim = format!("properties.{name}");
             if !source.map.is_empty() {
                 let known = source.map.keys().cloned().chain(markers().filter_map(|m| meaning::text(&m)));
-                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false });
+                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false, becomes: source.map.clone(), addresses: source.uri_term });
             } else {
                 let seen: Vec<&Json> = self.sample.iter().map(|f| &f["properties"][field.as_str()]).filter(|raw| raw.is_number() || day(raw)).collect();
                 let ends = seen.iter().min_by(|a, b| ordered(a, b)).zip(seen.iter().max_by(|a, b| ordered(a, b)));
                 if let Some((lowest, highest)) = ends {
                     let markers = markers().filter(|m| m.is_number() == highest.is_number()).collect();
-                    questions.push(Question { claim, field: field.clone(), wanted: Wanted::Outermost { markers, lowest: (*lowest).clone(), highest: (*highest).clone() }, past_the_filter: false });
+                    questions.push(Question { claim, field: field.clone(), wanted: Wanted::Outermost { markers, lowest: (*lowest).clone(), highest: (*highest).clone() }, past_the_filter: false, becomes: BTreeMap::new(), addresses: false });
                 }
             }
         }
         if let Some(field) = source.datum_field.as_ref().filter(|_| !source.datum_map.is_empty()) {
-            questions.push(Question { claim: format!("properties.{name}.datum"), field: field.clone(), wanted: Wanted::Words(self.typed(field, source.datum_map.keys().cloned())), past_the_filter: false });
+            questions.push(Question { claim: format!("properties.{name}.datum"), field: field.clone(), wanted: Wanted::Words(self.typed(field, source.datum_map.keys().cloned())), past_the_filter: false, becomes: source.datum_map.clone(), addresses: false });
         }
         if let Some(next) = &source.otherwise {
             self.of_property(&format!("{name}.otherwise"), next, questions);
@@ -172,19 +241,22 @@ impl Look<'_> {
 
     fn questions(&self, meaning: &Meaning) -> Vec<Question> {
         let mut questions = Vec::new();
-        let mut words = |claim: String, field: &str, known: Vec<String>, past_the_filter: bool| {
-            questions.push(Question { claim, field: field.to_owned(), wanted: Wanted::Words(self.typed(field, known.into_iter())), past_the_filter });
+        let mut words = |claim: String, field: &str, known: Vec<String>, past_the_filter: bool, becomes: BTreeMap<String, String>| {
+            questions.push(Question { claim, field: field.to_owned(), wanted: Wanted::Words(self.typed(field, known.into_iter())), past_the_filter, becomes, addresses: false });
         };
+        fn named<T: Serialize>(map: &BTreeMap<String, T>) -> BTreeMap<String, String> {
+            map.iter().filter_map(|(word, to)| Some((word.clone(), meaning::text(&serde_json::to_value(to).ok()?)?))).collect()
+        }
         if let Some(from) = &meaning.kind_from {
-            words("kind".into(), &from.field, from.map.keys().cloned().collect(), false);
+            words("kind".into(), &from.field, from.map.keys().cloned().collect(), false, named(&from.map));
         }
         if let Some(status) = &meaning.status {
             for rule in status.rules() {
-                words(status.claim(rule), &rule.field, rule.map.keys().cloned().collect(), false);
+                words(status.claim(rule), &rule.field, rule.map.keys().cloned().collect(), false, named(&rule.map));
             }
         }
         if let Some(super::form::LineStart::Field(from)) = &meaning.start {
-            words("start".into(), &from.field, from.map.keys().cloned().collect(), false);
+            words("start".into(), &from.field, from.map.keys().cloned().collect(), false, named(&from.map));
         }
         for filter in self.form.filter.iter().chain(self.form.layer(self.layer).into_iter().flat_map(|l| &l.filter)) {
             if matches!(filter.op, Op::Equal | Op::NotEqual | Op::In) {
@@ -192,7 +264,7 @@ impl Look<'_> {
                     Some(each) => each.iter().filter_map(meaning::text).collect(),
                     None => filter.value.iter().filter_map(meaning::text).collect(),
                 };
-                words("filter".into(), &filter.field, known, true);
+                words("filter".into(), &filter.field, known, true, BTreeMap::new());
             }
         }
         for (name, source) in &meaning.properties {
@@ -217,8 +289,12 @@ impl Look<'_> {
         }
         form.filter.push(Filter { field: question.field.clone(), op: Op::NotNull, value: None });
         form.filter.extend(more);
+        self.read(&form)
+    }
+
+    fn read(&self, form: &Form) -> Result<Option<Rows>, Fault> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
-        let server = Server::new(&form, layer, self.key, self.cancelled).remembering(self.together);
+        let server = Server::new(form, layer, self.key, self.cancelled).remembering(self.together);
         let mut session = server.open()?;
         if session.filtered_there().is_empty() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
@@ -248,7 +324,19 @@ impl Look<'_> {
         }
         let bbox = self.whole_box(session.area_crs())?;
         let (of, kept) = (session.count_where(bbox, &[])?, session.count_where(bbox, &filters)?);
-        Some(LeftOut { objects: of.checked_sub(kept)?, of, looked: Looked::WholeLayer })
+        let with_an_empty = self.fields_that_drop_empty().into_iter().filter_map(|field| {
+            let empty = Filter { field: field.clone(), op: Op::Null, value: None };
+            session.count_where(bbox, &[&empty]).filter(|n| *n > 0).map(|n| (field, n))
+        }).collect();
+        Some(LeftOut { objects: of.checked_sub(kept)?, of, with_an_empty, looked: Looked::WholeLayer })
+    }
+
+    fn filters(&self) -> impl Iterator<Item = &Filter> {
+        self.form.filter.iter().chain(self.form.layer(self.layer).into_iter().flat_map(|l| &l.filter))
+    }
+
+    fn fields_that_drop_empty(&self) -> std::collections::BTreeSet<String> {
+        self.filters().filter(|f| f.op != Op::NotNull && !fetch::passes(f, &Json::Null)).map(|f| f.field.clone()).collect()
     }
 
     pub fn left_out(&self) -> Option<Result<LeftOut, String>> {
@@ -258,8 +346,173 @@ impl Look<'_> {
         Some(self.left_out_of_the_layer().map_or_else(|| self.nearby().map(|rows| LeftOut {
             objects: rows.iter().filter(|row| !fetch::kept(self.form, self.layer, row)).count() as u64,
             of: rows.len() as u64,
+            with_an_empty: self.fields_that_drop_empty().into_iter().filter_map(|field| {
+                let empty = rows.iter().filter(|row| row["properties"].get(&field).is_some_and(meaning::blank)).count() as u64;
+                (empty > 0).then_some((field, empty))
+            }).collect(),
             looked: Looked::AroundTheSample,
         }), Ok))
+    }
+
+    fn tally(&self, fields: &[&str], past_the_filter_on: Option<&str>, most: u64) -> Option<Result<fetch::Tally, Fault>> {
+        let server = Server::new(self.form, self.form.layer(self.layer)?, self.key, self.cancelled).remembering(self.together);
+        let filters: Vec<&Filter> = server.filters().into_iter().filter(|f| Some(f.field.as_str()) != past_the_filter_on).collect();
+        if fetch::askable(&filters).len() < filters.len() {
+            return None;
+        }
+        let told = |fault: Fault| fault.told(|says| server.clean(says));
+        let session = match server.open() {
+            Ok(session) => session,
+            Err(fault) => return Some(Err(told(fault))),
+        };
+        let tallied = session.tally(fields, &filters, most);
+        tallied.map(|tallied| tallied.map_err(told))
+    }
+
+    pub fn codes(&self, meaning: &Meaning) -> Vec<Codes> {
+        self.questions(meaning).into_iter().filter_map(|question| {
+            let Wanted::Words(known) = &question.wanted else { return None };
+            let labels = self.offered.fields.iter().find(|f| f.name == question.field).map(|f| &f.labels);
+            let label = |value: &str| labels.and_then(|l| l.get(value)).cloned();
+            let becomes = |raw: &Json| {
+                if question.past_the_filter {
+                    let drawn = self.filters().filter(|f| f.field == question.field).all(|f| fetch::passes(f, raw));
+                    return Some(if drawn { tr("getekend", "drawn") } else { tr("weggelaten", "left out") }.to_owned());
+                }
+                question.becomes.iter().find(|(word, _)| question.knows(&json!(word), raw) || meaning::text(raw).as_ref() == Some(*word)).map(|(_, to)| to.clone())
+            };
+            let tallied = self.tally(&[&question.field], question.past_the_filter.then_some(&question.field), MOST_VALUES).and_then(Result::ok);
+            let codes: Vec<Code> = match &tallied {
+                Some(tally) => tally.rows.iter().map(|(row, objects)| {
+                    let raw = row.get(&question.field).unwrap_or(&Json::Null);
+                    let value = meaning::text(raw).unwrap_or_default();
+                    Code { label: label(&value), becomes: becomes(raw), objects: *objects, value }
+                }).collect(),
+                None => known.iter().filter_map(|raw| {
+                    let value = meaning::text(raw)?;
+                    Some(Code { label: label(&value), becomes: becomes(raw), objects: None, value })
+                }).collect(),
+            };
+            Some(Codes { claim: question.claim, field: question.field, counted: tallied.is_some(), codes })
+        }).collect()
+    }
+
+    pub fn read_otherwise(&self, codes: &[Codes]) -> Vec<String> {
+        let mut doubts = Vec::new();
+        for said in codes {
+            let property = said.claim.strip_prefix("properties.").and_then(|name| self.kind?.property(name.split('.').next()?)).filter(|_| !said.claim.ends_with(".datum"));
+            let status = said.claim == "status" || said.claim.starts_with("status.");
+            for code in &said.codes {
+                let Some(becomes) = &code.becomes else { continue };
+                let words = code.label.as_ref().unwrap_or(&code.value);
+                let reads = match property {
+                    Some(property) => propose::term(words, property),
+                    None if status => propose::status(words).and_then(|s| meaning::text(&serde_json::to_value(s).ok()?)),
+                    None => None,
+                };
+                if let Some(reads) = reads.filter(|r| r != becomes) {
+                    let words = if code.label.is_some() { format!("{} «{words}»", code.value) } else { format!("«{words}»") };
+                    doubts.push(format!("{} ({}): {words} → {becomes}; {} {reads}", said.claim, said.field, tr("het woord leest als", "the word reads like")));
+                }
+            }
+        }
+        doubts
+    }
+
+    pub fn standing_for_nothing(&self, meaning: &Meaning) -> Vec<String> {
+        let Some(kind) = self.kind else { return Vec::new() };
+        let read = meaning.properties.iter().filter(|(name, source)| source.map.is_empty() && kind.property(name).is_some());
+        read.filter_map(|(name, source)| {
+            let field = source.from.as_deref()?;
+            let raws: Vec<(Json, Option<u64>)> = match self.tally(&[field], None, MOST_COMMON) {
+                Some(Ok(tally)) => tally.rows.into_iter().filter_map(|(row, n)| Some((row.get(field)?.clone(), n))).collect(),
+                _ => {
+                    let near = self.around.get().and_then(|a| a.as_ref().ok()).into_iter().flatten().filter(|row| fetch::kept(self.form, self.layer, row));
+                    let rows: Vec<Json> = self.sample.iter().chain(near).cloned().collect();
+                    found(&rows, field).into_values().map(|(raw, _)| (raw, None)).collect()
+                }
+            };
+            let shown: Vec<String> = raws.into_iter().filter(|(raw, _)| stands_for_nothing(raw) && meaning::reaches_the_drawing(source, kind, name, raw))
+                .filter_map(|(raw, n)| Some(meaning::text(&raw)? + &n.map(|n| format!(" ×{n}")).unwrap_or_default())).collect();
+            (!shown.is_empty()).then(|| format!("properties.{name} ({field}): {} {}", shown.join(", "), tr("komt als echte waarde in de tekening", "reaches the drawing as a real value")))
+        }).collect()
+    }
+
+    fn with_ids(&self, field: &str, ids: &[Json], past_the_filter: bool) -> Result<Option<Rows>, Fault> {
+        let mut form = self.form.clone();
+        if past_the_filter {
+            form.filter.clear();
+            form.layers.iter_mut().for_each(|l| l.filter.clear());
+        }
+        form.filter.push(Filter { field: field.to_owned(), op: Op::In, value: Some(json!(ids)) });
+        self.read(&form)
+    }
+
+    pub fn repeats(&self, meaning: &Meaning) -> Option<Result<Repeats, String>> {
+        let fields: Vec<&str> = meaning.identifier.iter().map(String::as_str).collect();
+        let first = *fields.first()?;
+        if fields.iter().any(|f| f.starts_with('@') || self.offered.identifier.as_deref() == Some(*f)) {
+            return None;
+        }
+        let tally = match self.tally(&fields, None, MOST_REPEATS)? {
+            Ok(tally) => tally,
+            Err(fault) => return Some(Err(fault.says())),
+        };
+        let repeated: Vec<_> = tally.rows.into_iter().filter(|(row, n)| n.is_some_and(|n| n > 1) && fields.iter().all(|f| row.get(*f).is_some_and(|raw| !meaning::blank(raw)))).collect();
+        let most_repeated = repeated.iter().map(|(row, n)| (fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/"), n.unwrap_or_default())).collect();
+        let ids: Vec<Json> = repeated.iter().filter_map(|(row, _)| row.get(first).cloned()).collect();
+        if ids.is_empty() {
+            return Some(Ok(Repeats::default()));
+        }
+        Some(match self.with_ids(first, &ids, false) {
+            Ok(Some(rows)) => meaning::objects(self.form, self.layer, super::forms::kinds(), &rows.features).map(|read| Repeats { most_repeated, on_different_objects: read.repeated.into_iter().collect() }),
+            Ok(None) => Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into()),
+            Err(fault) => Err(fault.says()),
+        })
+    }
+
+    pub fn read_again(&self, meaning: &Meaning, claim: &str, measured: &Measurement) -> Option<Result<ReadAgain, String>> {
+        let property = claim.strip_prefix("properties.")?.split('.').next()?;
+        let field = meaning.properties.get(property)?.from.as_deref()?;
+        let [identifier] = meaning.identifier.as_slice() else { return None };
+        if measured.rows.is_empty() || identifier.starts_with('@') {
+            return None;
+        }
+        let step = measured.rows.len().div_ceil(ROWS_READ_AGAIN);
+        let rows: Vec<_> = measured.rows.iter().step_by(step).collect();
+        let mut again = ReadAgain { rows: rows.len(), ..ReadAgain::default() };
+        for some in rows.chunks(ROWS_AT_ONCE) {
+            let ids = self.typed(identifier, some.iter().map(|r| r.id.clone()));
+            let read = match self.with_ids(identifier, &ids, true) {
+                Ok(Some(Rows { features, error: None })) => self.with_empty_filter_fields(features),
+                Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => return Some(Err(fault.says())),
+                Ok(None) => return Some(Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into())),
+            };
+            for row in some {
+                let Some(feature) = read.iter().find(|f| meaning::text(&f["properties"][identifier.as_str()]).as_deref() == Some(row.id.trim())) else {
+                    again.gone += 1;
+                    continue;
+                };
+                let same = meaning::number(&feature["properties"][field]).is_some_and(|now| (now - row.value).abs() <= (1e-3 * row.value.abs()).max(0.0051));
+                again.another_value += usize::from(!same);
+                again.left_out_by_the_filter += usize::from(same && !fetch::kept(self.form, self.layer, feature));
+            }
+        }
+        Some(Ok(again))
+    }
+
+    pub fn on_each_other(&self) -> Option<String> {
+        let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.sample.len());
+        let rows: Vec<Json> = near.map_or(self.sample, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
+        let things = meaning::objects(self.form, self.layer, super::forms::kinds(), &rows).ok()?.things;
+        let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for thing in things.iter().filter(|t| !t.parts.is_empty()) {
+            places.entry(format!("{} {:?}", thing.kind, thing.parts)).or_default().push(thing.identifier.clone().unwrap_or_default());
+        }
+        let stacked: Vec<&Vec<String>> = places.values().filter(|ids| ids.len() > 1).collect();
+        let extra: usize = stacked.iter().map(|ids| ids.len() - 1).sum();
+        (extra * 100 > things.len()).then(|| format!("{extra} {} {} {}: {}", tr("van de", "of the"), things.len(), tr("objecten liggen precies op een ander van dezelfde soort", "objects lie exactly on another of the same kind"),
+            stacked.iter().take(3).map(|ids| ids.iter().take(3).cloned().collect::<Vec<_>>().join(" = ")).collect::<Vec<_>>().join("; ")))
     }
 
     fn nearby(&self) -> Result<&Vec<Json>, String> {
@@ -291,6 +544,20 @@ impl Look<'_> {
         let filter = |op: Op, value: &Json| Filter { field: question.field.clone(), op, value: Some(value.clone()) };
         match &question.wanted {
             Wanted::Words(known) => {
+                match self.tally(&[&question.field], question.past_the_filter.then_some(&question.field), MOST_VALUES) {
+                    Some(Ok(tally)) => {
+                        let mut all = Found::new();
+                        for (row, n) in &tally.rows {
+                            let raw = row.get(&question.field).unwrap_or(&Json::Null);
+                            if let Some(word) = meaning::text(raw).filter(|_| !known.iter().any(|k| question.knows(k, raw))) {
+                                all.insert(word, (raw.clone(), n.unwrap_or(1) as usize));
+                            }
+                        }
+                        return Ok(Some(Whole { found: all, unfinished: !tally.whole, error: None }));
+                    }
+                    Some(Err(fault)) if !fault.is_refusal() => return Err(fault),
+                    _ => {}
+                }
                 let mut excluded = known.clone();
                 let mut all = Found::new();
                 for _ in 0..ROUNDS {
@@ -302,7 +569,7 @@ impl Look<'_> {
                     let fresh: Found = found(&rows.features, &question.field).into_iter().filter(|(word, (raw, _))| !all.contains_key(word) && !excluded.iter().any(|known| meaning::same(known, raw))).collect();
                     let last = fresh.is_empty();
                     excluded.extend(fresh.values().map(|(raw, _)| raw.clone()));
-                    all.extend(fresh);
+                    all.extend(fresh.into_iter().filter(|(_, (raw, _))| !known.iter().any(|k| question.knows(k, raw))));
                     if last || rows.error.is_some() {
                         return Ok(Some(Whole { found: all, unfinished: rows.error.is_some(), error: rows.error }));
                     }
@@ -327,7 +594,7 @@ impl Look<'_> {
         let rows: Vec<Json> = rows.iter().filter(|f| question.past_the_filter || fetch::kept(self.form, self.layer, f)).cloned().collect();
         let mut found = found(&rows, &question.field);
         found.retain(|_, (raw, _)| match &question.wanted {
-            Wanted::Words(known) => !known.iter().any(|k| meaning::same(k, raw)),
+            Wanted::Words(known) => !known.iter().any(|k| question.knows(k, raw)),
             Wanted::Outermost { markers, lowest, highest } => !markers.iter().any(|m| meaning::same(m, raw)) && (ordered(raw, lowest).is_lt() || ordered(raw, highest).is_gt()),
         });
         found

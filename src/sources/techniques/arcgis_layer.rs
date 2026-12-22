@@ -482,20 +482,18 @@ impl Session for Layer<'_> {
     fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
         const COUNTED: &str = "ois_n";
         let plain: Vec<&str> = fields.iter().map(|f| f.strip_suffix(NAMED).unwrap_or(f)).collect();
-        if !self.counts_by_value || filters.iter().any(|f| f.field.ends_with(NAMED)) || fields.iter().zip(&plain).any(|(f, p)| f != p && !self.domains.told_by_code(p)) {
+        if !self.counts_by_value || !self.ordered || filters.iter().any(|f| f.field.ends_with(NAMED)) || fields.iter().zip(&plain).any(|(f, p)| f != p && !self.domains.told_by_code(p)) {
             return None;
         }
         let statistics = json!([{"statisticType": "count", "onStatisticField": self.oid, "outStatisticFieldName": COUNTED}]);
         let mut params = vec![
             ("f", "json".to_owned()),
+            ("orderByFields", format!("{COUNTED} DESC")),
             ("where", condition(filters).unwrap_or_else(|| "1=1".into())),
             ("outStatistics", statistics.to_string()),
             ("groupByFieldsForStatistics", plain.join(",")),
             ("returnGeometry", "false".into()),
         ];
-        if self.ordered {
-            params.push(("orderByFields", format!("{COUNTED} DESC")));
-        }
         if self.paging {
             params.push(("resultRecordCount", most.to_string()));
         }
