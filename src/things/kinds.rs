@@ -871,7 +871,7 @@ impl Kind {
         (sum - (a + b)).abs() <= SUM_TOLERANCE_M
     }
 
-    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<u32>)>) -> Option<(f64, Option<u32>)> {
+    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<crate::datum::Datum>)>) -> Option<(f64, Option<crate::datum::Datum>)> {
         if let Some(value) = known(name) {
             return Some(value);
         }

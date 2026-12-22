@@ -4,6 +4,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::datum::epsg;
+use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::things::record::{Reason, Status};
@@ -699,6 +701,8 @@ pub struct Row {
     pub id: String,
     pub value: f64,
     pub reference: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -753,6 +757,11 @@ impl Evidence {
 }
 
 impl Meaning {
+    fn own_datums<'a>(&'a self, claim: &str) -> impl Iterator<Item = Datum> + 'a {
+        let source = claim.strip_prefix("properties.").and_then(|rest| rest.strip_suffix(".datum")).and_then(|name| self.properties.get(name));
+        source.into_iter().flat_map(|s| s.datum.iter().chain(s.datum_map.values())).filter_map(|d| Datum::written(d)).filter(|d| d.code().is_none())
+    }
+
     pub fn claims(&self) -> Vec<String> {
         let mut claims = Vec::new();
         if self.kind.is_some() || self.kind_from.is_some() {
@@ -1101,9 +1110,11 @@ fn host(url: &str) -> Option<String> {
     host.contains('.').then_some(host)
 }
 
-pub fn epsg(code: &str) -> Option<u32> {
-    let number = code.strip_prefix("EPSG:")?;
-    (!number.is_empty() && number.len() <= 6 && number.bytes().all(|b| b.is_ascii_digit())).then(|| number.parse().ok()).flatten()
+fn written_datum() -> &'static str {
+    tr(
+        "EPSG:nnnn, of voor een eigen peil van de leverancier de naam met van wie: Cero Wharton (Montevideo); een peil met een EPSG-code als EPSG:nnnn, en bij een hoogtemodel altijd",
+        "EPSG:nnnn, or for a supplier's own datum its name and whose it is: Cero Wharton (Montevideo); a datum that has an EPSG code as EPSG:nnnn, and for a height model always",
+    )
 }
 
 fn horizontal(code: &str) -> bool {
@@ -1454,8 +1465,8 @@ impl Form {
             if expected.tolerance.is_nan() || expected.tolerance < 0.0 {
                 p.add(format!("{here}.tolerance"), expected.tolerance.to_string(), tr("0 of meer", "0 or more"));
             }
-            if let Some(d) = expected.datum.as_deref().filter(|d| epsg(d).is_none()) {
-                p.add(format!("{here}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+            if let Some(d) = expected.datum.as_deref().filter(|d| Datum::written(d).is_none()) {
+                p.add(format!("{here}.datum"), format!("«{d}»"), written_datum());
             }
         }
     }
@@ -1613,6 +1624,9 @@ fn check_claims(at: &str, meaning: &Meaning, p: &mut Problems) {
         if !claims.contains(key) {
             p.add(&here, tr("niets in de betekenis beweert dit", "nothing in the meaning claims this"), format!("{} {}", tr("één van", "one of"), claims.join(", ")));
         }
+        for own in meaning.own_datums(key).filter(|own| evidence.measured.is_none() && !own.said_in(&evidence.says)) {
+            p.add(format!("{here}.says"), format!("«{}»", evidence.says), format!("{} {own}", tr("de woorden waarin de leverancier dit peil bij naam noemt:", "the words in which the supplier names this datum:")));
+        }
         match &evidence.measured {
             Some(measured) => {
                 if !evidence.says.is_empty() || !evidence.at.is_empty() {
@@ -1675,8 +1689,8 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     if !(m.against.address.starts_with("https://") || m.against.address.starts_with("http://")) {
         p.add(format!("{here}.against.address"), format!("«{}»", m.against.address), tr("het adres van de bron waarmee vergeleken is", "the address of the source compared with"));
     }
-    if m.against.datum.as_deref().is_some_and(|d| epsg(d).is_none()) {
-        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), "EPSG:<code>");
+    if m.against.datum.as_deref().is_some_and(|d| Datum::written(d).is_none()) {
+        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), written_datum());
     }
     if m.against.said.as_ref().is_some_and(|e| e.measured.is_some() || e.place().is_none() || e.says.trim().is_empty()) {
         p.add(format!("{here}.against.said"), tr("geen woorden", "no words"), tr("de woorden van de eigenaar van die bron over zijn eenheid en peil, met at", "the words of that source's owner about its unit and datum, with at"));
@@ -1761,8 +1775,8 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if source.datum.is_some() && source.datum_field.is_some() || source.datum_field.is_some() == source.datum_map.is_empty() {
         p.add(format!("{at}.datum_field"), tr("datum en datum_field door elkaar", "datum and datum_field mixed"), tr("datum, of datum_field met datum_map", "datum, or datum_field with datum_map"));
     }
-    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| epsg(d).is_none()) {
-        p.add(format!("{at}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| Datum::written(d).is_none() || shape.is_none() && epsg(d).is_none()) {
+        p.add(format!("{at}.datum"), format!("«{d}»"), written_datum());
     }
     let interval = |[lo, hi]: [f64; 2]| lo.is_finite() && hi.is_finite() && lo <= hi;
     let fields_hold = |wheres: &Wheres| !wheres.is_empty() && wheres.iter().all(|(field, holds)| named(field) && match holds {

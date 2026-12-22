@@ -7,9 +7,11 @@ use uuid::Uuid;
 
 use super::{fixed, level, number, tag, Drawn, Look, Looks, Sheet, Shown, Stored, View};
 use crate::civiel::doorsnede::inside_intervals;
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::things::datums::{self, Converted, Place};
 use crate::things::ground::{self, level_of, rise, Foot, Ground, Lacking, Level, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Plan, Quantity, Section};
 use crate::things::place::status_of;
@@ -27,7 +29,7 @@ pub struct Spec {
     pub kinds: Vec<String>,
     pub scale: f64,
     pub at: Option<XY>,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
 }
 
 impl Spec {
@@ -44,7 +46,7 @@ impl Spec {
             kinds: spec["kinds"].as_array().map(|k| k.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             scale: spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(200.0),
             at: spec.get("at").and_then(point),
-            datum: spec["datum"].as_u64().map(|d| d as u32),
+            datum: spec["datum"].as_u64().map(|d| Datum::known(d as u32)).or_else(|| spec["datum"].as_str().and_then(Datum::declared)),
         })
     }
 
@@ -234,7 +236,7 @@ fn length_of(r: &Record, kind: &Kind, name: &str) -> Option<f64> {
     }
 }
 
-fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<u32> {
+fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<Datum> {
     match r.value(kind, name) {
         Value::Elevation(e) => e.datum(),
         _ => None,
@@ -299,7 +301,7 @@ fn named(kind: &Kind, r: &Record, looks: &Looks) -> Option<String> {
 }
 
 struct Frame {
-    datum: Option<u32>,
+    datum: Option<Datum>,
     looks: Looks,
 }
 
@@ -311,9 +313,9 @@ impl Frame {
                 "{} {} {}, {} {}",
                 what,
                 l.words("in", "in"),
-                super::datum_name(*d),
+                d.name(),
                 l.words("doorsnede in", "section in"),
-                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), super::datum_name)
+                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), Datum::name)
             ),
             Level::Unreferenced => format!("{what} {}", l.words("zonder peil", "without datum")),
             _ => format!("{what} {}", l.words("onbekend", "unknown")),
@@ -597,7 +599,7 @@ fn mark<'a>(shown: &'a Shown, kind: &'a Kind, reach: &Reach, frame: &Frame, leve
     let own = level.map(|n| (n, level_of(r, kind, n, frame.datum)));
     let z = match own {
         Some((_, Level::At(z))) => Ok(z),
-        Some((name, other)) if base.is_none() => Err(frame.missing(&kind.property_name(name, l.language), &other)),
+        Some((name, other)) if base.is_none() || matches!(other, Level::Other(_)) => Err(frame.missing(&kind.property_name(name, l.language), &other)),
         _ => match base {
             Some(_) => frame.ground_at(base, ground, at),
             None if frame.datum.is_none() => Ok(0.0),
@@ -686,8 +688,10 @@ pub fn fitting_scale(length: f64, height: f64) -> f64 {
 pub fn draw(view: &Stored, shown: &[Shown], kinds: &Kinds, ground: Option<&Ground>) -> Result<Drawn, String> {
     let spec = Spec::of(&view.spec)?;
     let looks = super::looks(spec.scale)?;
-    let project = crate::bridge::site().and_then(|s| crate::things::place::project_datum(&s));
-    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground))
+    let site = crate::bridge::site();
+    let project = site.as_ref().and_then(crate::things::place::project_datum);
+    let place = datums::place(site, looks.unit_factor);
+    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground, place))
 }
 
 fn ground_line(line: &Cut, ground: &Ground, unit: f64) -> Vec<Vec<XY>> {
@@ -715,7 +719,8 @@ fn ground_line(line: &Cut, ground: &Ground, unit: f64) -> Vec<Vec<XY>> {
     runs
 }
 
-pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<u32>, ground: Option<&Ground>) -> Drawn {
+#[allow(clippy::too_many_arguments)]
+pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<Datum>, ground: Option<&Ground>, place: Place) -> Drawn {
     let line = Cut::new(&spec.line);
     let u = looks.unit_factor;
     let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
@@ -772,7 +777,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
             _ => {}
         }
     }
-    let mut datums: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut datums: BTreeMap<Datum, usize> = BTreeMap::new();
     for (s, kind, section, _) in &hits {
         for name in elevations(section, kind) {
             if let Some(d) = datum_of(&s.record, kind, &name) {
@@ -785,6 +790,11 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
         .or_else(|| project.filter(|p| datums.contains_key(p) || ground.and_then(|g| g.datum) == Some(*p)))
         .or_else(|| datums.iter().max_by_key(|(d, n)| (**n, std::cmp::Reverse(**d))).map(|(d, _)| *d))
         .or_else(|| ground.and_then(|g| g.datum));
+    let mut converted = datum.map(|to| Converted::new(to, place));
+    let raised = converted.as_mut().and_then(|c| c.ground(ground?, line.at(line.length() / 2.0)));
+    let ground = raised.as_ref().or(ground);
+    let moved: Vec<Option<Shown>> = hits.iter().map(|(s, kind, ..)| Some(Shown { record: converted.as_mut()?.record(&s.record, kind, s.point())?, ..(*s).clone() })).collect();
+    let hits = hits.into_iter().zip(&moved).map(|((s, kind, section, hit), moved)| (moved.as_ref().unwrap_or(s), kind, section, hit));
     let frame = Frame { datum, looks };
     let surface = ground.filter(|g| datum.is_some() && g.level(datum) == Level::At(0.0)).map(|g| (ground_line(&line, g, u), g.names.clone()));
     let open = frame.looks.paper(12.0) / u;
@@ -804,10 +814,11 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     }
     items.sort_by(|a, b| a.at.total_cmp(&b.at));
     listed.sort_by(|a, b| (a.drawn, a.at).partial_cmp(&(b.drawn, b.at)).unwrap_or(std::cmp::Ordering::Equal));
-    render(view, spec, &line, frame, items, listed, surface)
+    render(view, spec, &line, frame, items, listed, surface, converted)
 }
 
-fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>) -> Drawn {
+#[allow(clippy::too_many_arguments)]
+fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>, converted: Option<Converted>) -> Drawn {
     let looks = &frame.looks;
     let u = looks.unit_factor;
     let length = line.length();
@@ -927,11 +938,16 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     y -= looks.paper(5.0);
     let unit = looks.length_unit();
     let reference = match frame.datum {
-        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), super::datum_name(d)).replace("  ", " "),
+        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), d.name()).replace("  ", " "),
         None => format!("{} {unit} {}", looks.words("Hoogtes in", "Heights in"), looks.words("boven maaiveld; maaiveldhoogte niet bekend", "above ground; ground level not known")),
     };
     pen.text(&frame_text, pen.raw([left, y]), &reference, frame_text.paper, 0.0, LEFT, view, "section-frame");
     let row = looks.paper(frame_text.paper * 1.7);
+    let datums_said = converted.as_ref().map(|c| c.says(&|nl, en| looks.words(nl, en))).unwrap_or_default();
+    for words in &datums_said {
+        y -= row;
+        pen.text(&frame_text, pen.raw([left, y]), words, frame_text.paper, 0.0, LEFT, view, "section-frame");
+    }
     let mut standing: BTreeMap<String, usize> = BTreeMap::new();
     for item in items.iter().filter(|i| i.on_ground) {
         *standing.entry(looks.kind_name(item.kind)).or_default() += 1;
@@ -988,8 +1004,10 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     }
     let report = json!({
         "name": spec.name,
-        "datum": frame.datum.map(|d| format!("EPSG:{d}")),
+        "datum": frame.datum.map(|d| d.to_string()),
         "relative": frame.datum.is_none(),
+        "datums": converted.as_ref().map(Converted::json),
+        "datums_said": datums_said,
         "length": length,
         "zref": zref,
         "ztop": ztop,

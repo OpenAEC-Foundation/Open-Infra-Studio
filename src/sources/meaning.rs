@@ -3,6 +3,7 @@ use std::f64::consts::TAU;
 
 use serde_json::{json, Map, Value as Json};
 
+use crate::datum::Datum;
 use crate::lang::tr;
 use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, StatusSource, Zero};
 
@@ -271,8 +272,8 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 return Value::Number(value);
             }
             let datum = match &source.datum_field {
-                Some(field) => text(reader.get(field)).and_then(|d| source.datum_map.get(&d)).and_then(|d| form::epsg(d)),
-                None => source.datum.as_deref().and_then(form::epsg),
+                Some(field) => text(reader.get(field)).and_then(|d| source.datum_map.get(&d)).and_then(|d| Datum::written(d)),
+                None => source.datum.as_deref().and_then(Datum::written),
             };
             Value::Elevation(Elevation::new(value, datum))
         }
@@ -595,7 +596,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     for (sum, a, b) in kind.sums() {
         let number = |n: &str| properties.get(n).and_then(Value::number);
         if let (Some((s, ds)), Some((x, dx)), Some((y, dy))) = (number(sum), number(a), number(b)) {
-            let datums: BTreeSet<u32> = [ds, dx, dy].into_iter().flatten().collect();
+            let datums: BTreeSet<Datum> = [ds, dx, dy].into_iter().flatten().collect();
             if datums.len() <= 1 && !kind.consistent(s, x, y) {
                 for name in [sum, a, b] {
                     properties.insert(name.to_owned(), Value::Unknown(Reason::Conflict));
@@ -732,7 +733,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
             (Expectation::Number(want), Value::Number(value)) => expected.datum.is_none() && (want - value).abs() <= expected.tolerance,
             (Expectation::Number(want), Value::Elevation(e)) => {
                 let value = match expected.datum.as_deref() {
-                    Some(d) => form::epsg(d).and_then(|epsg| e.in_datum(epsg)),
+                    Some(d) => Datum::written(d).and_then(|datum| e.in_datum(datum)),
                     None => e.without_reference(),
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
@@ -761,7 +762,7 @@ fn as_expected(found: &Value) -> String {
     match found {
         Value::Number(n) => n.to_string(),
         Value::Elevation(e) => match e.datum() {
-            Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"EPSG:{datum}\""), &format!("with \"datum\": \"EPSG:{datum}\""))),
+            Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"{datum}\""), &format!("with \"datum\": \"{datum}\""))),
             None => e.metres().to_string(),
         },
         Value::Text(t) | Value::Term(t) => json!(t).to_string(),

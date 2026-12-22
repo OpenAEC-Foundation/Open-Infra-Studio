@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+use crate::datum::Datum;
 use crate::gis::terrain::Grid;
 use crate::gis::crs::{self, Transformer, XY};
 use crate::gis::site::envelope;
@@ -475,7 +476,8 @@ pub fn form_name(form: &Form) -> String {
 }
 
 pub fn datum_name(code: u32) -> Option<String> {
-    include_str!("../../assets/kinds/datums.tsv").lines().skip(1).filter_map(|l| l.split_once('\t')).find(|(c, _)| c.parse() == Ok(code)).map(|(_, n)| n.trim().to_owned())
+    let datum = Datum::known(code);
+    Some(datum.name()).filter(|name| *name != datum.to_string())
 }
 
 pub fn delivers(name: &str) -> bool {

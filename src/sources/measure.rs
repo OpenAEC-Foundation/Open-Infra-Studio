@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
+use crate::datum::{self, Datum, Refusal};
 use crate::gis::crs::{self, Placement};
 use crate::lang::tr;
 use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, Row, StartAt, Zero};
@@ -37,17 +38,34 @@ struct Fit {
     alike: Option<&'static str>,
 }
 
-fn same_datum(m: &Measurement, claimed_datum: Option<&str>) -> Result<(), String> {
-    match (m.against.datum.as_deref(), claimed_datum) {
-        (Some(theirs), Some(ours)) if theirs != ours => Err(format!("{} {theirs}, {} {ours}; {}", tr("vergeleken met", "compared with"), tr("de bewering zegt", "the claim says"), tr("de controle rekent geen peilen om", "the check does not convert datums"))),
-        _ => Ok(()),
+struct Compared {
+    rows: Vec<Row>,
+    from: Option<Datum>,
+}
+
+fn compared(m: &Measurement, claimed_datum: Option<&str>) -> Result<Compared, String> {
+    let written = |d: Option<&str>| d.and_then(Datum::written);
+    let (theirs, ours) = match (written(m.against.datum.as_deref()), written(claimed_datum)) {
+        (Some(theirs), Some(ours)) if theirs != ours => (theirs, ours),
+        _ => return Ok(Compared { rows: m.rows.clone(), from: None }),
+    };
+    let differ = |why: String| format!("{} {}, {} {}; {why}", tr("vergeleken met", "compared with"), theirs.name(), tr("de bewering zegt", "the claim says"), ours.name());
+    if !datum::conversions(theirs).contains(&ours) {
+        return Err(differ(Refusal::Unpublished.says()));
     }
+    let transformer = crs::Transformer::new(&m.sample.crs, "EPSG:4326")?;
+    let converted = |row: &Row| {
+        let at = row.at.ok_or_else(|| differ(tr("geef elke rij at: [x, y] in het stelsel van sample, dan rekent de controle om", "give every row at: [x, y] in the CRS of sample, and the check converts").into()))?;
+        let shift = datum::shift(theirs, ours, Some(transformer.apply(at)?)).map_err(|why| differ(why.says()))?;
+        Ok::<_, String>(Row { reference: row.reference + shift.metres, ..row.clone() })
+    };
+    Ok(Compared { rows: m.rows.iter().map(converted).collect::<Result<_, _>>()?, from: Some(theirs) })
 }
 
 fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missing: &dyn Fn(f64) -> bool) -> Result<Fit, String> {
-    same_datum(m, claimed_datum)?;
+    let compared = compared(m, claimed_datum)?;
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let (absent, present): (Vec<_>, Vec<_>) = m.rows.iter().partition(|r| missing(r.value));
+    let (absent, present): (Vec<_>, Vec<_>) = compared.rows.iter().partition(|r| missing(r.value));
     for (rows, which) in [(&absent, tr("met een ontbrekende waarde", "with a missing value")), (&present, tr("met een andere waarde", "with another value"))] {
         if rows.len() < 20 {
             return Err(format!("{} {} {which}; {}", rows.len(), tr("rijen", "rows"), tr("minstens 20 van elk", "at least 20 of each")));
@@ -75,12 +93,12 @@ fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missin
 }
 
 fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result<Fit, String> {
-    same_datum(m, claimed_datum)?;
-    if m.rows.len() < 20 {
-        return Err(format!("{} {}; {}", m.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
+    let compared = compared(m, claimed_datum)?;
+    if compared.rows.len() < 20 {
+        return Err(format!("{} {}; {}", compared.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
     }
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let share = |factor: f64, shift: f64| m.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - (r.value * factor + shift)))).count() as f64 / m.rows.len() as f64;
+    let share = |factor: f64, shift: f64| compared.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - (r.value * factor + shift)))).count() as f64 / compared.rows.len() as f64;
     let claimed = share(factor, 0.0);
     if claimed < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]", tr("maar", "only"), percent(claimed), tr("van de rijen valt binnen", "of the rows fall within")));
@@ -91,6 +109,12 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result
             return Err(format!("{} {} {} ({} {})", tr("de eenheid", "the unit"), unit_name(unit), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
         }
     }
+    if let Some(theirs) = compared.from {
+        let other = m.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - r.value * factor))).count() as f64 / m.rows.len() as f64;
+        if other > claimed * RULED_OUT {
+            return Err(format!("{} {} ({} {})", theirs.name(), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
+        }
+    }
     for alternative in &m.alternatives {
         let other = share(factor, alternative.offset).max(share(factor, -alternative.offset));
         if other > claimed * RULED_OUT {
@@ -98,7 +122,7 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result
         }
     }
     let resolution = (1..=10_000).map(|i| i as f64 * 0.01).find(|d| share(factor, *d) <= claimed * RULED_OUT && share(factor, -d) <= claimed * RULED_OUT).unwrap_or(f64::INFINITY);
-    let mut differences: Vec<f64> = m.rows.iter().map(|r| r.reference - r.value * factor).collect();
+    let mut differences: Vec<f64> = compared.rows.iter().map(|r| r.reference - r.value * factor).collect();
     differences.sort_by(f64::total_cmp);
     Ok(Fit { share: claimed, median: differences[differences.len() / 2], resolution, alike: None })
 }

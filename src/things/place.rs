@@ -16,6 +16,7 @@ use super::views::{Look, Looks, View};
 use super::border::Border;
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
+use crate::datum::Datum;
 use crate::gis::crs::{Placement, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
@@ -41,7 +42,7 @@ pub struct Setting {
     pub site: Site,
     pub unit_factor: f64,
     pub looks: Looks,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub plan_view: (Uuid, bool),
 }
 
@@ -77,8 +78,8 @@ fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-pub fn project_datum(site: &Site) -> Option<u32> {
-    crate::gis::crs::in_netherlands(site.lon, site.lat).then_some(5709)
+pub fn project_datum(site: &Site) -> Option<Datum> {
+    crate::gis::crs::in_netherlands(site.lon, site.lat).then_some(Datum::NAP)
 }
 
 pub fn plan_view() -> Result<(Uuid, bool), String> {
@@ -201,8 +202,8 @@ fn supplier(address: &str) -> String {
     address.trim_end_matches('/').to_ascii_lowercase()
 }
 
-pub(crate) fn datum_of(thing: &Thing) -> (Option<u32>, bool) {
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
+    let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
     let mut missing = false;
     for v in thing.properties.values() {
         if let Value::Elevation(e) = v {
@@ -424,7 +425,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     }
                     let (datum, without) = datum_of(thing);
                     if let Some(d) = datum {
-                        *datums.entry(format!("EPSG:{d}")).or_default() += 1;
+                        *datums.entry(d.to_string()).or_default() += 1;
                         if setting.datum.is_some_and(|p| p != d) {
                             differs += 1;
                         }
@@ -487,7 +488,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "says": position,
         });
         report["datum"] = json!({
-            "project": setting.datum.map(|d| format!("EPSG:{d}")),
+            "project": setting.datum.map(|d| d.to_string()),
             "things": datums,
             "differs": differs,
             "missing": missing,

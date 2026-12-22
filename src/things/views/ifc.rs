@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
@@ -110,7 +111,7 @@ impl Element {
 pub struct Context<'a> {
     pub kinds: &'a Kinds,
     pub to_map: &'a dyn Fn(f64, f64) -> [f64; 2],
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub language: &'a str,
     pub deliveries: &'a BTreeMap<Uuid, Delivery>,
     pub ground: Option<&'a Ground>,
@@ -155,9 +156,9 @@ pub fn pset_name(kind: &Kind) -> String {
     })
 }
 
-pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<u32>, ground: Option<&Ground>) -> Option<u32> {
+pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<Datum>, ground: Option<&Ground>) -> Option<Datum> {
     let ground = ground.and_then(|g| g.datum);
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
     for t in things {
         let Some(kind) = kinds.get(&t.record.kind) else { continue };
         for name in kind.properties.keys() {
@@ -219,7 +220,7 @@ fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
     }
 }
 
-fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Option<&String>) -> Property {
+fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Option<&String>) -> Property {
     let origin = origin_note(kind, r, name);
     let quantity = kind.property(name).and_then(|p| p.quantity);
     let (value, note) = match r.value(kind, name) {
@@ -228,8 +229,8 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Optio
             None => format!("unknown: {}", reason_word(reason)),
         }),
         Value::Elevation(e) => match (e.datum(), datum) {
-            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; EPSG:{d}")),
-            (Some(d), _) => (Some(Measure::Label(format!("{} m EPSG:{d}", e.metres()))), format!("{origin}; datum EPSG:{d}, not the file's{}", datum.map(|f| format!(" EPSG:{f}")).unwrap_or_default())),
+            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; {d}")),
+            (Some(d), _) => (Some(Measure::Label(format!("{} m {d}", e.metres()))), format!("{origin}; datum {d}, not the file's{}", datum.map(|f| format!(" {f}")).unwrap_or_default())),
             (None, _) => (Some(Measure::Label(format!("{} m", e.metres()))), format!("{origin}; datum unknown")),
         },
         Value::Number(n) => (Some(match quantity {
@@ -253,11 +254,11 @@ fn known_length(kind: &Kind, r: &Record, name: &str) -> Result<f64, String> {
     }
 }
 
-fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Result<f64, String> {
+fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>) -> Result<f64, String> {
     match r.value(kind, name) {
         Value::Elevation(e) => match (e.datum(), datum) {
             (Some(d), Some(file)) if d == file => Ok(e.metres()),
-            (Some(d), _) => Err(format!("{name} {} EPSG:{d}", tr("in een ander peil:", "in another datum:"))),
+            (Some(d), _) => Err(format!("{name} {} {d}", tr("in een ander peil:", "in another datum:"))),
             (None, _) => Err(format!("{name} {}", tr("zonder peil", "without datum"))),
         },
         Value::Unknown(reason) => Err(format!("{name} {} ({})", tr("onbekend", "unknown"), reason_word(reason))),
@@ -265,7 +266,7 @@ fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Resul
     }
 }
 
-fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<u32>) -> Result<f64, String> {
+fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<Datum>) -> Result<f64, String> {
     match kind.property(name).and_then(|p| p.quantity) {
         Some(Quantity::Elevation) => known_level(kind, r, name, datum),
         _ => known_length(kind, r, name).map(|h| base + h),
@@ -330,6 +331,11 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
     })
 }
 
+pub fn spot(thing: &Thing) -> Option<[f64; 2]> {
+    let here = |x: f64, y: f64| [x, y];
+    centre(&thing.shapes, &here).or_else(|| paths(&thing.shapes, &here).into_iter().flatten().next())
+}
+
 pub struct Missing {
     what: String,
     needed: String,
@@ -341,7 +347,7 @@ fn missing(what: String, needed: String) -> Missing {
 
 fn lacking_words(kind: &Kind, lacking: &Lacking, language: &str) -> String {
     let level = |what: String, level: &Level| match level {
-        Level::Other(d) => format!("{what} {} EPSG:{d}", tr("in een ander peil:", "in another datum:")),
+        Level::Other(d) => format!("{what} {} {d}", tr("in een ander peil:", "in another datum:")),
         Level::Unreferenced => format!("{what} {}", tr("zonder peil", "without datum")),
         _ => format!("{what} {}", tr("onbekend", "unknown")),
     };
@@ -639,7 +645,7 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, standing: b
         out.push(Property {
             name: "BaseLevel".into(),
             value: Some(Measure::Length(z)),
-            note: format!("existing ground{part}: {}; EPSG:{}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+            note: format!("existing ground{part}: {}; {}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
     if let Some((s, layer)) = status(r) {
@@ -689,7 +695,7 @@ impl Skipped {
     }
 }
 
-pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
+pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Result<Element, Skipped> {
     let r = &thing.record;
     let kind = cx.kinds.get(&r.kind).ok_or_else(|| Skipped::UnknownKind(r.kind.clone()))?;
     let ifc = kind.ifc.as_ref().ok_or_else(|| Skipped::NoIfc(kind.id()))?;
@@ -698,7 +704,8 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         Some(crate::things::record::Origin { source: Some(id), .. }) => format!("{shown} {id}"),
         _ => shown.clone(),
     };
-    let (body, foot) = body(kind, r, &thing.shapes, cx);
+    let levels = converted.unwrap_or(r);
+    let (body, foot) = body(kind, levels, &thing.shapes, cx);
     let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
     let body = body.map_err(|m| {
         format!(
@@ -729,7 +736,7 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         values,
         source: source(r, kind, cx, foot, standing.is_some()),
         standing,
-        in_datum: lies || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        in_datum: lies || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(levels.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
         foot,
     })
 }
