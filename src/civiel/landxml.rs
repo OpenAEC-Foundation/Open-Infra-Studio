@@ -158,7 +158,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             }
         }
         let mut faces = Vec::new();
-        if let Some(fs) = child(def, "Faces") {
+        for fs in children(def, "Faces") {
             for f in children(fs, "F") {
                 if f.attribute("i") == Some("1") {
                     continue;
