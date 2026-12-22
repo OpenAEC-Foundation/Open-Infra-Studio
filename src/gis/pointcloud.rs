@@ -6,6 +6,7 @@ use std::sync::Arc;
 use copc_rs::{BoundsSelection, CopcReader, LodSelection, Vector};
 
 use super::http;
+use crate::cores;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
@@ -519,6 +520,52 @@ fn height_unit_in_metres(header: &las::Header) -> f64 {
     super::rasterbestand::height_unit_in_metres(&keys)
 }
 
+fn las_sample(p: las::Point, height_unit: f64) -> Sample {
+    Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity }
+}
+
+const BLOCK_POINTS: u64 = 50_000;
+const LARGEST_BLOCK: u64 = 1_000_000;
+
+fn separate_block(reader: &mut las::Reader) -> Option<u64> {
+    if !reader.header().point_format().is_compressed {
+        return Some(BLOCK_POINTS);
+    }
+    let chunks = reader.header().laz_vlr().ok().filter(|v| !v.uses_variable_size_chunks())?;
+    let block = u64::from(chunks.chunk_size());
+    (1..=LARGEST_BLOCK).contains(&block).then_some(block).filter(|_| reader.seek(0).is_ok())
+}
+
+fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut dyn FnMut(Sample) -> bool) -> Result<(), String> {
+    let blocks = total.div_ceil(block);
+    let readers = blocks.min(cores::count() as u64);
+    std::thread::scope(|scope| {
+        let lanes: Vec<_> = (0..readers).map(|lane| {
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            scope.spawn(move || {
+                let mut reader = las::Reader::from_path(path).map_err(|e| e.to_string());
+                for start in (lane * block..total).step_by((readers * block) as usize) {
+                    let samples = reader.as_mut().map_err(|e| e.clone()).and_then(|reader| {
+                        reader.seek(start).map_err(|e| e.to_string())?;
+                        Ok((0..block).map_while(|_| reader.read_point().transpose()).flatten().map(|p| las_sample(p, height_unit)).collect::<Vec<_>>())
+                    });
+                    if send.send(samples).is_err() {
+                        return;
+                    }
+                }
+            });
+            receive
+        }).collect();
+        for (_, lane) in (0..blocks).zip(lanes.iter().cycle()) {
+            let Ok(samples) = lane.recv() else { break };
+            if !samples?.into_iter().all(&mut *each) {
+                break;
+            }
+        }
+        Ok(())
+    })
+}
+
 pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -537,8 +584,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
                 for p in points {
                     let p = p.map_err(|e| e.to_string())?;
                     pass.read += 1;
-                    let s = Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-                    if !visit(&s) {
+                    if !visit(&las_sample(p, height_unit)) {
                         pass.stopped = true;
                         break;
                     }
@@ -555,16 +601,18 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
             };
         }
         let total = reader.header().number_of_points();
-        for p in reader.points() {
-            let Ok(p) = p else { continue };
+        let mut each = |s: Sample| {
             pass.read += 1;
-            let s = Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-            if !visit(&s) {
-                pass.stopped = true;
-                break;
-            }
-            if pass.read.is_multiple_of(1_000_000) {
+            pass.stopped = !visit(&s);
+            if !pass.stopped && pass.read.is_multiple_of(1_000_000) {
                 progress(format!("{name}: {} / {total}…", pass.read));
+            }
+            !pass.stopped
+        };
+        match separate_block(&mut reader) {
+            Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(|e| format!("{name}: {e}"))?,
+            None => {
+                reader.points().flatten().all(|p| each(las_sample(p, height_unit)));
             }
         }
         return Ok(pass);
