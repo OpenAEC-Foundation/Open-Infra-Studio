@@ -452,11 +452,29 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         let person = super::person()?;
         let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
         let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
-        super::follow::reindex(&in_place);
-        super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
-        bridge::update_drawn_in_place(label, in_place)?;
         let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
-        let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
+        let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
+        let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
+        bridge::open_step(label)?;
+        bridge::learn_model_space();
+        super::follow::reindex(&in_place);
+        let views = match adds.is_empty() {
+            true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place)?.map(super::follow::Planned::layered),
+            false => None,
+        };
+        super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
+        let mut update = in_place;
+        let (view_removes, view_adds) = match &views {
+            Some(v) => {
+                update.extend(v.update.iter().cloned());
+                (v.remove.clone(), v.add.clone())
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        let written = bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop));
+        let written = written.and_then(|_| bridge::add_entities_handles(label, adds.clone()));
+        let added: Vec<EntityType> = written
+            .inspect_err(|_| views.iter().for_each(super::follow::ViewWrites::failed))?
             .into_iter()
             .zip(adds)
             .map(|(h, mut e)| {
@@ -466,6 +484,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             .collect();
         super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
         bridge::remove_entities(label, &removes)?;
+        let view_added = bridge::replace_view_parts(label, &view_removes, view_adds).inspect_err(|_| views.iter().for_each(super::follow::ViewWrites::failed))?;
         also()?;
         for w in &writes {
             match &w.record {
@@ -482,10 +501,14 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         records.push(journal::change_record(&change)?);
         records.push(journal::head(change.seq + 1));
         bridge::xrecords_write(&path(journal::PATH), records)?;
-        let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
-        let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
-        let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
-        let followed = super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?;
+        let followed = match views {
+            Some(v) => v.written(&view_added),
+            None if added.is_empty() => Vec::new(),
+            None => {
+                let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
+                super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?
+            }
+        };
         Ok((change.seq, followed))
     })
 }

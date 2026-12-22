@@ -822,6 +822,19 @@ fn write_views(tab: u64, label: Option<&str>, layers: Vec<crate::nlcs::LayerSpec
     if update.is_empty() && add.is_empty() && remove.is_empty() {
         return Ok(());
     }
+    let made = view_layers(tab, &layers);
+    let added = match label {
+        Some(label) => bridge::with_import_undo(label, || {
+            bridge::entity_batches(update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(|_| ()))?;
+            bridge::replace_view_parts(label, remove, add.clone())
+        }),
+        None => bridge::follow_views(update.clone(), add.clone(), remove),
+    }.inspect_err(|_| stale(tab))?;
+    views_done(tab, made, &update, remove, &mut add, &added);
+    Ok(())
+}
+
+fn view_layers(tab: u64, layers: &[crate::nlcs::LayerSpec]) -> HashSet<String> {
     let mut made = TABS.lock().unwrap().get(&tab).map(|t| t.layers.clone()).unwrap_or_default();
     for spec in layers.iter().filter(|spec| made.insert(spec.name.to_ascii_uppercase())) {
         if spec.object_id != 0 {
@@ -830,19 +843,56 @@ fn write_views(tab: u64, label: Option<&str>, layers: Vec<crate::nlcs::LayerSpec
             bridge::ensure_styled_layer(spec);
         }
     }
-    let added = match label {
-        Some(label) => bridge::with_import_undo(label, || {
-            bridge::entity_batches(update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(|_| ()))?;
-            bridge::replace_view_parts(label, remove, add.clone())
-        }),
-        None => bridge::follow_views(update.clone(), add.clone(), remove),
-    }.inspect_err(|_| stale(tab))?;
+    made
+}
+
+fn views_done(tab: u64, made: HashSet<String>, update: &[EntityType], remove: &[Handle], add: &mut [EntityType], added: &[Handle]) {
     if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
         t.layers = made;
     }
-    reindex(&update);
-    views_written(remove, &mut add, &added);
-    Ok(())
+    reindex(update);
+    views_written(remove, add, added);
+}
+
+pub struct Planned {
+    tab: u64,
+    redraw: views::Redraw,
+}
+
+pub struct ViewWrites {
+    tab: u64,
+    made: HashSet<String>,
+    pub update: Vec<EntityType>,
+    pub remove: Vec<Handle>,
+    pub add: Vec<EntityType>,
+    reports: Vec<Json>,
+}
+
+pub fn plan_redraw(kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType]) -> Result<Option<Planned>, String> {
+    let tab = here()?;
+    if setup(tab)?.views.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Planned { tab, redraw: redraw_now(tab, kinds, due, fresh)? }))
+}
+
+impl Planned {
+    pub fn layered(self) -> ViewWrites {
+        let made = view_layers(self.tab, &self.redraw.layers);
+        let views::Redraw { update, remove, add, reports, .. } = self.redraw;
+        ViewWrites { tab: self.tab, made, update, remove, add, reports }
+    }
+}
+
+impl ViewWrites {
+    pub fn failed(&self) {
+        stale(self.tab);
+    }
+
+    pub fn written(mut self, added: &[Handle]) -> Vec<Json> {
+        views_done(self.tab, self.made, &self.update, &self.remove, &mut self.add, added);
+        self.reports
+    }
 }
 
 pub fn views_written(remove: &[Handle], add: &mut [EntityType], handles: &[Handle]) {

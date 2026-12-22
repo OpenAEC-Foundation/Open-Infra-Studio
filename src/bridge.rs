@@ -320,6 +320,21 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
     }))
 }
 
+pub(crate) fn learn_model_space() {
+    let Some(t) = target() else { return };
+    forget_the_sheet_after_a_pause();
+    if SHEET.with(|s| s.borrow().as_ref().is_none_or(|s| s.chosen || s.in_model_space)) {
+        return;
+    }
+    if sheet_in_paper_space(&t).is_none() {
+        SHEET.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
+                state.in_model_space = true;
+            }
+        });
+    }
+}
+
 pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
     let _kept = SheetKept::open();
     SHEET.with(|s| {
@@ -1944,6 +1959,10 @@ pub(crate) fn collect_drawn<R>(f: impl FnOnce() -> R) -> (R, Vec<Handle>) {
 thread_local! {
     static COMMAND_STEP: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn open_step(label: &str) -> Result<(), String> {
+    with_import_undo(label, || Ok(()))
 }
 
 pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
