@@ -765,7 +765,7 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             civiel::api::note("informerend", c);
             let report = bridge::beside_drawing("nlcspp-controle.md");
             let report = output::write(&report, nlcspp::check::markdown(&findings, &format!("{} ({operator})", bridge::drawing_name())))?;
-            let summary = format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", report.display());
+            let summary = lang::tr_format!("NLCS++ ({operator}, V12.1): {n} objecten — {a} fout(en), {b} waarschuwing(en), {c} informerend. Rapport: {}", "NLCS++ ({operator}, V12.1): {n} objects — {a} error(s), {b} warning(s), {c} for information. Report: {}", report.display());
             if verb == "GIS_NLCSPP_CHECK" {
                 return Ok(summary);
             }
