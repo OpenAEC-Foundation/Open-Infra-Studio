@@ -862,7 +862,7 @@ pub fn flat(properties: Map<String, Json>) -> Map<String, Json> {
 
 enum Joined {
     Already(usize),
-    Added(usize),
+    Added,
 }
 
 fn parts(geometry: &Json) -> Option<(&'static str, Vec<Json>)> {
@@ -881,13 +881,13 @@ fn join(held: &mut Json, other: &Json) -> Option<Joined> {
     if kind != other_kind || more.is_empty() {
         return None;
     }
-    if let Some(at) = all.iter().position(|part| *part == more[0]) {
-        return Some(Joined::Already(at));
+    let missing: Vec<Json> = more.iter().filter(|part| !all.contains(part)).cloned().collect();
+    if missing.is_empty() {
+        return all.iter().position(|part| *part == more[0]).map(Joined::Already);
     }
-    let at = all.len();
-    all.extend(more);
+    all.extend(missing);
     *held = serde_json::json!({"type": kind, "coordinates": all});
-    Some(Joined::Added(at))
+    Some(Joined::Added)
 }
 
 struct Run<'s> {
@@ -896,6 +896,7 @@ struct Run<'s> {
     most: u64,
     features: Vec<Json>,
     seen: BTreeMap<String, usize>,
+    pieces: BTreeSet<String>,
     conflicts: BTreeSet<String>,
     duplicates: usize,
     joined: usize,
@@ -939,6 +940,11 @@ impl Run<'_> {
             self.duplicates += 1;
             return id;
         }
+        let piece = format!("{id}\u{1e}{}", feature["geometry"]);
+        if self.pieces.contains(&piece) {
+            self.duplicates += 1;
+            return piece;
+        }
         let joined = if held["properties"] == feature["properties"] { join(&mut held["geometry"], &feature["geometry"]) } else { None };
         match joined {
             Some(Joined::Already(0)) => {
@@ -949,9 +955,10 @@ impl Run<'_> {
                 self.duplicates += 1;
                 format!("{id}\u{1e}{part}")
             }
-            Some(Joined::Added(part)) => {
+            Some(Joined::Added) => {
                 self.joined += 1;
-                format!("{id}\u{1e}{part}")
+                self.pieces.insert(piece.clone());
+                piece
             }
             None => {
                 if self.conflicts.insert(id.clone()) {
@@ -1093,6 +1100,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         most: [request.most, form.limits.max_objects].into_iter().flatten().min().unwrap_or(u64::MAX),
         features: Vec::new(),
         seen: BTreeMap::new(),
+        pieces: BTreeSet::new(),
         conflicts: BTreeSet::new(),
         duplicates: 0,
         joined: 0,
