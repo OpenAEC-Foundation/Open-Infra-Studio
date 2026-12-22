@@ -453,6 +453,18 @@ fn default_file(drawing: &Path, n: u32) -> PathBuf {
     drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")))
 }
 
+fn chosen_file(ch: &Choices, drawing: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(file) = ch.file.clone().filter(|f| !f.as_os_str().is_empty()) else { return Ok(None) };
+    let file = project::exchange_file(file)?;
+    if project::format(&file) != Some(project::Format::Dwg) {
+        return Err(format!("{}: {}", file.display(), tr("een uitgifte is een DWG", "an issue is a DWG")));
+    }
+    if project::same_file(&file, drawing) {
+        return Err(tr("De kopie kan niet over de tekening zelf heen.", "The copy cannot replace the drawing itself.").into());
+    }
+    Ok(Some(file))
+}
+
 fn now() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string()
 }
@@ -460,20 +472,20 @@ fn now() -> String {
 pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
     let drawing = project::file()?;
-    let revised = if ch.revision { Some(new_revision()?.0) } else { None };
+    let chosen = chosen_file(ch, &drawing)?;
     project::save(&drawing)?;
+    let revised = if ch.revision {
+        let (revised, _) = new_revision()?;
+        project::save(&drawing)?;
+        Some(revised)
+    } else {
+        None
+    };
     let mut doc = project::read(&drawing)?;
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
-    let file = ch.file.clone().filter(|f| !f.as_os_str().is_empty()).unwrap_or_else(|| default_file(&drawing, n));
-    let file = project::exchange_file(file)?;
-    if project::format(&file) != Some(project::Format::Dwg) {
-        return Err(format!("{}: {}", file.display(), tr("een uitgifte is een DWG", "an issue is a DWG")));
-    }
-    if project::same_file(&file, &drawing) {
-        return Err(tr("De kopie kan niet over de tekening zelf heen.", "The copy cannot replace the drawing itself.").into());
-    }
+    let file = chosen.unwrap_or_else(|| default_file(&drawing, n));
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -527,7 +539,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         Ok::<_, String>(())
     })?;
     super::follow::forget_here();
-    project::save(&drawing)?;
+    let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -551,6 +563,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
+        "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
     let says = format!(
@@ -565,7 +578,15 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
+    let says = match report["unsaved"].as_str() {
+        Some(why) => format!("{says} {} {why}", keep_the_record()),
+        None => says,
+    };
     Ok((report, says))
+}
+
+fn keep_the_record() -> &'static str {
+    tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")
 }
 
 fn frozen_says(n: usize) -> String {
@@ -710,7 +731,11 @@ fn issued(outcome: Result<(Json, String), String>) {
         Ok((v, _)) => {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
-            (TextStyle::Success, format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and")))))
+            let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
+            match v["unsaved"].as_str() {
+                Some(why) => (TextStyle::Warning, format!("{done}. {} {why}", keep_the_record())),
+                None => (TextStyle::Success, done),
+            }
         }
         Err(e) => (TextStyle::Danger, e.clone()),
     };
