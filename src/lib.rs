@@ -1013,12 +1013,13 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn swapped_site(site: &Site, [a, b]: [f64; 2], in_crs: bool) -> Option<String> {
-    let other_way = if in_crs { gis::crs::transform(&site.crs, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
-    let possible = if in_crs { gis::crs::reaches(&site.crs, site.lon, site.lat) } else { gis::crs::comes_near(&site.crs, site.lon, site.lat) };
-    let swapped = !possible && gis::crs::reaches(&site.crs, other_way[0], other_way[1]);
-    let form = if in_crs { "RD " } else { "" };
-    let way_out = if in_crs { String::new() } else {
+fn swapped_site(site: &Site, [a, b]: [f64; 2], in_rd: bool) -> Option<String> {
+    let typed_in = if in_rd { RD_NEW } else { &site.crs };
+    let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
+    let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
+    let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]);
+    let form = if in_rd { "RD " } else { "" };
+    let way_out = if in_rd { String::new() } else {
         format!(". {} GIS_SITE {a} {b} EPSG:<code>", lang::tr("Klopt de plek wel, geef dan ook de EPSG-code van het stelsel daar:", "If the place is right, give the EPSG code of the system there as well:"))
     };
     swapped.then(|| format!("GIS_SITE {form}{a} {b}: {} {form}{b} {a}{way_out}", lang::tr(
