@@ -976,7 +976,8 @@ fn save_site_reply(site: Site) {
         Ok(()) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
-            bridge::info(&format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
+            let shortfall = gis::crs::Placement::current().shortfall(&site.crs).map(|s| format!(" {s}")).unwrap_or_default();
+            bridge::info(&format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.{shortfall}", site.label, site.origin_e, site.origin_n, site.crs, width, height));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),

@@ -1259,6 +1259,11 @@ impl Placement {
         self.0.tallies.lock().unwrap().iter().for_each(|tally| tally.end_object(placed));
     }
 
+    pub fn shortfall(&self, site_crs: &str) -> Option<String> {
+        let missed_a_grid = self.0.tallies.lock().unwrap().iter().any(|t| t.waiting.load(Ordering::Relaxed) != usize::MAX);
+        missed_a_grid.then(|| self.note(site_crs)).flatten()
+    }
+
     pub fn note(&self, site_crs: &str) -> Option<String> {
         let to = normalize(site_crs);
         let all: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().clone();
