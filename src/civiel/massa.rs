@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment};
 use super::grading::{fmt_n, tf, whole};
 use super::terrein::Tin;
@@ -282,6 +283,12 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     if req.from == VolumeSource::Corridor && corridor.is_none() {
         return Err(tf!("as {name} heeft geen corridor: maak er een (CIV_CORRIDOR) of kies BRON=TIN", "axis {name} has no corridor: make one (CIV_CORRIDOR) or choose BRON=TIN"));
     }
+    let sources = match (&corridor, &req.from) {
+        (Some(_), _) => vec![Source::Axis(axis_h), Source::Sections(axis_h)],
+        (None, VolumeSource::Csv(_)) => vec![Source::Axis(axis_h)],
+        (None, _) => vec![Source::Axis(axis_h), Source::AllSurfaces('N'), Source::AllSurfaces('B')],
+    };
+    let sources = afgeleid::sources(&doc, &sources);
     let (rows, source) = match (corridor, &req.from) {
         (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
         (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
@@ -447,6 +454,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     if let Some(first) = handles.first() {
         bridge::index_add("grondbalans", &al.name, &[*first], false);
     }
+    afgeleid::register(afgeleid::MASS_HAUL, &title, handles.first(), &[], sources)?;
     let dcm = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
     let mut text = String::from("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n");
     for (i, r) in rows.iter().enumerate() {

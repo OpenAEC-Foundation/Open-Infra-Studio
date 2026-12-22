@@ -25,6 +25,7 @@ pub struct HeightReference {
     pub datum: String,
     pub system: String,
     pub(super) partial: bool,
+    as_ground: bool,
 }
 
 impl HeightReference {
@@ -41,11 +42,15 @@ impl HeightReference {
                 return Err(tr("hoogtereferentie past niet in de objectgegevens", "height reference cannot be stored in the object data").into());
             }
         }
-        Ok(Self { datum: datum.trim().into(), system: system.trim().into(), partial: false })
+        Ok(Self { datum: datum.trim().into(), system: system.trim().into(), ..Self::default() })
     }
 
     pub(crate) fn nap() -> Self {
-        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), partial: false }
+        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), ..Self::default() }
+    }
+
+    pub(crate) fn as_ground() -> Self {
+        Self { as_ground: true, ..Self::default() }
     }
 
     pub fn known(&self) -> bool {
@@ -77,7 +82,7 @@ impl HeightReference {
 
     fn read(e: &EntityType, datum: &str, system: &str) -> Self {
         let read = |key| crate::object_data::value(e, key).unwrap_or_default().trim().to_owned();
-        Self { datum: read(datum), system: read(system), partial: false }
+        Self { datum: read(datum), system: read(system), ..Self::default() }
     }
 
     pub(crate) fn from_object(e: &EntityType) -> Self {
@@ -86,6 +91,7 @@ impl HeightReference {
             r = Self::read(e, INPUT_DATUM, INPUT_SYSTEM);
             r.partial = r.known();
         }
+        r.as_ground = !r.known() && ["corridor", "zijweg", "rotonde"].iter().any(|k| crate::object_data::value(e, k).is_some());
         r
     }
 
@@ -319,7 +325,8 @@ impl HeightReferences {
     fn resolve(&self) -> Result<HeightReference, String> {
         let known = self.0.iter().filter(|r| r.known());
         let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
-            return Ok(HeightReference::default());
+            let only_designs = !self.0.is_empty() && self.0.iter().all(|r| r.as_ground);
+            return Ok(if only_designs { HeightReference::as_ground() } else { HeightReference::default() });
         };
         let mut result = first.clone();
         for r in known {
@@ -332,7 +339,7 @@ impl HeightReferences {
                 result.system.clear();
             }
         }
-        result.partial = self.0.iter().any(|r| !r.known() || r.partial);
+        result.partial = self.0.iter().any(|r| (!r.known() && !r.as_ground) || r.partial);
         Ok(result)
     }
 

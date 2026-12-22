@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::{tables::Layer, EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, design_z, Alignment, Pvi, Seg};
 use super::{api, nice_step, record, station, CivielOptions, Ctx, Maaiveld, Out};
 use crate::bridge;
@@ -577,6 +578,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let source = tekenblad::legend_source();
     bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
+    let sources = afgeleid::sources(&doc, &[Source::Axis(axis), Source::Profile(axis), Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 }]);
     let set = format!("{name} {}", req.paper.name);
     let mut out = Sheets::new(&set);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
@@ -632,6 +634,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         views.push(view);
     }
     let handles = replace_model(out, &set, &t2(format!("Bladen {name}"), format!("Sheets {name}")), axis)?;
+    afgeleid::register(afgeleid::SHEETS, &format!("{} {set}", tr("Bladen", "Sheets")), handles.first(), &[], sources)?;
     for spec in [&grens, &grens_t] {
         let _ = bridge::request(PluginRequest::ModifyLayer(ocs_plugin_api::host::LayerConfig { name: spec.name.clone(), plottable: Some(false), ..Default::default() }));
     }

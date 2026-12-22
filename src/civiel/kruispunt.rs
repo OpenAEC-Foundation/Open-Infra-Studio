@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LwPolyline, Vector2};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi};
 use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly};
 use super::model3d::MeshBuilder;
@@ -412,6 +413,10 @@ fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, Stri
     Ok(Road { al, asm, pvis })
 }
 
+fn drawn_from<'a>(axes: &[Handle], roads: &'a [Road]) -> Vec<Source<'a>> {
+    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.asm))).collect()
+}
+
 fn axis_label(al: &Alignment) -> String {
     if al.name.is_empty() { tr("as", "axis").to_string() } else { al.name.clone() }
 }
@@ -658,10 +663,12 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let run = super::rerun::key("kruispunt", &axes.join(" "));
     let ours: Vec<Handle> = super::rerun::drawn(&run);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
+    let sources = afgeleid::sources(&doc, &drawn_from(&[req.main, req.side], &roads));
     let (handles, replaced) = draw_again(&name, &run, if told_apart { earlier } else { Vec::new() }, || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("kruispunt", &name, &handles[..1.min(handles.len())], true);
+        afgeleid::register(afgeleid::JUNCTION, &name, handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok(handles)
     })?;
     let xp = ctx.from_drawing(plan.x);
@@ -1123,10 +1130,12 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     let run = super::rerun::key("rotonde", &format!("{} {:.0},{:.0}", axes.join(" "), c[0] / f, c[1] / f));
     let ours = super::rerun::drawn(&run);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
+    let sources = afgeleid::sources(&doc, &drawn_from(&req.axes, &roads));
     let (handles, replaced) = draw_again(&name, &run, if told_apart { earlier } else { Vec::new() }, || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("rotonde", &name, &handles[..1.min(handles.len())], true);
+        afgeleid::register(afgeleid::ROUNDABOUT, &name, handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok(handles)
     })?;
     let cp = ctx.from_drawing(c);

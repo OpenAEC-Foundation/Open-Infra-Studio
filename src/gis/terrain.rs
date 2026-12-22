@@ -92,16 +92,16 @@ impl Source {
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
-    fn holds_data(&self, site: &Site) -> bool {
-        let Ok(b) = self.bbox(site) else { return false };
+    fn holds_data(&self, site: &Site) -> Result<bool, String> {
+        let b = self.bbox(site)?;
         let key = (format!("{}#{}", self.reference(), self.crs), b.map(|v| v.round() as i64));
         if let Some(known) = probed().lock().unwrap().get(&key) {
-            return *known;
+            return Ok(*known);
         }
         let cell = ((b[2] - b[0]).max(b[3] - b[1]) / PROBE_CELLS).max(self.native);
-        let found = self.fetch(b, cell, &|_| {}).is_ok_and(|g| g.z.iter().any(|z| z.is_finite()));
+        let found = self.fetch(b, cell, &|_| {})?.z.iter().any(|z| z.is_finite());
         probed().lock().unwrap().insert(key, found);
-        found
+        Ok(found)
     }
 
     fn candidates(site: &Site, model: Model) -> Result<Vec<(crate::sources::form::Form, String)>, String> {
@@ -109,15 +109,44 @@ impl Source {
         Ok(heights::chosen(lonlat, model))
     }
 
+    pub fn ahn(site: &Site, model: Model) -> Result<Source, String> {
+        let Some((form, layer)) = Self::candidates(site, model)?.into_iter().find(|(form, _)| form.id.starts_with("ahn")) else {
+            return Err(tr(
+                "AHN dekt deze plek niet, alleen Nederland. Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.",
+                "AHN does not cover this place, only the Netherlands. Leave AHN out and the program chooses a height source and says which one.",
+            )
+            .into());
+        };
+        let silent = |e: String| {
+            format!("{} ({e}). {}", tr("AHN is nu niet te bereiken", "AHN cannot be reached now"), tr(
+                "Er is geen andere hoogtebron voor in de plaats genomen. Probeer het later opnieuw, of laat AHN weg: dan kiest het programma een hoogtebron en zegt het welke.",
+                "No other height source was used in its place. Try again later, or leave AHN out: then the program chooses a height source and says which one.",
+            ))
+        };
+        let src = Source::open(&form, &layer, site, model).map_err(silent)?;
+        match src.holds_data(site).map_err(silent)? {
+            true => Ok(src),
+            false => Err(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
+        }
+    }
+
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
         let candidates = Self::candidates(site, model)?;
         let mut why = Vec::new();
+        let mut silent = Vec::new();
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
-            match Source::open(form, layer, site, model) {
-                Ok(src) if i == last || src.holds_data(site) => return Ok(src),
-                Ok(src) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
-                Err(e) => why.push(e),
+            let opened = Source::open(form, layer, site, model).and_then(|src| if i == last { Ok((src, true)) } else { src.holds_data(site).map(|found| (src, found)) });
+            match opened {
+                Ok((src, true)) => {
+                    src.stands_in_for(&silent);
+                    return Ok(src);
+                }
+                Ok((src, false)) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
+                Err(e) => {
+                    silent.push(format!("{} ({e})", heights::form_name(form)));
+                    why.push(e);
+                }
             }
         }
         if why.is_empty() {
@@ -128,6 +157,20 @@ impl Source {
             .into());
         }
         Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
+    }
+
+    fn stands_in_for(&self, silent: &[String]) {
+        if silent.is_empty() {
+            return;
+        }
+        crate::civiel::api::note_height_source(&format!(
+            "{} {}. {} {}{}.",
+            tr("Let op: niet te bereiken:", "Note: cannot be reached:"),
+            silent.join("; "),
+            tr("De hoogtes komen nu van", "The heights now come from"),
+            self.label,
+            if self.fine() { "" } else { tr(", die meters kan afwijken", ", which can be metres off") }
+        ));
     }
 
     pub fn of_form(form: &crate::sources::form::Form, layer: Option<&str>, site: &Site) -> Result<Source, String> {
@@ -163,7 +206,7 @@ impl Source {
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
         let candidates = Self::candidates(site, Model::Surface).ok()?;
-        candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site))
+        candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site).unwrap_or(false))
     }
 
     pub fn bbox(&self, site: &Site) -> Result<[f64; 4], String> {

@@ -6,6 +6,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::{rd_bbox, NlcsOptions};
 use crate::bridge;
+use crate::civiel::api::with_notes;
 use crate::emit;
 use crate::gis::crs::{self, XY};
 use crate::gis::pointcloud;
@@ -212,7 +213,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.write(tr("Hoogtepunten", "Spot heights"), Some(src.short()), src.attribution())?;
-    Ok(format!("{n} {} ({} m {}, {}) — {written} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), tr("elementen op", "entities on"), s_spec.name))
+    Ok(with_notes(format!("{n} {} ({} m {}, {}) — {written} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), tr("elementen op", "entities on"), s_spec.name)))
 }
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
@@ -284,7 +285,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
     let written = out.write(tr("Hoogtelijnen", "Contour lines"), Some(src.short()), src.attribution())?;
-    Ok(format!(
+    Ok(with_notes(format!(
         "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {written} {}.",
         tr("hoogtelijnen", "contour lines"),
         height_text(range.0, 2, &src),
@@ -297,7 +298,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         src.label(),
         if opt.smooth { tr(", gladgestreken", ", smoothed") } else { "" },
         tr("elementen", "entities")
-    ))
+    )))
 }
 
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
@@ -498,7 +499,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     if missing > 0 {
         msg.push_str(&format!(" {missing} {}", tr("stations zonder maaiveldhoogte (gebouwen, water).", "stations without a ground height (buildings, water).")));
     }
-    Ok(msg)
+    Ok(with_notes(msg))
 }
 
 fn nice_step(v: f64) -> f64 {

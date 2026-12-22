@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::{Face3D, Polyline3D};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
+use super::afgeleid::{self, Source};
 use super::heights::{HeightReference, HeightReferences};
 use super::levering::Delivery;
 use super::{record, v3, Ctx, Out};
@@ -507,6 +508,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
             TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
+            TinSource::Ahn => (super::hoogtebron_ahn(&ctx)?, None),
             _ => (super::hoogtebron(&ctx)?, None),
         };
         let area = match area {
@@ -937,6 +939,16 @@ pub(super) struct Comparison {
     pub design_faces: Option<Vec<Handle>>,
 }
 
+impl Comparison {
+    pub(super) fn sources(&self) -> Vec<Source<'_>> {
+        fn of(faces: &Option<Vec<Handle>>, status: char) -> Source<'_> {
+            faces.as_ref().map_or(Source::AllSurfaces(status), |hs| Source::Surfaces(hs))
+        }
+        let ground = of(&self.ground_faces, 'B');
+        self.design.iter().map(|_| of(&self.design_faces, 'N')).chain([ground]).collect()
+    }
+}
+
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
     use crate::lang::tr;
     let auto = matches!(against, Against::Selection);
@@ -1095,7 +1107,9 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
-    let Comparison { ground, design: picked, selected, order, said, .. } = volume_surfaces(&doc, against, ground)?;
+    let compared = volume_surfaces(&doc, against, ground)?;
+    let sources = afgeleid::sources(&doc, &compared.sources());
+    let Comparison { ground, design: picked, selected, order, said, .. } = compared;
     let f = ctx.f;
     let level = opt.level * f;
     let what = if picked.is_some() {
@@ -1168,7 +1182,9 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         }
         out.put(&text_l, [t]);
     }
-    let n = out.write("Grondverzet")?;
+    let handles = out.write_handles("Grondverzet")?;
+    afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)?;
+    let n = handles.len();
     super::api::note("afgraven_m3", w.cut);
     super::api::note("ophogen_m3", w.fill);
     super::api::note("afgraven_m2", w.cut_area);

@@ -110,8 +110,8 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 id[l.naar],
                 if l.stelsel == Stelsel::Itr { "ITR" } else { "GSL" },
                 pipes[k][i],
-                n(l.bob_van, 2),
-                n(l.bob_naar, 2),
+                l.bob_van.map(|z| n(z, 2)).unwrap_or_default(),
+                l.bob_naar.map(|z| n(z, 2)).unwrap_or_default(),
                 n(net.lengte(i), 2),
                 sewage(l.stelsel),
                 pro,
@@ -170,8 +170,8 @@ mod tests {
         let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, [800.0, 800.0]);
         b.maaiveld = Some(1.10);
         let mut l = Leiding::new(0, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa);
-        l.bob_van = -0.40;
-        l.bob_naar = -0.52;
+        l.bob_van = Some(-0.40);
+        l.bob_naar = Some(-0.52);
         Net { naam: "Riool 1".into(), putten: vec![a, b], leidingen: vec![l], ..Net::default() }
     }
 

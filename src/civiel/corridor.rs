@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi, Seg, SectionView};
 use super::model3d::MeshBuilder;
 use super::terrein::{Tin, P3};
@@ -511,6 +512,48 @@ fn uncovered(span: (f64, f64), by: &[(f64, f64)]) -> Vec<(f64, f64)> {
 
 fn stretch(al: &Alignment, (lo, hi): (f64, f64)) -> String {
     format!("{} – {}", station(al.start + lo), station(al.start + hi))
+}
+
+pub(super) struct Standing {
+    pub name: String,
+    pub axis: Option<Handle>,
+    pub first: Handle,
+    pub drawn: Vec<Handle>,
+}
+
+fn stretch_name(corridor: &str, al: Option<&Alignment>, whole: bool, span: (f64, f64)) -> String {
+    match al {
+        Some(al) if !whole => format!("{corridor} {}", stretch(al, span)),
+        _ => corridor.to_string(),
+    }
+}
+
+pub(super) fn standing_axes() -> Vec<Handle> {
+    standing_sections().unwrap_or_default().iter().filter_map(|r| super::api::parse_handle(&r.axis).ok()).collect()
+}
+
+pub(super) fn standing_corridors(doc: &CadDocument) -> Result<Vec<Standing>, String> {
+    let mut out: Vec<Standing> = Vec::new();
+    for r in standing_sections()? {
+        let Ok(first) = super::api::parse_handle(&r.first) else { continue };
+        let axis = super::api::parse_handle(&r.axis).ok();
+        let al = axis.and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity);
+        out.push(Standing { name: stretch_name(&r.corridor, al.as_ref(), r.whole, r.span()), axis, first, drawn: super::rerun::drawn(&r.run) });
+    }
+    let with_sections: HashSet<Handle> = out.iter().flat_map(|c| c.drawn.iter().copied()).collect();
+    for (kind, key, handles) in crate::bridge::index_read() {
+        if kind != "corridor" || handles.iter().any(|h| with_sections.contains(h)) {
+            continue;
+        }
+        let Some((first, line)) = handles.iter().find_map(|h| doc.get_entity(*h).filter(|e| super::data_value(e, "corridor").is_some()).map(|e| (*h, e))) else { continue };
+        let named = || match as_profiel::axes_named(doc, &super::data_value(line, "as")?).as_slice() {
+            [(h, _, _)] => Some(*h),
+            _ => None,
+        };
+        let axis = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).or_else(named);
+        out.push(Standing { name: from_index_key(&key).0.to_string(), axis, first, drawn: handles });
+    }
+    Ok(out)
 }
 
 fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> String {
@@ -1513,6 +1556,12 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
     }
+    let mut sources = vec![Source::Axis(axis_h), Source::Assembly(&asm), Source::Ground { axis: axis_h, span: (lo, hi), reach: asm.half_width() + asm.reach }];
+    sources.extend(req.targets.iter().map(|(_, h)| Source::Target(*h)));
+    if matches!(grade, Grade::Profile(_)) {
+        sources.push(Source::Profile(axis_h));
+    }
+    let sources = afgeleid::sources(&doc, &sources);
     let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| {
         let mut all = if last.is_empty() { earlier } else { last };
         all.extend(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run)));
@@ -1527,6 +1576,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
         keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
+        afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);
