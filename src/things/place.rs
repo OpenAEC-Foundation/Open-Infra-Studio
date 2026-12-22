@@ -334,10 +334,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
     let called = request.form.called(language).to_owned();
+    let together = fetch::Together::of(&request.layers);
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
+        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());

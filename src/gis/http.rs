@@ -46,12 +46,13 @@ pub struct Error {
     pub withheld: bool,
     pub unanswered: bool,
     pub markup: bool,
+    pub retry_after: Option<u64>,
     said: String,
 }
 
 impl Error {
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, unanswered: true, markup: false, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, unanswered: true, markup: false, retry_after: None, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -60,7 +61,7 @@ impl Error {
             "" => format!("HTTP {status} van {}", host_of(url)),
             detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
         };
-        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), said }
+        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), retry_after: None, said }
     }
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Error {
@@ -98,7 +99,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, unanswered: false, markup: false, said }
+        Error { status: None, withheld: false, unanswered: false, markup: false, retry_after: None, said }
     }
 }
 
@@ -253,9 +254,10 @@ impl Caller {
             Some(_) => self.reached(&response),
             None => url.to_owned(),
         };
+        let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(self.refused(status, &at, &String::from_utf8_lossy(&body)))
+        Err(Error { retry_after, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) })
     }
 
     fn finish(&self, url: &str, response: Response) -> Result<Fetched, Error> {
