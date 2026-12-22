@@ -27,9 +27,8 @@ install_plugin() {
   done
 }
 
-cargo build --release -p open-infra
+cargo build --release -p open-infra-gis -p open-infra-civiel
 install_plugin openaec.open-infra open_infra plugin.toml
-cargo build --release -p open-infra-civiel
 install_plugin openaec.open-infra-civiel open_infra_civiel civiel/plugin.toml
 echo "rustc_version = \"$rustc_version\""
 echo "acadrust_source = \"$acadrust_source\""

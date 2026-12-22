@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           want="${RELEASE_TAG#v}"
-          for f in Cargo.toml civiel/Cargo.toml plugin.toml civiel/plugin.toml; do
+          for f in Cargo.toml gis/Cargo.toml civiel/Cargo.toml plugin.toml civiel/plugin.toml; do
             got=$(grep -m1 -E '^version = ' "$f" | cut -d'"' -f2)
             [ "$got" = "$want" ] || { echo "::error::$f has version $got, the tag is $RELEASE_TAG: run scripts/version.sh $want"; exit 1; }
           done
@@ -98,11 +98,7 @@ jobs:
           shared-key: release
           cache-bin: false
       - run: cargo test --lib --locked -p open-infra
-      # Two plugins from one engine: separate builds, so the Civiel plugin
-      # links the engine without the GIS plugin's entry points. That second
-      # build rewrites target/release/<gis lib> without them, so copy the GIS
-      # library before it runs.
-      - run: cargo build --release --locked -p open-infra
+      - run: cargo build --release --locked -p open-infra-gis
       - name: Stage the GIS library
         shell: bash
         run: |
