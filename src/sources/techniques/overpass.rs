@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use serde_json::{json, Map, Value as Json};
 
 use crate::gis::crs::XY;
 use crate::gis::{http, vector};
 use crate::lang::tr;
-use crate::sources::fetch::{date, passes, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique};
-use crate::sources::form::{Filter, Layer, Op};
+use crate::sources::fetch::{date, passes, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::form::{Filter, Form, Layer, Op};
 use crate::sources::meaning;
 use crate::things::kinds::Shape;
 
@@ -57,8 +58,29 @@ fn statements(filters: &[&Filter]) -> Vec<String> {
     elements(filters).into_iter().map(|element| format!("{element}{};", conditions.concat())).collect()
 }
 
-fn query(statements: &BTreeSet<String>, [w, s, e, n]: [f64; 4]) -> String {
-    format!("[out:json][timeout:{SECONDS}][bbox:{s:.7},{w:.7},{n:.7},{e:.7}];({});out body geom;", statements.iter().map(String::as_str).collect::<String>())
+fn asked_within([w, s, e, n]: [f64; 4], questions: &str) -> String {
+    format!("[out:json][timeout:{SECONDS}][bbox:{s:.7},{w:.7},{n:.7},{e:.7}];{questions}")
+}
+
+fn answer_of(server: &Server, query: String) -> Result<Rc<Json>, Fault> {
+    let question = [("data", query)];
+    server.shared(&http::with_params(&server.form.url, &question), || answered(server, &question))
+}
+
+fn counts(server: &Server) -> Result<u64, Fault> {
+    let mut layers = server.layers_together();
+    layers.sort_by(|a, b| a.name.cmp(&b.name));
+    let own = layers.iter().position(|layer| layer.name == server.layer.name).unwrap_or_default();
+    let questions: String = layers.iter().map(|layer| format!("({});out count;", statements(&filters_of(server.form, layer)).concat())).collect();
+    server.boxes(LONLAT)?.into_iter().map(|bbox| {
+        let answer = answer_of(server, asked_within(bbox, &questions))?;
+        let total = &answer["elements"][own]["tags"]["total"];
+        meaning::number(total).map(|n| n as u64).ok_or_else(|| tr("de server telt niet", "the server does not count").into())
+    }).sum()
+}
+
+fn filters_of<'a>(form: &'a Form, layer: &'a Layer) -> Vec<&'a Filter> {
+    form.filter.iter().chain(&layer.filter).collect()
 }
 
 fn line(points: &Json) -> Vec<XY> {
@@ -166,7 +188,6 @@ struct Extract<'a> {
     statements: BTreeSet<String>,
     chosen: Chosen<'a>,
     updated: Option<String>,
-    nothing_found: bool,
 }
 
 fn seconds_to_wait(status: &str) -> Option<u64> {
@@ -191,8 +212,8 @@ fn explained(server: &Server, fault: Fault) -> Fault {
     }
 }
 
-fn answered(server: &Server, url: &str) -> Result<Json, Fault> {
-    let fetched = server.once(url).map_err(|fault| explained(server, fault))?;
+fn answered(server: &Server, question: &[(&str, String)]) -> Result<Json, Fault> {
+    let fetched = server.post_once(&server.form.url, question).map_err(|fault| explained(server, fault))?;
     let answer: Json = serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} ({e})", tr("geen leesbare JSON", "no readable JSON"))))?;
     match answer["remark"].as_str() {
         Some(remark) if remark.contains("error") || remark.contains("timed out") => Err(Fault::Failed(format!("{} {remark}", tr("De server kreeg dit gebied niet af; kies een kleiner gebied of minder lagen.", "The server could not finish this area; choose a smaller area or fewer layers.")))),
@@ -225,6 +246,10 @@ impl Technique for Reader {
         })
     }
 
+    fn count(&self, server: &Server) -> Option<Result<u64, Fault>> {
+        Some(counts(server))
+    }
+
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let form = server.form;
@@ -235,16 +260,14 @@ impl Technique for Reader {
         if let Some(want) = form.request_crs.as_deref().filter(|c| *c != LONLAT) {
             return Err(format!("{want} · {}", tr("deze server levert alleen in lengte en breedte (EPSG:4326)", "this server delivers only in longitude and latitude (EPSG:4326)")).into());
         }
-        let of = |layer: &'a Layer| form.filter.iter().chain(&layer.filter).collect::<Vec<_>>();
-        let filters = of(server.layer);
+        let filters = filters_of(form, server.layer);
         let mut fields = form.meaning(&server.layer.name).map(|m| m.fields_read()).unwrap_or_default();
         fields.extend(filters.iter().map(|f| f.field.clone()));
         Ok(Box::new(Extract {
             server,
-            statements: server.layers_together().into_iter().flat_map(|layer| statements(&of(layer))).collect(),
+            statements: server.layers_together().into_iter().flat_map(|layer| statements(&filters_of(form, layer))).collect(),
             chosen: Chosen { filters, fields, shape: server.shape() },
             updated: None,
-            nothing_found: false,
         }))
     }
 }
@@ -267,23 +290,21 @@ impl Session for Extract<'_> {
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
-        let url = http::with_params(&self.server.form.url, &[("data", query(&self.statements, bbox))]);
-        let answer = match self.server.shared(&url, || answered(self.server, &url)) {
+        let statements: String = self.statements.iter().map(String::as_str).collect();
+        let answer = match answer_of(self.server, asked_within(bbox, &format!("({statements});out body geom;"))) {
             Ok(answer) => answer,
             Err(fault) => return Part { end: fault.into(), ..Part::default() },
         };
         self.updated = date(&answer["osm3s"]["timestamp_osm_base"]);
         let mut features: Vec<Json> = answer["elements"].as_array().into_iter().flatten().filter_map(|element| self.chosen.feature(element)).collect();
         let matched = features.len() as u64;
-        self.nothing_found = matched == 0;
         features.truncate(usize::try_from(room).unwrap_or(usize::MAX));
         let end = if matched > room { End::Capped } else { End::All };
         Part { features, matched: Some(matched), end }
     }
 
-    fn notes(&self) -> Vec<Note> {
-        let areas = matches!(self.chosen.shape, Some(Shape::Area | Shape::Surface));
-        (areas && self.nothing_found).then_some(Note::EnclosingAreaUnseen).into_iter().collect()
+    fn misses_enclosing_areas(&self) -> bool {
+        matches!(self.chosen.shape, Some(Shape::Area | Shape::Surface))
     }
 
     fn updated(&self) -> Option<String> {
