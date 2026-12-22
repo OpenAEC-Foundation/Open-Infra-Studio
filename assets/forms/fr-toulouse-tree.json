@@ -76,6 +76,10 @@
         "at": "field genre",
         "says": "genre"
       },
+      "properties.species.otherwise": {
+        "at": "field genre",
+        "says": "genre"
+      },
       "status": {
         "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
         "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
@@ -103,6 +107,12 @@
             ]
           }
         ],
+        "otherwise": {
+          "from": "genre",
+          "missing": [
+            "0_Genre.inconnu"
+          ]
+        },
         "template": "{genre} {espece}"
       }
     },

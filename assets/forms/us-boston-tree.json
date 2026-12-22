@@ -94,8 +94,8 @@
         },
         {
           "field": "spp_bot",
-          "op": "!=",
-          "value": "Scheduled Planting Site - Fall 2026"
+          "op": "notstarts",
+          "value": "Scheduled Planting Site"
         },
         {
           "field": "spp_bot",

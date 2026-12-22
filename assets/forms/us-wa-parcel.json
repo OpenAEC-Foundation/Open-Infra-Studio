@@ -99,6 +99,10 @@
       "properties.number": {
         "at": "field ORIG_PARCEL_ID",
         "says": "Original Parcel ID Number"
+      },
+      "properties.number.missing": {
+        "at": "field ORIG_PARCEL_ID",
+        "says": "UNKNOWN"
       }
     },
     "identifier": [
@@ -109,7 +113,10 @@
     "position": null,
     "properties": {
       "number": {
-        "from": "ORIG_PARCEL_ID"
+        "from": "ORIG_PARCEL_ID",
+        "missing": [
+          "UNKNOWN"
+        ]
       }
     },
     "quality": {

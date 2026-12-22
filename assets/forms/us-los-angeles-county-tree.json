@@ -194,6 +194,21 @@
           "field": "Status",
           "op": "=",
           "value": "Active"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "STUMP"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "STUMP WITH NO PLANTING PLAN"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "VACANT PLANTING SITE"
         }
       ],
       "name": "0"
@@ -217,7 +232,7 @@
       },
       "properties.species.missing": {
         "at": "field COMMON_editable",
-        "says": "VACANT PLANTING SITE"
+        "says": "UNKNOWN SPECIES"
       }
     },
     "identifier": [
@@ -238,10 +253,7 @@
         "missing": [
           " ",
           "OTHER TREE",
-          "STUMP",
-          "STUMP WITH NO PLANTING PLAN",
-          "UNKNOWN SPECIES",
-          "VACANT PLANTING SITE"
+          "UNKNOWN SPECIES"
         ]
       }
     }
