@@ -54,7 +54,7 @@ fn read_page(url: &str) -> Result<Page, String> {
 fn follow_up(job: Job, next: String) -> Vec<Job> {
     let [west, south, east, north] = job.area;
     if (east - west).max(north - south) <= SMALLEST_SPLIT_M {
-        return vec![Job { next_page: Some(next), ..job }];
+        return vec![Job { next_page: Some(next), second_attempt: false, ..job }];
     }
     quarters(job.area).map(|area| Job { collection: job.collection, area, next_page: None, second_attempt: false }).into()
 }
@@ -74,7 +74,7 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
             let next = page.next.filter(|_| features.len() < FEATURES_PER_COLLECTION);
             Ok(next.map_or_else(Vec::new, |next| follow_up(job, next)))
         }
-        Err(_) if !job.second_attempt => Ok(vec![Job { next_page: None, second_attempt: true, ..job }]),
+        Err(_) if !job.second_attempt => Ok(vec![Job { second_attempt: true, ..job }]),
         Err(e) => Err(e),
     })?;
     Ok(collections.iter().zip(found).map(|(name, features)| (name.to_string(), features.into_values().take(FEATURES_PER_COLLECTION).collect())).collect())
