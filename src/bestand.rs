@@ -352,11 +352,11 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                         restyle.insert(l.clone(), r);
                     }
                 }
-                Some(None) => {
-                    ensure_export_layer(l, wanted.as_ref());
-                }
+                Some(None) => ensure_export_layer(l, wanted.as_ref()),
                 None => {
-                    if !ensure_export_layer(l, wanted.as_ref()) && wanted.is_some() {
+                    let existed = wanted.is_some() && bridge::layer_exists(l);
+                    ensure_export_layer(l, wanted.as_ref());
+                    if existed {
                         notes.push(format!(
                             "{} {l}: {}",
                             tr("laag", "layer"),
@@ -511,7 +511,7 @@ fn same_pattern(have: &[f64], pattern: &[f64]) -> bool {
     have.len() == pattern.len() && have.iter().zip(pattern).all(|(e, p)| (e - p).abs() <= 1e-9 * scale.max(1e-9))
 }
 
-fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) -> bool {
+fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) {
     let base = nlcs::layer_named(name);
     let Some(style) = style else {
         return match base {
