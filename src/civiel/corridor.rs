@@ -1440,7 +1440,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let vctx = Ctx { opt: vopt, ..Ctx::new(&opt)? };
         let place = (!at[0].is_nan()).then_some(at);
         as_profiel::SECTION_OUTLINES.with(|o| *o.borrow_mut() = layer_lines);
-        let (rows, at) = as_profiel::draw_section_views(&vctx, &al, &views, left, right, place, &trf!("ontwerp {} over {}", "design {} over {}", asm.name, ground.label()), " — corridor", &mut vout)?;
+        let (rows, at, _) = as_profiel::draw_section_views(&vctx, &al, &views, left, right, place, &trf!("ontwerp {} over {}", "design {} over {}", asm.name, ground.label()), " — corridor", &mut vout)?;
         view_rows = rows;
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());

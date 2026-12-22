@@ -25,6 +25,41 @@ pub enum Rule {
     Area,
 }
 
+impl Rule {
+    pub fn unit(self, looks: &Looks) -> &'static str {
+        match (self, looks.feet()) {
+            (Rule::Count, _) => looks.words("st", "pcs"),
+            (Rule::Length, false) => "m",
+            (Rule::Length, true) => "ft",
+            (Rule::Area, false) => "m²",
+            (Rule::Area, true) => "ft²",
+        }
+    }
+
+    pub fn converted(self, looks: &Looks, amount: f64) -> f64 {
+        match self {
+            Rule::Count => amount,
+            Rule::Length => looks.from_metres(amount),
+            Rule::Area => looks.from_metres(looks.from_metres(amount)),
+        }
+    }
+
+    pub fn formatted(self, looks: &Looks, amount: f64) -> String {
+        fixed(self.converted(looks, amount), if self == Rule::Count { 0 } else { 1 }, looks.language)
+    }
+}
+
+pub fn rules(kind: &Kind) -> Vec<Rule> {
+    kind.count
+        .iter()
+        .map(|c| match c {
+            Count::Count { .. } => Rule::Count,
+            Count::Length { .. } => Rule::Length,
+            Count::Area { .. } => Rule::Area,
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Key {
     number_bits: Option<u64>,
@@ -68,33 +103,15 @@ pub struct Row {
 
 impl Row {
     pub fn unit(&self, looks: &Looks) -> String {
-        match (self.rule, looks.feet()) {
-            (Rule::Count, _) => looks.words("st", "pcs").to_string(),
-            (Rule::Length, false) => "m".into(),
-            (Rule::Length, true) => "ft".into(),
-            (Rule::Area, false) => "m²".into(),
-            (Rule::Area, true) => "ft²".into(),
-        }
-    }
-
-    fn converted(&self, looks: &Looks, amount: f64) -> f64 {
-        match self.rule {
-            Rule::Count => amount,
-            Rule::Length => looks.from_metres(amount),
-            Rule::Area => looks.from_metres(looks.from_metres(amount)),
-        }
+        self.rule.unit(looks).to_string()
     }
 
     pub fn shown_amount(&self, looks: &Looks) -> f64 {
-        self.converted(looks, self.amount)
-    }
-
-    fn formatted(&self, looks: &Looks, amount: f64) -> String {
-        fixed(self.converted(looks, amount), if self.rule == Rule::Count { 0 } else { 1 }, looks.language)
+        self.rule.converted(looks, self.amount)
     }
 
     pub fn amount_text(&self, looks: &Looks) -> String {
-        self.formatted(looks, self.amount)
+        self.rule.formatted(looks, self.amount)
     }
 
     pub fn description(&self, looks: &Looks) -> String {
@@ -399,7 +416,7 @@ fn render(view: Uuid, rows: &[Row], things: usize, looks: &Looks, at: XY, credit
             let total = rows[subtotal_start..=n].iter().map(|o| o.amount).sum();
             dividers.push(y);
             text(cols[1] + 2.0, y + row_h / 2.0, looks.words("totaal", "total"), 2.0, Left, view, "quantity-total");
-            text(cols[3] - 2.0, y + row_h / 2.0, &r.formatted(looks, total), 2.0, Right, view, "quantity-total");
+            text(cols[3] - 2.0, y + row_h / 2.0, &r.rule.formatted(looks, total), 2.0, Right, view, "quantity-total");
             text(cols[3] + 2.0, y + row_h / 2.0, &r.unit(looks), 2.0, Left, view, "quantity-total");
             y += row_h;
         }

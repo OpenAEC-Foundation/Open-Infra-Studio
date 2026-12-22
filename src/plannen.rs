@@ -360,13 +360,15 @@ fn render_with_source(
                     label_rings = Some(rings.clone());
                 }
             }
+            let area = vector::AreaId::of(&rings);
             let lines: Vec<_> = rings
                 .into_iter()
-                .map(|mut r| {
+                .enumerate()
+                .map(|(i, mut r)| {
                     if r.first() == r.last() {
                         r.pop();
                     }
-                    (r, true)
+                    (r, vector::Stroke::of_ring(area, i))
                 })
                 .collect();
             outlines.extend(

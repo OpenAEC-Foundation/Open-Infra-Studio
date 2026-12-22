@@ -12,7 +12,7 @@ use crate::gis::pointcloud;
 use crate::gis::site::Site;
 use crate::gis::terrain::{self, Model, Source, Station};
 use crate::gis::vector;
-use crate::lang::{self, tr};
+use crate::lang::{self, tr, DecimalMark};
 use crate::nlcs::{self, Element, LayerSpec};
 
 #[derive(Clone, Debug)]
@@ -62,8 +62,7 @@ fn store() -> &'static Mutex<AhnOptions> {
 }
 
 pub fn nap(z: f64, decimals: usize) -> String {
-    let s = format!("{:+.*}", decimals, z);
-    s.replace('.', ",")
+    format!("{:+.*}", decimals, z).with_decimal_mark()
 }
 
 fn layer(group: &str, name: &str, opt: &NlcsOptions, el: Element) -> Result<LayerSpec, String> {
@@ -682,8 +681,8 @@ mod tests {
 
     #[test]
     fn formats_and_steps() {
-        assert_eq!(nap(2.434, 2), "+2,43");
-        assert_eq!(nap(-4.5, 2), "-4,50");
+        assert_eq!(nap(2.434, 2), crate::lang::tr("+2,43", "+2.43"));
+        assert_eq!(nap(-4.5, 2), crate::lang::tr("-4,50", "-4.50"));
         assert_eq!(letter(0), "A");
         assert_eq!(letter(25), "Z");
         assert_eq!(letter(26), "AA");

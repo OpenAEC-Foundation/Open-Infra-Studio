@@ -188,15 +188,15 @@ fn run(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
 fn large_drawing_cross_sections_cut_bgt_klic_and_survey_points() {
     let d = Arc::new(drawing(true));
     let msg = run(d.clone(), 61_601).unwrap();
-    assert!(msg.contains("Gesneden: 1 BGT-vlakdelen, 1 kabel- en leidingkruisingen"), "{msg}");
-    assert!(msg.contains("1 meetpunten binnen 1 m"), "{msg}");
+    assert!(msg.contains(open_infra::lang::tr("Gesneden: 1 BGT-vlakdelen, 1 kabel- en leidingkruisingen", "Cut: 1 BGT surfaces, 1 cable and pipe crossings")), "{msg}");
+    assert!(msg.contains(open_infra::lang::tr("1 meetpunten binnen 1 m", "1 survey points within 1 m")), "{msg}");
 }
 
 #[test]
 fn large_drawing_without_query_support_refuses_cross_sections() {
     let d = Arc::new(drawing(false));
     let err = run(d.clone(), 61_602).unwrap_err();
-    assert!(err.contains(&open_infra::lang::tr("BGT, KLIC en meetpunten", "BGT, KLIC and survey points")), "{err}");
+    assert!(err.contains(open_infra::lang::tr("objecten en meetpunten", "objects and survey points")), "{err}");
     assert!(d.added.lock().unwrap().is_empty(), "er is toch een onvolledige doorsnede getekend");
 }
 
