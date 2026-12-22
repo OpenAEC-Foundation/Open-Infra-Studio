@@ -857,6 +857,37 @@ fn hatch_style_and_double_pattern_come_back() {
 }
 
 #[test]
+fn mirrored_hatch_edited_elsewhere_keeps_the_direction_of_its_lines() {
+    let mut pattern = HatchPattern::new("OWN");
+    pattern.add_line(HatchPatternLine { angle: 30f64.to_radians(), base_point: Vector2::new(-3.0, 1.0), offset: Vector2::new(-0.25, 0.5), dash_lengths: vec![1.0, -0.5] });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.normal = Vector3::new(0.0, 0.0, -1.0);
+    let mut outline = BoundaryPath::external();
+    outline.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(vec![Vector2::new(0.0, 0.0), Vector2::new(-10.0, 0.0), Vector2::new(-10.0, 10.0), Vector2::new(0.0, 10.0)], true)));
+    hatch.paths = vec![outline];
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Hatch(Box::new(hatch)), EIGEN, &[])).unwrap();
+    let restored = |edited: bool| {
+        let path = export(&doc, "gpkg");
+        if edited {
+            edit_geometry(&path, "vlakken", "arcering", |b| edited_blob(b, |i, p| if i == 2 { [p[0] + 5.0, p[1] + 5.0] } else { p }));
+        }
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_970 + u64::from(edited));
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::Hatch(h) = find(&all, |e| matches!(e, EntityType::Hatch(_))) else { unreachable!() };
+        (h.normal.z, h.pattern.lines[0].clone())
+    };
+    for (edited, up, angle, base, offset) in [(false, -1.0, 30.0, [-3.0, 1.0], [-0.25, 0.5]), (true, 1.0, 150.0, [3.0, 1.0], [0.25, 0.5])] {
+        let (normal, line) = restored(edited);
+        assert!(close(normal, up, 1e-12) && close(line.angle.to_degrees(), angle, 1e-9), "{edited} {normal} {line:?}");
+        assert!([(line.base_point.x, base[0]), (line.base_point.y, base[1]), (line.offset.x, offset[0]), (line.offset.y, offset[1])].iter().all(|(a, b)| close(*a, *b, 1e-6)), "{edited} {line:?}");
+        assert!(line.dash_lengths.iter().zip([1.0, -0.5]).all(|(a, b)| close(*a, b, 1e-9)), "{edited} {line:?}");
+    }
+}
+
+#[test]
 fn legacy_geojson_point_with_a_tekst_attribute_comes_back() {
     let mut doc = CadDocument::new();
     doc.add_entity(on(EntityType::Point(Point::at(Vector3::new(3.0, 4.0, 0.0))), EIGEN, &[("tekst", "Duiker gecontroleerd")])).unwrap();
