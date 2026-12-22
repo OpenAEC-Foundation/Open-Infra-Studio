@@ -400,6 +400,8 @@ pub fn nice_step(v: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * p).find(|s| *s >= v * 0.999).unwrap_or(10.0 * p)
 }
 
+pub(crate) const SMOOTHED_OVER_M: f64 = 1.5;
+
 pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
@@ -465,17 +467,15 @@ impl Hoogtebron {
     }
 
     pub(crate) fn load_project(&mut self, with_surface: bool) {
-        const APART: f64 = 200.0;
-        let [west, south, east, north] = self.site.bbox();
-        let apart = APART / self.site.drawing_metres_per_unit();
+        const SMALLEST_TILE: f64 = 500.0;
+        let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
+        let beside = SMOOTHED_OVER_M / crs::plane_unit_in_metres(&self.src.crs);
         let along = |from: f64, to: f64| {
-            let steps = ((to - from) / apart).ceil().max(1.0) as usize;
+            let (from, to) = (from - beside, to + beside);
+            let steps = ((to - from) / SMALLEST_TILE).ceil().max(1.0) as usize;
             (0..=steps).map(move |i| from + (to - from) * i as f64 / steps as f64)
         };
-        let spots: Vec<XY> = along(south, north)
-            .flat_map(|y| along(west, east).map(move |x| [x, y]))
-            .filter_map(|p| self.in_src(self.site.to_drawing(p, self.f)))
-            .collect();
+        let spots: Vec<XY> = along(south, north).flat_map(|y| along(west, east).map(move |x| [x, y])).collect();
         let load = &|heights: &mut crate::gis::terrain::Sampler| {
             for [x, y] in &spots {
                 heights.height(*x, *y);
