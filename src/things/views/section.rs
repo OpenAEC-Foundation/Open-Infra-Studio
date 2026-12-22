@@ -924,11 +924,7 @@ impl Tracer<'_> {
     }
 
     fn layer(&self, shown: &Shown, kind: &Kind) -> LayerSpec {
-        let term = |p: &str| match shown.record.value(kind, p) {
-            Value::Term(t) => Some(t),
-            _ => None,
-        };
-        self.looks.look(&kind.kind, View::Section, status_of(&shown.record), &term).layer
+        self.looks.look(&kind.kind, View::Section, status_of(&shown.record), &|p| shown.record.effective(p).cloned()).layer
     }
 
     fn alongside(&self, frame: &Frame, shown: &Shown, kind: &Kind, run: &Run) -> Option<Result<Trace, Untraced>> {
