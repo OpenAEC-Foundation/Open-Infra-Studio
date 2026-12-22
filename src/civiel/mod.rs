@@ -277,6 +277,10 @@ impl Out {
         self.layers.iter().all(|(_, e)| e.is_empty())
     }
 
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {
+        self.layers.iter().flat_map(|(_, e)| e)
+    }
+
     pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
     }
@@ -414,6 +418,8 @@ pub fn nice_step(v: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * p).find(|s| *s >= v * 0.999).unwrap_or(10.0 * p)
 }
 
+pub(crate) const SMOOTHED_OVER_M: f64 = 1.5;
+
 pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
@@ -476,6 +482,33 @@ impl Hoogtebron {
             Some(s) => s.height(q[0], q[1]),
             None => self.ground.height(q[0], q[1]),
         }
+    }
+
+    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
+        const SMALLEST_TILE: f64 = 500.0;
+        const MOST_TILES: usize = 25;
+        let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
+        let beside = SMOOTHED_OVER_M / crs::plane_unit_in_metres(&self.src.crs);
+        let along = |from: f64, to: f64| {
+            let (from, to) = (from - beside, to + beside);
+            let steps = ((to - from) / SMALLEST_TILE).ceil().max(1.0) as usize;
+            (0..=steps).map(move |i| from + (to - from) * i as f64 / steps as f64)
+        };
+        let spots: Vec<XY> = along(south, north).flat_map(|y| along(west, east).map(move |x| [x, y])).take(MOST_TILES + 1).collect();
+        if spots.len() > MOST_TILES {
+            return;
+        }
+        let load = &|heights: &mut crate::gis::terrain::Sampler| {
+            for [x, y] in &spots {
+                heights.height(*x, *y);
+            }
+        };
+        std::thread::scope(|threads| {
+            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
+                threads.spawn(move || load(surface));
+            }
+            load(&mut self.ground);
+        });
     }
 
     pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<crate::gis::terrain::Grid, String> {

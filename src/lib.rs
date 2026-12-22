@@ -35,6 +35,7 @@ pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
+mod parallel;
 pub mod xmldoc;
 pub mod ui;
 pub mod sources;
@@ -850,7 +851,9 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             let path = if geojson {
-                output::write(&path, geoexport::geojson(&feats, &site, &styles)?)?
+                let mut out = output::create(&path)?;
+                geoexport::geojson(&feats, &site, &styles, &mut out).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.finish()?
             } else {
                 geoexport::geopackage(&feats, &site, &path, &styles)?;
                 path
