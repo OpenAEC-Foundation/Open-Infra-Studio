@@ -1,11 +1,12 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as Json};
 
 use crate::gis::{crs, http};
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, condition, may_be_cut_off};
-use crate::sources::form;
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, askable, condition, may_be_cut_off};
+use crate::sources::form::{self, Filter};
 use crate::sources::meaning::text;
 
 pub struct Reader;
@@ -94,7 +95,8 @@ struct Layer<'a> {
     paging: bool,
     ordered: bool,
     z: bool,
-    condition: String,
+    condition: Option<String>,
+    wants_a_condition: Cell<Option<bool>>,
     updated: Option<String>,
 }
 
@@ -137,6 +139,8 @@ fn wkid_of(layer: &Json) -> Option<u32> {
         other => u32::try_from(other).ok(),
     }
 }
+
+const LONLAT: u64 = 4326;
 
 fn lonlat_extent(layer: &Json) -> Option<[f64; 4]> {
     let e = &layer["extent"];
@@ -261,9 +265,10 @@ impl Technique for Reader {
         if let Some(unknown) = filters.iter().find(|f| !names.contains(&f.field.as_str())) {
             return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")).into());
         }
-        let reference = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
-            .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
-        let area_wkid = match reference {
+        let references = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]];
+        let numbered = references.into_iter().find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
+        let only_described = references.into_iter().any(|sr| sr["wkt"].is_string() || sr["wkt2"].is_string());
+        let area_wkid = match numbered.or(only_described.then_some(LONLAT)) {
             Some(102100 | 102113) => 3857,
             Some(wkid) => u32::try_from(wkid).map_err(|e| e.to_string())?,
             None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")).into()),
@@ -290,7 +295,8 @@ impl Technique for Reader {
             paging: abilities["supportsPagination"] == true,
             ordered: abilities["supportsOrderBy"] == true,
             z: layer["hasZ"] == true,
-            condition: condition(&filters).unwrap_or_else(|| "1=1".into()),
+            condition: condition(&filters),
+            wants_a_condition: Cell::new(None),
             updated,
         }))
     }
@@ -368,14 +374,31 @@ fn feature(raw: &Json, oid: &str, domains: &Domains) -> Json {
 
 impl Layer<'_> {
     fn ask(&self, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
+        if let Some(condition) = &self.condition {
+            return self.ask_where(Some(condition), bbox, more);
+        }
+        let every = Some("1=1");
+        if let Some(wanted) = self.wants_a_condition.get() {
+            return self.ask_where(every.filter(|_| wanted), bbox, more);
+        }
+        let (answer, wanted) = match self.ask_where(None, bbox, more) {
+            Ok(answer) => (answer, false),
+            Err(fault @ (Fault::Refused(_) | Fault::Answered { .. })) => (self.ask_where(every, bbox, more).map_err(|_| fault)?, true),
+            Err(fault) => return Err(fault),
+        };
+        self.wants_a_condition.set(Some(wanted));
+        Ok(answer)
+    }
+
+    fn ask_where(&self, condition: Option<&str>, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
         let mut params = vec![
             ("f", "json".to_owned()),
-            ("where", self.condition.clone()),
             ("geometry", format!("{},{},{},{}", bbox[0], bbox[1], bbox[2], bbox[3])),
             ("geometryType", "esriGeometryEnvelope".into()),
             ("inSR", self.area_wkid.to_string()),
             ("spatialRel", "esriSpatialRelIntersects".into()),
         ];
+        params.extend(condition.map(|c| ("where", c.to_owned())));
         params.extend(more.iter().cloned());
         answer(self.server, &http::with_params(&self.query, &params))
     }
@@ -423,8 +446,12 @@ impl Session for Layer<'_> {
         self.server.north_first(false)
     }
 
-    fn filtered_there(&self) -> bool {
-        self.condition != "1=1"
+    fn filtered_there(&self) -> Vec<&Filter> {
+        askable(&self.server.filters())
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        self.ask_where(Some(&condition(filters)?), bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
     }
 
     fn updated(&self) -> Option<String> {
@@ -471,7 +498,7 @@ impl Session for Layer<'_> {
             if features.is_empty() {
                 return part;
             }
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }

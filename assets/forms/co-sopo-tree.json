@@ -68,7 +68,8 @@
   "form": 1,
   "id": "co-sopo-tree",
   "label": {
-    "nl": "Bomen in parken en straten (Sopó)"
+    "en": "Trees",
+    "nl": "Bomen"
   },
   "layers": [
     {

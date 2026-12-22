@@ -1,0 +1,866 @@
+{
+  "attribution": "Provincia Autonoma di Bolzano - Alto Adige, CC0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west12",
+    "checked": "2026-12-22T13:58:00.860147067+01:00",
+    "digest": "a7657ba12863d670",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5714",
+          "equals": 248.1,
+          "id": "13407",
+          "layer": "p_bz-Elevation:Spots",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 249.1,
+          "id": "14332",
+          "layer": "p_bz-Elevation:Spots",
+          "property": "elevation",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "9 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        677800,
+        5150800,
+        678600,
+        5151600
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "IT"
+  ],
+  "coverage": {
+    "box": [
+      10.38,
+      46.21,
+      12.48,
+      47.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "it-bolzano-spot-height",
+  "label": {
+    "en": "Spot heights",
+    "nl": "Hoogtepunten"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYPE_CODE",
+          "op": "in",
+          "value": [
+            "BCORE-SPOT",
+            "BCORE-STREET"
+          ]
+        }
+      ],
+      "name": "p_bz-Elevation:Spots"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ID",
+        "says": "ID"
+      },
+      "kind": {
+        "at": "field TYPE_IT",
+        "says": "Punto quotato"
+      },
+      "properties.elevation": {
+        "at": "field ELEVATION",
+        "says": "ELEVATION"
+      },
+      "properties.elevation.datum": {
+        "measured": {
+          "accuracy": 3.5,
+          "first": {
+            "against": {
+              "address": "https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+                "says": "Modello Digitale del Terreno (DTM 0,5m) [m s.l.m.]"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 26,
+            "on": "2026-12-22",
+            "result": "The province's own 0.5 m terrain model, in metres above sea level, minus ELEVATION, for 26 spot heights drawn at random from four valleys (those inside the terrain model): median -0.07 m, all within 3 m. Spot heights come from the Basic Core map, the model from a flight.",
+            "rows": [
+              {
+                "id": "119543",
+                "reference": 284.81,
+                "value": 284.6
+              },
+              {
+                "id": "170793",
+                "reference": 527.34,
+                "value": 526.4
+              },
+              {
+                "id": "11921",
+                "reference": 247.03,
+                "value": 247.2
+              },
+              {
+                "id": "44328",
+                "reference": 277.47,
+                "value": 276.6
+              },
+              {
+                "id": "119301",
+                "reference": 289.46,
+                "value": 289.2
+              },
+              {
+                "id": "120145",
+                "reference": 701.43,
+                "value": 701.5
+              },
+              {
+                "id": "158019",
+                "reference": 1312.57,
+                "value": 1314.1
+              },
+              {
+                "id": "119092",
+                "reference": 483.33,
+                "value": 482.6
+              },
+              {
+                "id": "117342",
+                "reference": 373.6,
+                "value": 374
+              },
+              {
+                "id": "119108",
+                "reference": 587.2,
+                "value": 587.3
+              },
+              {
+                "id": "13013",
+                "reference": 246.37,
+                "value": 246.6
+              },
+              {
+                "id": "119293",
+                "reference": 373.1,
+                "value": 373.3
+              },
+              {
+                "id": "14337",
+                "reference": 396.36,
+                "value": 396.5
+              },
+              {
+                "id": "11801",
+                "reference": 254.38,
+                "value": 254.3
+              },
+              {
+                "id": "119757",
+                "reference": 584.75,
+                "value": 585.1
+              },
+              {
+                "id": "103832",
+                "reference": 1365.91,
+                "value": 1364.4
+              },
+              {
+                "id": "14128",
+                "reference": 246.8,
+                "value": 247
+              },
+              {
+                "id": "38129",
+                "reference": 482.57,
+                "value": 481.6
+              },
+              {
+                "id": "91779",
+                "reference": 288.63,
+                "value": 288.5
+              },
+              {
+                "id": "105961",
+                "reference": 1245.49,
+                "value": 1242.8
+              },
+              {
+                "id": "92911",
+                "reference": 1267.03,
+                "value": 1268.8
+              },
+              {
+                "id": "157256",
+                "reference": 879.59,
+                "value": 881
+              },
+              {
+                "id": "119545",
+                "reference": 302.33,
+                "value": 302.1
+              },
+              {
+                "id": "11954",
+                "reference": 260.78,
+                "value": 260.9
+              },
+              {
+                "id": "118191",
+                "reference": 585.17,
+                "value": 585.3
+              },
+              {
+                "id": "99888",
+                "reference": 1384.67,
+                "value": 1383.6
+              }
+            ],
+            "sample": {
+              "area": [
+                665000,
+                5148000,
+                724000,
+                5184000
+              ],
+              "crs": "EPSG:25832"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+                "says": "Modello Digitale del Terreno (DTM 0,5m) [m s.l.m.]"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west8",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 31,
+            "on": "2026-12-22",
+            "result": "Terrain model minus ELEVATION for 60 spot heights drawn at random in upper Vinschgau, around Bruneck and south of Sterzing, all 31 that lie inside the terrain model: median 0.10 m, 29 within 3 m. The others, 37041 (+23.8 m) and 37495 (+5.3 m), stand on steep slopes where the model runs 69 m and 39 m within 20 m around them.",
+            "rows": [
+              {
+                "id": "82962",
+                "reference": 731.18,
+                "value": 731.3
+              },
+              {
+                "id": "72357",
+                "reference": 715.66,
+                "value": 715.2
+              },
+              {
+                "id": "48047",
+                "reference": 590.26,
+                "value": 591.6
+              },
+              {
+                "id": "187750",
+                "reference": 966.63,
+                "value": 966.5
+              },
+              {
+                "id": "83008",
+                "reference": 775.07,
+                "value": 774.2
+              },
+              {
+                "id": "50414",
+                "reference": 603.9,
+                "value": 605.4
+              },
+              {
+                "id": "82583",
+                "reference": 713.39,
+                "value": 713.5
+              },
+              {
+                "id": "55949",
+                "reference": 751.41,
+                "value": 753.6
+              },
+              {
+                "id": "47588",
+                "reference": 567.55,
+                "value": 568.6
+              },
+              {
+                "id": "48032",
+                "reference": 965.1,
+                "value": 965.8
+              },
+              {
+                "id": "84286",
+                "reference": 753.46,
+                "value": 753.1
+              },
+              {
+                "id": "85374",
+                "reference": 770.96,
+                "value": 770.9
+              },
+              {
+                "id": "83197",
+                "reference": 695.61,
+                "value": 695.8
+              },
+              {
+                "id": "38543",
+                "reference": 899.45,
+                "value": 899.2
+              },
+              {
+                "id": "157488",
+                "reference": 912.18,
+                "value": 910.1
+              },
+              {
+                "id": "37041",
+                "reference": 1087.09,
+                "value": 1063.3
+              },
+              {
+                "id": "131891",
+                "reference": 1470.27,
+                "value": 1469.4
+              },
+              {
+                "id": "144263",
+                "reference": 1079.63,
+                "value": 1079
+              },
+              {
+                "id": "32084",
+                "reference": 835.86,
+                "value": 836.6
+              },
+              {
+                "id": "144198",
+                "reference": 925.6,
+                "value": 925.5
+              },
+              {
+                "id": "31616",
+                "reference": 817.96,
+                "value": 818.5
+              },
+              {
+                "id": "134500",
+                "reference": 960.25,
+                "value": 959.9
+              },
+              {
+                "id": "32291",
+                "reference": 925.08,
+                "value": 925.6
+              },
+              {
+                "id": "37495",
+                "reference": 919.82,
+                "value": 914.5
+              },
+              {
+                "id": "141963",
+                "reference": 1109.9,
+                "value": 1109.3
+              },
+              {
+                "id": "39622",
+                "reference": 957.29,
+                "value": 957
+              },
+              {
+                "id": "71943",
+                "reference": 850.49,
+                "value": 850.5
+              },
+              {
+                "id": "32525",
+                "reference": 909.46,
+                "value": 909.6
+              },
+              {
+                "id": "32319",
+                "reference": 833.37,
+                "value": 833.5
+              },
+              {
+                "id": "143503",
+                "reference": 1087.51,
+                "value": 1086.3
+              },
+              {
+                "id": "137181",
+                "reference": 1171.73,
+                "value": 1170.9
+              }
+            ],
+            "sample": {
+              "area": [
+                634000,
+                5163000,
+                734000,
+                5198000
+              ],
+              "crs": "EPSG:25832"
+            }
+          }
+        }
+      },
+      "properties.elevation.defined": {
+        "at": "page https://geonetwork1.civis.bz.it/geonetwork/srv/api/records/p_bz:Elevation:Spots/formatters/xml",
+        "says": "da una selezione di punti quotati Basic Core"
+      },
+      "properties.elevation.unit": {
+        "measured": {
+          "accuracy": 3.5,
+          "first": {
+            "against": {
+              "address": "https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+                "says": "Modello Digitale del Terreno (DTM 0,5m) [m s.l.m.]"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 26,
+            "on": "2026-12-22",
+            "result": "The province's own 0.5 m terrain model, in metres above sea level, minus ELEVATION, for 26 spot heights drawn at random from four valleys (those inside the terrain model): median -0.07 m, all within 3 m. Spot heights come from the Basic Core map, the model from a flight.",
+            "rows": [
+              {
+                "id": "119543",
+                "reference": 284.81,
+                "value": 284.6
+              },
+              {
+                "id": "170793",
+                "reference": 527.34,
+                "value": 526.4
+              },
+              {
+                "id": "11921",
+                "reference": 247.03,
+                "value": 247.2
+              },
+              {
+                "id": "44328",
+                "reference": 277.47,
+                "value": 276.6
+              },
+              {
+                "id": "119301",
+                "reference": 289.46,
+                "value": 289.2
+              },
+              {
+                "id": "120145",
+                "reference": 701.43,
+                "value": 701.5
+              },
+              {
+                "id": "158019",
+                "reference": 1312.57,
+                "value": 1314.1
+              },
+              {
+                "id": "119092",
+                "reference": 483.33,
+                "value": 482.6
+              },
+              {
+                "id": "117342",
+                "reference": 373.6,
+                "value": 374
+              },
+              {
+                "id": "119108",
+                "reference": 587.2,
+                "value": 587.3
+              },
+              {
+                "id": "13013",
+                "reference": 246.37,
+                "value": 246.6
+              },
+              {
+                "id": "119293",
+                "reference": 373.1,
+                "value": 373.3
+              },
+              {
+                "id": "14337",
+                "reference": 396.36,
+                "value": 396.5
+              },
+              {
+                "id": "11801",
+                "reference": 254.38,
+                "value": 254.3
+              },
+              {
+                "id": "119757",
+                "reference": 584.75,
+                "value": 585.1
+              },
+              {
+                "id": "103832",
+                "reference": 1365.91,
+                "value": 1364.4
+              },
+              {
+                "id": "14128",
+                "reference": 246.8,
+                "value": 247
+              },
+              {
+                "id": "38129",
+                "reference": 482.57,
+                "value": 481.6
+              },
+              {
+                "id": "91779",
+                "reference": 288.63,
+                "value": 288.5
+              },
+              {
+                "id": "105961",
+                "reference": 1245.49,
+                "value": 1242.8
+              },
+              {
+                "id": "92911",
+                "reference": 1267.03,
+                "value": 1268.8
+              },
+              {
+                "id": "157256",
+                "reference": 879.59,
+                "value": 881
+              },
+              {
+                "id": "119545",
+                "reference": 302.33,
+                "value": 302.1
+              },
+              {
+                "id": "11954",
+                "reference": 260.78,
+                "value": 260.9
+              },
+              {
+                "id": "118191",
+                "reference": 585.17,
+                "value": 585.3
+              },
+              {
+                "id": "99888",
+                "reference": 1384.67,
+                "value": 1383.6
+              }
+            ],
+            "sample": {
+              "area": [
+                665000,
+                5148000,
+                724000,
+                5184000
+              ],
+              "crs": "EPSG:25832"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://geoservices9.civis.bz.it/geoserver/ows?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=p_bz-Elevation__DigitalTerrainModel-0.5m",
+                "says": "Modello Digitale del Terreno (DTM 0,5m) [m s.l.m.]"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west8",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 31,
+            "on": "2026-12-22",
+            "result": "Terrain model minus ELEVATION for 60 spot heights drawn at random in upper Vinschgau, around Bruneck and south of Sterzing, all 31 that lie inside the terrain model: median 0.10 m, 29 within 3 m. The others, 37041 (+23.8 m) and 37495 (+5.3 m), stand on steep slopes where the model runs 69 m and 39 m within 20 m around them.",
+            "rows": [
+              {
+                "id": "82962",
+                "reference": 731.18,
+                "value": 731.3
+              },
+              {
+                "id": "72357",
+                "reference": 715.66,
+                "value": 715.2
+              },
+              {
+                "id": "48047",
+                "reference": 590.26,
+                "value": 591.6
+              },
+              {
+                "id": "187750",
+                "reference": 966.63,
+                "value": 966.5
+              },
+              {
+                "id": "83008",
+                "reference": 775.07,
+                "value": 774.2
+              },
+              {
+                "id": "50414",
+                "reference": 603.9,
+                "value": 605.4
+              },
+              {
+                "id": "82583",
+                "reference": 713.39,
+                "value": 713.5
+              },
+              {
+                "id": "55949",
+                "reference": 751.41,
+                "value": 753.6
+              },
+              {
+                "id": "47588",
+                "reference": 567.55,
+                "value": 568.6
+              },
+              {
+                "id": "48032",
+                "reference": 965.1,
+                "value": 965.8
+              },
+              {
+                "id": "84286",
+                "reference": 753.46,
+                "value": 753.1
+              },
+              {
+                "id": "85374",
+                "reference": 770.96,
+                "value": 770.9
+              },
+              {
+                "id": "83197",
+                "reference": 695.61,
+                "value": 695.8
+              },
+              {
+                "id": "38543",
+                "reference": 899.45,
+                "value": 899.2
+              },
+              {
+                "id": "157488",
+                "reference": 912.18,
+                "value": 910.1
+              },
+              {
+                "id": "37041",
+                "reference": 1087.09,
+                "value": 1063.3
+              },
+              {
+                "id": "131891",
+                "reference": 1470.27,
+                "value": 1469.4
+              },
+              {
+                "id": "144263",
+                "reference": 1079.63,
+                "value": 1079
+              },
+              {
+                "id": "32084",
+                "reference": 835.86,
+                "value": 836.6
+              },
+              {
+                "id": "144198",
+                "reference": 925.6,
+                "value": 925.5
+              },
+              {
+                "id": "31616",
+                "reference": 817.96,
+                "value": 818.5
+              },
+              {
+                "id": "134500",
+                "reference": 960.25,
+                "value": 959.9
+              },
+              {
+                "id": "32291",
+                "reference": 925.08,
+                "value": 925.6
+              },
+              {
+                "id": "37495",
+                "reference": 919.82,
+                "value": 914.5
+              },
+              {
+                "id": "141963",
+                "reference": 1109.9,
+                "value": 1109.3
+              },
+              {
+                "id": "39622",
+                "reference": 957.29,
+                "value": 957
+              },
+              {
+                "id": "71943",
+                "reference": 850.49,
+                "value": 850.5
+              },
+              {
+                "id": "32525",
+                "reference": 909.46,
+                "value": 909.6
+              },
+              {
+                "id": "32319",
+                "reference": 833.37,
+                "value": 833.5
+              },
+              {
+                "id": "143503",
+                "reference": 1087.51,
+                "value": 1086.3
+              },
+              {
+                "id": "137181",
+                "reference": 1171.73,
+                "value": 1170.9
+              }
+            ],
+            "sample": {
+              "area": [
+                634000,
+                5163000,
+                734000,
+                5198000
+              ],
+              "crs": "EPSG:25832"
+            }
+          }
+        }
+      },
+      "properties.point_type": {
+        "at": "field TYPE_IT",
+        "says": "Punto quotato"
+      },
+      "status": {
+        "at": "field TYPE_IT",
+        "says": "Punto quotato"
+      }
+    },
+    "identifier": [
+      "ID"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:5714",
+        "from": "ELEVATION",
+        "range": [
+          200,
+          3910
+        ],
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Spot heights of South Tyrol",
+    "it": "Punti quotati (Alto Adige)"
+  },
+  "provider": "Provincia Autonoma di Bolzano - Alto Adige",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.civis.bz.it/api/3/action/package_show?id=punti-quotati",
+        "says": "Creative Commons CCZero"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "build upon, modify, incorporate in other works, reuse and redistribute as freely as possible in any form whatsoever"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.civis.bz.it/api/3/action/package_show?id=punti-quotati",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode.en"
+    ]
+  },
+  "url": "https://geoservices9.civis.bz.it/geoserver/ows?service=WFS"
+}

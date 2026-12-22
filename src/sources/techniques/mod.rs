@@ -8,7 +8,7 @@ macro_rules! techniques {
     };
 }
 
-techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, file);
+techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, overpass, file);
 
 mod arcgis;
 pub(crate) mod geotiff;

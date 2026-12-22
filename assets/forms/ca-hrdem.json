@@ -114,7 +114,10 @@
   "limits": {
     "max_pixels": 4000000
   },
-  "label": {"nl": "Hoogtemodel van Canada, 1 m (HRDEM)"},
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "countries": ["CA"],
   "name": {
     "en": "High resolution terrain model of Canada, 1 m (HRDEM)",

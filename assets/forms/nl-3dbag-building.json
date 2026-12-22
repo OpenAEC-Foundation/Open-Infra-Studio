@@ -74,6 +74,10 @@
   "filled_by": "forms-nl",
   "form": 1,
   "id": "nl-3dbag-building",
+  "label": {
+    "en": "Buildings with height",
+    "nl": "Gebouwen met hoogte"
+  },
   "layers": [
     {
       "name": "BAG3D:lod12"

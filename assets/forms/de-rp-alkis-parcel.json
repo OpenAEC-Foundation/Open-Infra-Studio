@@ -118,7 +118,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Rijnland-Palts, ALKIS)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "de": "Flurstücke (Rheinland-Pfalz, ALKIS)",
     "en": "Cadastral parcels (Rhineland-Palatinate, ALKIS)"

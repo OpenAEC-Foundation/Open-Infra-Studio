@@ -46,6 +46,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-road-surface",
+  "label": {
+    "en": "Road surfaces",
+    "nl": "Wegvlakken"
+  },
   "layers": [
     {
       "filter": [

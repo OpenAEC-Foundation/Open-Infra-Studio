@@ -113,7 +113,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Straatverlichting (Montevideo)"},
+  "label": {
+    "en": "Street lights",
+    "nl": "Straatverlichting"
+  },
   "countries": ["UY"],
   "name": {
     "en": "Street lights, Montevideo",

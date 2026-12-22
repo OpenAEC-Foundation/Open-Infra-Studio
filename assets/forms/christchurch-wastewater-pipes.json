@@ -6874,7 +6874,10 @@
       }
     }
   },
-  "label": {"nl": "Rioolleidingen (Christchurch)"},
+  "label": {
+    "en": "Wastewater pipes",
+    "nl": "Vuilwaterleidingen"
+  },
   "name": {
     "en": "Christchurch wastewater pipes"
   },

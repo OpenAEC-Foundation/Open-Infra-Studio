@@ -772,7 +772,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "BGS-boringen met diepte (Groot-Brittannië)"},
+  "label": {
+    "en": "Boreholes with depth",
+    "nl": "Boringen met diepte"
+  },
   "countries": ["GB"],
   "name": {
     "en": "BGS onshore boreholes with their depth (Great Britain)"
