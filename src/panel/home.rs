@@ -202,24 +202,24 @@ pub fn count_now(host: &mut dyn HostApi) {
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total = Some(0u64);
+            let mut total: Option<fetch::Counted> = None;
             let mut failed = None;
             let layers = layers_of(&form);
             let together = fetch::Together::of(&layers);
             for layer in &layers {
                 match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled }) {
-                    Ok(count) => total = total.zip(count).map(|(a, b)| a + b),
+                    Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
                     Err(e) => failed = Some(e.message()),
                 }
             }
-            (total, failed, !left_out(&form).is_empty())
+            (total, failed)
         });
         Box::new(move |panel: &mut Panel| {
             panel.counted = Some(match counted {
-                Ok((_, Some(e), _)) | Err(e) => (TextStyle::Warning, e),
-                Ok((Some(n), None, filtered)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
-                    if filtered { tr(", vóór wat je weglaat", ", before what you leave out") } else { "" })),
-                Ok((None, None, _)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
+                Ok((_, Some(e))) | Err(e) => (TextStyle::Warning, e),
+                Ok((Some(fetch::Counted { objects: Some(n), before_filter }), None)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
+                    if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
+                Ok((_, None)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
             });
         }) as Apply
     });
@@ -452,7 +452,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
-    lines.extend(crate::things::place::nothing_here(report).into_iter().map(|why| (TextStyle::Warning, why)));
+    lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
