@@ -304,7 +304,7 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
             let mut v = json!({"uitlijning": [t.horizontal_alignment, t.vertical_alignment]});
             if let Some(p) = t.alignment_point {
                 v["uitlijnpunt"] = at(p.x, p.y, p.z);
-                let d = p - t.insertion_point;
+                let d = p - crate::emit::text_anchor(t);
                 v["uitlijnverschil"] = json!([d.x / f, d.y / f, d.z / f]);
             }
             if (t.width_factor - 1.0).abs() > 1e-12 {
@@ -641,7 +641,10 @@ fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
             Some(Geom::Polygon(vec![c.iter().map(|p| [p.x, p.y, p.z]).collect()]))
         }
         EntityType::Insert(i) => Some(Geom::Point([i.insert_point.x, i.insert_point.y, i.insert_point.z])),
-        EntityType::Text(t) => Some(Geom::Point([t.insertion_point.x, t.insertion_point.y, t.insertion_point.z])),
+        EntityType::Text(t) => {
+            let p = crate::emit::text_anchor(t);
+            Some(Geom::Point([p.x, p.y, p.z]))
+        }
         EntityType::MText(t) => Some(Geom::Point([t.insertion_point.x, t.insertion_point.y, t.insertion_point.z])),
         _ => None,
     }
