@@ -1159,6 +1159,23 @@ fn prefetch_grid(file: &'static str, since: Option<Instant>) {
     }
 }
 
+fn announce(started: Vec<Arc<Progress>>) {
+    const SIZES_ARRIVE_WITHIN: Duration = Duration::from_secs(5);
+    if cfg!(test) || started.is_empty() {
+        return;
+    }
+    let asked = Instant::now();
+    let sizes = || started.iter().map(|p| p.total.load(Ordering::Relaxed)).collect::<Vec<_>>();
+    while sizes().contains(&0) && asked.elapsed() < SIZES_ARRIVE_WITHIN {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sizes = sizes();
+    let size = if sizes.contains(&0) { String::new() } else { format!(" ({:.1} MB)", sizes.iter().sum::<u64>() as f64 / 1e6) };
+    crate::bridge::push_info(&format!("{}{size}. {}",
+        tr("Voor de juiste plek in dit project wordt een officieel correctiegrid opgehaald", "The right position in this project needs an official correction grid, which is being downloaded"),
+        tr("Dat gebeurt één keer; het blijft op deze computer staan.", "This happens once; it stays on this computer.")));
+}
+
 fn await_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> {
     if cfg!(test) {
         return grid_available(file).then_some(()).ok_or_else(|| file.to_string());
@@ -1411,6 +1428,13 @@ impl Placement {
     fn has(&self, file: &'static str) -> bool {
         let answer = self.answer(file);
         answer.asked.get().copied().unwrap_or_else(|| *answer.seen.get_or_init(|| grid_available(file)))
+    }
+
+    fn ask_all(&self, files: &[&'static str]) {
+        if self.0.waits && !self.0.unreachable.load(Ordering::Relaxed) {
+            announce(files.iter().filter(|file| self.answer(file).asked.get().is_none()).filter_map(|file| start_download(file, self.0.since).ok().flatten()).collect());
+        }
+        files.iter().for_each(|file| self.ask(file));
     }
 
     fn ask(&self, file: &'static str) {
@@ -1894,11 +1918,13 @@ impl Transformer {
     }
 
     fn first_ready<'p>(&self, mut candidates: impl Iterator<Item = &'p (usize, &'p Path)>, ll: XY) -> Option<(XY, usize)> {
+        let mut missing = false;
         candidates.find_map(|&(i, path)| {
-            if !self.ready(path) {
-                path.grids.iter().for_each(|&g| self.placement.ask(g));
+            if !self.ready(path) && !missing {
+                self.placement.ask_all(&path.grids);
             }
             if !self.ready(path) {
+                missing = true;
                 self.tally.waiting.fetch_min(i, Ordering::Relaxed);
                 return None;
             }

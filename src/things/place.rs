@@ -184,7 +184,10 @@ fn content(text: &str) -> u64 {
 struct Here {
     ids: HashMap<(String, String, String), Uuid>,
     contents: HashMap<(String, String, u64), Uuid>,
+    samples: BTreeMap<(Uuid, String), Vec<(Record, EntityType)>>,
 }
+
+const SAMPLES_OF_A_DELIVERY: usize = 9;
 
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
@@ -435,6 +438,17 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             }
         }
         drop(features);
+        if let Some(shortfall) = placement.shortfall(&setting.site.crs) {
+            if !request.incomplete {
+                report["placed"] = json!(0);
+                report["held_back"] = json!(format!("{} {shortfall} {}",
+                    tr("Niet geplaatst, omdat het correctiegrid voor de juiste plek er niet is; anders staat deze levering straks naast wat later wel met het grid komt.", "Not placed, because the correction grid for the right position is not here; this delivery would otherwise stand beside what later does arrive with the grid."),
+                    tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
+                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+                continue;
+            }
+            report["without_grid"] = json!(shortfall);
+        }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
         for (what, n) in reached {
             report[what] = json!(n);
@@ -506,7 +520,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
 
 impl Prepared {
     pub fn incomplete(&self) -> Vec<String> {
-        self.deliveries.iter().filter(|d| !d.header.complete && !d.things.is_empty()).flat_map(|d| d.report["short"].as_array().cloned().unwrap_or_default()).filter_map(|s| s.as_str().map(str::to_owned)).collect()
+        self.deliveries.iter().filter(|d| !d.things.is_empty()).flat_map(|d| {
+            let short = if d.header.complete { Vec::new() } else { d.report["short"].as_array().cloned().unwrap_or_default() };
+            short.into_iter().chain([d.report["without_grid"].clone()])
+        }).filter_map(|s| s.as_str().map(str::to_owned)).collect()
     }
 }
 
@@ -536,6 +553,12 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
         let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
         if let Read::Thing(r) = Record::decode(data) {
             let kind = without_revision(&r.kind).to_string();
+            if let Some(o) = r.origin.as_ref().filter(|_| r.layer_of(super::change::SHAPE).is_none_or(|l| l == Layer::Supplied)) {
+                let samples = found.samples.entry((o.delivery, o.layer.clone())).or_default();
+                if samples.len() < SAMPLES_OF_A_DELIVERY {
+                    samples.push((r.clone(), e.clone()));
+                }
+            }
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {
@@ -598,6 +621,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     p.timings.insert("dedup_ms", t0.elapsed().as_millis() as u64);
+    let elsewhere = super::update::placed_by_another_conversion(&here.samples, &earlier)?;
     let placed: usize = p.deliveries.iter().map(|d| d.things.len()).sum();
     let already: usize = found.values().sum();
     let mut report = json!({
@@ -606,6 +630,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "already": already,
         "already_from": already_from(found, &earlier),
         "again": again,
+        "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
         "layers": p.deliveries.iter().map(|d| d.report.clone()).collect::<Vec<_>>(),
@@ -833,6 +858,12 @@ pub fn says(report: &Json) -> String {
         if datum["differs"].as_u64().unwrap_or(0) + datum["missing"].as_u64().unwrap_or(0) > 0 {
             parts.push(format!("{} {} {}, {} {}", tr("hoogtes:", "elevations:"), datum["differs"], tr("in een ander peil dan het project", "in another datum than the project's"), datum["missing"], tr("zonder peil", "without datum")));
         }
+    }
+    for old in report["elsewhere"].as_array().into_iter().flatten() {
+        parts.push(format!("{} {}: {} {} {}; {}", tr("let op,", "note,"), old["layer"].as_str().unwrap_or(""),
+            tr("eerder geplaatst en staat ongeveer", "placed earlier and stands about"), super::update::metres(old["metres"].as_f64().unwrap_or(0.0)),
+            tr("naast de plek volgens de omzetting van nu", "from its position by the conversion of now"),
+            tr("GIS_UPDATE zet het recht", "GIS_UPDATE puts it right")));
     }
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));

@@ -289,6 +289,70 @@ fn olds(here: &Here, members: &[usize], layer: &str, site: &Site, fallback_crs: 
     Ok(out)
 }
 
+const STANDS_ELSEWHERE_METRES: f64 = 0.01;
+const ANOTHER_PROJECT_LOCATION_METRES: f64 = 100.0;
+
+fn drawn_points(e: &EntityType) -> Vec<[f64; 2]> {
+    match e {
+        EntityType::Point(p) => vec![[p.location.x, p.location.y]],
+        EntityType::Circle(c) => vec![[c.center.x, c.center.y]],
+        EntityType::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+        EntityType::LwPolyline(p) => p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn points_of(shape: &Shape) -> Vec<[f64; 2]> {
+    match shape {
+        Shape::Point(p) => vec![*p],
+        Shape::Lines(lines) => lines.concat(),
+        Shape::Areas(polygons) => polygons.concat().concat(),
+    }
+}
+
+fn stands_apart(drawn: &[[f64; 2]], now: &[[f64; 2]], metres: f64) -> Option<f64> {
+    let between = |p: &[f64; 2], q: &[f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) * metres;
+    let nearest = |p: &[f64; 2]| now.iter().map(|q| between(p, q)).min_by(f64::total_cmp);
+    let to_any_corner = drawn.iter().filter_map(nearest).min_by(f64::total_cmp)?;
+    let corner_by_corner = drawn.iter().zip(now).map(|(p, q)| between(p, q)).min_by(f64::total_cmp).filter(|_| drawn.len() == now.len());
+    let apart = if to_any_corner < STANDS_ELSEWHERE_METRES { to_any_corner } else { corner_by_corner.unwrap_or(to_any_corner) };
+    (STANDS_ELSEWHERE_METRES..ANOTHER_PROJECT_LOCATION_METRES).contains(&apart).then_some(apart)
+}
+
+pub(crate) fn placed_by_another_conversion(samples: &BTreeMap<(Uuid, String), Vec<(Record, EntityType)>>, headers: &HashMap<Uuid, originals::Header>) -> Result<Vec<(String, f64)>, String> {
+    let (Some(site), Some(target)) = (bridge::site(), bridge::target()) else { return Ok(Vec::new()) };
+    let kinds = copies::kinds()?;
+    let forms = copies::forms_of(bridge::xrecords_list(&path(copies::FORM_PATH))?, &kinds);
+    let metres = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
+    let mut found: BTreeMap<String, f64> = BTreeMap::new();
+    for ((delivery, layer), things) in samples {
+        let Some(header) = headers.get(delivery).filter(|h| !h.crs.is_empty()) else { continue };
+        let Some(form) = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form) else { continue };
+        let placement = Placement::start();
+        let Ok(transform) = form.placing(layer, &placement, header.crs.as_str().into(), &site.crs) else { continue };
+        let mut apart = Vec::new();
+        for (record, entity) in things {
+            let Some(row) = record.origin.as_ref().map(|o| o.row) else { continue };
+            let Some((_, entries)) = bridge::xrecords_read(&originals::path(delivery), &[&originals::row_name(originals::row_of(row))])?.into_iter().next() else { continue };
+            let Some((_, feature)) = originals::read_row(&entries)?.into_iter().nth(row as usize % originals::ROWS) else { continue };
+            let feature = [serde_json::from_str(&feature).unwrap_or(Json::Null)];
+            let outcome = meaning::objects(form, layer, &kinds, &feature)?;
+            let now: Vec<[f64; 2]> = outcome.things.iter().filter_map(|t| compare::shape_of(t, &|x, y| transform.apply([x, y])).ok()).flat_map(|s| points_of(&s)).collect();
+            let drawn: Vec<[f64; 2]> = drawn_points(entity).into_iter().map(|p| site.from_drawing(p, target.unit_factor)).collect();
+            if !drawn.is_empty() && !now.is_empty() {
+                apart.push(stands_apart(&drawn, &now, metres).unwrap_or(0.0));
+            }
+        }
+        apart.sort_by(f64::total_cmp);
+        let middle = apart.get(apart.len() / 2).copied().unwrap_or(0.0);
+        if middle > 0.0 && placement.shortfall(&site.crs).is_none() {
+            let held = found.entry(format!("{} · {layer}", form.id)).or_default();
+            *held = held.max(middle);
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
 fn conflicts(t: &Thing, r: &Record, d: &Difference) -> Vec<Conflict> {
     let mut out = Vec::new();
     for (property, _, now) in &d.properties {
@@ -443,6 +507,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 shapes.push(shape.clone());
                 news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape });
             }
+            if let Some(shortfall) = placement.shortfall(&site.crs) {
+                return Err(format!("{form_id} · {shortfall}"));
+            }
             let clock = Instant::now();
             let old_list = olds(&here, list, layer, &site, &crs_new)?;
             *timings.entry("delivery_ms").or_default() += clock.elapsed().as_millis() as u64;
@@ -465,6 +532,23 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 return Err(format!("{form_id} · {} {crs_new}. {}", tr("de bron levert nu coördinaten die alle objecten honderden meters verschuiven; waarschijnlijk in een ander stelsel dan het formulier zegt:", "the source now delivers coordinates that shift every object by hundreds of metres; probably in another coordinate system than the form says:"), tr("Pas het stelsel in het formulier aan.", "Correct the coordinate system in the form.")));
             }
             let borders = Borders::new(&site, here.unit_factor);
+            let mut set_right: Vec<f64> = Vec::new();
+            for (i, j, d) in &mut c.pairs {
+                let t = &here.things[old_list[*i].index];
+                if d.moved.is_some() || t.record.as_ref().is_none_or(|r| shape_is_mine(t, r).is_some()) {
+                    continue;
+                }
+                let drawn: Vec<[f64; 2]> = t.parts.iter().filter_map(|p| here.entity(&p.handle)).flat_map(drawn_points).map(|p| site.from_drawing(p, here.unit_factor)).collect();
+                if let Some(m) = stands_apart(&drawn, &points_of(&shapes[*j]), metres_per_unit) {
+                    d.moved = Some(Moved::By(m));
+                    set_right.push(m);
+                }
+            }
+            if let Some(most) = set_right.iter().copied().max_by(f64::total_cmp) {
+                notes.push(format!("{form_id}: {} {} {}. {}", objects(set_right.len()),
+                    tr("zijn eerder met een andere omzetting geplaatst en staan naast de plek van nu, tot", "were placed earlier by another conversion and stand away from their position of now, by up to"), metres(most),
+                    tr("De bron heeft ze niet verplaatst; overnemen zet ze recht.", "The source did not move them; taking the change puts them right.")));
+            }
             let in_the_area = |shape: &Shape| borders.meets_any(&areas, &placed_of(shape, borders.site, borders.unit));
             let promise = meaning_of.proven_complete();
             let mut items = Vec::new();
@@ -678,7 +762,7 @@ fn exact(n: f64) -> String {
     if language() == "en" { text } else { text.replace('.', ",") }
 }
 
-fn metres(m: f64) -> String {
+pub(crate) fn metres(m: f64) -> String {
     format!("{} m", views::fixed(m, if m < 1.0 { 2 } else { 1 }, language()))
 }
 
@@ -1457,7 +1541,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
-        let transform = form.placing(&layer, &Placement::default(), crs.as_str().into(), &site.crs)?;
+        let transform = form.placing(&layer, &Placement::start(), crs.as_str().into(), &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
