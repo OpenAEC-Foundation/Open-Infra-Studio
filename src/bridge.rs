@@ -1591,15 +1591,17 @@ pub fn index_read() -> Vec<(String, String, Vec<Handle>)> {
         return Vec::new();
     };
     let mut out: Vec<(String, String, Vec<Handle>)> = Vec::new();
+    let mut places: HashMap<(String, String), usize> = HashMap::new();
     for e in entries {
         let XRecordValue::String(s) = e.value else { continue };
         let mut parts = s.splitn(3, '\t');
         let (Some(kind), Some(key), Some(list)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let hs: Vec<Handle> = list.split(' ').filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect();
-        match out.iter_mut().find(|(k, n, _)| k == kind && n == key) {
-            Some((_, _, v)) => v.extend(hs),
-            None => out.push((kind.to_string(), key.to_string(), hs)),
-        }
+        let hs = list.split(' ').filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from);
+        let at = *places.entry((kind.to_string(), key.to_string())).or_insert_with(|| {
+            out.push((kind.to_string(), key.to_string(), Vec::new()));
+            out.len() - 1
+        });
+        out[at].2.extend(hs);
     }
     out
 }
@@ -1636,19 +1638,7 @@ fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
         }
         None => all.push((kind.to_string(), key.to_string(), handles.to_vec())),
     }
-    let mut entries = Vec::new();
-    for (k, n, hs) in &all {
-        let mut seen = HashSet::new();
-        let list: Vec<String> = hs.iter().filter(|h| seen.insert(**h)).map(|h| format!("{:X}", u64::from(*h))).collect();
-        for chunk in list.chunks(200) {
-            entries.push(XRecordEntry::string(1, format!("{k}\t{n}\t{}", chunk.join(" "))));
-        }
-    }
-    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: INDEX_RECORD.into(), entries: entries.clone() };
-    if !matches!(request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: INDEX_RECORD.into(), entries });
-    }
+    index_store(&all);
 }
 
 pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
@@ -1658,9 +1648,10 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     let _ = in_step(|| {
         let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut all = index_read();
-        for (key, handles) in keys {
-            all.retain(|(k, n, _)| !(k == kind && n == key));
-            if !handles.is_empty() {
+        let latest: HashMap<&str, usize> = keys.iter().enumerate().map(|(i, (key, _))| (key.as_str(), i)).collect();
+        all.retain(|(k, n, _)| k != kind || !latest.contains_key(n.as_str()));
+        for (i, (key, handles)) in keys.iter().enumerate() {
+            if latest[key.as_str()] == i && !handles.is_empty() {
                 all.push((kind.to_string(), key.clone(), handles.clone()));
             }
         }
@@ -3037,6 +3028,10 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
     feed(&serde_json::to_value(entity).unwrap_or_default(), &mut hash);
     hash
+}
+
+pub(crate) fn entities_together(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
+    entities_bounded(&handles.iter().map(|h| (*h, 2000)).collect::<Vec<_>>())
 }
 
 fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {

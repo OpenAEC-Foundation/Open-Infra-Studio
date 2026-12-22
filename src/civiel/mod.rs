@@ -177,17 +177,35 @@ impl Ctx {
 }
 
 pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    read_document(needs, extra, true)
+    drawing(needs, extra).map(|d| d.doc)
 }
 
 pub(crate) fn document_without_selection(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    read_document(needs, extra, false)
+    match bridge::view() {
+        Some(doc) => Ok(doc),
+        None => read_parts(needs, extra, false),
+    }
 }
 
-fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    if let Some(doc) = bridge::view() {
-        return Ok(doc);
+pub(crate) struct Drawing {
+    pub doc: ocs_plugin_api::host::codec::CadDocument,
+    complete: bool,
+}
+
+pub(crate) fn drawing(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<Drawing, String> {
+    match bridge::view() {
+        Some(doc) => Ok(Drawing { doc, complete: true }),
+        None => read_parts(needs, extra, true).map(|doc| Drawing { doc, complete: false }),
     }
+}
+
+impl Drawing {
+    pub(crate) fn missing_in(&self, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+        if self.complete { Ok(ocs_plugin_api::host::codec::CadDocument::new()) } else { read_area(&self.doc, area) }
+    }
+}
+
+fn read_parts(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut small: Vec<ocs_plugin_api::host::codec::Handle> = extra.to_vec();
     if selection {
         small.extend(bridge::selection().unwrap_or_default());
@@ -231,7 +249,7 @@ fn terrain_objects() -> Result<Vec<EntityType>, String> {
     Ok(out)
 }
 
-pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut out = ocs_plugin_api::host::codec::CadDocument::new();
     for kind in ["LWPOLYLINE", "POLYLINE2D", "POLYLINE3D", "LINE", "POINT"] {
         let query = serde_json::json!({"type": kind, "xdata_app": bridge::XDATA_APP, "bounds": area});
