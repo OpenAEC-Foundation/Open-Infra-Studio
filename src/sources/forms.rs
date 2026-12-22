@@ -170,7 +170,7 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
         let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| meaning::names(&expected.id, id))) else {
             return at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into());
         };
-        let to_sample = match form.placing(layer, &Placement::default(), &delivered[layer], &sample.crs) {
+        let to_sample = match form.placing(layer, &Placement::default(), delivered[layer].as_str().into(), &sample.crs) {
             Ok(transformer) => transformer,
             Err(why) => return at(why),
         };
@@ -184,7 +184,7 @@ fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area)
     let delivered = delivery.crs.as_str();
     let [w, s, e, n] = project.bbox;
     let centre = Transformer::new(&project.crs, delivered).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0])).ok();
-    let certainty = form.placing(layer, &Placement::default(), delivered, &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
+    let certainty = form.placing(layer, &Placement::default(), delivery.served(), &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
         Some(Ok(_)) => {
             t.rounded_to(fetch::rounding(&delivery.features, delivered));
             t.accuracy()
@@ -965,7 +965,7 @@ fn kinds_answer() -> Json {
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
-                "shape": {"accuracy": "metres within which a level or datum holds; required for a level", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
+                "shape": {"accuracy": "metres within which a level, datum or position holds; required for a level. For a position people see it, on top of the conversion's own accuracy: widen it when the data could also be in a neighbouring system", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
                 "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>, or a supplier's own datum as the claim writes it", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>", "at": "[x, y] in the CRS of sample; needed where against.datum is another than the claimed one: the check then converts the reference by the published conversion at that place"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
                 "recomputed": "the check recomputes rows and points. For position: at least 20 points, 80% within expect metres after undoing published_by, while copied numbers and the usual conversion fit at most half as well. For rows: at least 20, 80% within expect, every other length unit and every alternative at most half as good. For a missing value (properties.<name>.missing): at least 20 rows holding it and 20 holding other values; the others fit 80% within expect, the missing value at most half as well. Each marker with 20 rows or more is judged alone. A marker that means empty only together with another field is {\"value\": 0, \"where\": {\"other_field\": [0, 0]}} (from and to) or {\"other_field\": [\"a text\", null]}, null meaning empty; give only its rows where that holds. Without rows it tests what the sample itself shows: a size against the kind's plausible range, the line's start by where neighbouring lines meet",
             },

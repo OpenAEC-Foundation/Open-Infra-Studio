@@ -386,7 +386,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
-        let transform = request.form.placing(layer, &placement, &delivery.crs, &setting.site.crs)?;
+        let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
@@ -450,6 +450,19 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             }
         }
         drop(features);
+        let mut routes_without_grid = Vec::new();
+        if let Some(shortfall) = placement.shortfall(&setting.site.crs) {
+            if !request.incomplete {
+                report["placed"] = json!(0);
+                report["held_back"] = json!(format!("{} {shortfall} {}",
+                    tr("Niet geplaatst, omdat het correctiegrid voor de juiste plek er niet is; anders staat deze levering straks naast wat later wel met het grid komt.", "Not placed, because the correction grid for the right position is not here; this delivery would otherwise stand beside what later does arrive with the grid."),
+                    tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
+                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+                continue;
+            }
+            report["without_grid"] = json!(shortfall);
+            routes_without_grid.extend(placement.routes());
+        }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
         for (what, n) in reached {
             report[what] = json!(n);
@@ -483,12 +496,13 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
             report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
         }
-        let accuracy = transform.accuracy();
-        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if accuracy.metres() == 0.0 {
+        let accuracy = request.form.accuracy(layer, transform.accuracy());
+        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
-            accuracy.describe()
+            transform.accuracy().describe()
         });
+        let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
             "metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
             "says": position,
@@ -512,6 +526,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             crs: delivery.crs.clone(),
             quality: request.form.meaning(layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
             position,
+            routes_without_grid,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
@@ -524,7 +539,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
 
 impl Prepared {
     pub fn incomplete(&self) -> Vec<String> {
-        self.deliveries.iter().filter(|d| !d.header.complete && !d.things.is_empty()).flat_map(|d| d.report["short"].as_array().cloned().unwrap_or_default()).filter_map(|s| s.as_str().map(str::to_owned)).collect()
+        self.deliveries.iter().filter(|d| !d.things.is_empty()).flat_map(|d| {
+            let short = if d.header.complete { Vec::new() } else { d.report["short"].as_array().cloned().unwrap_or_default() };
+            short.into_iter().chain([d.report["without_grid"].clone()])
+        }).filter_map(|s| s.as_str().map(str::to_owned)).collect()
     }
 }
 
@@ -582,6 +600,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
     let here = here(&doc, &p.form, &earlier);
+    let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
     let again = p.again;
@@ -624,6 +643,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "already": already,
         "already_from": already_from(found, &earlier),
         "again": again,
+        "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
         "layers": p.deliveries.iter().map(|d| d.report.clone()).collect::<Vec<_>>(),
@@ -866,6 +886,12 @@ pub fn says(report: &Json) -> String {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
+    }
+    for old in report["elsewhere"].as_array().into_iter().flatten() {
+        parts.push(format!("{} {}: {} {} {}; {}", tr("let op,", "note,"), old["layer"].as_str().unwrap_or(""),
+            tr("eerder geplaatst en staat ongeveer", "placed earlier and stands about"), super::update::metres(old["metres"].as_f64().unwrap_or(0.0)),
+            tr("naast de plek volgens de omzetting van nu", "from its position by the conversion of now"),
+            tr("GIS_UPDATE zet het recht", "GIS_UPDATE puts it right")));
     }
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
     let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();

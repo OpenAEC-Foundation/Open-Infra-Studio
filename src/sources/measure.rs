@@ -288,6 +288,9 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
             };
             match fit {
                 Ok(fit) => {
+                    if let Some(within) = measured.accuracy.filter(|within| claim == "position" && *within < fit.resolution) {
+                        return fail(format!("{part}: {} {within} m, {} {} m", tr("het formulier zegt", "the form says"), tr("de punten onderscheiden maar", "the points resolve only"), fit.resolution));
+                    }
                     let alike = fit.alike.map(|other| format!("; {} {other}", tr("binnen deze meting niet te onderscheiden van:", "within this measurement not to be told apart from:"))).unwrap_or_default();
                     said.push(format!("{part}: {} {}, {} {:.3} m{alike}", percent(fit.share), tr("past", "fits"), tr("mediaan", "median"), fit.median));
                     recomputed = true;
