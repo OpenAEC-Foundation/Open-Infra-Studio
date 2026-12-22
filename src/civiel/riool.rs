@@ -3236,10 +3236,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             system: own_system(e),
         });
     }
+    raw_puts.sort_by_key(|p| p.who.1.is_none());
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum End {
         Raw(usize),
         Old(usize, usize),
+        Undrawn(usize),
     }
     fn namespace(uri: &str) -> Option<&str> {
         let separator = uri.find('#').or_else(|| uri.rfind('/'))?;
@@ -3265,15 +3267,35 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             if a != b {
                 return (a.ends_with('#') && b.ends_with('#')).then_some(false);
             }
-            self.system.zip(other.system).is_none_or(|(a, b)| a == b).then_some(true)
+            self.fits_system(other).then_some(true)
+        }
+
+        fn fits_system(&self, other: &Origin<'_>) -> bool {
+            self.system.zip(other.system).is_none_or(|(a, b)| a == b)
+        }
+
+        fn home(&self) -> (Option<Stelsel>, Option<String>) {
+            match self.network {
+                Some(network) => (None, Some(network.to_string())),
+                None => (self.system, self.namespace.map(str::to_string)),
+            }
         }
     }
     struct Manhole<'a> {
         end: End,
+        source: Option<&'a str>,
         name: Option<&'a str>,
         xy: Metric,
         origin: Origin<'a>,
         pipes: Vec<Origin<'a>>,
+    }
+    impl Manhole<'_> {
+        fn is_same_as(&self, other: &Manhole<'_>) -> bool {
+            self.xy.distance(other.xy) < 0.01
+                && self.name.zip(other.name).is_none_or(|(a, b)| a == b)
+                && self.source.zip(other.source).is_none_or(|(a, b)| a == b)
+                && self.origin.same_as(&other.origin).unwrap_or_else(|| self.origin.fits_system(&other.origin))
+        }
     }
     struct PipeEnd<'a> {
         id: Option<uuid::Uuid>,
@@ -3297,6 +3319,24 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             vote(name) + place + vote(origin)
         }
     }
+    struct Undrawn {
+        id: Option<uuid::Uuid>,
+        name: Option<String>,
+        xy: Metric,
+        home: (Option<Stelsel>, Option<String>),
+    }
+    impl Undrawn {
+        fn is_same_as(&self, other: &Undrawn) -> bool {
+            if let Some((a, b)) = self.id.zip(other.id) {
+                return a == b;
+            }
+            self.home == other.home
+                && match self.name.as_ref().zip(other.name.as_ref()) {
+                    Some((a, b)) => a == b,
+                    None => self.xy.distance(other.xy) < 0.01,
+                }
+        }
+    }
     #[derive(Default)]
     struct Manholes<'a> {
         all: Vec<Manhole<'a>>,
@@ -3314,14 +3354,22 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             self.all.push(manhole);
         }
 
+        fn near(&self, at: Metric) -> impl Iterator<Item = usize> + '_ {
+            let [x, y] = at.metres().map(|v| v.floor() as i64);
+            (x - 1..=x + 1).flat_map(move |x| (y - 1..=y + 1).map(move |y| (x, y))).filter_map(|cell| self.cells.get(&cell)).flatten().copied()
+        }
+
+        fn same_as(&self, manhole: &Manhole<'_>) -> Option<End> {
+            self.near(manhole.xy).map(|i| &self.all[i]).find(|m| m.is_same_as(manhole)).map(|m| m.end)
+        }
+
         fn at(&self, pipe: &PipeEnd<'_>) -> Result<Option<End>, String> {
             if let Some(id) = pipe.id {
                 return Ok(self.by_id.get(&id).copied());
             }
-            let [x, y] = pipe.xy.metres().map(|v| v.floor() as i64);
-            let around = (x - 1..=x + 1).flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y))).filter_map(|cell| self.cells.get(&cell)).flatten().filter(|&&i| pipe.name.is_none() || self.all[i].name.is_none());
-            let named = pipe.name.and_then(|name| self.by_name.get(name)).into_iter().flatten();
-            let candidates: Vec<(i32, &Manhole)> = around.chain(named).map(|&i| (pipe.votes_for(&self.all[i]), &self.all[i])).filter(|(votes, _)| *votes > 0).collect();
+            let around = self.near(pipe.xy).filter(|&i| pipe.name.is_none() || self.all[i].name.is_none());
+            let named = pipe.name.and_then(|name| self.by_name.get(name)).into_iter().flatten().copied();
+            let candidates: Vec<(i32, &Manhole)> = around.chain(named).map(|i| (pipe.votes_for(&self.all[i]), &self.all[i])).filter(|(votes, _)| *votes > 0).collect();
             let most = candidates.iter().map(|(votes, _)| *votes).max();
             let best: Vec<&Manhole> = candidates.into_iter().filter(|(votes, _)| Some(*votes) == most).map(|(_, m)| m).collect();
             if let (Some(name), true) = (pipe.name, best.iter().filter(|m| m.name.is_some()).count() > 1) {
@@ -3339,30 +3387,17 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         stelsel: Stelsel,
         labels: Vec<String>,
         net: Net,
-        raw: Vec<Option<usize>>,
-        homes: Vec<Option<String>>,
-        ends: Vec<(Option<uuid::Uuid>, Option<String>)>,
+        at: HashMap<End, usize>,
         puts: Vec<Option<Who>>,
         pipes: Vec<Option<Who>>,
         auto: Vec<bool>,
         given: Vec<usize>,
         estimated: Vec<usize>,
         earlier: Vec<usize>,
-        at_earlier: HashMap<(usize, usize), usize>,
     }
     let existing = lees(&doc, &ctx);
     let who_of = |h: Option<Handle>| h.map(|h| (ids.get(h).object, ids.source(h).map(str::to_string)));
     let mut manholes = Manholes::default();
-    for (i, p) in raw_puts.iter().enumerate() {
-        manholes.by_id.entry(p.who.0).or_insert(End::Raw(i));
-        manholes.add(Manhole {
-            end: End::Raw(i),
-            name: Some(p.naam.as_str()).filter(|n| !n.is_empty()),
-            xy: p.xy,
-            origin: Origin { system: p.system, network: p.network.as_deref(), namespace: p.who.1.as_deref().and_then(namespace) },
-            pipes: Vec::new(),
-        });
-    }
     for (n, g) in existing.iter().enumerate() {
         let mut pipes = vec![Vec::new(); g.net.putten.len()];
         for (l, h) in g.net.leidingen.iter().zip(&g.leiding_handles) {
@@ -3377,8 +3412,25 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             manholes.by_id.entry(ids.get(h).object).or_insert(end);
             let origin = Origin { system: Some(p.stelsel), network: p.stelsel_iri.as_deref(), namespace: ids.source(h).and_then(namespace) };
             if ids.source(h).is_some() || origin.is_known() || pipes.iter().any(Origin::is_known) {
-                manholes.add(Manhole { end, name: Some(p.gwsw_naam()), xy: p.xy, origin, pipes });
+                manholes.add(Manhole { end, source: ids.source(h), name: Some(p.gwsw_naam()), xy: p.xy, origin, pipes });
             }
+        }
+    }
+    let mut drawn_again = Vec::new();
+    for (i, p) in raw_puts.iter().enumerate() {
+        let manhole = Manhole {
+            end: End::Raw(i),
+            source: p.who.1.as_deref(),
+            name: Some(p.naam.as_str()).filter(|n| !n.is_empty()),
+            xy: p.xy,
+            origin: Origin { system: p.system, network: p.network.as_deref(), namespace: p.who.1.as_deref().and_then(namespace) },
+            pipes: Vec::new(),
+        };
+        let same = manholes.same_as(&manhole);
+        manholes.by_id.entry(p.who.0).or_insert(same.unwrap_or(manhole.end));
+        match same {
+            Some(end) => drawn_again.push((end, p.handle)),
+            None => manholes.add(manhole),
         }
     }
     let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
@@ -3397,31 +3449,38 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let (a, b) = (root(joined, a), root(joined, b));
         joined[a.max(b)] = a.min(b);
     }
-    let mut first_at: HashMap<(Option<End>, Option<uuid::Uuid>), usize> = HashMap::new();
-    let mut pipe_ends: Vec<(usize, [Option<End>; 2], [Option<uuid::Uuid>; 2])> = Vec::new();
-    for (group, e) in pipe_ents.iter().enumerate() {
+    let mut first_at = HashMap::new();
+    let mut undrawn: Vec<Undrawn> = Vec::new();
+    let mut pipe_ends: Vec<[End; 2]> = Vec::new();
+    for e in &pipe_ents {
         let v = vertices(e);
         let system = stelsel_of(e);
         let home = network(e);
         let origin = Origin { system: Some(system), network: home.as_deref(), namespace: ids.source(e.common().handle).and_then(namespace) };
-        let ids = [end_id(e, "beginpunt_id"), end_id(e, "eindpunt_id")];
-        let end_at = |name: &str, id, at| manholes.at(&PipeEnd { id, name: data_value(e, name).as_deref(), xy: ctx.metric_at(at), origin });
-        let ends = [end_at("beginpunt", ids[0], v[0].0)?, end_at("eindpunt", ids[1], v[v.len() - 1].0)?];
+        let mut end_at = |name: &str, id: &str, at| -> Result<End, String> {
+            let (id, name, xy) = (end_id(e, id), data_value(e, name), ctx.metric_at(at));
+            if let Some(end) = manholes.at(&PipeEnd { id, name: name.as_deref(), xy, origin })? {
+                return Ok(end);
+            }
+            let node = Undrawn { id, name, xy, home: origin.home() };
+            let i = undrawn.iter().position(|u| u.is_same_as(&node)).unwrap_or(undrawn.len());
+            match undrawn.get_mut(i) {
+                Some(known) => {
+                    known.id = known.id.or(node.id);
+                    known.name = known.name.take().or(node.name);
+                }
+                None => undrawn.push(node),
+            }
+            Ok(End::Undrawn(i))
+        };
+        let ends = [end_at("beginpunt", "beginpunt_id", v[0].0)?, end_at("eindpunt", "eindpunt_id", v[v.len() - 1].0)?];
         groups.push((system, origin.network.or(origin.namespace).map(str::to_string)));
-        pipe_ends.push((group, ends, ids));
+        pipe_ends.push(ends);
     }
-    for (group, ends, ids) in &pipe_ends {
-        let group = *group;
-        for (end, id) in ends.iter().zip(*ids) {
-            let node = match (*end, id) {
-                (Some(e), _) => (Some(e), None),
-                (None, Some(id)) => (None, Some(id)),
-                _ => continue,
-            };
-            let other = *first_at.entry(node).or_insert(group);
+    for (group, ends) in pipe_ends.iter().enumerate() {
+        for end in ends {
+            let other = *first_at.entry(*end).or_insert(group);
             join(&mut joined, group, other);
-        }
-        for end in ends.iter().flatten() {
             if let End::Old(n, _) = *end {
                 let other = *earlier_groups.entry(n).or_insert(group);
                 join(&mut joined, group, other);
@@ -3450,9 +3509,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         }
         unique
     };
-    for (e, (group, ends, ids)) in pipe_ents.iter().zip(pipe_ends) {
-        let v = vertices(e);
-        let (a, b) = (ctx.metric_at(v[0].0), ctx.metric_at(v[v.len() - 1].0));
+    for (group, (e, ends)) in pipe_ents.iter().zip(pipe_ends).enumerate() {
         let stelsel = stelsel_of(e);
         let design = designed(e);
         let key = network(e);
@@ -3460,7 +3517,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let at = match nets.iter().position(|t| t.group == together) {
             Some(i) => i,
             None => {
-                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), raw: Vec::new(), homes: Vec::new(), ends: Vec::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), estimated: Vec::new(), earlier: Vec::new(), at_earlier: HashMap::new() };
+                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), at: HashMap::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), estimated: Vec::new(), earlier: Vec::new() };
                 let mut merged: Vec<usize> = Vec::new();
                 for (&n, &g) in &earlier_groups {
                     if root(&mut joined, g) == together {
@@ -3482,10 +3539,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                             }
                             suffixed += 1;
                         }
-                        t.at_earlier.insert((n, k), t.net.putten.len());
-                        t.raw.push(None);
-                        t.homes.push(p.stelsel_iri.clone());
-                        t.ends.push((who.as_ref().map(|w| w.0), Some(p.gwsw_naam().to_string())));
+                        t.at.insert(End::Old(n, k), t.net.putten.len());
                         t.puts.push(who);
                         t.net.putten.push(p);
                     }
@@ -3510,47 +3564,31 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         if let Some(label) = data_value(e, "stelsel").filter(|l| !l.is_empty() && !taken.labels.contains(l)) {
             taken.labels.push(label);
         }
-        let mut find = |name: Option<String>, id: Option<uuid::Uuid>, end: Option<End>, at: Metric, t: &mut Taken| -> usize {
-            let raw = match end {
-                Some(End::Old(n, k)) => match t.at_earlier.get(&(n, k)) {
-                    Some(&i) => return i,
-                    None => None,
-                },
-                Some(End::Raw(i)) => Some(i),
-                None => None,
-            };
-            if let Some(i) = t.raw.iter().position(|r| r.is_some() && *r == raw) {
+        let mut find = |end: End, t: &mut Taken| -> usize {
+            if let Some(&i) = t.at.get(&end) {
                 return i;
             }
-            let rebuilt = |i: usize| match (id, t.ends[i].0) {
-                (Some(a), Some(b)) => a == b,
-                (Some(_), None) | (None, Some(_)) => false,
-                (None, None) => {
-                    t.homes[i] == key
-                        && match (&name, &t.ends[i].1) {
-                            (Some(a), Some(b)) => a == b,
-                            _ => t.net.putten[i].xy.distance(at) < 0.01,
-                        }
-                }
-            };
-            if raw.is_none() {
-                if let Some(i) = (t.at_earlier.len()..t.net.putten.len()).find(|&i| t.raw[i].is_none() && rebuilt(i)) {
-                    return i;
-                }
-            }
-            let (naam, xy, mv, maat, put_design, put_who, home, system) = match raw.map(|i| &raw_puts[i]) {
-                Some(r) => {
+            let (naam, xy, mv, maat, put_design, put_who, home, system) = match end {
+                End::Raw(i) => {
+                    let r = &raw_puts[i];
                     used.insert(r.handle);
                     (r.naam.clone(), r.xy, r.maaiveld, r.maat, r.design, Some(r.who.clone()), r.network.clone(), r.system.unwrap_or(stelsel))
                 }
-                None => (name.clone().unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1)), at, None, [1000.0, 0.0], design, id.map(|id| (id, None)), key.clone(), stelsel),
+                End::Undrawn(i) => {
+                    let u = &undrawn[i];
+                    (u.name.clone().unwrap_or_else(|| format!("K{}", t.net.putten.len() + 1)), u.xy, None, [1000.0, 0.0], design, u.id.map(|id| (id, None)), key.clone(), stelsel)
+                }
+                End::Old(..) => unreachable!("an earlier sewer is copied whole before its pipes are joined"),
+            };
+            let numbered = match end {
+                End::Undrawn(i) => undrawn[i].name.is_some(),
+                _ => !naam.is_empty(),
             };
             let unique = unique(&t.net, &naam);
             let renamed = unique != naam;
             suffixed += usize::from(renamed);
             let mut p = Put::new(unique, xy, system, maat);
-            let supplied = !naam.is_empty() && (raw.is_some() || name.is_some());
-            if supplied && (renamed || put_who.as_ref().is_none_or(|w| w.1.is_none())) {
+            if numbered && (renamed || put_who.as_ref().is_none_or(|w| w.1.is_none())) {
                 p.bron_naam = Some(naam);
             }
             p.maaiveld = mv;
@@ -3559,16 +3597,14 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             if p.maaiveld_vast {
                 p.maaiveld_referentie = HeightReference::nap();
             }
-            p.stelsel_iri = home.clone();
+            p.stelsel_iri = home;
             t.net.putten.push(p);
-            t.raw.push(raw);
-            t.homes.push(home);
-            t.ends.push((id, name));
+            t.at.insert(end, t.net.putten.len() - 1);
             t.puts.push(put_who);
             t.net.putten.len() - 1
         };
-        let mut van = find(data_value(e, "beginpunt"), ids[0], ends[0], a, taken);
-        let mut naar = find(data_value(e, "eindpunt"), ids[1], ends[1], b, taken);
+        let mut van = find(ends[0], taken);
+        let mut naar = find(ends[1], taken);
         if van == naar {
             continue;
         }
@@ -3619,12 +3655,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         taken.pipes.push(Some(who(e)));
         used.insert(e.common().handle);
     }
+    used.extend(drawn_again.into_iter().filter(|(end, _)| nets.iter().any(|t| t.at.contains_key(end))).map(|(_, handle)| handle));
+    let raw_by_id: HashMap<uuid::Uuid, &Raw> = raw_puts.iter().map(|p| (p.who.0, p)).collect();
     let put_of_label = |e: &EntityType| -> Option<&Raw> {
-        if let Some(end) = manholes.by_id.get(&ids.get(e.common().handle).object) {
-            return match end {
-                End::Raw(i) => Some(&raw_puts[*i]),
-                End::Old(..) => None,
-            };
+        let id = ids.get(e.common().handle).object;
+        if raw_by_id.contains_key(&id) || manholes.by_id.contains_key(&id) {
+            return raw_by_id.get(&id).copied();
         }
         let (naam, home) = (data_value(e, "naam")?, network(e));
         let EntityType::Text(text) = e else { return None };
@@ -3649,7 +3685,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let mut sources = BTreeSet::<String>::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
     let mut joined_to = 0;
-    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, estimated, earlier, at_earlier, .. } in nets {
+    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, estimated, earlier, at, .. } in nets {
         let name = match earlier.first() {
             Some(&n) => existing[n].net.naam.clone(),
             None => {
@@ -3719,7 +3755,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             }
             let endpoint = |name: &str| {
                 old.net.putten.iter().position(|p| p.naam == name)
-                    .and_then(|k| at_earlier.get(&(n, k)).copied())
+                    .and_then(|k| at.get(&End::Old(n, k)).copied())
             };
             for frame in view.frames {
                 let path = frame.path(&net, endpoint, &mut warnings)?;
