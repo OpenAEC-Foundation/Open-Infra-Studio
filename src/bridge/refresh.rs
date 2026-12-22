@@ -271,9 +271,9 @@ impl Earlier {
         }
         let sized: Vec<(Handle, usize)> = recorded.iter().map(|recorded| (recorded.1, recorded.3)).collect();
         let now = entities_bounded(&sized)?;
-        Ok(recorded.into_iter().zip(now).filter_map(|((record, _, print, _, drawn_on, drawn_as, asked), now)| {
-            let now = now?;
-            let piece = Piece::of(&now);
+        let pieces = crate::parallel::map(&now, |now| now.as_ref().map(Piece::of));
+        Ok(recorded.into_iter().zip(now.into_iter().zip(pieces)).filter_map(|((record, _, print, _, drawn_on, drawn_as, asked), (now, piece))| {
+            let (now, piece) = (now?, piece?);
             let mine = piece.print != print
                 || drawn_on.as_ref().is_some_and(|layer| *layer != piece.layer)
                 || drawn_as.as_ref().is_some_and(|look| !look.matches(&piece.look));
@@ -778,12 +778,12 @@ impl ImportLayers {
         let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
         let mut imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
         let mut earlier = Earlier::all(&imports)?;
-        let arriving: Vec<Piece> = entities.iter().map(Piece::of).collect();
+        let arriving = crate::parallel::map(&entities, Piece::of);
         claim_older_looks(&mut earlier, &arriving);
         let relations = relations(&imports, &earlier, &arriving, delivery);
         let leaves = |old: &Old| matches!(old, Old::Replaced | Old::Gone);
         let mut decision = Rule::decide(&mut earlier, &relations, &entities, &arriving, delivery);
-        let leaving: Vec<_> = earlier.iter().zip(&decision.old).filter(|(_, old)| leaves(old)).map(|(old, _)| (old.handle(), None, old.now.clone())).collect();
+        let leaving: Vec<_> = earlier.iter().zip(&decision.old).filter(|(_, old)| leaves(old)).map(|(old, _)| ((old.handle(), (old.print, 0)), Links::of(&old.now))).collect();
         let linked = linked_elements(&leaving)?;
         if !linked.is_empty() {
             earlier.iter_mut().filter(|old| linked.contains(&old.handle())).for_each(|old| old.mine = true);
