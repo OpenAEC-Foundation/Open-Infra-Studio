@@ -1,5 +1,5 @@
 use std::cell::{Cell, OnceCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -150,6 +150,25 @@ pub struct ReadAgain {
     pub left_out_by_the_filter: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Copies {
+    pub copies: usize,
+    pub of: usize,
+    pub alike: Vec<Vec<String>>,
+}
+
+impl Copies {
+    pub fn are_too_many(&self) -> bool {
+        self.copies * 100 > self.of
+    }
+
+    pub fn says(&self) -> String {
+        format!("{} {} {} {}: {}", self.copies, tr("van de", "of the"), self.of,
+            tr("objecten zijn een kopie van een ander: dezelfde plek en dezelfde waarden onder een ander nummer, dus aantallen en lengtes worden te hoog", "objects are a copy of another: the same place and the same values under another identifier, so counts and lengths come out too high"),
+            self.alike.iter().map(|ids| ids.iter().take(3).cloned().collect::<Vec<_>>().join(" = ")).collect::<Vec<_>>().join("; "))
+    }
+}
+
 impl Repeats {
     pub fn is_a_wrong_identifier(&self) -> bool {
         self.too_many_objects > REPEATS_A_LAYER_MAY_HAVE && !self.on_different_objects.is_empty()
@@ -187,6 +206,7 @@ pub struct Look<'a> {
     pub form: &'a Form,
     pub layer: &'a str,
     pub offered: &'a Offered,
+    pub all_read: &'a [Json],
     pub sample: &'a [Json],
     pub area: &'a Area,
     pub key: Option<&'a str>,
@@ -403,7 +423,7 @@ impl Look<'_> {
         self.form.filter.iter().chain(self.form.layer(self.layer).into_iter().flat_map(|l| &l.filter))
     }
 
-    fn fields_that_drop_empty(&self) -> std::collections::BTreeSet<String> {
+    fn fields_that_drop_empty(&self) -> BTreeSet<String> {
         self.filters().filter(|f| f.op != Op::NotNull && !fetch::passes(f, &Json::Null)).map(|f| f.field.clone()).collect()
     }
 
@@ -577,12 +597,33 @@ impl Look<'_> {
         Some(Ok(again))
     }
 
+    pub fn copies(&self, meaning: &Meaning) -> Option<Copies> {
+        let rows: Vec<&Json> = self.all_read.iter().filter(|row| fetch::kept(self.form, self.layer, row)).collect();
+        let fields: BTreeSet<&String> = rows.iter().filter_map(|row| row["properties"].as_object()).flat_map(|p| p.keys()).collect();
+        let numbers_each_row = |field: &str| {
+            let values: BTreeSet<String> = rows.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect();
+            values.len() == rows.len()
+        };
+        let told = meaning.fields_told();
+        let only_numbers = |f: &String| meaning.identifier.contains(f) || self.offered.identifier.as_ref() == Some(f) || numbers_each_row(f);
+        let compared: Vec<&String> = fields.into_iter().filter(|f| told.contains(*f) || !only_numbers(f)).collect();
+        let mut alike: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in rows.iter().filter(|row| !row["geometry"].is_null()) {
+            let values: Vec<&Json> = compared.iter().map(|f| &row["properties"][f.as_str()]).collect();
+            let called = meaning.identifier.iter().filter_map(|f| meaning::text(if f == "@id" { &row["id"] } else { &row["properties"][f.as_str()] })).collect::<Vec<_>>().join("/");
+            alike.entry(format!("{} {}", row["geometry"], json!(values))).or_default().push(called);
+        }
+        let repeated: Vec<Vec<String>> = alike.into_values().filter(|ids| ids.len() > 1).collect();
+        let copies = repeated.iter().map(|ids| ids.len() - 1).sum();
+        (copies > 0).then(|| Copies { copies, of: rows.len(), alike: repeated.into_iter().take(REPEATS_SHOWN).collect() })
+    }
+
     pub fn on_each_other(&self) -> Option<String> {
         if self.kind.is_some_and(|k| k.text_only) {
             return None;
         }
-        let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.sample.len());
-        let rows: Vec<Json> = near.map_or(self.sample, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
+        let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.all_read.len());
+        let rows: Vec<Json> = near.map_or(self.all_read, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
         let things = meaning::objects(self.form, self.layer, super::forms::kinds(), &rows).ok()?.things;
         let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for thing in things.iter().filter(|t| !t.parts.is_empty()) {

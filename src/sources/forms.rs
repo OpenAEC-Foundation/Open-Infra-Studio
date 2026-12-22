@@ -10,7 +10,7 @@ use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
+use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
@@ -585,10 +585,8 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
     }
 }
 
-fn first_objects(request: Request) -> Result<fetch::Delivery, Fault> {
-    let mut delivery = fetch::fetch(request)?;
-    delivery.features.truncate(SAMPLE as usize);
-    Ok(delivery)
+fn first_of(read: &[Json]) -> Vec<Json> {
+    read.iter().take(SAMPLE as usize).cloned().collect()
 }
 
 fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
@@ -619,14 +617,15 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
-    let (sample_features, delivered_crs, updated) = {
-        first_objects(Request { form: &form, layer: &form.layers[0].name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled })
+    let (all_read, delivered_crs, updated) = {
+        fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled })
             .map(|d| {
                 let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
                 (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
             })
             .unwrap_or_else(|e| (Vec::new(), String::new(), Err(e.message())))
     };
+    let sample_features = first_of(&all_read);
     let mut evidence = Vec::new();
     let mut measured_here = Vec::new();
     let mut beyond_the_sample = Vec::new();
@@ -636,6 +635,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let mut left_out = Vec::new();
     let mut codes = Vec::new();
     let mut read_again = Vec::new();
+    let mut copies = Vec::new();
     let clock = beyond::Clock::started();
     let mut doubts = Vec::new();
     let mut extents = Vec::new();
@@ -664,13 +664,14 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         let described = server.describe().map_err(String::from);
         extents.push(described.as_ref().ok().and_then(|d| d.extent));
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
-        let sample_features = if layer.name == form.layers[0].name { sample_features.clone() } else {
+        let all_read = if layer.name == form.layers[0].name { all_read.clone() } else {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            first_objects(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled }).map(|d| d.features).unwrap_or_default()
+            fetch::fetch(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled }).map(|d| d.features).unwrap_or_default()
         };
+        let sample_features = first_of(&all_read);
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, clock: &clock, around: Default::default() };
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, all_read: &all_read, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, clock: &clock, around: Default::default() };
             let answers = look.answers(meaning);
             only_around_the_sample.extend(beyond::only_around(&answers));
             match look.left_out() {
@@ -682,6 +683,12 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
             doubts.extend(look.read_otherwise(&said));
             doubts.extend(look.standing_for_nothing(meaning));
             doubts.extend(look.on_each_other());
+            if let Some(found) = look.copies(meaning) {
+                if found.are_too_many() {
+                    failures.push(format!("identifier · {}", found.says()));
+                }
+                copies.push(json!({"layer": layer.name, "found": found}));
+            }
             codes.push(json!({"layer": layer.name, "codes": said}));
             let one_object_each = meaning.identity == form::Identity::StableAcrossDeliveries || !kind.is_some_and(|k| k.text_only);
             match look.repeats(meaning).filter(|_| one_object_each) {
@@ -811,6 +818,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         "left_out_by_the_filter": left_out,
         "codes": codes,
         "measured_rows_read_again": read_again,
+        "copies": copies,
         "coverage": covers,
         "doubts": doubts,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
