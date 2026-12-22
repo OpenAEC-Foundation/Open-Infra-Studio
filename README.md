@@ -486,7 +486,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
 | **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
-| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids | the most accurate datum transformation where it needs a grid |
+| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids, triangle files (JSON) of Norway and Finland | the most accurate datum transformation where it needs a grid |
 
 ### Not yet
 
