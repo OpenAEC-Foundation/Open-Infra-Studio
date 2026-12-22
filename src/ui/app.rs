@@ -1717,12 +1717,15 @@ impl App {
             }
         }
         let mut event = None;
+        let draws_area = self.tab == Tab::Location;
         group(ui, tr("Kaart", "Map"), |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::Button::image_and_text(icon("area"), tr("Gebied tekenen", "Draw area")).selected(self.map.area_mode))
-                    .on_hover_text(tr("Sleep op de kaart een rechthoek als importgebied (of houd Shift ingedrukt)", "Drag a rectangle on the map to set the import area (or hold Shift)"))
-                    .clicked()
-                    .then(|| self.map.area_mode = !self.map.area_mode);
+                if draws_area {
+                    ui.add(egui::Button::image_and_text(icon("area"), tr("Gebied tekenen", "Draw area")).selected(self.map.area_mode))
+                        .on_hover_text(tr("Sleep op de kaart een rechthoek als importgebied (of houd Shift ingedrukt)", "Drag a rectangle on the map to set the import area (or hold Shift)"))
+                        .clicked()
+                        .then(|| self.map.area_mode = !self.map.area_mode);
+                }
                 if ui.add_enabled(ring.is_some(), egui::Button::new(tr("Zoom naar gebied", "Zoom to area"))).clicked() {
                     if let Some(r) = &ring {
                         self.map.fit(r, Vec2::new(ui.available_width(), map_h));
@@ -1740,7 +1743,7 @@ impl App {
                     });
                 }
             });
-            event = self.map.show(ui, map_h, Overlay { marker, bbox: ring.clone(), image: image.map(|(t, c)| (t, *c)), lines });
+            event = self.map.show(ui, map_h, Overlay { marker, bbox: ring.clone(), image: image.map(|(t, c)| (t, *c)), lines }, draws_area);
         });
         event
     }

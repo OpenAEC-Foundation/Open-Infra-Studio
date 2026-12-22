@@ -264,7 +264,7 @@ impl MapView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, height: f32, overlay: Overlay<'_>) -> Option<MapEvent> {
+    pub fn show(&mut self, ui: &mut egui::Ui, height: f32, overlay: Overlay<'_>, draws_area: bool) -> Option<MapEvent> {
         let ctx = ui.ctx().clone();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -325,7 +325,7 @@ impl MapView {
 
         let mut event = None;
         self.hover = resp.hover_pos().map(screen_to_ll);
-        let area = self.area_mode || ui.input(|i| i.modifiers.shift);
+        let area = draws_area && (self.area_mode || ui.input(|i| i.modifiers.shift));
         if resp.drag_started() {
             self.drag_start = resp.interact_pointer_pos();
         }
@@ -368,7 +368,11 @@ impl MapView {
 
         self.zoom_control(ui, &painter, rect, bm.max_zoom as f64);
         self.layer_control(ui, &painter, rect);
-        let attr = format!("{} · {}", tr(bm.attribution.0, bm.attribution.1), if area { tr("sleep om het gebied te tekenen", "drag to draw the area") } else { tr("klik = locatie · shift+sleep = gebied", "click for location · Shift+drag for area") });
+        let mut attr = tr(bm.attribution.0, bm.attribution.1).to_string();
+        if draws_area {
+            attr.push_str(" · ");
+            attr.push_str(if area { tr("sleep om het gebied te tekenen", "drag to draw the area") } else { tr("klik = locatie · shift+sleep = gebied", "click for location · Shift+drag for area") });
+        }
         let galley = painter.layout_no_wrap(attr, egui::FontId::proportional(11.0), Color32::from_gray(30));
         let at = rect.right_bottom() - galley.size() - Vec2::new(6.0, 4.0);
         painter.rect_filled(Rect::from_min_size(at - Vec2::new(4.0, 2.0), galley.size() + Vec2::new(8.0, 4.0)), 3.0, Color32::from_white_alpha(200));
