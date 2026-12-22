@@ -7,7 +7,7 @@ use ocs_plugin_api::host::{HostNotification, HostSettingValue};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::record::{self, Read, Record};
+use super::record::{self, Read};
 use super::shape::{self, Ring};
 use super::views;
 use super::kinds::Kinds;

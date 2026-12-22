@@ -12,7 +12,7 @@ pub const APP: &str = "IFCX";
 const BUDGET: usize = 7_500;
 const GROUP: usize = 250;
 
-const SUBJECT: &str = "subject";
+const SUBJECT: &str = "openaec::drawing::subject";
 const KIND: &str = "openaec::infra::kind";
 const REVISION: &str = "openaec::infra::revision";
 const FINGERPRINT: &str = "openaec::infra::fingerprint";
@@ -31,7 +31,7 @@ const NO_DATUM: &str = "unknown";
 #[serde(default)]
 struct Carried {
     #[serde(skip_serializing_if = "Map::is_empty")]
-    inherits: Map<String, Json>,
+    attributes: Map<String, Json>,
     #[serde(skip_serializing_if = "Option::is_none")]
     subject: Option<Subject>,
     #[serde(flatten)]
@@ -125,9 +125,9 @@ pub fn take_from(e: &mut EntityType) {
     e.common_mut().extended_data.remove_record(packed::APP);
     let Some(text) = data(e) else { return };
     let mut carried: Carried = serde_json::from_str(&text).unwrap_or_default();
-    carried.inherits.remove(SUBJECT);
+    carried.attributes.remove(SUBJECT);
     carried.subject = None;
-    if carried.inherits.is_empty() && carried.own.is_empty() {
+    if carried.attributes.is_empty() && carried.own.is_empty() {
         e.common_mut().extended_data.remove_record(APP);
     } else if let Ok(r) = groups(&carried) {
         e.common_mut().extended_data.upsert_record(r);
@@ -157,14 +157,14 @@ pub struct Node(ExtendedDataRecord);
 
 impl Node {
     pub fn onto(&self, e: &mut EntityType) -> Result<(), String> {
-        let own = data(e).and_then(|text| serde_json::from_str::<Carried>(&text).ok()).filter(|c| !c.own.is_empty() || c.inherits.keys().any(|k| k != SUBJECT));
+        let own = data(e).and_then(|text| serde_json::from_str::<Carried>(&text).ok()).filter(|c| !c.own.is_empty() || c.attributes.keys().any(|k| k != SUBJECT));
         let x = &mut e.common_mut().extended_data;
         x.remove_record(packed::APP);
         x.upsert_record(match own {
             None => self.0.clone(),
             Some(mut carried) => {
                 let node: Carried = serde_json::from_str(&text_of(&self.0)).map_err(|e| e.to_string())?;
-                carried.inherits.extend(node.inherits);
+                carried.attributes.extend(node.attributes);
                 carried.subject = node.subject;
                 groups(&carried)?
             }
@@ -291,7 +291,7 @@ impl Record {
     pub fn node(&self, thing: Uuid) -> Result<Node, String> {
         let subject = Subject { attributes: self.attributes()?, members: self.members.clone() };
         let mut carried = Carried { subject: Some(subject), ..Carried::default() };
-        carried.inherits.insert(SUBJECT.into(), json!(thing));
+        carried.attributes.insert(SUBJECT.into(), json!(thing));
         groups(&carried).map(Node)
     }
 
