@@ -328,11 +328,21 @@ impl Cog {
             image += 1;
         }
         decoder.seek_to_image(0).map_err(fault)?;
-        let length = decoder.inner().length;
-        if decoder.get_chunk_type() != ChunkType::Tile && length <= MOST_AT_ONCE {
-            decoder.inner().load(0, length - 1).map_err(|e| format!("{url} · {e}"))?;
-        }
         Ok(Cog { decoder, georef, levels, current: 0 })
+    }
+
+    fn strips_at_once(&mut self, strips: std::ops::RangeInclusive<usize>) -> Result<(), String> {
+        if self.decoder.get_chunk_type() == ChunkType::Tile {
+            return Ok(());
+        }
+        let offsets = self.decoder.get_tag_u64_vec(Tag::StripOffsets).unwrap_or_default();
+        let lengths = lengths(&mut self.decoder);
+        let asked = || strips.clone().filter_map(|i| offsets.get(i).copied().zip(lengths.get(i).copied())).filter(|(_, length)| *length > 0);
+        let Some((from, to)) = asked().map(|(at, _)| at).min().zip(asked().map(|(at, length)| at + length - 1).max()) else { return Ok(()) };
+        if to - from >= MOST_AT_ONCE {
+            return Ok(());
+        }
+        self.decoder.inner().load(from, to).map_err(|e| format!("GeoTIFF: {e}"))
     }
 
     fn packed(&mut self, index: u32) -> Result<Vec<u8>, String> {
@@ -461,6 +471,7 @@ impl Cog {
         let (tw, th) = (level.tile.0 as usize, level.tile.1 as usize);
         let across = level.across as usize;
         let georef = self.georef.clone();
+        self.strips_at_once(r0 / th..=r1 / th)?;
         for ty in r0 / th..=r1 / th {
             for tx in c0 / tw..=c1 / tw {
                 let index = (ty * across + tx) as u32;

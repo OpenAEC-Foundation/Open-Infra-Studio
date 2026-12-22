@@ -810,7 +810,7 @@ fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
     let Some(sheets) = &server.form.sheets else { return Ok(None) };
     let sample = || server.form.check.as_ref().and_then(|c| c.sample.as_ref()).map(|s| Area { crs: s.crs.clone(), bbox: s.area });
     let area = server.area.clone().or_else(sample).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
-    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(Some)
+    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
 }
 
 pub(super) struct Several<'a> {

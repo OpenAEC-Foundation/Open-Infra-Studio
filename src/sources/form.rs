@@ -236,6 +236,8 @@ fn in_a_file() -> String {
 #[serde(deny_unknown_fields)]
 pub struct Sheets {
     pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_crs: Option<FieldMap<String>>,
     #[serde(default = "in_a_file")]
     pub technique: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1402,6 +1404,9 @@ impl Form {
             }
             if crate::sources::techniques::find(&sheets.technique).is_err() {
                 p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
+            }
+            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
+                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
             }
             if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
                 p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");

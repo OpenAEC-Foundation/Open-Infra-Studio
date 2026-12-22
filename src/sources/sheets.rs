@@ -4,7 +4,7 @@ use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{kept, Area, End, Fault, Server};
-use crate::sources::form::{Form, Layer, Sheets};
+use crate::sources::form::{FieldMap, Form, Layer, Sheets};
 use crate::sources::meaning;
 use crate::sources::techniques::file::{bounds, meets};
 
@@ -14,7 +14,13 @@ const ROWS: u64 = 5000;
 struct Sheet {
     extent: [f64; 4],
     newest: String,
-    url: String,
+    link: Link,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Link {
+    pub url: String,
+    pub crs: Option<String>,
 }
 
 pub struct Index {
@@ -84,13 +90,22 @@ fn look_in(server: &Server, asked: &Sheets, form: &Form, layer: &Layer, area: &A
             let properties = &row["properties"];
             let Some(extent) = extent(&row["geometry"], session.north_first(), &through) else { continue };
             match address(properties, &asked.link).and_then(|link| http::joined(&form.url, link.trim())) {
-                Some(url) => sheets.push(Sheet { extent, newest: asked.newest.as_ref().and_then(|field| meaning::text(&properties[field])).unwrap_or_default(), url }),
+                Some(url) => sheets.push(Sheet {
+                    extent,
+                    newest: asked.newest.as_ref().and_then(|field| meaning::text(&properties[field])).unwrap_or_default(),
+                    link: Link { url, crs: asked.sheet_crs.as_ref().map(|by| crs_named(by, properties)).transpose()? },
+                }),
                 None => *unlinked = properties.as_object().map(|p| p.keys().cloned().collect::<Vec<_>>().join(", ")),
             }
         }
     }
     server.heard_from(&index);
     Ok(())
+}
+
+fn crs_named(by: &FieldMap<String>, properties: &Json) -> Result<String, Fault> {
+    let word = meaning::text(&properties[&by.field]).unwrap_or_default();
+    by.map.get(&word).cloned().ok_or_else(|| Fault::Failed(format!("sheets.sheet_crs · {} «{word}» · {}", by.field, tr("staat niet in map; zet het erbij, of laat die bladen weg met sheets.filter", "is not in map; add it, or leave those sheets out with sheets.filter"))))
 }
 
 fn too_many(count: usize) -> Fault {
@@ -102,11 +117,11 @@ impl Index {
         Index { crs: crs::normalize(crs), looked: Vec::new(), sheets: Vec::new() }
     }
 
-    pub fn touching(&mut self, server: &Server, asked: &Sheets, b: [f64; 4]) -> Result<Vec<String>, Fault> {
+    pub fn touching(&mut self, server: &Server, asked: &Sheets, b: [f64; 4]) -> Result<Vec<Link>, Fault> {
         if !self.looked.iter().any(|looked| holds(*looked, b)) {
             let wide = around(b);
             for sheet in look(server, asked, Area { crs: self.crs.clone(), bbox: wide })? {
-                if !self.sheets.iter().any(|known| known.url == sheet.url && known.extent == sheet.extent) {
+                if !self.sheets.iter().any(|known| known.link == sheet.link && known.extent == sheet.extent) {
                     self.sheets.push(sheet);
                 }
             }
@@ -114,15 +129,15 @@ impl Index {
         }
         let mut found: Vec<&Sheet> = self.sheets.iter().filter(|sheet| meets(Some(sheet.extent), b)).collect();
         found.sort_by(|a, b| b.newest.cmp(&a.newest));
-        let mut urls: Vec<String> = Vec::new();
+        let mut links: Vec<Link> = Vec::new();
         for sheet in found {
-            if !urls.contains(&sheet.url) {
-                urls.push(sheet.url.clone());
+            if !links.contains(&sheet.link) {
+                links.push(sheet.link.clone());
             }
         }
-        if urls.len() > MOST {
-            return Err(too_many(urls.len()));
+        if links.len() > MOST {
+            return Err(too_many(links.len()));
         }
-        Ok(urls)
+        Ok(links)
     }
 }

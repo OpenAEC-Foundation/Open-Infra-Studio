@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{btree_map::Entry, BTreeSet, HashMap};
 
 use serde_json::Value as Json;
 
@@ -281,6 +281,7 @@ struct Files {
     open: HashMap<String, Vec<Grid>>,
     order: Vec<String>,
     absent: BTreeSet<String>,
+    named: HashMap<String, String>,
     said: String,
 }
 
@@ -288,7 +289,11 @@ impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
         match &mut self.locator {
             Locator::File(url) => Ok(vec![url.clone()]),
-            Locator::Sheets { asked, index } => index.touching(server, asked, b),
+            Locator::Sheets { asked, index } => {
+                let links = index.touching(server, asked, b)?;
+                self.named.extend(links.iter().filter_map(|link| Some((link.url.clone(), link.crs.clone()?))));
+                Ok(links.into_iter().map(|link| link.url).collect())
+            }
             Locator::Pattern { template, span, index } => {
                 let span = *span;
                 let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
@@ -366,10 +371,6 @@ impl Files {
             };
             match grids {
                 Ok(grids) => {
-                    let other = grids.iter().filter_map(Grid::crs).find(|c| !self.crs.is_empty() && crs::normalize(c) != crs::normalize(&self.crs));
-                    if let (Locator::Sheets { .. }, Some(other)) = (&self.locator, other) {
-                        return Err(Fault::Failed(format!("{url} · {other} · {} {}", tr("dit blad staat in een ander stelsel dan crs in het formulier:", "this sheet is in another system than crs in the form:"), self.crs)));
-                    }
                     if self.order.len() >= OPEN {
                         let old = self.order.remove(0);
                         self.open.remove(&old);
@@ -407,19 +408,65 @@ impl Coverage for Files {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
-        let (band, nodata) = (self.band, self.nodata.clone());
+        let mut elsewhere: std::collections::BTreeMap<String, (Turned, Vec<Raw>)> = Default::default();
+        let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
+        let by_sheet = matches!(self.locator, Locator::Sheets { .. });
         for url in self.urls(server, b)? {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
+            let named = self.named.get(&url).cloned();
             for grid in self.grids(server, &url)?.into_iter().flatten() {
+                let its = named.as_ref().or(grid.crs()).filter(|_| by_sheet).map(|c| crs::normalize(c)).filter(|c| *c != own);
+                let (into, b, cell) = match its {
+                    None => (&mut pieces, b, cell),
+                    Some(its) => {
+                        let (turned, into) = match elsewhere.entry(its) {
+                            Entry::Occupied(known) => known.into_mut(),
+                            Entry::Vacant(new) => {
+                                let turned = Turned::between(&own, new.key(), b, cell)?;
+                                new.insert((turned, Vec::new()))
+                            }
+                        };
+                        (into, turned.b, turned.cell)
+                    }
+                };
                 let raw = grid.read(b, cell, band, &nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
                 if raw.at.w > 0 && raw.at.h > 0 {
-                    pieces.push(raw);
+                    into.push(raw);
                 }
             }
         }
+        pieces.extend(elsewhere.into_values().filter(|(_, raws)| !raws.is_empty()).map(|(turned, raws)| turned.back(&raws, b, cell)));
         Ok(pieces)
+    }
+}
+
+struct Turned {
+    to_sheet: Transformer,
+    b: [f64; 4],
+    cell: f64,
+}
+
+impl Turned {
+    fn between(own: &str, its: &str, b: [f64; 4], cell: f64) -> Result<Turned, Fault> {
+        crs::ensure(own)?;
+        crs::ensure(its)?;
+        let to_sheet = Transformer::new(own, its)?;
+        let around = envelope(b, &to_sheet)?;
+        let [x, y] = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let (at, east, north) = (to_sheet.apply([x, y])?, to_sheet.apply([x + cell, y])?, to_sheet.apply([x, y + cell])?);
+        let cell = (east[0] - at[0]).hypot(east[1] - at[1]).min((north[0] - at[0]).hypot(north[1] - at[1])) * 1.001;
+        let margin = 2.0 * cell;
+        Ok(Turned { to_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell })
+    }
+
+    fn back(&self, raws: &[Raw], b: [f64; 4], cell: f64) -> Raw {
+        let (x0, y1) = ((b[0] / cell).floor() * cell, (b[3] / cell).ceil() * cell);
+        let at = Lattice { x0, y1, dx: cell, dy: cell, w: ((b[2] - x0) / cell).ceil() as usize, h: ((y1 - b[1]) / cell).ceil() as usize };
+        let centre = |i: usize| [x0 + ((i % at.w) as f64 + 0.5) * cell, y1 - ((i / at.w) as f64 + 0.5) * cell];
+        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(raws, x, y, true));
+        Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect() }
     }
 }
 
@@ -427,7 +474,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let form = server.form;
     let url = form.url.clone();
     let asset = server.layer.asset.clone();
-    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), said: String::new() };
+    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), named: HashMap::new(), said: String::new() };
     if let Some(asked) = form.sheets.clone() {
         if files.crs.is_empty() {
             return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bladen", "the CRS of the sheets"))));
