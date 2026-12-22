@@ -125,3 +125,19 @@ fn values_at_a_line_end_wait_for_the_form_to_prove_where_the_line_starts() {
     assert_eq!(ends(reversed), (ends(pipe).1, ends(pipe).0), "last_vertex makes the drawn end the start");
     assert!(!turned.unproven.iter().any(|u| u == "start"), "{:?}", turned.unproven);
 }
+
+#[test]
+fn a_standard_egg_shaped_sewer_has_the_area_of_the_design_tables() {
+    let kinds = Kinds::shipped().unwrap();
+    let kind = kinds.get("sewer_pipe@3").unwrap();
+    let supplied = |name: &str| match name {
+        "pipe_shape" => Value::Term("egg".into()),
+        "width" => Value::Number(0.6),
+        "height" => Value::Number(0.9),
+        _ => Value::Unknown(Reason::Absent),
+    };
+    let outline = kind.bore(&supplied).unwrap().outline();
+    let area: f64 = outline.iter().zip(outline.iter().cycle().skip(1)).map(|(p, q)| (p[0] * q[1] - q[0] * p[1]) / 2.0).sum();
+    let in_the_tables = 4.594 * 0.3 * 0.3;
+    assert!((area / in_the_tables - 1.0).abs() < 0.005, "{area} m2, {in_the_tables} m2 in the tables");
+}

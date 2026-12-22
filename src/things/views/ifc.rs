@@ -71,6 +71,7 @@ pub struct Property {
 pub enum Solid {
     Extrusion { outer: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, bottom: f64, depth: f64 },
     Disk { path: Vec<[f64; 3]>, radius: f64 },
+    Swept { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
     Cylinder { at: [f64; 3], height: f64, radius: f64 },
     Crown { at: [f64; 3], shape: super::Crown },
     Surface { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
@@ -453,12 +454,12 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
             })();
             (solids, Some(foot))
         }
-        Section::LineCircle { invert, cover, size, base } => {
+        Section::LineCircle { invert, cover, base, .. } => {
             let solids = (|| {
-                let d = known(kind, size, language, known_length(kind, r, size))?;
-                if d <= 0.0 {
-                    return Err(missing(format!("{size} {}", tr("is geen maat", "is no size")), kind.property_name(size, language)));
-                }
+                let bore = kind.bore(&|n| r.value(kind, n)).map_err(|name| {
+                    let shown = kind.property_name(&name, language);
+                    missing(format!("{shown} {}", tr("onbekend", "unknown")), shown)
+                })?;
                 let drawn = paths(shapes, &|x, y| [x, y]);
                 if drawn.is_empty() {
                     return Err(missing(tr("geen lijn", "no line").into(), tr("een lijn", "a line").into()));
@@ -471,17 +472,18 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
                     }
                     (None, Some(cover)) => {
                         let c = known(kind, cover, language, known_length(kind, r, cover))?;
-                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - d).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
+                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - bore.height).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
                         drawn.iter().map(|part| part.iter().map(ground).collect::<Result<Vec<f64>, Missing>>()).collect::<Result<_, _>>()?
                     }
                     (None, None) => return Err(missing(tr("geen hoogte", "no level").into(), tr("een hoogte", "a level").into())),
                 };
-                Ok(drawn.iter().zip(bottoms).map(|(part, levels)| {
-                    let path = part.iter().zip(levels).map(|(p, z)| {
+                let lift = if bore.is_round() { bore.height / 2.0 } else { 0.0 };
+                Ok(drawn.iter().zip(bottoms).filter_map(|(part, levels)| {
+                    let path: Vec<[f64; 3]> = part.iter().zip(levels).map(|(p, z)| {
                         let m = (cx.to_map)(p[0], p[1]);
-                        [m[0], m[1], z + d / 2.0]
+                        [m[0], m[1], z + lift]
                     }).collect();
-                    Solid::Disk { path, radius: d / 2.0 }
+                    if bore.is_round() { Some(Solid::Disk { path, radius: bore.width / 2.0 }) } else { swept(&path, &bore.outline()) }
                 }).collect())
             })();
             (solids, None)
@@ -577,6 +579,47 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
             (solids, Some(foot))
         }
     }
+}
+
+fn swept(path: &[[f64; 3]], outline: &[[f64; 2]]) -> Option<Solid> {
+    const LONGEST_MITRE: f64 = 4.0;
+    let mut path = path.to_vec();
+    path.dedup_by(|p, q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6);
+    let ways: Vec<[f64; 2]> = path.windows(2).map(|w| {
+        let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        [(w[1][0] - w[0][0]) / length, (w[1][1] - w[0][1]) / length]
+    }).collect();
+    let across = |i: usize| {
+        let (before, after) = (ways[i.saturating_sub(1)], ways[i.min(ways.len() - 1)]);
+        let along = [before[0] + after[0], before[1] + after[1]];
+        let length = along[0].hypot(along[1]);
+        if length < 1e-9 {
+            return [after[1], -after[0]];
+        }
+        let mitre = (2.0 / length).min(LONGEST_MITRE);
+        [along[1] / length * mitre, -along[0] / length * mitre]
+    };
+    if ways.is_empty() {
+        return None;
+    }
+    let n = outline.len();
+    let points = path.iter().enumerate().flat_map(|(i, p)| {
+        let side = across(i);
+        outline.iter().map(move |[x, z]| [p[0] + side[0] * x, p[1] + side[1] * x, p[2] + z])
+    }).collect();
+    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    for i in 0..path.len() - 1 {
+        for a in 0..n {
+            let b = (a + 1) % n;
+            let [near_a, near_b, far_a, far_b] = [i * n + a, i * n + b, (i + 1) * n + a, (i + 1) * n + b];
+            triangles.extend([[near_a, far_b, near_b], [near_a, far_a, far_b]]);
+        }
+    }
+    let last = (path.len() - 1) * n;
+    for a in 1..n - 1 {
+        triangles.extend([[0, a, a + 1], [last, last + a + 1, last + a]]);
+    }
+    Some(Solid::Swept { points, triangles })
 }
 
 fn lying(kind: &Kind, r: &Record, level: Option<&String>, base: Option<Base>, shapes: &[&EntityType], cx: &Context) -> Result<Vec<Solid>, Missing> {

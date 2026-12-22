@@ -1617,9 +1617,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
                 ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
             }
-            Solid::Surface { points, triangles } => {
+            Solid::Surface { points, triangles } | Solid::Swept { points, triangles } => {
                 let list = self.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(points)))?;
-                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,.F.,{},$", index_list(triangles)))?)
+                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,{},{},$", if matches!(s, Solid::Swept { .. }) { ".T." } else { ".F." }, index_list(triangles)))?)
             }
         })
     }

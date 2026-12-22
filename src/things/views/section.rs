@@ -489,13 +489,14 @@ impl Frame {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, size: &str, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
+fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
     let r = &shown.record;
     let l = &frame.looks;
     let d = hit.d;
     let listed = |reason: String| (None, Some(Listed { shown, kind, at: d, reason, drawn: false }));
-    let Some(diameter) = length_of(r, kind, size).filter(|s| *s > 0.0) else {
-        return listed(frame.missing(&kind.property_name(size, l.language), &Level::Unknown));
+    let bore = match kind.bore(&|n| r.value(kind, n)) {
+        Ok(bore) => bore,
+        Err(name) => return listed(frame.missing(&kind.property_name(&name, l.language), &Level::Unknown)),
     };
     let bottom = match (invert, cover) {
         (Some(invert), _) => match frame.level_along(r, kind, invert, hit.along) {
@@ -508,22 +509,27 @@ fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Fra
                 return listed(frame.missing(&kind.property_name(cover, l.language), &Level::Unknown));
             };
             match frame.ground_at(base, ground, hit.at) {
-                Ok(g) => g - c - diameter,
+                Ok(g) => g - c - bore.height,
                 Err(reason) => return listed(reason),
             }
         }
         (None, None) => return listed(l.words("geen hoogte", "no level").to_string()),
     };
-    let centre = [d, bottom + diameter / 2.0];
+    let centre = [d, bottom + bore.height / 2.0];
+    let mark = if bore.is_round() {
+        Mark::Circle(centre, bore.width / 2.0)
+    } else {
+        Mark::Closed(bore.outline().into_iter().map(|[x, z]| [d + x * l.unit_factor, bottom + z]).collect())
+    };
     let words = named(kind, r, l).map_or_else(String::new, |w| format!("{w}  "));
     (Some(Item {
         shown,
         kind,
         at: d,
-        marks: vec![Mark::Circle(centre, diameter / 2.0)],
-        label: Some(([d, bottom + diameter], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
+        marks: vec![mark],
+        label: Some(([d, bottom + bore.height], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
         hatch: Vec::new(),
-        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": diameter, "cover": cover.and_then(|c| length_of(r, kind, c))}),
+        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": bore.is_round().then_some(bore.width), "width": bore.width, "height": bore.height, "cover": cover.and_then(|c| length_of(r, kind, c))}),
         on_ground: invert.is_none(),
     }), None)
 }
@@ -804,7 +810,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
         let (item, note) = match (section, hit) {
             (Section::PointVertical { top, bottom, crown, base, .. }, Hit::Point(cut)) => point_vertical(s, kind, cut, &frame, top, bottom.as_ref(), crown.as_ref(), *base, ground),
             (Section::AreaExtrusion { bottom, top, base }, Hit::Spans(spans)) => area_extrusion(s, kind, &spans, &frame, bottom, top, open, *base, ground),
-            (Section::LineCircle { invert, cover, size, base }, Hit::Crossing(c)) => line_circle(s, kind, &c, &frame, invert.as_ref(), cover.as_ref(), size, *base, ground),
+            (Section::LineCircle { invert, cover, base, .. }, Hit::Crossing(c)) => line_circle(s, kind, &c, &frame, invert.as_ref(), cover.as_ref(), *base, ground),
             (Section::LineBox { bottom, top, height, width, base }, Hit::Crossing(c)) => line_box(s, kind, &c, &frame, bottom, top, height.as_ref(), width.as_ref(), *base, ground),
             (Section::Mark { level, base }, Hit::Reach(reach)) => mark(s, kind, &reach, &frame, level.as_ref(), *base, ground),
             _ => (None, None),
