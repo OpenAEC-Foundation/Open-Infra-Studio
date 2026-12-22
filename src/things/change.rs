@@ -462,7 +462,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place, &removes)?.map(super::follow::Planned::layered),
             false => None,
         };
-        let written = (|| {
+        let written = (|| -> Result<(u32, Vec<EntityType>), String> {
             super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
             bridge::entity_batches(in_place, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
             let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
@@ -491,24 +491,24 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             records.push(journal::change_record(&change)?);
             records.push(journal::head(change.seq + 1));
             bridge::xrecords_write(&path(journal::PATH), records)?;
-            let followed = match views {
-                Some(v) => {
-                    bridge::entity_batches(v.update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
-                    let added = bridge::replace_view_parts(label, &v.remove, v.add.clone())?;
-                    v.written(&added)
-                }
-                None if added.is_empty() => Vec::new(),
-                None => {
-                    let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
-                    super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?
-                }
-            };
-            Ok((change.seq, followed))
+            Ok((change.seq, added))
         })();
-        if written.is_err() {
+        let (seq, added) = written.inspect_err(|_| super::follow::unsure_here())?;
+        let followed = match views {
+            Some(v) => bridge::entity_batches(v.update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(drop))
+                .and_then(|_| bridge::replace_view_parts(label, &v.remove, v.add.clone()))
+                .map(|added| v.written(&added)),
+            None if added.is_empty() => Ok(Vec::new()),
+            None => {
+                let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
+                super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))
+            }
+        };
+        Ok((seq, followed.unwrap_or_else(|e| {
             super::follow::unsure_here();
-        }
-        written
+            super::follow::later(&due);
+            vec![json!({"views_follow": e})]
+        })))
     })
 }
 

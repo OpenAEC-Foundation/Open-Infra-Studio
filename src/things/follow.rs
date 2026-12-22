@@ -29,6 +29,7 @@ struct Revision {
     instance: Arc<()>,
     changes: u64,
     setup: u64,
+    unlisted: u64,
 }
 
 impl Revision {
@@ -38,6 +39,10 @@ impl Revision {
 
     fn matches(&self, t: &Tab) -> bool {
         self.same_tab(t) && self.changes == t.revision.changes && self.setup == t.revision.setup
+    }
+
+    fn holds(&self, t: &Tab) -> bool {
+        self.same_tab(t) && self.unlisted == t.revision.unlisted && (t.index.is_none() || self.matches(t))
     }
 }
 
@@ -60,6 +65,7 @@ struct Tab {
     pasted: bool,
     count: Option<Arc<Count>>,
     removed: RemovedViews,
+    setup_to_confirm: bool,
 }
 
 #[derive(Default)]
@@ -320,6 +326,7 @@ pub fn notice(notification: &HostNotification) {
             if tab.things == Some(false) && (!records.is_empty() || *full_refresh_required) {
                 tab.things = None;
                 tab.refresh = tab.index.is_some();
+                tab.revision.unlisted += 1;
             } else if tab.things == Some(false) {
                 tab.arrived.extend(added);
                 let due = !added.is_empty();
@@ -337,6 +344,7 @@ pub fn notice(notification: &HostNotification) {
                 tab.forget();
             }
             if *full_refresh_required {
+                tab.revision.unlisted += 1;
                 tab.layers.clear();
                 tab.expected.clear();
                 tab.refresh = tab.index.is_some();
@@ -368,6 +376,7 @@ pub fn placed(tab: u64) {
     t.things = Some(true);
     t.forget();
     t.index = None;
+    t.revision.unlisted += 1;
     t.expected.clear();
 }
 
@@ -443,7 +452,7 @@ fn unavailable() -> String {
 }
 
 fn setup(tab: u64) -> Result<Setup, String> {
-    let (mut pasted, mut read_at) = {
+    let (pasted, read_at) = {
         let mut tabs = TABS.lock().unwrap();
         let t = tabs.entry(tab).or_default();
         if let Some(s) = &t.setup {
@@ -451,19 +460,13 @@ fn setup(tab: u64) -> Result<Setup, String> {
         }
         (t.pasted, t.revision.clone())
     };
-    for _ in 0..2 {
-        let s = read_setup(pasted)?;
-        let mut tabs = TABS.lock().unwrap();
-        let t = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
-        if t.revision.setup == read_at.setup {
-            t.things = Some(s.things);
-            t.setup = Some(s.clone());
-            return Ok(s);
-        }
-        pasted = t.pasted;
-        read_at = t.revision.clone();
-    }
-    Err(unavailable())
+    let s = read_setup(pasted)?;
+    let mut tabs = TABS.lock().unwrap();
+    let t = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
+    t.setup_to_confirm = t.revision.setup != read_at.setup;
+    t.things = Some(s.things);
+    t.setup = Some(s.clone());
+    Ok(s)
 }
 
 fn read_setup(pasted: bool) -> Result<Setup, String> {
@@ -526,11 +529,8 @@ pub fn recounted(counted: Vec<(Uuid, views::Shown)>) {
 fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     let wanted = {
         let tabs = TABS.lock().unwrap();
-        let Some(t) = tabs.get(&tab).filter(|t| read_at.same_tab(t)) else { return false };
-        if !read_at.matches(t) && t.index.is_some() {
-            return false;
-        }
-        read_at.matches(t) && t.count.is_none() && counts(t.setup.as_ref())
+        let Some(t) = tabs.get(&tab).filter(|t| read_at.holds(t) && !t.indexed()) else { return false };
+        t.count.is_none() && counts(t.setup.as_ref())
     };
     let count = wanted.then(|| Arc::new(Count::of(entities.iter().map(|(e, _)| e))));
     let mut index = Index::default();
@@ -538,8 +538,8 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
         index.add_printed(e, Some(*print));
     }
     let mut tabs = TABS.lock().unwrap();
-    let Some(t) = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)) else { return false };
-    if !read_at.matches(t) {
+    let Some(t) = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t) && !t.indexed()) else { return false };
+    if !read_at.holds(t) {
         if t.index.is_none() {
             t.lost.extend(t.deleted.iter().filter_map(|h| index.of.get(h).and_then(|(id, view)| (!view).then_some(*id))));
             t.terrain_changed |= t.deleted.iter().any(|h| index.terrain.contains_key(h));
@@ -641,9 +641,6 @@ fn index(tab: u64) -> Result<(), String> {
             let t = tabs.get(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
             if t.indexed() {
                 return Ok(());
-            }
-            if t.busy && !read_at.matches(t) {
-                return Err(unavailable());
             }
             read_at = t.revision.clone();
             t.refresh && t.setup.is_none()
@@ -812,6 +809,7 @@ pub fn owners(handles: &[Handle]) -> Result<HashSet<Uuid>, String> {
 fn stale(tab: u64) {
     if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
         t.revision.changes += 1;
+        t.revision.unlisted += 1;
         t.refresh = t.index.is_some();
         t.layers.clear();
         t.expected.clear();
@@ -898,6 +896,14 @@ impl Planned {
         let views::Redraw { update, remove, add, reports, .. } = self.redraw;
         ViewWrites { tab: self.tab, made, update, remove, add, reports }
     }
+}
+
+pub fn later(due: &BTreeSet<Uuid>) {
+    let Some(target) = bridge::target() else { return };
+    if let Some(t) = TABS.lock().unwrap().get_mut(&target.tab_id) {
+        t.lost.extend(due.iter().copied());
+    }
+    wake();
 }
 
 pub fn unsure_here() {
@@ -1093,9 +1099,13 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
 }
 
 fn pass(tab: u64) -> Result<Option<Json>, String> {
-    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh);
+    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh && !t.setup_to_confirm);
     if TABS.lock().unwrap().get(&tab).is_none_or(waiting) || !crate::settings::things() {
         return Ok(None);
+    }
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab).filter(|t| t.setup_to_confirm) {
+        t.setup_to_confirm = false;
+        t.forget();
     }
     if !setup(tab)?.things && !arrived(tab)? {
         return Ok(None);

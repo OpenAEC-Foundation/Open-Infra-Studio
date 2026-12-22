@@ -803,6 +803,9 @@ pub fn says(report: &Json) -> String {
     if n("refused") > 0 {
         parts.push(format!("{} {}", n("refused"), tr("geweigerd", "refused")));
     }
+    if report["views_follow"].is_string() {
+        parts.push(tr("de weergaven volgen zodra de tekening te lezen is", "the views follow as soon as the drawing can be read").to_string());
+    }
     for layer in report["layers"].as_array().into_iter().flatten() {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
