@@ -33,6 +33,7 @@ const NEARBY_SIDES: f64 = 5.0;
 const NEARBY_OBJECTS: u64 = 2000;
 const WIDER_SIDES: [f64; 3] = [5.0, 25.0, 125.0];
 const WIDER_OBJECTS: u64 = 60_000;
+const ENOUGH_TO_JUDGE: usize = 1000;
 const LONGEST_WIDER: Duration = Duration::from_secs(120);
 const LONGEST: Duration = Duration::from_secs(180);
 const SLOW_ANSWER: Duration = Duration::from_secs(30);
@@ -646,10 +647,15 @@ impl Look<'_> {
                 }
             }
         }
-        let judged = match widest {
-            _ if !found.are_too_many() => Judged::Good,
-            None => Judged::NotLookedAt(format!("{} {}; {}", tr("in het voorbeeld:", "in the sample:"), found.says(), unread.unwrap_or_default())),
-            Some(sides) => Judged::Wrong(format!("{} ({} {sides:.0} {}{})", found.says(), tr("geteld in een gebied", "counted in an area"), tr("keer zo breed als het voorbeeld", "times as wide as the sample"), unread.map(|why| format!("; {why}")).unwrap_or_default())),
+        let counted = widest.map_or_else(|| tr("in het voorbeeld", "in the sample").to_owned(), |sides| format!("{} {sides:.0} {}", tr("in een gebied", "in an area"), tr("keer zo breed als het voorbeeld", "times as wide as the sample")));
+        let finished = unread.is_none();
+        let says = [Some(format!("{counted}: {}", found.says())), unread].into_iter().flatten().collect::<Vec<_>>().join("; ");
+        let judged = if !found.are_too_many() {
+            Judged::Good
+        } else if finished || widest.is_some() && found.of >= ENOUGH_TO_JUDGE {
+            Judged::Wrong(says)
+        } else {
+            Judged::NotLookedAt(says)
         };
         (found, judged)
     }
