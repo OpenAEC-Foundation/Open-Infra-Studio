@@ -1049,7 +1049,7 @@ def t_save(a):
     return {"ok": True, "message": "opgeslagen"}
 
 
-@tool("oi_open", "Open a drawing (DWG/DXF) or start a new one from a template.", {"path": STR, "template": STR})
+@tool("oi_open", "Open a drawing file or start a new one from a template.", {"path": STR, "template": STR})
 def t_open(a):
     if a.get("path"):
         r = OCS.request("open", {"path": confine(a["path"])}, timeout=300)
