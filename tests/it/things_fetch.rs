@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,6 +39,7 @@ struct Quirks {
 enum Kind {
     Ogc,
     Arcgis,
+    Overpass,
 }
 
 struct Record {
@@ -81,6 +82,9 @@ fn esri_coordinates(g: &Json) -> Json {
 
 fn records(source: &str) -> (Kind, Vec<Record>, Json) {
     let data: Json = serde_json::from_str(&read(&format!("served/{source}.json"))).unwrap();
+    if data["answer"]["osm3s"].is_object() {
+        return (Kind::Overpass, Vec::new(), data);
+    }
     match data.get("lonlat") {
         Some(lonlat) => {
             let records = data["features"].as_array().unwrap().iter().map(|f| Record {
@@ -171,6 +175,10 @@ impl Simulator {
         match self.kind {
             Kind::Ogc => self.ogc(path, query),
             Kind::Arcgis => self.arcgis(path, query),
+            Kind::Overpass => {
+                let counting = param(query, "data").unwrap().contains("out count");
+                (200, self.layer[if counting { "counted" } else { "answer" }].clone(), None)
+            }
         }
     }
 
@@ -274,6 +282,39 @@ impl Simulator {
     }
 }
 
+fn request_in(stream: &mut TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut buf = [0; 8192];
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        request.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&request).to_string();
+    let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse::<usize>().unwrap())).unwrap_or(0);
+    let whole = head.find("\r\n\r\n").unwrap_or(0) + 4 + length;
+    while request.len() < whole {
+        let n = stream.read(&mut buf).unwrap();
+        request.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&request).to_string()
+}
+
+fn redirecting(to: String) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            request_in(&mut stream);
+            let _ = write!(stream, "HTTP/1.1 307 X\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    host
+}
+
 fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();
@@ -283,20 +324,12 @@ fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0; 8192];
-            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                let n = stream.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buf[..n]);
-            }
-            let text = String::from_utf8_lossy(&request).to_string();
+            let text = request_in(&mut stream);
+            let body = text.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
             let target = text.split_whitespace().nth(1).unwrap_or("/").to_owned();
             shared.requests.lock().unwrap().push(text);
             let (path, raw) = target.split_once('?').unwrap_or((&target, ""));
-            let query: Vec<(String, String)> = raw.split('&').filter(|p| !p.is_empty()).map(|p| {
+            let query: Vec<(String, String)> = raw.split('&').chain(body.split('&')).filter(|p| !p.is_empty()).map(|p| {
                 let (k, v) = p.split_once('=').unwrap_or((p, ""));
                 (decode(k), decode(v))
             }).collect();
@@ -313,6 +346,7 @@ fn form(source: &str, host: &str) -> Form {
     let mut form = Form::parse(&read(&format!("{source}.json")), &Kinds::shipped().unwrap()).unwrap();
     form.url = match form.technique.as_str() {
         "ogcapi_features" => format!("http://{host}/ogc"),
+        "overpass" => format!("http://{host}/api/interpreter"),
         _ => format!("http://{host}/arcgis/rest/services/x/FeatureServer"),
     };
     form
@@ -415,7 +449,7 @@ fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let never = || false;
     let key = case.quirks.key.then_some(KEY);
     let layer = form.layers[0].name.clone();
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer, area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
     (delivery, simulator)
 }
 
@@ -498,7 +532,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -520,7 +554,7 @@ fn a_form_field_is_followed_or_refused() {
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
     let stop = || simulator.requests.lock().unwrap().len() >= 4;
-    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
 }
@@ -551,4 +585,49 @@ fn a_key_follows_a_redirect_only_to_the_origin_it_was_given_for() {
         let to = http::joined(from, location).unwrap_or_else(|| panic!("{location} does not resolve"));
         assert_eq!((to.as_str(), key.reaches(&to)), (lands, keyed), "{location}");
     }
+}
+
+#[test]
+fn a_server_the_key_was_not_given_for_never_sees_it_after_a_redirect() {
+    for (path, in_query, arrives) in [(format!("/api/interpreter?token={KEY}&data=x"), true, true), ("/api/interpreter?data=x".into(), false, true), (format!("/{KEY}/interpreter"), true, false)] {
+        let (other, host) = serve("invented-lake", Quirks::default());
+        let first = format!("http://{}/api/interpreter", redirecting(format!("http://{host}{path}")));
+        let key = Credential { name: "token".into(), secret: Secret::new(KEY), in_query, origins: http::origin(&first).into_iter().collect() };
+        let caller = http::Caller::with(Some(key));
+        let question = [("data", "out count;".to_owned())];
+        let answers = [caller.get(&first, &[]).is_ok(), caller.post_form(&first, &question).is_ok()];
+        let seen = other.requests.lock().unwrap().join("\n");
+        assert!(!seen.contains(KEY), "{path}: {seen}");
+        assert_eq!(seen.contains("POST /api/interpreter?data=x"), arrives, "{path}: {seen}");
+        assert!(arrives || answers == [false, false], "{path}");
+    }
+}
+
+fn corners(ring: &Json) -> BTreeSet<String> {
+    ring.as_array().unwrap().iter().map(Json::to_string).collect()
+}
+
+#[test]
+fn a_lake_drawn_in_pieces_keeps_its_island_and_two_layers_cost_one_request() {
+    let (simulator, host) = serve("invented-lake", Quirks::default());
+    let form = form("invented-lake", &host);
+    let names = ["water".to_owned(), "buildings".to_owned()];
+    let here = Area { crs: "EPSG:4326".into(), bbox: [5.0, 52.0, 5.01, 52.01] };
+    let never = || false;
+    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never };
+    let together = fetch::Together::of(&names);
+    assert_eq!(["water", "buildings"].map(|layer| fetch::count(request(layer, &together)).unwrap().objects), [Some(4), Some(1)]);
+    assert_eq!(simulator.requests.lock().unwrap().len(), 1);
+    let together = fetch::Together::of(&names);
+    let [water, buildings] = ["water", "buildings"].map(|layer| fetch::fetch(request(layer, &together)).unwrap());
+    assert_eq!(simulator.requests.lock().unwrap().len(), 2);
+    let ids = |delivery: &Delivery| delivery.features.iter().map(|f| f["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!((ids(&water), ids(&buildings)), (vec!["relation/71".to_owned()], vec!["way/72".to_owned()]));
+    let parts = water.features[0]["geometry"]["coordinates"].as_array().unwrap();
+    let [pond, lake] = parts.as_slice() else { panic!("{parts:?}") };
+    let set = |points: &[[f64; 2]]| points.iter().map(|p| json!(p).to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(pond.as_array().unwrap().len(), 1);
+    assert_eq!(corners(&lake[0]), set(&[[5.001, 52.001], [5.009, 52.001], [5.009, 52.006], [5.001, 52.006]]));
+    assert_eq!(corners(&lake[1]), set(&[[5.003, 52.003], [5.005, 52.003], [5.005, 52.004], [5.003, 52.004]]));
+    assert!(parts.iter().flat_map(|part| part.as_array().unwrap()).all(|ring| ring[0] == ring.as_array().unwrap()[ring.as_array().unwrap().len() - 1]));
 }

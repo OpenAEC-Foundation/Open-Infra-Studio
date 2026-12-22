@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -17,6 +18,7 @@ use crate::things::kinds::Shape;
 const DEEPEST: u32 = 12;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const ATTEMPTS: u32 = 3;
+const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
 
@@ -36,9 +38,22 @@ impl Area {
     }
 }
 
+#[derive(Default)]
+pub struct Together {
+    layers: Vec<String>,
+    answers: RefCell<BTreeMap<String, Result<Rc<Json>, Fault>>>,
+}
+
+impl Together {
+    pub fn of<'l>(layers: impl IntoIterator<Item = &'l String>) -> Together {
+        Together { layers: layers.into_iter().cloned().collect(), ..Together::default() }
+    }
+}
+
 pub struct Request<'a> {
     pub form: &'a Form,
     pub layer: &'a str,
+    pub together: &'a Together,
     pub area: Area,
     pub key: Option<&'a str>,
     pub most: Option<u64>,
@@ -90,6 +105,26 @@ pub enum Note {
     PageFailed { error: Fault },
     Copy { from: String, at: String, size: u64, fresh: bool },
     UpdatedUnread { error: Fault },
+    EnclosingAreaUnseen,
+    CompanionsRefused { files: Vec<String> },
+}
+
+impl Delivery {
+    pub fn nothing_here(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
+            _ => None,
+        })
+    }
+
+    pub fn companions_refused(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::CompanionsRefused { files } => Some(format!("{}: {}", files.join(", "), tr(
+                "de server weigert dit of heeft het niet. Wat erin hoort (.dbf de eigenschappen, .prj het coördinatenstelsel, .cpg de tekenset) ontbreekt hier.",
+                "the server refuses this or does not have it. What belongs in it (.dbf the properties, .prj the coordinate system, .cpg the character set) is missing here."))),
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -194,6 +229,9 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
+    fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
+        None
+    }
     fn key(&self) -> Option<form::Key> {
         None
     }
@@ -224,6 +262,12 @@ pub trait Session {
     }
     fn north_first(&self) -> bool;
     fn filtered_there(&self) -> bool {
+        false
+    }
+    fn divisible(&self) -> bool {
+        true
+    }
+    fn misses_enclosing_areas(&self) -> bool {
         false
     }
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part;
@@ -295,7 +339,7 @@ pub enum Fault {
     Locked,
     Refused(String),
     Withheld(String),
-    Answered { status: u16, says: String },
+    Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
     Axes(String),
     Failed(String),
@@ -321,7 +365,7 @@ impl Fault {
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
         match self {
             Fault::Cancelled | Fault::Locked | Fault::Keyless(_) => self,
-            Fault::Answered { status, says } => Fault::Answered { status, says: change(&says) },
+            Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
@@ -366,7 +410,7 @@ impl From<http::Error> for Fault {
         match error.status {
             _ if error.withheld => Fault::Withheld(error.into()),
             Some(_) if error.is_locked() => Fault::Locked,
-            Some(status) => Fault::Answered { status, says: error.into() },
+            Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.into() },
             None if error.unanswered => Fault::Unreachable(error.into()),
             None => Fault::Failed(error.into()),
         }
@@ -386,6 +430,7 @@ pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
     pub area: Option<Area>,
+    together: Option<&'a Together>,
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     gap: Duration,
@@ -416,6 +461,7 @@ impl<'a> Server<'a> {
             form,
             layer,
             area: None,
+            together: None,
             caller: caller(form, key),
             cancelled,
             gap: form.limits.requests_per_minute.filter(|r| *r > 0).map_or(Duration::ZERO, |r| Duration::from_secs_f64(60.0 / r as f64)),
@@ -438,8 +484,32 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
+    pub fn sharing(self, together: &'a Together) -> Self {
+        Server { together: Some(together), ..self }
+    }
+
+    pub fn layers_together(&self) -> Vec<&'a Layer> {
+        let others = self.together.into_iter().flat_map(|t| &t.layers).filter_map(|name| self.form.layer(name));
+        others.filter(|layer| layer.name != self.layer.name).chain([self.layer]).collect()
+    }
+
+    pub fn shared(&self, url: &str, ask: impl FnOnce() -> Result<Json, Fault>) -> Result<Rc<Json>, Fault> {
+        let Some(together) = self.together else { return ask().map(Rc::new) };
+        if let Some(known) = together.answers.borrow().get(url) {
+            self.urls.borrow_mut().push(self.clean(url));
+            return known.clone();
+        }
+        let answer = ask().map(Rc::new);
+        together.answers.borrow_mut().insert(url.to_owned(), answer.clone());
+        answer
+    }
+
     pub fn filters(&self) -> Vec<&'a Filter> {
         self.form.filter.iter().chain(&self.layer.filter).collect()
+    }
+
+    pub fn boxes(&self, crs: &str) -> Result<Vec<[f64; 4]>, String> {
+        self.area.as_ref().map_or_else(|| Ok(Vec::new()), |area| boxes_in(area, crs).map(|(boxes, _)| boxes))
     }
 
     pub fn north_first(&self, by_default: bool) -> bool {
@@ -560,7 +630,7 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    fn asked<T>(&self, url: &str, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+    fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
         let mut attempt = 0;
         loop {
@@ -575,7 +645,7 @@ impl<'a> Server<'a> {
                 Err(error) => error,
             };
             attempt += 1;
-            if attempt == ATTEMPTS || !error.is_passing() {
+            if attempt == attempts || !worth_repeating(&error) {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
@@ -584,18 +654,26 @@ impl<'a> Server<'a> {
 
     pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
         const WANTED: &str = "application/geo+json, application/json;q=0.9, */*;q=0.1";
-        let answer = self.asked(url, || match self.caller.get(url, &[("Accept", WANTED)]) {
+        let answer = self.asked(url, ATTEMPTS, broke_off, || match self.caller.get(url, &[("Accept", WANTED)]) {
             Err(e) if matches!(e.status, Some(404 | 406)) => self.caller.get(url, &[("Accept", "application/json")]).map_err(|_| e),
             other => other,
         });
         answer.map_err(|fault| match fault {
-            Fault::Answered { status, says } if status < 500 && status != 429 => Fault::Answered { status, says: format!("{says} · {}", self.clean(url)) },
+            Fault::Answered { status, says, wait } if status < 500 && status != 429 => Fault::Answered { status, says: format!("{says} · {}", self.clean(url)), wait },
             fault => fault,
         })
     }
 
+    pub fn once(&self, url: &str) -> Result<http::Fetched, Fault> {
+        self.asked(url, 1, broke_off, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
+    }
+
+    pub fn post_once(&self, url: &str, form: &[(&str, String)]) -> Result<http::Fetched, Fault> {
+        self.asked(&http::with_params(url, form), 1, broke_off, || self.caller.post_form(url, form))
+    }
+
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        self.asked(url, || self.caller.download_to(url, headers, to, self.cancelled))
+        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, self.cancelled))
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
@@ -610,6 +688,10 @@ impl<'a> Server<'a> {
         }
         Ok(to)
     }
+}
+
+fn broke_off(error: &http::Error) -> bool {
+    error.is_passing() && error.silence <= LONGEST_SILENCE_WORTH_REPEATING
 }
 
 fn literal(value: &Json) -> String {
@@ -1015,6 +1097,7 @@ impl Run<'_> {
             self.split(session, bbox, depth, counted, &mut ids);
             return (None, ids);
         }
+        let divisible = depth < DEEPEST && session.divisible();
         let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
         for feature in part.features {
@@ -1035,17 +1118,17 @@ impl Run<'_> {
                 false
             }
             End::Failed(error) if error.is_refusal() => {
-                let smaller = depth < DEEPEST && self.refused_for_size(session, bbox);
+                let smaller = divisible && self.refused_for_size(session, bbox);
                 if !smaller {
                     self.stop(Short::Failed { error });
                 }
                 smaller
             }
-            End::Failed(error) if received == 0 || depth == DEEPEST => {
+            End::Failed(error) if received == 0 || !divisible => {
                 self.stop(Short::Failed { error });
                 false
             }
-            End::All if empty => depth < DEEPEST && self.silent_about(session, bbox),
+            End::All if empty => divisible && self.silent_about(session, bbox),
             End::All if !short_of_count => false,
             _ if self.room() == 0 => {
                 self.stop(Short::Limit { most: self.most });
@@ -1055,7 +1138,7 @@ impl Run<'_> {
                 self.failed.get_or_insert(error);
                 true
             }
-            _ if depth < DEEPEST => true,
+            _ if divisible => true,
             _ if matched.is_some() => false,
             _ if repeated => {
                 self.short.push(Short::Repeated { received });
@@ -1080,14 +1163,44 @@ impl Run<'_> {
     }
 }
 
-pub fn fetch(request: Request) -> Result<Delivery, Fault> {
-    let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
     let form = request.form;
     let layer = form.layer(request.layer).ok_or_else(|| {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();
         format!("{} · {} {}", request.layer, tr("geen laag van dit formulier; het kent", "not a layer of this form; it knows"), names.join(", "))
     })?;
-    let server = Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone()));
+    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Counted {
+    pub objects: Option<u64>,
+    pub before_filter: bool,
+}
+
+impl Counted {
+    pub fn with(self, other: Counted) -> Counted {
+        Counted { objects: self.objects.zip(other.objects).map(|(a, b)| a + b), before_filter: self.before_filter || other.before_filter }
+    }
+}
+
+pub fn count(request: Request) -> Result<Counted, Fault> {
+    let server = server(&request)?;
+    match server.technique()?.count(&server) {
+        Some(counted) => counted.map_err(|fault| server.told(fault)),
+        None => fetch(Request { most: Some(1), ..request }).map(|delivery| {
+            let there = |filter: &Filter| delivery.notes.iter().any(|n| matches!(n, Note::FilteredThere { fields } if fields.contains(&filter.field)));
+            let counted_all = !delivery.short.iter().any(|s| matches!(s, Short::Limit { .. }));
+            Counted { objects: delivery.count, before_filter: !counted_all && !delivery.asked.filter.iter().all(there) }
+        }),
+    }
+}
+
+pub fn fetch(request: Request) -> Result<Delivery, Fault> {
+    let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let form = request.form;
+    let server = server(&request)?;
+    let layer = server.layer;
     let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
     let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
@@ -1118,6 +1231,11 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         count = count.zip(matched).map(|(a, b)| a + b);
         if run.stopped {
             break;
+        }
+    }
+    if !session.divisible() {
+        if let Some(Short::Failed { error }) = run.short.iter().find(|s| matches!(s, Short::Failed { .. })) {
+            return Err(error.clone());
         }
     }
     let mut notes = Vec::new();
@@ -1196,6 +1314,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         if unchecked {
             notes.push(Note::Unchecked { field: filter.field.clone() });
         }
+    }
+    if features.is_empty() && run.short.is_empty() && session.misses_enclosing_areas() {
+        notes.push(Note::EnclosingAreaUnseen);
     }
     let asked = Asked {
         area: request.area,
