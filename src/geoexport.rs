@@ -544,7 +544,35 @@ fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
     }).collect()
 }
 
+fn plane(e: &EntityType) -> Vector3 {
+    match e {
+        EntityType::LwPolyline(p) => p.normal,
+        EntityType::Polyline2D(p) => p.normal,
+        EntityType::Arc(a) => a.normal,
+        EntityType::Circle(c) => c.normal,
+        EntityType::Text(t) => t.normal,
+        EntityType::Insert(i) => i.normal,
+        EntityType::Solid(s) => s.normal,
+        EntityType::Hatch(h) => h.normal,
+        _ => Vector3::UNIT_Z,
+    }
+}
+
 fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
+    let drawn = geometry_in_plane(e, units_per_metre)?;
+    let normal = plane(e);
+    if normal == Vector3::UNIT_Z {
+        return Some(drawn);
+    }
+    Some(match drawn {
+        Geom::Point2D(p) => Geom::Point2D(p),
+        Geom::Point(p) => Geom::Point(to_world(normal, vec![p])[0]),
+        Geom::Line(v) => Geom::Line(to_world(normal, v)),
+        Geom::Polygon(rings) => Geom::Polygon(rings.into_iter().map(|r| to_world(normal, r)).collect()),
+    })
+}
+
+fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     let line_or_area = |pts: Vec<P3>, closed: bool| -> Option<Geom> {
         if pts.len() < 2 {
             return None;
@@ -746,6 +774,11 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         }
         let mut extra = serde_json::Map::new();
         cad_fields(e, site, f, &mut props, &mut extra);
+        if plane(e) != Vector3::UNIT_Z {
+            if let Some(shape) = extra.get_mut("vorm") {
+                geoimport::without_shape_positions(shape);
+            }
+        }
         if let Some(k) = sort_keys.get(&c.handle) {
             extra.insert("volgorde".into(), json!(format!("{k:X}")));
         }

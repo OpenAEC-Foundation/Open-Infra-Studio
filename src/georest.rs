@@ -133,12 +133,19 @@ pub fn left_by(rebuilt: Option<&EntityType>, e: &EntityType, anchor: Option<P3>,
     let (kind, body) = parts(e)?;
     let known = rebuilt.and_then(parts).filter(|(k, _)| *k == kind);
     match known {
-        Some((_, from)) => {
+        Some((_, mut from)) => {
+            if matches!(e, EntityType::Point(_)) {
+                from["location"] = body["location"].clone();
+            }
             if let Some(v) = changes(&from, &body, unit_factor) {
                 rest.insert(CHANGES.into(), v);
             }
         }
         None => {
+            let mut body = body;
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("common");
+            }
             rest.insert(WHOLE.into(), body);
         }
     }
@@ -214,7 +221,11 @@ pub fn shaped(rest: &Value, rebuilt: Option<EntityType>) -> Option<EntityType> {
     let kind = rest[KIND].as_str()?;
     let known = rebuilt.as_ref().and_then(parts).filter(|(k, _)| k == kind);
     let body = match (rest.get(WHOLE), known) {
-        (Some(whole), _) => Some(whole.clone()),
+        (Some(whole), _) => {
+            let mut whole = whole.clone();
+            whole["common"] = serde_json::to_value(EntityCommon::default()).ok()?;
+            Some(whole)
+        }
         (None, Some((_, mut body))) => rest.get(CHANGES).map(|patch| {
             change(&mut body, patch);
             body

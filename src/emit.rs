@@ -65,14 +65,14 @@ pub(crate) fn value_layer_name(base: &str, value: &str) -> String {
 
 pub(crate) fn overlong_value_layer(base: &str, value: &str) -> Option<String> {
     const VALUE_ROOM: usize = 30;
+    let own = format!("{base}-{value}").to_uppercase();
     let value = clean_name(value);
-    let full = format!("{base}-{value}").to_uppercase();
-    (full.len() > LAYER_NAME_LEN).then(|| {
+    (format!("{base}-{value}").to_uppercase().len() > LAYER_NAME_LEN).then(|| {
         let mut tail = format!("-{value}").to_uppercase();
         tail.truncate(tail.floor_char_boundary(VALUE_ROOM));
         let head = base.to_uppercase();
         let head = &head[..head.floor_char_boundary(LAYER_NAME_LEN - crate::bridge::CODE_LEN - tail.len())];
-        crate::bridge::coded(&format!("{head}{tail}"), &full, LAYER_NAME_LEN)
+        crate::bridge::coded(&format!("{head}{tail}"), &own, LAYER_NAME_LEN)
     })
 }
 

@@ -494,14 +494,19 @@ fn without_edited_positions(check: &str, props: &mut BTreeMap<String, String>) {
     props.insert(geoexport::CAD_EXTRA.to_string(), extra.to_string());
 }
 
+pub(crate) fn without_shape_positions(shape: &mut Value) {
+    let Some(shape) = shape.as_object_mut() else { return };
+    if shape.contains_key("uitlijnpunt") && !shape.contains_key("uitlijnverschil") {
+        shape.remove("uitlijning");
+    }
+    for k in ["punten", "middelpunt", "uitlijnpunt"] {
+        shape.remove(k);
+    }
+}
+
 fn without_positions(extra: &mut Value) {
-    if let Some(shape) = extra.get_mut("vorm").and_then(Value::as_object_mut) {
-        if shape.contains_key("uitlijnpunt") && !shape.contains_key("uitlijnverschil") {
-            shape.remove("uitlijning");
-        }
-        for k in ["punten", "middelpunt", "uitlijnpunt"] {
-            shape.remove(k);
-        }
+    if let Some(shape) = extra.get_mut("vorm") {
+        without_shape_positions(shape);
     }
     for hole in extra.get_mut(geoexport::HOLES).and_then(Value::as_array_mut).into_iter().flatten() {
         let Some(mut own) = hole[geoexport::CAD_EXTRA].as_str().and_then(|t| serde_json::from_str(t).ok()) else { continue };
@@ -839,6 +844,9 @@ impl Builder<'_> {
         } else {
             let mut pl = Polyline3D::from_points(pts);
             pl.flags.closed = closed;
+            for v in &mut pl.vertices {
+                v.layer = self.prop("laag").unwrap_or("").to_string();
+            }
             Some(EntityType::Polyline3D(pl))
         }
     }
