@@ -1,0 +1,19 @@
+[package]
+name = "open-infra-gis"
+version = "2026.52.0"
+edition = "2021"
+description = "Open Infra — GIS: het GIS-lint en de werkbank voor Open CAD Studio."
+license = "GPL-3.0-only"
+repository = "https://github.com/OpenAEC-Foundation/Open-Infra-Studio"
+
+[lib]
+name = "open_infra"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+engine = { package = "open-infra", path = ".." }
+
+[features]
+ui-test = ["engine/ui-test"]
