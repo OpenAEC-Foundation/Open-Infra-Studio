@@ -1,0 +1,142 @@
+{
+  "attribution": "Geodetska uprava Republike Slovenije, Kataster nepremičnin, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-baltic",
+    "checked": "2026-12-22T11:29:41.921094092+01:00",
+    "digest": "9ce4c9fdd3259b8f",
+    "expect": {
+      "values": [
+        {
+          "equals": "469/3",
+          "id": "100100000278017329",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "530/7",
+          "id": "100100001385546168",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "1727 POLJANSKO PREDMESTJE",
+          "id": "100100001385546168",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "110 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        462000,
+        101000,
+        462200,
+        101200
+      ],
+      "crs": "EPSG:3794"
+    }
+  },
+  "coverage": {
+    "box": [
+      13.3,
+      45.4,
+      16.7,
+      46.9
+    ]
+  },
+  "countries": ["SI"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "si-gurs-parcel",
+  "layers": [
+    {
+      "name": "SI.GURS.KN:PARCELE"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field EID_PARCELA",
+        "says": "EID_PARCELA"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "PARCELE"
+      },
+      "properties.district": {
+        "at": "field NAZIV",
+        "says": "NAZIV"
+      },
+      "properties.number": {
+        "at": "field ST_PARCELE",
+        "says": "ST_PARCELE"
+      },
+      "status": {
+        "at": "layer",
+        "says": "PARCELE"
+      }
+    },
+    "identifier": [
+      "EID_PARCELA"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "NAZIV"
+      },
+      "number": {
+        "from": "ST_PARCELE"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Kadastrale percelen (Slovenië)"},
+  "name": {
+    "en": "Cadastral parcels (Slovenia)",
+    "sl": "Parcele (Kataster nepremičnin)"
+  },
+  "provider": "Geodetska uprava Republike Slovenije (GURS)",
+  "request_crs": "EPSG:3794",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.e-prostor.gov.si/en/access-to-geodetic-data/",
+        "says": "Data from the Surveying and Mapping Authority of the Republic of Slovenia"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.e-prostor.gov.si/en/access-to-geodetic-data/",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://ipi.eprostor.gov.si/wfs-si-gurs-kn/wfs"
+}

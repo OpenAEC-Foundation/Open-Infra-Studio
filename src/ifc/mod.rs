@@ -83,6 +83,10 @@ impl Report {
         if !self.things.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen", "things"), listed(&self.things)));
         }
+        let flat: usize = self.without_body.values().sum();
+        if flat > 0 {
+            s.push_str(&format!(". {flat} {} {} {}", tr("van de", "of the"), self.things.values().sum::<usize>(), tr("dingen hebben alleen hun vorm in plan, geen 3D-lichaam", "things have only their plan shape, no 3D body")));
+        }
         for (sentence, n) in &self.without_body {
             s.push_str(&format!(". {n}× {sentence}"));
         }
@@ -1596,6 +1600,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let vertical = self.step.add("IFCDIRECTION", "(0.,1.,0.)")?;
                 let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
                 ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
+            }
+            Solid::Surface { points, triangles } => {
+                let list = self.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(points)))?;
+                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,.F.,{},$", index_list(triangles)))?)
             }
         })
     }

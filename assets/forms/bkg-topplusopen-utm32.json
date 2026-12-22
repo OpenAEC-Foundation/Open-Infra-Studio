@@ -2,6 +2,7 @@
   "form": 1,
   "id": "bkg-topplusopen-utm32",
   "revision": 1,
+  "label": {"en": "TopPlusOpen map", "nl": "TopPlusOpen-kaart (Duitsland)"},
   "name": {
     "en": "BKG TopPlusOpen map (Germany, ETRS89 / UTM 32N)"
   },
@@ -58,6 +59,7 @@
   "tiles": {
     "matrix_set": "EU_EPSG_25832_TOPPLUS"
   },
+  "countries": ["DE"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

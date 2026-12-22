@@ -1,0 +1,165 @@
+{
+  "attribution": "Carta Cadastral Digital – Sistema Nacional de Informação Cadastral, Direção-Geral do Território (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west2",
+    "checked": "2026-12-22T11:38:13.994907220+01:00",
+    "digest": "3e24068b880c89d3",
+    "expect": {
+      "count": [
+        10,
+        20
+      ],
+      "values": [
+        {
+          "equals": 3125,
+          "id": "AAA000000001",
+          "property": "official_area",
+          "tolerance": 0
+        },
+        {
+          "equals": 4575,
+          "id": "AAA000000002",
+          "property": "official_area",
+          "tolerance": 0
+        },
+        {
+          "equals": "AAA000000003",
+          "id": "AAA000000003",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "16 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        -9.316,
+        39.174,
+        -9.314,
+        39.176
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "coverage": {
+    "box": [
+      -9.6,
+      36.9,
+      -6.1,
+      42.2
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "pt-cadastro-parcel",
+  "layers": [
+    {
+      "name": "cadastro"
+    }
+  ],
+  "limits": {
+    "page_size": 100
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Cadastral parcel should be considered as a single area of Earth surface (land and/or water), under homogeneous real property rights and unique ownership"
+      },
+      "identifier": {
+        "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
+        "says": "tendo sido atribuído a cada prédio um identificador único, o número de inscrição na carta cadastral (NIC)"
+      },
+      "kind": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      },
+      "properties.number": {
+        "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
+        "says": "tendo sido atribuído a cada prédio um identificador único, o número de inscrição na carta cadastral (NIC)"
+      },
+      "properties.official_area": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://inspire-mif.github.io/technical-guidelines/data/cp/dataspecification_cp.html",
+        "says": "Value of areaValue shall be given in square meters"
+      },
+      "status": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      }
+    },
+    "identifier": [
+      "nationalcadastralreference"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "nationalcadastralreference"
+      },
+      "official_area": {
+        "from": "areavalue",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Kadastrale percelen (Portugal, vasteland)"},
+  "countries": ["PT"],
+  "name": {
+    "en": "Cadastral parcels of mainland Portugal",
+    "pt": "Cadastro predial (continente)"
+  },
+  "provider": "Direção-Geral do Território",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
+        "says": "Este Conjunto de Dados Geográfico está licenciado sob os termos da licença Creative Commons Attribution 4.0 - CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ogcapi.dgterritorio.gov.pt"
+}

@@ -178,6 +178,14 @@ class Table:
                 continue
             self.lines.append(["K", f"{auth}:{code}", clean(name), horizontal, f"{va}:{vc}", self.area("compound_crs", auth, code), "d" if deprecated else ""])
 
+    def esri_replacements(self):
+        replaced = {f"ESRI:{old}": f"{auth}:{new}" for old, auth, new in self.db.execute(
+            """select deprecated_code, replacement_auth_name, replacement_code from deprecation
+               where deprecated_auth_name = 'ESRI' and replacement_auth_name = 'EPSG' and table_name in ('geodetic_crs', 'projected_crs')""")}
+        for line in self.lines:
+            if line[0] == "C" and line[1] in replaced:
+                line[4] = self.crs_datum.get(replaced[line[1]], line[4])
+
     def datum_pair(self, sa, sc, ta, tc):
         source, target = self.crs_datum.get(f"{sa}:{sc}"), self.crs_datum.get(f"{ta}:{tc}")
         if not source or not target or source == target:
@@ -346,6 +354,7 @@ class Table:
     def build(self):
         self.geodetic_datums()
         self.crs()
+        self.esri_replacements()
         self.helmert()
         self.grid_ops()
         self.other_ops()

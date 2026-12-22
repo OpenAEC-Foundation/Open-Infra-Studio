@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, condition, may_be_cut_off};
 use crate::sources::form::AxisOrder;
 use crate::sources::meaning;
 
@@ -52,6 +52,8 @@ fn first(geometry: &Json) -> Option<[f64; 2]> {
     Some([c[0].as_f64()?, c[1].as_f64()?])
 }
 
+const NEARBY: f64 = 1e-4;
+
 fn tolerance(code: &str) -> f64 {
     if crs::is_geographic(code) { 1e-3 } else { 100.0 }
 }
@@ -73,11 +75,21 @@ fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> 
         let id = meaning::text(&feature["id"]).ok_or_else(|| unplaced(&answer.code))?;
         let (path, query) = items.split_once('?').unwrap_or((items, ""));
         let single = http::with_params(&format!("{path}/{}?{query}", http::encode(&id)), &[("crs", uri.clone())]);
-        let theirs = server.json(&single)?;
-        let raw = first(&theirs["geometry"]).ok_or_else(|| unplaced(&answer.code))?;
+        let theirs = match server.json(&single) {
+            Ok(same) => vec![same],
+            Err(refused @ (Fault::Refused(_) | Fault::Answered { .. } | Fault::Failed(_))) => {
+                let [x, y] = lonlat;
+                let around = bbox_param([x - NEARBY, y - NEARBY, x + NEARBY, y + NEARBY], false);
+                let near = server.json(&http::with_params(items, &[("limit", "10".into()), ("bbox", around), ("crs", uri.clone())]))?;
+                near["features"].as_array().filter(|f| !f.is_empty()).cloned().ok_or(refused)?
+            }
+            Err(other) => return Err(other),
+        };
         let expected = Transformer::new(CRS84, &answer.code)?.apply(lonlat)?;
         let gap = |p: [f64; 2]| (p[0] - expected[0]).hypot(p[1] - expected[1]);
-        let (straight, swapped) = (gap(raw), gap([raw[1], raw[0]]));
+        let corners: Vec<[f64; 2]> = theirs.iter().filter_map(|f| first(&f["geometry"])).collect();
+        let nearest = |of: fn([f64; 2]) -> [f64; 2]| corners.iter().map(|p| gap(of(*p))).fold(f64::INFINITY, f64::min);
+        let (straight, swapped) = (nearest(|p| p), nearest(|[x, y]| [y, x]));
         if straight.min(swapped) > tolerance(&answer.code) {
             return Err(unplaced(&answer.code));
         }
@@ -90,7 +102,10 @@ fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> 
         let guess = crs::is_geographic(&area.code);
         for north_first in [guess, !guess] {
             let url = http::with_params(items, &[("limit", "1".into()), ("bbox", bbox_param(around, north_first)), ("bbox-crs", uri.clone())]);
-            let found = server.json(&url)?;
+            let found = match server.json(&url) {
+                Err(refused) if refused.is_refusal() => continue,
+                other => other?,
+            };
             if found["features"].as_array().is_some_and(|f| !f.is_empty()) {
                 area.north_first = north_first;
                 return Ok(true);
@@ -102,9 +117,9 @@ fn probe(server: &Server, items: &str, answer: &mut Frame, area: &mut Frame) -> 
 }
 
 fn split_at_collections(address: &str) -> Option<(String, Option<String>)> {
-    let path_start = address.find("://").map_or(0, |i| i + 3);
-    let path_start = address[path_start..].find('/').map_or(address.len(), |i| path_start + i);
     let plain = address.split('?').next().unwrap_or(address);
+    let host = plain.find("://").map_or(0, |i| i + 3);
+    let path_start = plain[host..].find('/').map_or(plain.len(), |i| host + i);
     let at = plain[path_start..].find("/collections").map(|i| path_start + i)?;
     let rest = plain[at + "/collections".len()..].trim_start_matches('/');
     let layer = rest.split('/').next().filter(|l| !l.is_empty()).map(|l| crate::sources::recognise::decoded(l));
@@ -136,6 +151,20 @@ impl Technique for Reader {
         let classes = answer["conformsTo"].as_array().into_iter().flatten().filter_map(Json::as_str).any(|c| c.contains("ogcapi-features"));
         let landing = rels.iter().any(|r| r.ends_with("conformance")) && rels.iter().any(|r| *r == "data" || r.ends_with("/data"));
         (landing || classes).then(|| (address.split('?').next().unwrap_or(address).trim_end_matches('/').trim_end_matches("/conformance").to_owned(), None))
+    }
+
+    fn request_crs(&self, offered: &Offered, here: &Area) -> Option<String> {
+        offered.crs.contains(&here.crs).then(|| here.crs.clone())
+    }
+
+    fn owner_says(&self, form: &crate::sources::form::Form, caller: &http::Caller) -> OwnerSays {
+        let Some(layer) = form.layers.first() else { return OwnerSays::default() };
+        let address = http::with_params(&format!("{}/collections/{}", form.url.trim_end_matches('/'), layer.name), &[("f", "json".into())]);
+        let collection = caller.get_json(&address).unwrap_or_default();
+        let documents = collection["links"].as_array().into_iter().flatten()
+            .filter(|l| l["rel"].as_str().is_some_and(|r| matches!(r, "license" | "describedby" | "metadata" | "terms-of-service")))
+            .filter_map(|l| l["href"].as_str().map(str::to_owned)).collect();
+        OwnerSays { documents, ..OwnerSays::default() }
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
@@ -262,21 +291,23 @@ impl Session for Collection<'_> {
             }
             let mut page: Json = match serde_json::from_slice(&fetched.body) {
                 Ok(page) => page,
-                Err(e) => return Part { end: End::Failed(format!("{} ({e})", tr("geen leesbare JSON", "no readable JSON")).into()), ..part },
+                Err(e) => return Part { end: Fault::Refused(format!("{} ({e})", tr("geen leesbare JSON", "no readable JSON"))).into(), ..part },
             };
-            part.matched = part.matched.or(page["numberMatched"].as_u64());
             let Some(features) = page.get_mut("features").and_then(Json::as_array_mut).map(std::mem::take) else {
-                return Part { end: End::Failed(Fault::Failed(tr("antwoord zonder features", "answer without features").into())), ..part };
+                return Part { end: Fault::Refused(tr("antwoord zonder features", "answer without features").into()).into(), ..part };
             };
             let returned = features.len() as u64;
+            let cut_off = may_be_cut_off(returned, limit);
             let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
             if returned > 0 && fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }
             part.features.extend(features);
             let next = link(&page["links"], "next", &["application/geo+json", "application/json"]).map(str::to_owned);
+            let whole_answer = part.features.len() as u64 == returned && next.is_none();
+            part.matched = part.matched.or(page["numberMatched"].as_u64().filter(|m| !(cut_off && whole_answer && *m == returned)));
             match next {
-                None if part.matched.is_none() && returned >= limit => return Part { end: End::Capped, ..part },
+                None if part.matched.is_none() && cut_off => return Part { end: End::Capped, ..part },
                 None => return part,
                 Some(_) if part.features.len() as u64 >= room => return Part { end: End::Capped, ..part },
                 Some(href) => match self.server.next(&url, &href) {

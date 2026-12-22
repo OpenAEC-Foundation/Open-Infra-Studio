@@ -58,7 +58,7 @@ struct Grid {
     format: String,
     cell: Option<f64>,
     band: u32,
-    nodata: Option<f64>,
+    nodata: Vec<f64>,
     said: String,
 }
 
@@ -89,7 +89,7 @@ impl Coverage for Grid {
             let body = http::decode_text(fetched.body);
             return Err(Fault::Failed(http::service_error(&body).unwrap_or_else(|| format!("WMS {} · {}", self.layer, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))));
         }
-        Ok(vec![geotiff::decode_on(&fetched.body, self.band, self.nodata, asked).map_err(Fault::Failed)?])
+        Ok(vec![geotiff::decode_on(&fetched.body, self.band, &self.nodata, asked).map_err(Fault::Failed)?])
     }
 }
 
@@ -164,8 +164,9 @@ impl Technique for Reader {
         Err(format!("wms · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights", "delivers heights or images, not objects; set delivery to heights")).into())
     }
 
-    fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if !is_wms(address) {
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
+        let answered = answer.is_some_and(|a| a.text.contains("<WMS_Capabilities") || a.text.contains("<WMT_MS_Capabilities"));
+        if !answered && !is_wms(address) {
             return None;
         }
         let layer = address.split(['?', '&']).find_map(|kv| {
@@ -173,6 +174,10 @@ impl Technique for Reader {
             k.eq_ignore_ascii_case("LAYERS").then(|| v.split(',').next().unwrap_or(v).to_owned())
         });
         Some((http::clean_service_url(address), layer))
+    }
+
+    fn capabilities(&self) -> Option<&'static str> {
+        Some("WMS")
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {

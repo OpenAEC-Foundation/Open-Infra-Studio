@@ -410,15 +410,17 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_FIND",
-        doc: "What a web address is: the technique that reads it, its layers, and how many objects each has in the project area. The first step of a new source.",
-        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of the service, a layer or a page that links to it")), k("search", "SEARCH", Ty::Text, "Words that a layer's name or title contains; a service with many layers lists only those, and counts them when few"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
+        doc: "What a web address is: a service with its layers and how many objects each has in the project area, or a data portal or dataset page with its datasets and the addresses this program can read. The first step of a new source.",
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
         doc: "Write a new form for one layer: technique, layer, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
         args: &[
             req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it")),
-            k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it"),
+            k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
+            k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
+            k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
             req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS")),
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
@@ -448,7 +450,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_LIST",
-        doc: "The own sources: id, name, subject, coverage, who filled each in and who checked it, open questions, file.",
+        doc: "The own sources and the ones that ship with the program: id, name, subject, coverage, who filled each in and who checked it, open questions, file.",
         args: &[],
     },
     Cmd { name: "GIS_Q_BGT", doc: "Import the BGT (Dutch large-scale topography) of the project area on NLCS layers.", args: &[] },

@@ -1473,7 +1473,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     let named = args.str("BRON").unwrap_or_default();
                     let (form, layer) = named.split_once('#').map_or((named, None), |(f, l)| (f, Some(l.to_string())));
                     let form = open_infra::sources::heights::named(form)?.ok_or_else(|| format!("BRON={named}: AHN, SELECTIE, PUNTEN, PUNTENWOLK, AUTO, een hoogteformulier (id of bestand) of LAAG=<laagnaam>"))?;
-                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None }))
+                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None, resolution: Some(o.ahn_spacing) }))
                 }
                 None | Some(_) if args.str("LAAG").is_some() => terrein::TinSource::Layer(args.str("LAAG").unwrap().to_string()),
                 None if args.str("BESTAND").is_some() => terrein::TinSource::Puntenwolk(civiel::puntenwolk::TinVraag::from_args(args)?),
