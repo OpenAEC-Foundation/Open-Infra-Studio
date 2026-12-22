@@ -10,6 +10,8 @@ use crate::lang::tr;
 
 const RECORD: &str = "GRAAF";
 const UNREADABLE: &str = "onleesbaar:";
+const LENGTH: &str = "lengteprofiel";
+const OBJECTS: &str = "objecten";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Product {
@@ -191,13 +193,14 @@ pub fn fingerprints(doc: &CadDocument, axis: Handle, soort: &str, opt: &CivielOp
     Some(vec![(format!("as:{}", hex(axis)), super::labels::entity_fingerprint(e)), ("maaiveld".into(), ground.fingerprint(&points))])
 }
 
-fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Option<Product> {
+fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, made: &[Handle]) -> Option<Product> {
     let cut = cut.filter(|(s, _)| [s.afstand, s.links, s.rechts, s.eenheid].iter().all(|v| v.is_finite()));
     let mut bronnen = fingerprints(doc, axis, soort, opt, &mut Ground::read(doc))?;
-    if let Some((sn, things)) = cut {
+    if let (Some((sn, things)), true) = (cut, soort != LENGTH) {
         let lines = doc.get_entity(axis).and_then(Alignment::from_entity).map(|al| sn.lines(&al)).unwrap_or_default();
         bronnen.extend(doorsnede::cut_fingerprints(things, &lines, sn.eenheid));
     }
+    bronnen.extend(objects.map(|fp| (OBJECTS.to_string(), fp.to_string())));
     Some(Product {
         soort: soort.into(),
         as_handle: hex(axis),
@@ -215,6 +218,7 @@ fn source_name(key: &str) -> String {
         "bgt" => "BGT".into(),
         "klic" => "KLIC".into(),
         "meetpunten" => tr("meetpunten", "survey points").into(),
+        OBJECTS => tr("objecten", "objects").into(),
         _ => tr("as", "axis").into(),
     }
 }
@@ -235,8 +239,8 @@ pub fn placed(soort: &str, axis: Handle) -> Option<XY> {
     read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)).and_then(|p| p.plaats)
 }
 
-pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Result<(), String> {
-    let Some(new) = product(doc, soort, axis, Some(plaats), opt, cut, made) else { return Ok(()) };
+pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, made: &[Handle]) -> Result<(), String> {
+    let Some(new) = product(doc, soort, axis, Some(plaats), opt, cut, objects, made) else { return Ok(()) };
     let mut all = read();
     all.retain(|p| !(p.soort == soort && p.as_handle == new.as_handle));
     all.push(new);
@@ -259,12 +263,16 @@ fn stale_reading(doc: &CadDocument, products: &[Product], options: &[CivielOptio
             let Some(h) = handle(&p.as_handle) else { return Ok(Some(String::new())) };
             let Some(mut now) = fingerprints(doc, h, &p.soort, opt, &mut ground) else { return Ok(Some(String::new())) };
             if let Some(sn) = &p.snijlijnen {
-                let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
-                let (lines, extra) = match doc.get_entity(h).and_then(Alignment::from_entity) {
-                    Some(al) => (sn.lines(&al), doorsnede::cuttables_in(&around(sn.area(&al))?, sn.eenheid)),
-                    None => (Vec::new(), Vec::new()),
-                };
-                now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), &lines, sn.eenheid));
+                let along = doc.get_entity(h).and_then(Alignment::from_entity).map(|al| Ok::<_, String>((sn.lines(&al), sn.area(&al), around(sn.area(&al))?))).transpose()?;
+                if p.soort != LENGTH {
+                    let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
+                    let (lines, extra) = along.as_ref().map(|(lines, _, near)| (lines.as_slice(), doorsnede::cuttables_in(near, sn.eenheid))).unwrap_or_default();
+                    now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), lines, sn.eenheid));
+                }
+                let objects = along.as_ref().and_then(|(_, area, near)| doorsnede::things_fingerprint(&doorsnede::things_along(doc, near, *area)));
+                if objects.is_some() || p.bronnen.iter().any(|(k, _)| k == OBJECTS) {
+                    now.push((OBJECTS.into(), objects.unwrap_or_default()));
+                }
             }
             Ok(reasons(p, &now))
         })
@@ -467,11 +475,11 @@ mod tests {
     fn cross_sections_of(doc: &CadDocument, axis: Handle) -> Product {
         let layout = Snijlijnen { afstand: 20.0, links: 10.0, rechts: 10.0, eenheid: 1.0 };
         let opt = CivielOptions { section_every: 20.0, left: 10.0, right: 10.0, ..CivielOptions::default() };
-        product(doc, "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), &[]).unwrap()
+        product(doc, "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), None, &[]).unwrap()
     }
 
     fn length_profile_of(doc: &CadDocument, axis: Handle) -> Product {
-        product(doc, "lengteprofiel", axis, None, &CivielOptions::default(), None, &[]).unwrap()
+        product(doc, "lengteprofiel", axis, None, &CivielOptions::default(), None, None, &[]).unwrap()
     }
 
     fn set_z(doc: &mut CadDocument, h: Handle, z: &str) {
@@ -544,7 +552,7 @@ mod tests {
     fn an_infinite_layout_keeps_the_graph_readable() {
         let s = site();
         let layout = Snijlijnen { afstand: f64::INFINITY, links: 10.0, rechts: 10.0, eenheid: 1.0 };
-        let p = product(&s.doc, "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), &[]).unwrap();
+        let p = product(&s.doc, "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), None, &[]).unwrap();
         let back: Vec<Product> = serde_json::from_str(&serde_json::to_string(&[p]).unwrap()).expect("the graph still reads");
         assert_eq!(back.len(), 1);
         assert!(stale(&s.doc, &back)[0].is_some());

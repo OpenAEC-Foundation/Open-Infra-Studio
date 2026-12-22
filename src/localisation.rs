@@ -19,6 +19,15 @@ pub const REGIONS: [Region; 3] = [
     Region::UnitedStates,
 ];
 impl Region {
+    pub fn at(lon: f64, lat: f64) -> Region {
+        if crate::gis::crs::in_netherlands(lon, lat) {
+            Self::Netherlands
+        } else if crate::gis::crs::in_united_states(lon, lat) {
+            Self::UnitedStates
+        } else {
+            Self::International
+        }
+    }
     pub fn code(self) -> &'static str {
         match self {
             Self::Netherlands => "NL",

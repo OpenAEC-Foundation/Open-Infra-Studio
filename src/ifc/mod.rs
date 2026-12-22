@@ -1542,7 +1542,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let mut sayings = crate::things::originals::Sayings::new(store);
         let said: std::collections::BTreeMap<_, _> = found.iter().map(|t| (t.id, sayings.of(&t.record))).filter(|(_, s)| !s.is_empty()).collect();
-        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
+        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, unit_factor: self.src.f, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
         let mut out = Vec::with_capacity(found.len());
         for t in &found {
             match things_ifc::element(t, &cx) {
@@ -1633,6 +1633,25 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
     }
 
+    fn quantities(&mut self, object: Uuid, amounts: &[things_ifc::Property], owner: Id) -> io::Result<()> {
+        let mut ids = Vec::with_capacity(amounts.len());
+        for amount in amounts {
+            let (class, value) = match amount.value {
+                Some(Measure::Length(v)) => ("IFCQUANTITYLENGTH", v),
+                Some(Measure::Area(v)) => ("IFCQUANTITYAREA", v),
+                _ => continue,
+            };
+            ids.push(self.step.add(class, &format!("{},$,$,{},$", text(&amount.name), real(value)))?);
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let g = self.guid(object, "quantities");
+        let set = self.step.add("IFCELEMENTQUANTITY", &format!("{g},$,'OpenInfra_Quantities',$,'measured in plan',{}", refs(&ids)))?;
+        let g = self.guid(object, "rel:quantities");
+        self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
+    }
+
     fn thing(&mut self, el: &things_ifc::Element, report: &mut Report) -> io::Result<(Id, bool)> {
         let doc = self.src.doc;
         let shapes: Vec<&EntityType> = el.handles.iter().filter_map(|h| doc.get_entity(*h)).collect();
@@ -1717,6 +1736,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         *report.things.entry(el.kind.clone()).or_insert(0) += 1;
         self.typed_pset(el.id, "kind", &el.pset, &el.values, id)?;
         self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
+        self.quantities(el.id, &el.quantities, id)?;
         Ok((id, spatial.is_some()))
     }
 

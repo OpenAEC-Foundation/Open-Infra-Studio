@@ -860,7 +860,8 @@ pub fn says(report: &Json) -> String {
         }
     }
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
-    parts.extend(counted("left_out", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
+    let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
+    parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
     }
