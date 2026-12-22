@@ -19,7 +19,9 @@ const ROOM: u64 = 200;
 const ROUNDS: usize = 8;
 const MOST_VALUES: u64 = 1000;
 const MOST_COMMON: u64 = 100;
-const MOST_REPEATS: u64 = 5;
+const MOST_REPEATS: u64 = 1000;
+const REPEATS_SHOWN: usize = 5;
+const REPEATS_A_LAYER_MAY_HAVE: u64 = 100;
 const ROWS_READ_AGAIN: usize = 60;
 const ROWS_AT_ONCE: usize = 30;
 const SHOWN: usize = 20;
@@ -135,6 +137,7 @@ pub struct Codes {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Repeats {
+    pub too_many_objects: u64,
     pub most_repeated: Vec<(String, u64)>,
     pub on_different_objects: Vec<String>,
 }
@@ -145,6 +148,20 @@ pub struct ReadAgain {
     pub gone: usize,
     pub another_value: usize,
     pub left_out_by_the_filter: usize,
+}
+
+impl Repeats {
+    pub fn is_a_wrong_identifier(&self) -> bool {
+        self.too_many_objects > REPEATS_A_LAYER_MAY_HAVE && !self.on_different_objects.is_empty()
+    }
+
+    pub fn says(&self) -> String {
+        format!("{} {} ({})", self.too_many_objects, if self.on_different_objects.is_empty() {
+            tr("kopieën van een object met hetzelfde nummer; van elk wordt er één getekend", "copies of an object with the same identifier; one of each is drawn")
+        } else {
+            tr("objecten te veel met een nummer dat al bestaat, ook op verschillende objecten", "objects too many with an identifier that already exists, on different objects too")
+        }, self.most_repeated.iter().map(|(id, n)| format!("{id} ×{n}")).collect::<Vec<_>>().join(", "))
+    }
 }
 
 impl ReadAgain {
@@ -500,13 +517,14 @@ impl Look<'_> {
             Err(fault) => return Some(Err(fault.says())),
         };
         let repeated: Vec<_> = tally.rows.into_iter().filter(|(row, n)| n.is_some_and(|n| n > 1) && fields.iter().all(|f| row.get(*f).is_some_and(|raw| !meaning::blank(raw)))).collect();
-        let most_repeated = repeated.iter().map(|(row, n)| (fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/"), n.unwrap_or_default())).collect();
-        let ids: Vec<Json> = repeated.iter().filter_map(|(row, _)| row.get(first).cloned()).collect();
+        let too_many_objects = repeated.iter().filter_map(|(_, n)| n.map(|n| n - 1)).sum();
+        let most_repeated = repeated.iter().take(REPEATS_SHOWN).map(|(row, n)| (fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/"), n.unwrap_or_default())).collect();
+        let ids: Vec<Json> = repeated.iter().take(ROWS_AT_ONCE).filter_map(|(row, _)| row.get(first).cloned()).collect();
         if ids.is_empty() {
             return Some(Ok(Repeats::default()));
         }
         Some(match self.with_ids(first, &ids, false) {
-            Ok(Some(rows)) => meaning::objects(self.form, self.layer, super::forms::kinds(), &rows.features).map(|read| Repeats { most_repeated, on_different_objects: read.repeated.into_iter().collect() }),
+            Ok(Some(rows)) => meaning::objects(self.form, self.layer, super::forms::kinds(), &rows.features).map(|read| Repeats { too_many_objects, most_repeated, on_different_objects: read.repeated.into_iter().collect() }),
             Ok(None) => Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into()),
             Err(fault) => Err(fault.says()),
         })

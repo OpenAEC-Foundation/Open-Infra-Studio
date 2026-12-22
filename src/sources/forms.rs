@@ -680,9 +680,8 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
             codes.push(json!({"layer": layer.name, "codes": said}));
             let one_object_each = meaning.identity == form::Identity::StableAcrossDeliveries || !kind.is_some_and(|k| k.text_only);
             match look.repeats(meaning).filter(|_| one_object_each) {
-                Some(Ok(found)) if !found.on_different_objects.is_empty() => failures.push(format!("identifier · {}: {}", tr("buiten het voorbeeld hebben verschillende objecten hetzelfde nummer", "beyond the sample different objects have the same identifier"), found.on_different_objects.join(", "))),
-                Some(Ok(found)) if !found.most_repeated.is_empty() => doubts.push(format!("identifier · {}: {}", tr("de laag bevat kopieën van hetzelfde object; er wordt er één getekend", "the layer holds copies of the same object; one is drawn"),
-                    found.most_repeated.iter().map(|(id, n)| format!("{id} ×{n}")).collect::<Vec<_>>().join(", "))),
+                Some(Ok(found)) if found.is_a_wrong_identifier() => failures.push(format!("identifier · {}: {}", tr("in de hele laag", "in the whole layer"), found.says())),
+                Some(Ok(found)) if found.too_many_objects > 0 => doubts.push(format!("identifier · {}: {}", tr("in de hele laag", "in the whole layer"), found.says())),
                 Some(Ok(_)) => {}
                 Some(Err(why)) => not_checked.push(format!("identifier: {why}")),
                 None => only_around_the_sample.push("identifier".to_owned()),
