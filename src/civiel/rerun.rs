@@ -33,7 +33,7 @@ pub fn replace<R>(
         leaving.announce_same_only();
         let replaced = replace_earlier(label, key, earlier, draw);
         if replaced.is_err() {
-            leaving.done(None);
+            let _ = leaving.done(None);
         }
         replaced
     })

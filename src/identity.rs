@@ -756,9 +756,9 @@ impl Retiring {
         });
     }
 
-    pub fn done(self, removed: impl IntoIterator<Item = Handle>) {
+    pub fn done(self, removed: impl IntoIterator<Item = Handle>) -> Result<(), String> {
         if self.0.is_empty() {
-            return;
+            return Ok(());
         }
         let removed: std::collections::HashSet<Handle> = removed.into_iter().collect();
         let mut rewrites = Vec::new();
@@ -788,7 +788,7 @@ impl Retiring {
             drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
             drop_at(&mut l.fresh, pairs.iter().map(|p| p.0));
         });
-        crate::bridge::register_each(rewrites);
+        crate::bridge::register_each(rewrites)
     }
 }
 
