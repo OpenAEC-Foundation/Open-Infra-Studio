@@ -1,0 +1,287 @@
+{
+  "attribution": "Los Angeles County Public Works, Road Maintenance Division",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na14",
+    "checked": "2026-12-22T21:05:31.570470260+01:00",
+    "digest": "ae6931a013b77d1f",
+    "expect": {
+      "count": [
+        218,
+        218
+      ],
+      "values": [
+        {
+          "equals": "385893.565 3787540.491",
+          "id": "51254cf1-69e8-4586-a551-5695758f8060",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385773.617 3787628.610",
+          "id": "f3898869-e347-4409-980e-3305f9615c3a",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385994.902 3787642.849",
+          "id": "2608f58d-b638-4e3c-98cd-f89ebb6fe3ab",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385894.547 3787542.760",
+          "id": "26209c90-178a-4785-9da1-d8a491fab680",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385799.664 3787438.717",
+          "id": "9d459a1a-ae59-4cc9-997d-4d3ef6e2bcd7",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385847.716 3787551.158",
+          "id": "f7b1e16a-747c-4be9-9a82-efed282a5e22",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385594.105 3787374.240",
+          "id": "0d9fe0a7-842f-43e4-b027-031476415281",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "386042.190 3787528.031",
+          "id": "bed608fe-54e2-4c0c-be8e-ef4f2c7eb17f",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385722.371 3787544.910",
+          "id": "81b90dc1-75b5-430b-a70c-b66caa7837f9",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "386005.701 3787620.200",
+          "id": "17d1a9a8-6c89-4c40-9510-9f3cae4c99db",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385893.920 3787552.561",
+          "id": "544c603c-e349-49be-b24a-9729b77fd2d3",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "385893.215 3787483.943",
+          "id": "ce45344c-60dd-4e2c-ae55-62c99db0cbb6",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "CALIFORNIA PEPPER",
+          "id": "51254cf1-69e8-4586-a551-5695758f8060",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
+          "id": "f3898869-e347-4409-980e-3305f9615c3a",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "POMEGRANATE",
+          "id": "2608f58d-b638-4e3c-98cd-f89ebb6fe3ab",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "CALIFORNIA PEPPER",
+          "id": "26209c90-178a-4785-9da1-d8a491fab680",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "HOLLY OAK",
+          "id": "9d459a1a-ae59-4cc9-997d-4d3ef6e2bcd7",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "HOLLYWOOD JUNIPER",
+          "id": "f7b1e16a-747c-4be9-9a82-efed282a5e22",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "MEXICAN FAN PALM",
+          "id": "0d9fe0a7-842f-43e4-b027-031476415281",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
+          "id": "bed608fe-54e2-4c0c-be8e-ef4f2c7eb17f",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "LONDON PLANE",
+          "id": "81b90dc1-75b5-430b-a70c-b66caa7837f9",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "ITALIAN CYPRESS",
+          "id": "17d1a9a8-6c89-4c40-9510-9f3cae4c99db",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "COAST LIVE OAK",
+          "id": "544c603c-e349-49be-b24a-9729b77fd2d3",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
+          "id": "ce45344c-60dd-4e2c-ae55-62c99db0cbb6",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "218 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        385580,
+        3787188,
+        386080,
+        3787688
+      ],
+      "crs": "EPSG:26911"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -118.95,
+      33.3,
+      -117.64,
+      34.83
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-los-angeles-county-tree",
+  "label": {
+    "en": "Street trees (Los Angeles County)",
+    "nl": "Straatbomen (Los Angeles County)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "Status",
+          "op": "=",
+          "value": "Active"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GlobalID",
+        "says": "GlobalID"
+      },
+      "kind": {
+        "at": "page https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Public_Works_Road_Maintenance_Division_Tree_Inventory_(Public_View)/FeatureServer/0",
+        "says": "ArborPro_Tree_Inventory"
+      },
+      "properties.species": {
+        "at": "field COMMON_editable",
+        "says": "Common"
+      },
+      "properties.species.missing": {
+        "at": "field COMMON_editable",
+        "says": "VACANT PLANTING SITE"
+      }
+    },
+    "identifier": [
+      "GlobalID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "SCIENTIFIC_NAME",
+      "EXACT_DBH",
+      "EXACT_HEIG",
+      "CROWN"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "COMMON_editable",
+        "missing": [
+          " ",
+          "OTHER TREE",
+          "STUMP",
+          "STUMP WITH NO PLANTING PLAN",
+          "UNKNOWN SPECIES",
+          "VACANT PLANTING SITE"
+        ]
+      }
+    }
+  },
+  "name": {
+    "en": "Street trees of the county roads, Los Angeles County"
+  },
+  "provider": "Los Angeles County Public Works, Road Maintenance Division",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/90ca65f15f8242cb9467d1dd85afb327?f=json",
+        "says": "All users of the maps and data presented on"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      },
+      "copies": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      },
+      "public_sample": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/90ca65f15f8242cb9467d1dd85afb327?f=json",
+      "https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json"
+    ]
+  },
+  "url": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Public_Works_Road_Maintenance_Division_Tree_Inventory_(Public_View)/FeatureServer"
+}

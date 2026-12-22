@@ -1,0 +1,145 @@
+{
+  "attribution": "Contains information from Land Transport Authority DataMall, accessed under the terms of the Singapore Open Data Licence",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-six",
+    "checked": "2026-12-22T19:56:15.837894243+01:00",
+    "digest": "6d32a73c057746c0",
+    "expect": {
+      "count": [
+        890,
+        1448
+      ],
+      "values": [
+        {
+          "equals": "30571.012 42078.079",
+          "id": "1794.0",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "30581.887 42056.758",
+          "id": "1806.0",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "30592.830 42035.453",
+          "id": "1807.0",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "30647.948 42114.632",
+          "id": "3287.0",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "1150 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        30000,
+        42000,
+        31000,
+        43000
+      ],
+      "crs": "EPSG:3414"
+    }
+  },
+  "coverage": {
+    "box": [
+      103.55,
+      1.13,
+      104.15,
+      1.48
+    ]
+  },
+  "crs": "EPSG:3414",
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "sg-railing",
+  "layers": [
+    {
+      "name": "Railing_Sep2026/Railing.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/static-data.html",
+        "says": "A line representation of a metallic barrier to separate between two areas; for instance, between two road carriageways, along edges of road or embankment."
+      },
+      "properties.fence_type": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/static-data.html",
+        "says": "A line representation of a metallic barrier to separate between two areas; for instance, between two road carriageways, along edges of road or embankment."
+      },
+      "status": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/static-data.html",
+        "says": "A line representation of a metallic barrier to separate between two areas; for instance, between two road carriageways, along edges of road or embankment."
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "fence",
+    "properties": {
+      "fence_type": {
+        "value": "railing"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Railings of Singapore (Land Transport Authority)"
+  },
+  "revision": 1,
+  "subject": "structures",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+        "says": "subject to the terms of this Licence"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+        "says": "You can use, access, download, copy, distribute, transmit, modify and adapt the datasets, or any derived analyses or applications, whether commercially or non-commercially"
+      },
+      "commercial": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+        "says": "You can use, access, download, copy, distribute, transmit, modify and adapt the datasets, or any derived analyses or applications, whether commercially or non-commercially"
+      },
+      "copies": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+        "says": "You can use, access, download, copy, distribute, transmit, modify and adapt the datasets, or any derived analyses or applications, whether commercially or non-commercially"
+      },
+      "public_sample": {
+        "at": "page https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+        "says": "You can use, access, download, copy, distribute, transmit, modify and adapt the datasets, or any derived analyses or applications, whether commercially or non-commercially"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://datamall.lta.gov.sg/content/datamall/en/SingaporeOpenDataLicence.html",
+      "https://datamall.lta.gov.sg/content/datamall/en/static-data.html"
+    ]
+  },
+  "url": "https://datamall.lta.gov.sg/content/dam/datamall/datasets/Geospatial/Railing_Sep2026.zip"
+}

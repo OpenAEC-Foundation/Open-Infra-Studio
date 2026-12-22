@@ -1,0 +1,134 @@
+{
+  "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east9",
+    "checked": "2026-12-22T19:57:59.663289766+01:00",
+    "digest": "476d37adb059ae44",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 32.1,
+          "id": "367050.5 5807050.5",
+          "layer": "bb_dgm",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        367000,
+        5807000,
+        367300,
+        5807300
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      11.13,
+      51.24,
+      15.03,
+      53.63
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-bb-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Brandenburg)"
+  },
+  "layers": [
+    {
+      "name": "bb_dgm"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://geobasis-bb.de/lgb/de/geodaten/3d-produkte/gelaendemodell/",
+        "says": "Das Digitale Geländemodell (DGM) ist die höhenmäßige Beschreibung des Geländes ohne Bebauung und Vegetation"
+      },
+      "properties.height": {
+        "at": "page https://geobasis-bb.de/lgb/de/geodaten/3d-produkte/gelaendemodell/",
+        "says": "Das Digitale Geländemodell besteht aus regelmäßig verteilten Geländepunkten, deren Position in einem Lagebezugssystem und deren Höhe in einem Höhenbezugssystem bekannt"
+      },
+      "properties.height.datum": {
+        "at": "page https://geobasis-bb.de/lgb/de/geodaten/3d-produkte/gelaendemodell/",
+        "says": "Höhe DHHN2016"
+      },
+      "properties.height.unit": {
+        "at": "page https://geobasis-bb.de/lgb/de/geodaten/3d-produkte/gelaendemodell/",
+        "says": "0,3 m"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Brandenburg)",
+    "en": "DGM1 terrain model 1 m (Brandenburg)"
+  },
+  "provider": "Landesvermessung und Geobasisinformation Brandenburg (LGB)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://isk.geobasis-bb.de/ows/dgm_wcs?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://isk.geobasis-bb.de/ows/dgm_wcs?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://isk.geobasis-bb.de/ows/dgm_wcs"
+}

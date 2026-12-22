@@ -1,0 +1,152 @@
+{
+  "attribution": "Toulouse Métropole, arbres urbains (Licence Ouverte 2.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west28",
+    "checked": "2026-12-22T20:19:58.086445829+01:00",
+    "digest": "7b3dc772294a3cd7",
+    "expect": {
+      "values": [
+        {
+          "equals": "Sorbus aria",
+          "id": "117364",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Calocedrus decurrens",
+          "id": "5029",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "83 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1.444,
+        43.604,
+        1.447,
+        43.606
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      1.13,
+      43.44,
+      1.66,
+      43.78
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-toulouse-tree",
+  "label": {
+    "en": "Trees (Toulouse)",
+    "nl": "Bomen (Toulouse)"
+  },
+  "layers": [
+    {
+      "name": "arbres-urbains"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      },
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      },
+      "properties.species": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "status": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "missing": [
+          {
+            "field": "genre",
+            "values": [
+              "0_Genre.inconnu"
+            ]
+          },
+          {
+            "field": "espece",
+            "values": [
+              "0_sp."
+            ]
+          }
+        ],
+        "template": "{genre} {espece}"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Toulouse Métropole",
+    "fr": "Arbres urbains de Toulouse Métropole"
+  },
+  "provider": "Toulouse Métropole",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "Licence Ouverte v2.0 (Etalab)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.toulouse-metropole.fr"
+}

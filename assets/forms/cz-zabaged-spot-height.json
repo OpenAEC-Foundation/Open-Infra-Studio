@@ -1,0 +1,167 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east17",
+    "checked": "2026-12-22T20:28:59.220983624+01:00",
+    "digest": "7f3a4dfd83ac03e0",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:8357",
+          "equals": 243.86,
+          "id": "28809888213762048",
+          "layer": "9",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:8357",
+          "equals": 292.08,
+          "id": "28809888230539264",
+          "layer": "9",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "-598234.410 -1161168.550",
+          "id": "28809888213762048",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "2 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598927,
+        -1161268,
+        -598134,
+        -1160635
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-zabaged-spot-height",
+  "label": {
+    "nl": "Terreinhoogtepunten (Tsjechië, ZABAGED)"
+  },
+  "layers": [
+    {
+      "name": "9"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "a unique identifier of the feature in ZABAGED"
+      },
+      "kind": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "A point with given elevation that relates to the height of the terrain"
+      },
+      "properties.elevation": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "altitude of point with given"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "the Baltic Vertical Datum - after adjustment (Bpv)"
+      },
+      "properties.elevation.defined": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "A point with given elevation that relates to the height of the terrain"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "elevation in metres"
+      },
+      "properties.point_type": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "TERRAIN POINT WITH ELEVATION"
+      },
+      "status": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "A point with given elevation that relates to the height of the terrain"
+      }
+    },
+    "identifier": [
+      "fid_zbg"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:8357",
+        "from": "vyska",
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Terrain points with elevation (Czechia, ZABAGED)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+        "says": "bezplatně na základě licence Creative Commons CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer"
+}

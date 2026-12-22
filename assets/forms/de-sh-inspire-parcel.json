@@ -1,0 +1,176 @@
+{
+  "attribution": "© GeoBasis-DE/LVermGeo SH/CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east15",
+    "checked": "2026-12-22T20:15:16.432070074+01:00",
+    "digest": "d43466ac5d089fbc",
+    "expect": {
+      "values": [
+        {
+          "equals": "259",
+          "id": "CadastralParcel_01253901600259______",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "441",
+          "id": "CadastralParcel_01253901600441______",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 571.0,
+          "id": "CadastralParcel_01253901600259______",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 6446.0,
+          "id": "CadastralParcel_01253901600441______",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "574182.748 6019988.325",
+          "id": "CadastralParcel_01253901600259______",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "86 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        574000,
+        6020000,
+        574200,
+        6020200
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.8,
+      53.35,
+      11.4,
+      55.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-sh-inspire-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Sleeswijk-Holstein, INSPIRE)"
+  },
+  "layers": [
+    {
+      "name": "cp:CadastralParcel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Cadastral parcel should be considered as a single area of Earth surface (land and/or water), under homogeneous real property rights and unique ownership"
+      },
+      "identifier": {
+        "at": "field inspireId.Identifier.localId",
+        "says": "inspireId.Identifier.localId"
+      },
+      "kind": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      },
+      "properties.number": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Text commonly used to display the cadastral parcel identification."
+      },
+      "properties.official_area": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://www.legislation.gov.uk/eur/2010/1089/annex/II",
+        "says": "Value of areaValue shall be given in square meters"
+      },
+      "status": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      }
+    },
+    "identifier": [
+      "inspireId.Identifier.localId"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "label"
+      },
+      "official_area": {
+        "from": "areaValue",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Schleswig-Holstein, INSPIRE)",
+    "en": "Cadastral parcels (Schleswig-Holstein, INSPIRE)"
+  },
+  "provider": "Landesamt für Vermessung und Geoinformation Schleswig-Holstein (LVermGeo SH)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://service.gdi-sh.de/SH_INSPIREDOWNLOAD_AI_CP_ALKIS?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons (CC BY 4.0) – Namensnennung 4.0 International"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://service.gdi-sh.de/SH_INSPIREDOWNLOAD_AI_CP_ALKIS?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://service.gdi-sh.de/SH_INSPIREDOWNLOAD_AI_CP_ALKIS"
+}

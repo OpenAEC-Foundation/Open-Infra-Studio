@@ -1,0 +1,162 @@
+{
+  "attribution": "Washington Technology Solutions (WaTech), Washington State Counties",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na4",
+    "checked": "2026-12-22T19:55:48.414605122+01:00",
+    "digest": "e93914f98b416114",
+    "expect": {
+      "count": [
+        32,
+        32
+      ],
+      "values": [
+        {
+          "equals": "09850005000",
+          "id": "2901368",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "09850005000",
+          "id": "2901374",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "09850005000",
+          "id": "2901379",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "09850005000",
+          "id": "2901384",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "31300100100",
+          "id": "2933363",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "31300300100",
+          "id": "2933369",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "32 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -122.905,
+        47.035,
+        -122.9,
+        47.038
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -124.9,
+      45.5,
+      -116.9,
+      49.05
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-wa-parcel",
+  "label": {
+    "en": "Tax parcels (Washington)",
+    "nl": "Percelen (staat Washington)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/2b603a599a0842a3b2284c04c8927f35?f=json",
+        "says": "provides a statewide dataset of tax parcels"
+      },
+      "properties.number": {
+        "at": "field ORIG_PARCEL_ID",
+        "says": "Original Parcel ID Number"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "ORIG_PARCEL_ID"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://www.arcgis.com/sharing/rest/content/items/2b603a599a0842a3b2284c04c8927f35?f=json",
+          "says": "Each county does data stewardship to their own standards."
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Tax parcels of all 39 counties, Washington State"
+  },
+  "provider": "Washington Technology Solutions (WaTech)",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/2b603a599a0842a3b2284c04c8927f35?f=json",
+        "says": "These data and services are provided as “open data”"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://services.arcgis.com/jsIt88o09Q0r1j8h/ArcGIS/rest/services/Current_Parcels/FeatureServer/info/iteminfo?f=pjson",
+        "says": "may be freely used, copied, modified, redistributed, and incorporated into applications or products for any purpose, including commercial use"
+      },
+      "copies": {
+        "at": "page https://services.arcgis.com/jsIt88o09Q0r1j8h/ArcGIS/rest/services/Current_Parcels/FeatureServer/info/iteminfo?f=pjson",
+        "says": "may be freely used, copied, modified, redistributed, and incorporated into applications or products for any purpose, including commercial use"
+      },
+      "public_sample": {
+        "at": "page https://services.arcgis.com/jsIt88o09Q0r1j8h/ArcGIS/rest/services/Current_Parcels/FeatureServer/info/iteminfo?f=pjson",
+        "says": "may be freely used, copied, modified, redistributed, and incorporated into applications or products for any purpose, including commercial use"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/2b603a599a0842a3b2284c04c8927f35?f=json",
+      "https://services.arcgis.com/jsIt88o09Q0r1j8h/ArcGIS/rest/services/Current_Parcels/FeatureServer/info/iteminfo?f=pjson"
+    ]
+  },
+  "url": "https://services.arcgis.com/jsIt88o09Q0r1j8h/arcgis/rest/services/Current_Parcels/FeatureServer"
+}
