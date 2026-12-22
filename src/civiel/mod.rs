@@ -1,3 +1,4 @@
+pub mod afgeleid;
 pub mod api;
 pub mod as_profiel;
 pub mod corridor;
@@ -71,6 +72,7 @@ pub struct CivielOptions {
     pub corridor_every: f64,
     pub corridor_views: bool,
     pub puntenwolk: Option<puntenwolk::Grondbron>,
+    pub grond: Option<GivenGround>,
 }
 
 impl Default for CivielOptions {
@@ -101,6 +103,7 @@ impl Default for CivielOptions {
             corridor_every: 10.0,
             corridor_views: false,
             puntenwolk: None,
+            grond: None,
         }
     }
 }
@@ -440,8 +443,24 @@ pub struct Hoogtebron {
 }
 
 pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::for_site)
+}
+
+pub fn hoogtebron_ahn(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::ahn)
+}
+
+fn hoogtebron_in_reserve(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::in_reserve)
+}
+
+fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::ahn_recorded)
+}
+
+fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) -> Result<Hoogtebron, String> {
     let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
-    let src = Source::for_site(&site, Model::Ground)?;
+    let src = pick(&site, Model::Ground)?;
     let ground = src.sampler(1.0)?;
     let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
     Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
@@ -582,7 +601,12 @@ impl Hoogtebron {
         }
     }
 
+    pub fn described(&self) -> String {
+        self.src.claim().after(self.label())
+    }
+
     pub(crate) fn fetched(bron: &str) -> bool {
+        let bron = crate::gis::ground_claim::without_caveat(bron);
         const BEFORE_FORMS: [&str; 2] = ["AHN4 maaiveld (DTM)", "Terrain Tiles (SRTM/NASA, USGS 3DEP)"];
         let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
         let grid = BEFORE_FORMS.into_iter().any(|label| {
@@ -605,6 +629,23 @@ impl Hoogtebron {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GivenGround {
+    Tin,
+    Ahn,
+}
+
+impl GivenGround {
+    pub fn from_args(args: &api::Args) -> Option<GivenGround> {
+        match args.str("BRON")?.to_ascii_uppercase().as_str() {
+            "TIN" => Some(GivenGround::Tin),
+            "AHN" => Some(GivenGround::Ahn),
+            _ => None,
+        }
+    }
+}
+
 pub enum Maaiveld {
     Tin(levering::Ground),
     Bron(Hoogtebron),
@@ -624,8 +665,17 @@ impl Maaiveld {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
+        if ctx.opt.grond == Some(GivenGround::Ahn) {
+            return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
+        }
         let ground = levering::Ground::read(doc, &['B'])?;
-        if ground.is_empty() { Ok(Maaiveld::Bron(hoogtebron(ctx)?)) } else { Ok(Maaiveld::Tin(ground)) }
+        match ground.is_empty() {
+            false => Ok(Maaiveld::Tin(ground)),
+            true if ctx.opt.grond == Some(GivenGround::Tin) => {
+                Err(crate::lang::tr("geen TIN van het bestaande terrein in de tekening: maak er een (CIV_TIN) of laat BRON=TIN weg", "no TIN of the existing ground in the drawing: make one (CIV_TIN) or leave BRON=TIN out").into())
+            }
+            true => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
+        }
     }
 
     pub fn height(&mut self, p: XY, f: f64) -> Option<f64> {
@@ -639,7 +689,7 @@ impl Maaiveld {
     pub fn label(&self) -> String {
         match self {
             Maaiveld::Tin(g) => g.label(),
-            Maaiveld::Bron(b) => b.label().to_string(),
+            Maaiveld::Bron(b) => b.described(),
             Maaiveld::Puntenwolk(s) => s.label(),
         }
     }

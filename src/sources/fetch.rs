@@ -135,6 +135,7 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
+    WithoutPosition { rows: u64 },
     CodePageAssumed { says: String },
 }
 
@@ -157,6 +158,14 @@ impl Delivery {
         let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
         let why: Vec<String> = outside.into_iter().chain(sent).chain(unseen).collect();
         Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
+    }
+
+    pub fn without_position(&self) -> Option<String> {
+        match self.notes.iter().map(|note| if let Note::WithoutPosition { rows } = note { *rows } else { 0 }).sum() {
+            0 => None,
+            1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
+            rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
+        }
     }
 
     pub fn code_page_assumed(&self) -> Option<String> {
