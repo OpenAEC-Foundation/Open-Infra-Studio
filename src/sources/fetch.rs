@@ -16,6 +16,7 @@ use crate::sources::{heights, image, meaning, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
+const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
@@ -104,7 +105,7 @@ impl Short {
             Short::More { expected, received } => fill(tr("Er kwamen {r} objecten, maar de server telde er {e}.", "{r} objects arrived, but the server counted {e}."), &[("{e}", expected.to_string()), ("{r}", received.to_string())]),
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
-            Short::NeverSent => tr("De server telt objecten die hij niet stuurt, ook niet voor kleine stukken van het gebied. Die ontbreken.", "The server counts objects that it does not send, not even for small parts of the area. Those are missing.").to_owned(),
+            Short::NeverSent => tr("De server telt meer objecten dan hij stuurt, ook voor kleine stukken van het gebied. Wat hij niet stuurt, ontbreekt.", "The server counts more objects than it sends, also for small parts of the area. What it does not send is missing.").to_owned(),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -138,21 +139,23 @@ pub enum Note {
 
 impl Delivery {
     pub fn nothing_here(&self) -> Option<String> {
-        self.notes.iter().find_map(|note| match note {
-            Note::NothingHere { beside: beside @ 1.., filtered: 0, .. } => Some(format!("{beside} {}",
-                tr("objecten stuurde de leverancier; ze liggen allemaal net buiten het gebied.", "objects came from the supplier; all of them lie just outside the area."))),
-            Note::NothingHere { beside: 0, filtered: filtered @ 1.., .. } => Some(format!("{filtered} {}",
-                tr("objecten stuurde de leverancier; geen ervan voldoet aan het filter van het formulier.", "objects came from the supplier; none of them passes the form's filter."))),
-            Note::NothingHere { beside: beside @ 1.., filtered, .. } => Some(format!("{} {}: {beside} {}, {filtered} {}.",
-                beside + filtered, tr("objecten stuurde de leverancier", "objects came from the supplier"),
-                tr("liggen net buiten het gebied", "lie just outside the area"),
-                tr("voldoen niet aan het filter van het formulier", "do not pass the form's filter"))),
-            Note::NothingHere { covers: Some([w, s, e, n]), .. } => Some(format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
-                tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees"))),
-            Note::NothingHere { covers: None, .. } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
-            Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
+        let (covers, beside, filtered) = self.notes.iter().find_map(|note| match note {
+            Note::NothingHere { covers, beside, filtered } => Some((covers, *beside, *filtered)),
             _ => None,
-        })
+        })?;
+        let outside = covers.map(|[w, s, e, n]| format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
+            tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees")));
+        let came = beside + filtered;
+        let sent = match (beside, filtered) {
+            (0, 0) => None,
+            (_, 0) => Some(format!("{came} {}", tr("objecten stuurde de leverancier; ze liggen allemaal buiten het gebied.", "objects came from the supplier; all of them lie outside the area."))),
+            (0, _) => Some(format!("{came} {}", tr("objecten stuurde de leverancier; geen ervan voldoet aan het filter van het formulier.", "objects came from the supplier; none of them passes the form's filter."))),
+            _ => Some(format!("{came} {}: {beside} {}, {filtered} {}.", tr("objecten stuurde de leverancier", "objects came from the supplier"),
+                tr("liggen buiten het gebied", "lie outside the area"), tr("voldoen niet aan het filter van het formulier", "do not pass the form's filter"))),
+        };
+        let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
+        let why: Vec<String> = outside.into_iter().chain(sent).chain(unseen).collect();
+        Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
     }
 
     pub fn companions_refused(&self) -> Option<String> {
@@ -1120,7 +1123,8 @@ struct Run<'s> {
     duplicates: usize,
     joined: usize,
     splits: usize,
-    without_gain: u32,
+    full_without_gain: u32,
+    fullest: usize,
     largest_answered: f64,
     answered: bool,
     silent: bool,
@@ -1281,18 +1285,23 @@ impl Run<'_> {
         });
     }
 
-    fn cutting_helps(&mut self) -> bool {
-        self.without_gain += 1;
-        if self.without_gain > DEEPEST && !self.short.contains(&Short::NeverSent) {
+    fn cutting_helps(&mut self, room_to_spare: bool, barren: u32) -> bool {
+        let helps = if room_to_spare {
+            barren <= CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE
+        } else {
+            self.full_without_gain += 1;
+            self.full_without_gain <= DEEPEST
+        };
+        if !helps && !self.short.contains(&Short::NeverSent) {
             self.short.push(Short::NeverSent);
         }
-        self.without_gain <= DEEPEST
+        helps
     }
 
-    fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool, ids: &mut BTreeSet<String>) {
+    fn split(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, barren: u32, counted: bool, ids: &mut BTreeSet<String>) {
         self.splits += 1;
         for quarter in quarters(bbox) {
-            ids.extend(self.gather(session, quarter, depth + 1, counted).1);
+            ids.extend(self.gather(session, quarter, depth + 1, barren, counted).1);
             if self.stopped {
                 break;
             }
@@ -1324,7 +1333,7 @@ impl Run<'_> {
         self.answered
     }
 
-    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, counted: bool) -> (Option<u64>, BTreeSet<String>) {
+    fn gather(&mut self, session: &mut dyn Session, bbox: [f64; 4], depth: u32, barren: u32, counted: bool) -> (Option<u64>, BTreeSet<String>) {
         let mut ids = BTreeSet::new();
         if self.room() == 0 {
             self.stop(Short::Limit { most: self.most });
@@ -1332,7 +1341,7 @@ impl Run<'_> {
         }
         let too_large = self.server.form.limits.max_area.zip(square_metres(bbox, session.area_crs())).is_some_and(|(most, asked)| asked > most);
         if too_large && depth < DEEPEST {
-            self.split(session, bbox, depth, counted, &mut ids);
+            self.split(session, bbox, depth, barren, counted, &mut ids);
             return (None, ids);
         }
         let divisible = depth < DEEPEST && session.divisible();
@@ -1340,6 +1349,8 @@ impl Run<'_> {
         self.north_first = session.north_first();
         self.answers += 1;
         self.told.clear();
+        let room_to_spare = part.end == End::All && part.features.len() < self.fullest;
+        self.fullest = self.fullest.max(part.features.len());
         self.sent_twice = part.matched.is_some_and(|counted| part.features.len() as u64 > counted);
         let whole = part.end == End::All && part.matched.is_none_or(|counted| part.features.len() as u64 == counted);
         let features: Vec<Json> = part.features.into_iter().map(|f| self.read(f)).collect();
@@ -1351,8 +1362,9 @@ impl Run<'_> {
         }
         let gained = self.features.len() + self.joined > known;
         if gained {
-            self.without_gain = 0;
+            self.full_without_gain = 0;
         }
+        let barren = if gained { 0 } else { barren + 1 };
         let received = ids.len() as u64;
         self.answered |= part.end.answered();
         if received > 0 {
@@ -1399,9 +1411,9 @@ impl Run<'_> {
                 false
             }
         };
-        let split = split && (empty || gained || self.cutting_helps());
+        let split = split && (empty || gained || self.cutting_helps(room_to_spare, barren));
         if split {
-            self.split(session, bbox, depth, counted || matched.is_some(), &mut ids);
+            self.split(session, bbox, depth, barren, counted || matched.is_some(), &mut ids);
         }
         let received = ids.len() as u64;
         let conflicting = ids.iter().filter(|id| id.starts_with(UNDER_A_USED_NUMBER)).count() as u64;
@@ -1476,7 +1488,8 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         duplicates: 0,
         joined: 0,
         splits: 0,
-        without_gain: 0,
+        full_without_gain: 0,
+        fullest: 0,
         largest_answered: 0.0,
         answered: false,
         silent: false,
@@ -1486,7 +1499,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     };
     let mut count = Some(0);
     for &b in &boxes {
-        let (matched, _) = run.gather(session.as_mut(), b, 0, false);
+        let (matched, _) = run.gather(session.as_mut(), b, 0, 0, false);
         count = count.zip(matched).map(|(a, b)| a + b);
         if run.stopped {
             break;
@@ -1595,7 +1608,8 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         let covers = form.coverage.as_ref().map(|c| c.bbox);
         let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
         let unseen = covers.is_none() && run.short.is_empty() && session.misses_enclosing_areas();
-        notes.push(if unseen { Note::EnclosingAreaUnseen } else { Note::NothingHere { covers, beside, filtered } });
+        notes.push(Note::NothingHere { covers, beside, filtered });
+        notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
     let asked = Asked {
         area: request.area,
