@@ -3,6 +3,8 @@ use std::borrow::Cow;
 use ocs_plugin_api::host::codec::{entities::Dimension, CadDocument, EntityType, Vector3};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
+use crate::recorded_measures;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Heights {
     metres_drawn_as_one: f64,
@@ -29,9 +31,19 @@ impl Heights {
 
     pub(crate) fn of(self, mut e: EntityType) -> EntityType {
         if !self.same_as_plan() {
-            change_heights(&mut e, |z| self.from_drawing(z));
+            self.read_entity(&mut e);
         }
         e
+    }
+
+    fn read_entity(self, e: &mut EntityType) {
+        change_heights(e, |z| self.from_drawing(z));
+        recorded_measures::of(e, |record| recorded_measures::read(record, self.metres_drawn_as_one));
+    }
+
+    fn write_entity(self, e: &mut EntityType) {
+        change_heights(e, |z| self.to_drawing(z));
+        recorded_measures::of(e, recorded_measures::write);
     }
 
     pub(crate) fn drawn(self, e: &EntityType) -> Cow<'_, EntityType> {
@@ -62,10 +74,11 @@ impl Heights {
 
     pub(crate) fn written(self, mut request: PluginRequest) -> PluginRequest {
         if !self.same_as_plan() {
-            let write = |e: &mut EntityType| change_heights(e, |z| self.to_drawing(z));
+            let write = |e: &mut EntityType| self.write_entity(e);
             match &mut request {
                 PluginRequest::AddEntity(e) | PluginRequest::UpdateEntity(e) => write(e),
                 PluginRequest::AddEntities(all) | PluginRequest::UpdateEntities(all) | PluginRequest::UpdateEntitiesTransaction { entities: all, .. } => all.iter_mut().for_each(write),
+                PluginRequest::WriteRecord { record, .. } => recorded_measures::write(record),
                 _ => {}
             }
         }
@@ -73,32 +86,33 @@ impl Heights {
     }
 
     pub(crate) fn read_document(self, doc: &mut CadDocument) {
-        self.change_document(doc, |z| self.from_drawing(z));
+        self.change_document(doc, |e| self.read_entity(e));
     }
 
     pub(crate) fn write_document(self, doc: &mut CadDocument) {
-        self.change_document(doc, |z| self.to_drawing(z));
+        self.change_document(doc, |e| self.write_entity(e));
     }
 
-    fn change_document(self, doc: &mut CadDocument, height: impl Fn(f64) -> f64) {
+    fn change_document(self, doc: &mut CadDocument, change: impl Fn(&mut EntityType)) {
         if self.same_as_plan() {
             return;
         }
         let standing: Vec<_> = doc.model_space_entities().map(|e| e.common().handle).collect();
         for handle in standing {
             if let Some(e) = doc.get_entity_mut(handle) {
-                change_heights(e, &height);
+                change(e);
             }
         }
     }
 
     pub(crate) fn read(self, mut response: PluginResponse) -> PluginResponse {
         if !self.same_as_plan() {
-            let read = |e: &mut EntityType| change_heights(e, |z| self.from_drawing(z));
+            let read = |e: &mut EntityType| self.read_entity(e);
             match &mut response {
                 PluginResponse::GetEntitiesBatchResult(Ok(all)) => all.iter_mut().flatten().for_each(read),
                 PluginResponse::EntityPage(Ok(page)) => page.entities.iter_mut().for_each(read),
                 PluginResponse::Document(doc) => self.read_document(doc),
+                PluginResponse::Record(Some(record)) => recorded_measures::read(record, self.metres_drawn_as_one),
                 _ => {}
             }
         }

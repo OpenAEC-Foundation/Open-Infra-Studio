@@ -593,28 +593,26 @@ struct ProfileMap {
     basis: f64,
     v: f64,
     f: f64,
-    metre_along: f64,
     start: f64,
     shift: XY,
 }
 
 impl ProfileMap {
     fn to(&self, s: f64, z: f64) -> XY {
-        [self.x_nul + s * self.metre_along + self.shift[0], self.y_basis + (z - self.basis) * self.v * self.f + self.shift[1]]
+        [self.x_nul + s * self.f + self.shift[0], self.y_basis + (z - self.basis) * self.v * self.f + self.shift[1]]
     }
 }
 
 pub(super) fn pvis_of(e: &EntityType) -> Option<Vec<Pvi>> {
-    let metres = super::metres_recorded_as_one(e);
     let pts: Vec<(f64, f64)> = data_value(e, "pvi")?
         .split(';')
         .filter_map(|t| {
             let (a, b) = t.split_once(':')?;
-            Some((a.parse::<f64>().ok()? * metres, b.parse().ok()?))
+            Some((a.parse().ok()?, b.parse().ok()?))
         })
         .collect();
     let l: f64 = data_value(e, "boog_m").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    (pts.len() >= 2).then(|| fit_curves(&pts, l * metres))
+    (pts.len() >= 2).then(|| fit_curves(&pts, l))
 }
 
 fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, String> {
@@ -630,7 +628,7 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         .last()
         .ok_or_else(|| t2(format!("geen lengteprofiel van {axis} gevonden"), format!("no length profile of {axis} found")))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| t2(format!("het lengteprofiel mist '{k}'"), format!("the length profile lacks '{k}'")));
-    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, metre_along: get("eenheid")? / super::metres_recorded_as_one(frame), start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
+    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
     if let EntityType::LwPolyline(l) = design {
         if let Some(first) = l.vertices.first() {
             let s0 = map.pvis[0].s;

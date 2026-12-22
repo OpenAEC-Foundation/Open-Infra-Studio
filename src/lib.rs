@@ -3,6 +3,7 @@ pub mod bridge;
 pub mod commands;
 pub mod civiel;
 mod drawn_heights;
+mod recorded_measures;
 pub mod emit;
 pub mod geoexport;
 pub mod geoimport;

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 
-use super::{Ctx, Out};
+use super::{record, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::nlcs::Element;
 
@@ -608,7 +608,7 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
     for (i, p) in parcels.iter().enumerate() {
         let name = format!("{}{}", req.prefix, req.first + i);
         let ring: Vec<XY> = p.ring.iter().map(|q| to_d(*q)).collect();
-        let d = super::true_size_record(&[
+        let d = record(&[
             ("perceel", name.clone()),
             ("oppervlakte_m2", format!("{:.2}", p.area)),
             ("omtrek_m", format!("{:.2}", p.perimeter)),
@@ -705,7 +705,7 @@ pub fn info(opt: &super::CivielOptions, handles: Vec<Handle>, street: Option<Han
                 let fe = front_edges(&ring, &sweep);
                 Some(fe.iter().map(|(p, q)| len(sub(*q, *p))).sum::<f64>())
             }
-            None => super::data_value(e, "front_m").and_then(|v| v.parse::<f64>().ok()).map(|v| v * super::metres_recorded_as_one(e)),
+            None => super::data_value(e, "front_m").and_then(|v| v.parse::<f64>().ok()),
         };
         let name = super::data_value(e, "perceel").unwrap_or_else(|| super::api::handle_text(h));
         rows.push((name, h, a, per, front));

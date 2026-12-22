@@ -355,17 +355,6 @@ pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
-const TRUE_SIZE: &str = "ware_maat";
-
-pub(crate) fn true_size_record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
-    let mark = (bridge::metres_drawn_as_one() != 1.0).then(|| (TRUE_SIZE, "1".to_string()));
-    bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())).chain(mark))
-}
-
-pub(crate) fn metres_recorded_as_one(e: &EntityType) -> f64 {
-    if data_value(e, TRUE_SIZE).is_some() { 1.0 } else { bridge::metres_drawn_as_one() }
-}
-
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
     crate::object_data::value(e, key).map(str::to_owned)
 }

@@ -1384,7 +1384,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
     let name = if al.name.is_empty() { tr("as", "alignment").to_string() } else { al.name.clone() };
     let title = tr_format!("Lengteprofiel {name}", "Long section {name}");
-    let frame_data = super::true_size_record(&[
+    let frame_data = record(&[
         ("lengteprofiel", title.clone()),
         ("as", al.name.clone()),
         ("as_handle", super::api::handle_text(axis_h)),
@@ -1893,14 +1893,12 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     };
     let get = |k: &str| data_f64(frame, k).ok_or_else(|| tr_format!("het lengteprofiel mist '{k}'", "the long section lacks '{k}'"));
     let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
-    let metres = super::metres_recorded_as_one(frame);
-    let (metre_along, length) = (f / metres, length * metres);
     let as_name = super::data_value(frame, "as").unwrap_or_default();
     let as_handle = super::data_value(frame, "as_handle");
     let mut pts: Vec<(f64, f64)> = if pvi_mode {
         drawn.iter().map(|(st, z)| ((st - start).clamp(0.0, length), *z)).collect()
     } else {
-        drawn.iter().map(|(x, y)| (((x - x_nul) / metre_along).clamp(0.0, length), basis + (y - y_basis) / (v * f))).collect()
+        drawn.iter().map(|(x, y)| (((x - x_nul) / f).clamp(0.0, length), basis + (y - y_basis) / (v * f))).collect()
     };
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
@@ -1911,7 +1909,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let k = ctx.k;
     let spec = ctx.layer("AM", "AS", Element::G)?;
     let spec_t = ctx.layer("AM", "AS", Element::T)?;
-    let to = |s: f64, z: f64| -> XY { [x_nul + s * metre_along, y_basis + (z - basis) * v * f] };
+    let to = |s: f64, z: f64| -> XY { [x_nul + s * f, y_basis + (z - basis) * v * f] };
     let (s0, s1) = (pvis[0].s, pvis[pvis.len() - 1].s);
     let mut ss: Vec<f64> = Vec::new();
     let step = (opt.step.max(0.1)).min((s1 - s0) / 4.0).max(0.01);
@@ -1932,7 +1930,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let mut pairs = vec![("ontwerpprofiel", tr_format!("Ontwerpprofiel {as_name}", "Design profile {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
-    let data = super::true_size_record(&pairs);
+    let data = record(&pairs);
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));

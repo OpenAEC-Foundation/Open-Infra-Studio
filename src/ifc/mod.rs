@@ -1128,8 +1128,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let layer = e.common().layer.clone();
-            let mut fields = crate::object_data::data(e);
-            crate::civiel::riool::measure_recorded_pipe(e, &mut fields);
+            let fields = crate::object_data::data(e);
             let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),
