@@ -1,0 +1,158 @@
+{
+  "attribution": "Contains OS data © Crown copyright and database right 2026",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-nine",
+    "checked": "2026-12-22T21:20:30.364342602+01:00",
+    "digest": "9f4596f6ef1a99c0",
+    "expect": {
+      "values": [
+        {
+          "equals": "408409.15 288959.76",
+          "id": "6E0AE400-B228-48C0-A5D5-37028C540BFB",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Birmingham and Fazeley Canal",
+          "id": "6E0AE400-B228-48C0-A5D5-37028C540BFB",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "canal",
+          "id": "6E0AE400-B228-48C0-A5D5-37028C540BFB",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "406309.84 283539.05",
+          "id": "43B0C1C2-F2D7-4CE8-9068-C0DE5435FA55",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "River Rea",
+          "id": "43B0C1C2-F2D7-4CE8-9068-C0DE5435FA55",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "68 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        400000,
+        280000,
+        410000,
+        290000
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -8.7,
+      49.8,
+      1.8,
+      60.9
+    ]
+  },
+  "crs": "EPSG:27700",
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "gb-os-open-rivers",
+  "label": {
+    "nl": "Rivieren, kanalen en meren, hartlijnen (Groot-Brittannië)"
+  },
+  "layers": [
+    {
+      "name": "Data/oprvrs_gb.gpkg/watercourse_link"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://docs.os.uk/os-downloads/products/water-portfolio/os-open-rivers/os-open-rivers-overview",
+        "says": "A link represents the approximate central alignment of a watercourse."
+      },
+      "properties.name": {
+        "at": "page https://docs.os.uk/os-downloads/products/water-portfolio/os-open-rivers/os-open-rivers-technical-specification/feature-types/watercourselink",
+        "says": "Recognised name assigned to the watercourse."
+      },
+      "properties.water_type": {
+        "at": "page https://docs.os.uk/os-downloads/products/water-portfolio/os-open-rivers/os-open-rivers-technical-specification/feature-types/watercourselink",
+        "says": "Classification of the type of watercourse that is formed by the WatercourseLink."
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {
+      "name": {
+        "from": "watercourse_name"
+      },
+      "water_type": {
+        "from": "form",
+        "map": {
+          "canal": "canal"
+        }
+      }
+    }
+  },
+  "name": {
+    "en": "Rivers, canals and lakes, centrelines (Great Britain, OS Open Rivers)"
+  },
+  "provider": "Ordnance Survey",
+  "revision": 1,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "layer",
+        "says": "Your use of OS OpenData is subject to the terms at http://os.uk/opendata/licence"
+      },
+      {
+        "at": "page https://www.ordnancesurvey.co.uk/products/os-open-rivers",
+        "says": "Free to use for everyone"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://docs.os.uk/os-downloads/products/water-portfolio/os-open-rivers/os-open-rivers-overview",
+      "https://www.ordnancesurvey.co.uk/products/os-open-rivers",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://api.os.uk/downloads/v1/products/OpenRivers/downloads?area=GB&format=GeoPackage&redirect"
+}

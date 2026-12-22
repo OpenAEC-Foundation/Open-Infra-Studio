@@ -1,0 +1,157 @@
+{
+  "attribution": "Contains Ordnance Survey data © Crown copyright and database right 2026",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-seven",
+    "checked": "2026-12-22T20:51:55.781343674+01:00",
+    "digest": "3d19442a5b2db8a5",
+    "expect": {
+      "values": [
+        {
+          "equals": "384987.41000000003 397607.49",
+          "id": "5A80AC1B-807C-5B9B-E063-CF00A60A07BA",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Mayfield Park",
+          "id": "5A80AC1B-807C-5B9B-E063-CF00A60A07BA",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "386715.64 397985.61",
+          "id": "5A80AB4A-9776-5B9B-E063-CF00A60A07BA",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Bradford Park",
+          "id": "5A80AB4A-9776-5B9B-E063-CF00A60A07BA",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "33 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        384000,
+        397000,
+        387000,
+        400000
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -8.7,
+      49.8,
+      1.8,
+      60.9
+    ]
+  },
+  "crs": "EPSG:27700",
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "gb-os-open-greenspace",
+  "label": {
+    "nl": "Parken, speelvelden, begraafplaatsen en volkstuinen (Groot-Brittannië)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "function",
+          "op": "in",
+          "value": [
+            "Public Park Or Garden",
+            "Playing Field",
+            "Allotments Or Community Growing Spaces",
+            "Cemetery",
+            "Golf Course",
+            "Religious Grounds",
+            "Bowling Green"
+          ]
+        }
+      ],
+      "name": "Data/opgrsp_gb.gpkg/greenspace_site"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://www.ordnancesurvey.co.uk/products/os-open-greenspace",
+        "says": "Data showing the location and extent of publicly-accessible urban green spaces, such as parks, sports facilities and other recreational areas."
+      },
+      "properties.name": {
+        "at": "field distinctive_name_1",
+        "says": "distinctive_name_1"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "green_area",
+    "properties": {
+      "name": {
+        "from": "distinctive_name_1"
+      }
+    }
+  },
+  "name": {
+    "en": "Parks, playing fields, cemeteries and allotments (Great Britain, OS Open Greenspace)"
+  },
+  "provider": "Ordnance Survey",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "layer",
+        "says": "Your use of OS OpenData is subject to the terms at http://os.uk/opendata/licence"
+      },
+      {
+        "at": "page https://www.ordnancesurvey.co.uk/products/os-open-greenspace",
+        "says": "Free to use for everyone"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.ordnancesurvey.co.uk/products/os-open-greenspace",
+      "https://www.ordnancesurvey.co.uk/products/os-open-greenspace",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://api.os.uk/downloads/v1/products/OpenGreenspace/downloads?area=GB&format=GeoPackage&redirect"
+}
