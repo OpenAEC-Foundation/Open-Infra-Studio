@@ -1,0 +1,970 @@
+{
+  "attribution": "© State of Queensland (Department of Resources), CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-eight",
+    "checked": "2026-12-22T20:41:26.889966515+01:00",
+    "digest": "5315c527688368d2",
+    "expect": {
+      "count": [
+        61,
+        93
+      ],
+      "values": [
+        {
+          "equals": "6RP97337",
+          "id": "1795506",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "Moorooka",
+          "id": "1795506",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": 1308.0,
+          "id": "1795506",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "5RP97337",
+          "id": "1795544",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "Moorooka",
+          "id": "1795544",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": 822.0,
+          "id": "1795544",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "2RP97337",
+          "id": "1795582",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "Moorooka",
+          "id": "1795582",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": 647.0,
+          "id": "1795582",
+          "property": "official_area",
+          "tolerance": 0.5
+        }
+      ]
+    },
+    "result": "77 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        503000,
+        6955000,
+        503250,
+        6955250
+      ],
+      "crs": "EPSG:7856"
+    }
+  },
+  "coverage": {
+    "box": [
+      137.9,
+      -29.2,
+      153.6,
+      -9.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-qld-parcel",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "parcel_typ",
+          "op": "=",
+          "value": "Lot Type Parcel"
+        }
+      ],
+      "name": "8"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "Object ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "the spatial representation of the property boundaries, and the related property descriptions, of Queensland"
+      },
+      "properties.district": {
+        "at": "field locality",
+        "says": "Locality"
+      },
+      "properties.number": {
+        "at": "field lotplan",
+        "says": "Lot/plan"
+      },
+      "properties.official_area": {
+        "at": "page http://qldspatial.information.qld.gov.au/catalogueadmin/rest/document?id=%7B66A85FD8-EED7-4ED3-8382-BB95D2109BA5%7D",
+        "says": "is the area displayed on the Survey plan for the Lot"
+      },
+      "properties.official_area.defined": {
+        "at": "page http://qldspatial.information.qld.gov.au/catalogueadmin/rest/document?id=%7B66A85FD8-EED7-4ED3-8382-BB95D2109BA5%7D",
+        "says": "is the area displayed on the Survey plan for the Lot"
+      },
+      "properties.official_area.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/8",
+              "unit": "m2"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -60,
+              60
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "area of the lot's own outline in EPSG:7856 minus lot_area lies within 60 m2 for 26 of 30 lots with another value and for 3 of 30 lots whose lot_area is 0; the smallest outline among the zeros is 51.1 m2",
+            "rows": [
+              {
+                "id": "1336808",
+                "reference": 85.9,
+                "value": 0.0
+              },
+              {
+                "id": "1607938",
+                "reference": 67.2,
+                "value": 0.0
+              },
+              {
+                "id": "366626",
+                "reference": 95.3,
+                "value": 0.0
+              },
+              {
+                "id": "2761200",
+                "reference": 96.6,
+                "value": 0.0
+              },
+              {
+                "id": "107618",
+                "reference": 383.9,
+                "value": 0.0
+              },
+              {
+                "id": "1458560",
+                "reference": 298.1,
+                "value": 0.0
+              },
+              {
+                "id": "2842599",
+                "reference": 427.5,
+                "value": 0.0
+              },
+              {
+                "id": "2779630",
+                "reference": 63.2,
+                "value": 0.0
+              },
+              {
+                "id": "1454798",
+                "reference": 260.8,
+                "value": 0.0
+              },
+              {
+                "id": "1574612",
+                "reference": 239.0,
+                "value": 0.0
+              },
+              {
+                "id": "333376",
+                "reference": 572.4,
+                "value": 0.0
+              },
+              {
+                "id": "1306066",
+                "reference": 193.8,
+                "value": 0.0
+              },
+              {
+                "id": "298568",
+                "reference": 435.7,
+                "value": 0.0
+              },
+              {
+                "id": "1303634",
+                "reference": 59.1,
+                "value": 0.0
+              },
+              {
+                "id": "1268864",
+                "reference": 392.0,
+                "value": 0.0
+              },
+              {
+                "id": "264026",
+                "reference": 342.0,
+                "value": 0.0
+              },
+              {
+                "id": "1474634",
+                "reference": 287.9,
+                "value": 0.0
+              },
+              {
+                "id": "2736614",
+                "reference": 155.0,
+                "value": 0.0
+              },
+              {
+                "id": "1585442",
+                "reference": 296.1,
+                "value": 0.0
+              },
+              {
+                "id": "293210",
+                "reference": 958.8,
+                "value": 0.0
+              },
+              {
+                "id": "4783980",
+                "reference": 84.2,
+                "value": 0.0
+              },
+              {
+                "id": "377912",
+                "reference": 59.5,
+                "value": 0.0
+              },
+              {
+                "id": "1668054",
+                "reference": 270.0,
+                "value": 0.0
+              },
+              {
+                "id": "1816254",
+                "reference": 238.1,
+                "value": 0.0
+              },
+              {
+                "id": "1815038",
+                "reference": 66.8,
+                "value": 0.0
+              },
+              {
+                "id": "1584188",
+                "reference": 68.4,
+                "value": 0.0
+              },
+              {
+                "id": "1394302",
+                "reference": 124.2,
+                "value": 0.0
+              },
+              {
+                "id": "2779744",
+                "reference": 51.1,
+                "value": 0.0
+              },
+              {
+                "id": "1457382",
+                "reference": 242.1,
+                "value": 0.0
+              },
+              {
+                "id": "3428027",
+                "reference": 759.8,
+                "value": 0.0
+              },
+              {
+                "id": "313958",
+                "reference": 426.1,
+                "value": 430.0
+              },
+              {
+                "id": "71366",
+                "reference": 495.6,
+                "value": 496.0
+              },
+              {
+                "id": "263836",
+                "reference": 297.6,
+                "value": 298.0
+              },
+              {
+                "id": "143414",
+                "reference": 612.4,
+                "value": 607.0
+              },
+              {
+                "id": "185100",
+                "reference": 646.0,
+                "value": 647.0
+              },
+              {
+                "id": "260530",
+                "reference": 170.2,
+                "value": 176.0
+              },
+              {
+                "id": "193156",
+                "reference": 587.4,
+                "value": 617.0
+              },
+              {
+                "id": "82196",
+                "reference": 365.4,
+                "value": 392.0
+              },
+              {
+                "id": "103210",
+                "reference": 109.6,
+                "value": 165.0
+              },
+              {
+                "id": "126428",
+                "reference": 627.3,
+                "value": 637.0
+              },
+              {
+                "id": "275882",
+                "reference": 742.0,
+                "value": 746.0
+              },
+              {
+                "id": "363206",
+                "reference": 420.5,
+                "value": 420.0
+              },
+              {
+                "id": "270068",
+                "reference": 319.1,
+                "value": 819.0
+              },
+              {
+                "id": "366056",
+                "reference": 507.9,
+                "value": 524.0
+              },
+              {
+                "id": "363776",
+                "reference": 404.7,
+                "value": 405.0
+              },
+              {
+                "id": "182288",
+                "reference": 607.1,
+                "value": 607.0
+              },
+              {
+                "id": "64526",
+                "reference": 671.9,
+                "value": 741.0
+              },
+              {
+                "id": "295528",
+                "reference": 520.1,
+                "value": 506.0
+              },
+              {
+                "id": "105566",
+                "reference": 269.8,
+                "value": 270.0
+              },
+              {
+                "id": "159830",
+                "reference": 644.7,
+                "value": 647.0
+              },
+              {
+                "id": "331210",
+                "reference": 598.0,
+                "value": 587.0
+              },
+              {
+                "id": "131520",
+                "reference": 306.1,
+                "value": 304.0
+              },
+              {
+                "id": "140184",
+                "reference": 594.3,
+                "value": 592.0
+              },
+              {
+                "id": "142692",
+                "reference": 620.6,
+                "value": 615.0
+              },
+              {
+                "id": "199350",
+                "reference": 630.5,
+                "value": 505.0
+              },
+              {
+                "id": "300164",
+                "reference": 607.0,
+                "value": 607.0
+              },
+              {
+                "id": "269574",
+                "reference": 196.1,
+                "value": 615.0
+              },
+              {
+                "id": "139272",
+                "reference": 617.0,
+                "value": 607.0
+              },
+              {
+                "id": "280784",
+                "reference": 607.0,
+                "value": 607.0
+              },
+              {
+                "id": "199160",
+                "reference": 452.5,
+                "value": 453.0
+              }
+            ],
+            "sample": {
+              "area": [
+                500000,
+                6952000,
+                506000,
+                6958000
+              ],
+              "crs": "EPSG:7856"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/8",
+              "unit": "m2"
+            },
+            "by": "checker-bo-two",
+            "expect": [
+              -60,
+              60
+            ],
+            "objects": 80,
+            "on": "2026-12-22",
+            "result": "area of the lot's own outline in EPSG:7856, at Ipswich, minus lot_area lies within 60 m2 for 34 of 40 lots with another value and for 3 of 40 lots whose lot_area is 0",
+            "rows": [
+              {
+                "id": "1739822",
+                "reference": 2659.9,
+                "value": 0
+              },
+              {
+                "id": "150474",
+                "reference": 5480.2,
+                "value": 0
+              },
+              {
+                "id": "2684881",
+                "reference": 250.9,
+                "value": 0
+              },
+              {
+                "id": "1399355",
+                "reference": 1736.4,
+                "value": 0
+              },
+              {
+                "id": "1690967",
+                "reference": 66.1,
+                "value": 0
+              },
+              {
+                "id": "2684843",
+                "reference": 333.5,
+                "value": 0
+              },
+              {
+                "id": "1508415",
+                "reference": 342.0,
+                "value": 0
+              },
+              {
+                "id": "1551697",
+                "reference": 121.3,
+                "value": 0
+              },
+              {
+                "id": "2668009",
+                "reference": 7517.5,
+                "value": 0
+              },
+              {
+                "id": "2716801",
+                "reference": 53904.0,
+                "value": 0
+              },
+              {
+                "id": "1495761",
+                "reference": 245.3,
+                "value": 0
+              },
+              {
+                "id": "1536877",
+                "reference": 44.4,
+                "value": 0
+              },
+              {
+                "id": "1495571",
+                "reference": 481.7,
+                "value": 0
+              },
+              {
+                "id": "1740734",
+                "reference": 151.7,
+                "value": 0
+              },
+              {
+                "id": "1508453",
+                "reference": 85.0,
+                "value": 0
+              },
+              {
+                "id": "1146072",
+                "reference": 96.4,
+                "value": 0
+              },
+              {
+                "id": "1392705",
+                "reference": 301.7,
+                "value": 0
+              },
+              {
+                "id": "2673215",
+                "reference": 249.2,
+                "value": 0
+              },
+              {
+                "id": "1401065",
+                "reference": 1136.2,
+                "value": 0
+              },
+              {
+                "id": "1551659",
+                "reference": 210.6,
+                "value": 0
+              },
+              {
+                "id": "2676723",
+                "reference": 533.3,
+                "value": 0
+              },
+              {
+                "id": "1509479",
+                "reference": 233.5,
+                "value": 0
+              },
+              {
+                "id": "1551583",
+                "reference": 247.9,
+                "value": 0
+              },
+              {
+                "id": "2682525",
+                "reference": 14927.0,
+                "value": 0
+              },
+              {
+                "id": "1146034",
+                "reference": 214.0,
+                "value": 0
+              },
+              {
+                "id": "2751495",
+                "reference": 1119.7,
+                "value": 0
+              },
+              {
+                "id": "1495495",
+                "reference": 66.7,
+                "value": 0
+              },
+              {
+                "id": "1457191",
+                "reference": 1792.5,
+                "value": 0
+              },
+              {
+                "id": "1389513",
+                "reference": 51.8,
+                "value": 0
+              },
+              {
+                "id": "1495609",
+                "reference": 457.4,
+                "value": 0
+              },
+              {
+                "id": "1448831",
+                "reference": 5579.4,
+                "value": 0
+              },
+              {
+                "id": "1551431",
+                "reference": 191.3,
+                "value": 0
+              },
+              {
+                "id": "1449059",
+                "reference": 1027.8,
+                "value": 0
+              },
+              {
+                "id": "1740696",
+                "reference": 624.5,
+                "value": 0
+              },
+              {
+                "id": "1167010",
+                "reference": 10783.5,
+                "value": 0
+              },
+              {
+                "id": "2683893",
+                "reference": 1719.9,
+                "value": 0
+              },
+              {
+                "id": "2684729",
+                "reference": 168.9,
+                "value": 0
+              },
+              {
+                "id": "1399431",
+                "reference": 4036.7,
+                "value": 0
+              },
+              {
+                "id": "2594327",
+                "reference": 7.8,
+                "value": 0
+              },
+              {
+                "id": "1541057",
+                "reference": 945.9,
+                "value": 0
+              },
+              {
+                "id": "148498",
+                "reference": 112.6,
+                "value": 108
+              },
+              {
+                "id": "851877",
+                "reference": 1617.3,
+                "value": 1616
+              },
+              {
+                "id": "11468",
+                "reference": 607.0,
+                "value": 607
+              },
+              {
+                "id": "611869",
+                "reference": 714.1,
+                "value": 713
+              },
+              {
+                "id": "698053",
+                "reference": 156330.4,
+                "value": 156400
+              },
+              {
+                "id": "2234",
+                "reference": 814.6,
+                "value": 2016
+              },
+              {
+                "id": "1143792",
+                "reference": 475.1,
+                "value": 460
+              },
+              {
+                "id": "858375",
+                "reference": 810.5,
+                "value": 809
+              },
+              {
+                "id": "1121980",
+                "reference": 1013.7,
+                "value": 1012
+              },
+              {
+                "id": "1140182",
+                "reference": 800.0,
+                "value": 800
+              },
+              {
+                "id": "14242",
+                "reference": 324.9,
+                "value": 809
+              },
+              {
+                "id": "16066",
+                "reference": 606.6,
+                "value": 607
+              },
+              {
+                "id": "145800",
+                "reference": 14554.3,
+                "value": 14590
+              },
+              {
+                "id": "1117420",
+                "reference": 410.5,
+                "value": 411
+              },
+              {
+                "id": "12646",
+                "reference": 703.7,
+                "value": 704
+              },
+              {
+                "id": "1626",
+                "reference": 1009.4,
+                "value": 1010
+              },
+              {
+                "id": "8808",
+                "reference": 694.7,
+                "value": 695
+              },
+              {
+                "id": "1042788",
+                "reference": 607.2,
+                "value": 607
+              },
+              {
+                "id": "1128554",
+                "reference": 809.4,
+                "value": 809
+              },
+              {
+                "id": "1083258",
+                "reference": 10635.2,
+                "value": 10360
+              },
+              {
+                "id": "19562",
+                "reference": 862.5,
+                "value": 863
+              },
+              {
+                "id": "1115216",
+                "reference": 617.1,
+                "value": 615
+              },
+              {
+                "id": "1090212",
+                "reference": 599.0,
+                "value": 600
+              },
+              {
+                "id": "113083",
+                "reference": 601.0,
+                "value": 597
+              },
+              {
+                "id": "1041154",
+                "reference": 607.0,
+                "value": 607
+              },
+              {
+                "id": "1086146",
+                "reference": 599.6,
+                "value": 600
+              },
+              {
+                "id": "113273",
+                "reference": 603.1,
+                "value": 602
+              },
+              {
+                "id": "1119890",
+                "reference": 757.9,
+                "value": 759
+              },
+              {
+                "id": "1126312",
+                "reference": 162.0,
+                "value": 503
+              },
+              {
+                "id": "15800",
+                "reference": 96.1,
+                "value": 144
+              },
+              {
+                "id": "1038494",
+                "reference": 603.6,
+                "value": 602
+              },
+              {
+                "id": "1111986",
+                "reference": 973.4,
+                "value": 985
+              },
+              {
+                "id": "855981",
+                "reference": 607.0,
+                "value": 607
+              },
+              {
+                "id": "13862",
+                "reference": 676.1,
+                "value": 676
+              },
+              {
+                "id": "857121",
+                "reference": 810.9,
+                "value": 809
+              },
+              {
+                "id": "1038684",
+                "reference": 607.1,
+                "value": 607
+              },
+              {
+                "id": "143178",
+                "reference": 613.1,
+                "value": 612
+              },
+              {
+                "id": "486",
+                "reference": 419.9,
+                "value": 1012
+              },
+              {
+                "id": "1135128",
+                "reference": 1070.4,
+                "value": 1070
+              },
+              {
+                "id": "1144400",
+                "reference": 1011.7,
+                "value": 1012
+              }
+            ],
+            "sample": {
+              "area": [
+                475000,
+                6942000,
+                481000,
+                6948000
+              ],
+              "crs": "EPSG:7856"
+            }
+          }
+        }
+      },
+      "properties.official_area.unit": {
+        "at": "field lot_area",
+        "says": "Lot area (m²)"
+      },
+      "status": {
+        "at": "layer",
+        "says": "This layer shows only Base Parcels and is updated nightly"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "lot",
+      "plan",
+      "lotplan",
+      "tenure",
+      "lot_area",
+      "excl_area",
+      "acc_code",
+      "surv_ind",
+      "parcel_typ",
+      "locality",
+      "shire_name"
+    ],
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "locality"
+      },
+      "number": {
+        "from": "lotplan"
+      },
+      "official_area": {
+        "from": "lot_area",
+        "missing": [
+          0
+        ],
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Lots of Queensland (Digital Cadastral Database)"
+  },
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.qld.gov.au/api/3/action/package_show?id=cadastral-data-queensland-series",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.qld.gov.au/api/3/action/package_show?id=cadastral-data-queensland-series",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer"
+}

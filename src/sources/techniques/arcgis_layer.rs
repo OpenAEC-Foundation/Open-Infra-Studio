@@ -438,6 +438,10 @@ impl Session for Layer<'_> {
         &self.crs
     }
 
+    fn stored(&self) -> Option<&str> {
+        Some(&self.area)
+    }
+
     fn area_crs(&self) -> &str {
         &self.area
     }
@@ -485,24 +489,30 @@ impl Session for Layer<'_> {
             out.push(("orderByFields", self.oid.clone()));
         }
         let mut seen = BTreeSet::new();
+        let (mut from, mut used_up) = (0, 0);
         loop {
-            let got = part.features.len() as u64;
-            let size = self.page.min(room.saturating_sub(got)).max(1);
+            let size = self.page.min(room.saturating_sub(part.features.len() as u64)).max(1);
             let mut ask = out.clone();
-            ask.extend([("resultOffset", got.to_string()), ("resultRecordCount", size.to_string())]);
+            ask.extend([("resultOffset", from.to_string()), ("resultRecordCount", size.to_string())]);
             let page = match self.ask(bbox, &ask) {
                 Ok(page) => page,
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
             let features: Vec<Json> = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
+            if fresh == 0 && from < used_up {
+                from = used_up;
+                continue;
+            }
             if features.is_empty() {
                 return part;
             }
-            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }
             let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(features.len() as u64, size);
+            used_up = used_up.max(from + size);
+            from += features.len() as u64;
             part.features.extend(features);
             if !cut_off {
                 return part;

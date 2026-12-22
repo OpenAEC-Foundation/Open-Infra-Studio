@@ -1,0 +1,199 @@
+{
+  "attribution": "IGN BD TOPO, Licence Ouverte Etalab 2.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west21",
+    "checked": "2026-12-22T19:13:54.307548057+01:00",
+    "digest": "0e404d10202fc239",
+    "expect": {
+      "values": [
+        {
+          "equals": "canal",
+          "id": "TRON_EAU0000002492444856",
+          "layer": "BDTOPO_V3:troncon_hydrographique",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "canal",
+          "id": "TRON_EAU0000000050759893",
+          "layer": "BDTOPO_V3:troncon_hydrographique",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fossé d'Argilas",
+          "id": "TRON_EAU0000000050760601",
+          "layer": "BDTOPO_V3:troncon_hydrographique",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ruisseau de Calenta",
+          "id": "TRON_EAU0000002201804297",
+          "layer": "BDTOPO_V3:troncon_hydrographique",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "TRON_EAU0000000050760649",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "removed",
+          "id": "TRON_EAU0000000050759893",
+          "property": "status",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "78 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        411500,
+        6396500,
+        414000,
+        6398500
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -5.2,
+      42.3,
+      8.3,
+      51.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bdtopo-watercourse",
+  "label": {
+    "en": "Watercourses BD TOPO (France)",
+    "nl": "Waterlopen BD TOPO (Frankrijk)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "nature",
+          "op": "!=",
+          "value": "Aqueduc"
+        },
+        {
+          "field": "nature",
+          "op": "!=",
+          "value": "Conduit forcé"
+        }
+      ],
+      "name": "BDTOPO_V3:troncon_hydrographique"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://bdtopoexplorer.ign.fr/troncon_hydrographique",
+        "says": "Tout cours d’eau de largeur inférieure à 5 m est représenté par son axe"
+      },
+      "identifier": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "identity": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "kind": {
+        "at": "page https://bdtopoexplorer.ign.fr/troncon_hydrographique",
+        "says": "Axe du lit d'une rivière, d'un ruisseau ou d'un canal"
+      },
+      "properties.name": {
+        "at": "field cpx_toponyme_de_cours_d_eau",
+        "says": "cpx_toponyme_de_cours_d_eau"
+      },
+      "properties.water_type": {
+        "at": "page https://bdtopoexplorer.ign.fr/troncon_hydrographique",
+        "says": "Voie d'eau artificielle essentiellement à l'air libre"
+      },
+      "status": {
+        "at": "page https://bdtopoexplorer.ign.fr/troncon_hydrographique",
+        "says": "bien que celui-ci n’existe plus sur le terrain"
+      }
+    },
+    "identifier": [
+      "cleabs"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "cpx_toponyme_de_cours_d_eau"
+      },
+      "water_type": {
+        "from": "nature",
+        "map": {
+          "Canal": "canal"
+        }
+      }
+    },
+    "status": {
+      "field": "etat_de_l_objet",
+      "map": {
+        "Disparu": "removed",
+        "En construction": "under_construction",
+        "En projet": "planned",
+        "En service": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "IGN BD TOPO watercourses (mainland France)",
+    "fr": "BD TOPO, tronçons hydrographiques"
+  },
+  "provider": "Institut national de l'information géographique et forestière (IGN)",
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "Licence Ouverte / Open License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.geopf.fr/wfs/ows?service=WFS"
+}

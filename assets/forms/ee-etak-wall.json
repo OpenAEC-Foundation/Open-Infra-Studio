@@ -1,0 +1,134 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east19",
+    "checked": "2026-12-22T20:34:41.176943250+01:00",
+    "digest": "1068f2daadc7610f",
+    "expect": {
+      "values": [
+        {
+          "equals": "657611.029 6474895.080",
+          "id": "9177097",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "2 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        657534,
+        6474835,
+        657686,
+        6475000
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-wall",
+  "label": {
+    "nl": "Muren (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tyyp",
+          "op": "in",
+          "value": [
+            20,
+            30,
+            40
+          ]
+        }
+      ],
+      "name": "etak:e_405_piire_j"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_405_piire_j kood 405 – barrier"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_405_piire_j kood 405 – barrier"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "wall",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Walls (Estonia, ETAK)",
+    "et": "Kiviaiad ja müürid (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "structures",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

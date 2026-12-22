@@ -1,0 +1,142 @@
+{
+  "attribution": "© GDI-Th, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east5",
+    "checked": "2026-12-22T19:37:32.476708271+01:00",
+    "digest": "1d747a93a4c5282f",
+    "expect": {
+      "values": [
+        {
+          "equals": "642077.83500000 5650131.27800000",
+          "id": "DETHL51P0000g4zwBL",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "642064.74800000 5650075.39100000",
+          "id": "DETHL51P0000fwVkBL",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "642072.80400000 5650137.36700000",
+          "id": "DETHL51P0000g4zxBL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "34 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        642000,
+        5650000,
+        642150,
+        5650150
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      9.78,
+      50.12,
+      12.91,
+      51.71
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-th-alkis-building",
+  "label": {
+    "nl": "Gebouwen (Thüringen, ALKIS)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gebnutzbez",
+          "op": "=",
+          "value": "Gebaeude"
+        }
+      ],
+      "name": "ave:GebaeudeBauwerk"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "GebaeudeBauwerk: OID des ALKIS-Gebäudes/Bauwerks + Suffix „BL“"
+      },
+      "kind": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
+      },
+      "status": {
+        "at": "page https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Gebäude (Thüringen, ALKIS)",
+    "en": "Buildings (Thuringia, ALKIS)"
+  },
+  "provider": "Thüringer Landesamt für Bodenmanagement und Geoinformation (TLBG)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs"
+}

@@ -1,0 +1,143 @@
+{
+  "attribution": "Administrația Națională Apele Române, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-grro",
+    "checked": "2026-12-22T19:17:52.936191844+01:00",
+    "digest": "f9dd174bf228893f",
+    "expect": {
+      "values": [
+        {
+          "equals": "Fundeni 0",
+          "id": "b157592e-03d8-4e15-aa7a-35476dbd2ffd",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Pantelimon i",
+          "id": "0e08f4f1-ecd4-43af-bc53-d5b35fc19cf9",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "32 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        590000,
+        320000,
+        610000,
+        340000
+      ],
+      "crs": "EPSG:3844"
+    }
+  },
+  "countries": [
+    "RO"
+  ],
+  "coverage": {
+    "box": [
+      20.2,
+      43.5,
+      30.0,
+      48.3
+    ]
+  },
+  "crs": "EPSG:3844",
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ro-rowater-reservoir",
+  "label": {
+    "nl": "Stuwmeren (Roemenië)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tip_acumul",
+          "op": "in",
+          "value": [
+            "P",
+            "p"
+          ]
+        }
+      ],
+      "name": "LacuriAcumulare.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cod_lac_in",
+        "says": "cod_lac_in"
+      },
+      "kind": {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Setul de date Lacuri de acumulare reprezintă formatul digital, de tip poligon, al lacurilor de acumulare din România"
+      },
+      "properties.name": {
+        "at": "field denumire",
+        "says": "denumire"
+      },
+      "status": {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Setul de date Lacuri de acumulare reprezintă formatul digital, de tip poligon, al lacurilor de acumulare din România"
+      }
+    },
+    "identifier": [
+      "cod_lac_in"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "properties": {
+      "name": {
+        "from": "denumire"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Reservoirs (Romania)",
+    "ro": "Lacuri de acumulare (România)"
+  },
+  "provider": "Administrația Națională Apele Române",
+  "revision": 1,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.gov.ro/dataset/99886f1e-a89e-4d65-9a6c-2fd64a2d1713/resource/9e0a1517-2889-41f1-95b4-485ee234768d/download/lacuriacumulare.zip"
+}

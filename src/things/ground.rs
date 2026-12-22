@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ocs_plugin_api::host::codec::CadDocument;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Vector3};
 
 use crate::civiel::heights::HeightReference;
 use crate::civiel::levering;
-use crate::civiel::terrein::{clip_to_triangle, Plane};
+use crate::civiel::terrein::{clip_to_triangle, terrain_status, Plane};
 use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
@@ -52,27 +52,47 @@ pub fn rise(kind: &Kind, r: &Record, bottom: &str, top: &str) -> Option<f64> {
 
 type Raise = Rc<dyn Fn(XY) -> Option<f64>>;
 
+const STATUS: char = 'B';
+
+fn is_ground(e: &EntityType) -> bool {
+    matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) && terrain_status(e) == Some(STATUS)
+}
+
+pub fn print<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> u64 {
+    let mix = |print: u64, with: u64| (print ^ with).wrapping_mul(0x0100_0000_01b3).rotate_left(23);
+    let corner = |print: u64, p: &Vector3| [p.x, p.y, p.z].iter().fold(print, |print, v| mix(print, (v * 1e3).round() as i64 as u64));
+    entities.into_iter().filter(|e| is_ground(e)).fold(0, |all, e| {
+        let told = crate::object_data::fields(e).fold(1, |print, (key, value)| mix(mix(print, crate::identity::hash(key)), crate::identity::hash(value)));
+        all.wrapping_add(match e {
+            EntityType::Mesh(m) => m.faces.iter().flat_map(|f| &f.vertices).fold(m.vertices.iter().fold(told, corner), |print, v| mix(print, *v as u64)),
+            EntityType::Face3D(f) => [&f.first_corner, &f.second_corner, &f.third_corner, &f.fourth_corner].into_iter().fold(told, corner),
+            _ => 0,
+        })
+    })
+}
+
 pub struct Ground {
     surface: Rc<RefCell<levering::Ground>>,
     unit: f64,
     raise: Option<Raise>,
     pub datum: Option<Datum>,
     pub names: String,
+    pub print: u64,
 }
 
 impl Ground {
     pub fn read(doc: &CadDocument, unit: f64) -> Result<Option<Ground>, String> {
-        let surface = levering::Ground::read(doc, &['B'])?;
+        let surface = levering::Ground::read(doc, &[STATUS])?;
         if surface.is_empty() {
             return Ok(None);
         }
         let datum = surface.reference().ok().as_ref().and_then(datum_of);
         let names = surface.names();
-        Ok(Some(Ground { surface: Rc::new(RefCell::new(surface)), unit, raise: None, datum, names }))
+        Ok(Some(Ground { surface: Rc::new(RefCell::new(surface)), unit, raise: None, datum, names, print: print(doc.entities()) }))
     }
 
     pub fn raised(&self, datum: Datum, raise: Raise) -> Ground {
-        Ground { surface: self.surface.clone(), unit: self.unit, raise: Some(raise), datum: Some(datum), names: self.names.clone() }
+        Ground { surface: self.surface.clone(), unit: self.unit, raise: Some(raise), datum: Some(datum), names: self.names.clone(), print: self.print }
     }
 
     fn metres(&self, p: XY, z: f64) -> Option<f64> {
