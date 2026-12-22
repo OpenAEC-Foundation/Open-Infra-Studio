@@ -184,10 +184,7 @@ fn content(text: &str) -> u64 {
 struct Here {
     ids: HashMap<(String, String, String), Uuid>,
     contents: HashMap<(String, String, u64), Uuid>,
-    samples: BTreeMap<(Uuid, String), Vec<(Record, EntityType)>>,
 }
-
-const SAMPLES_OF_A_DELIVERY: usize = 9;
 
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
@@ -554,12 +551,6 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
         let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
         if let Read::Thing(r) = Record::decode(data) {
             let kind = without_revision(&r.kind).to_string();
-            if let Some(o) = r.origin.as_ref().filter(|_| r.layer_of(super::change::SHAPE).is_none_or(|l| l == Layer::Supplied)) {
-                let samples = found.samples.entry((o.delivery, o.layer.clone())).or_default();
-                if samples.len() < SAMPLES_OF_A_DELIVERY {
-                    samples.push((r.clone(), e.clone()));
-                }
-            }
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {
@@ -588,6 +579,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let earlier = earlier_deliveries()?;
     let doc = bridge::view().ok_or_else(unavailable)?;
     let here = here(&doc, &p.form, &earlier);
+    let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
     let again = p.again;
@@ -622,7 +614,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     p.timings.insert("dedup_ms", t0.elapsed().as_millis() as u64);
-    let elsewhere = super::update::placed_by_another_conversion(&here.samples, &earlier)?;
     let placed: usize = p.deliveries.iter().map(|d| d.things.len()).sum();
     let already: usize = found.values().sum();
     let mut report = json!({

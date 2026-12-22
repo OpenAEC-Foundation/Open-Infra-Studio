@@ -175,8 +175,12 @@ impl Here {
     }
 
     fn entity(&self, handle: &str) -> Option<&EntityType> {
-        u64::from_str_radix(handle, 16).ok().and_then(|h| self.doc.get_entity(Handle::from(h)))
+        entity_in(&self.doc, handle)
     }
+}
+
+fn entity_in<'a>(doc: &'a CadDocument, handle: &str) -> Option<&'a EntityType> {
+    u64::from_str_radix(handle, 16).ok().and_then(|h| doc.get_entity(Handle::from(h)))
 }
 
 fn erased(t: &Thing) -> bool {
@@ -302,46 +306,80 @@ fn drawn_points(e: &EntityType) -> Vec<[f64; 2]> {
     }
 }
 
-fn points_of(shape: &Shape) -> Vec<[f64; 2]> {
-    match shape {
-        Shape::Point(p) => vec![*p],
-        Shape::Lines(lines) => lines.concat(),
-        Shape::Areas(polygons) => polygons.concat().concat(),
+fn corners_of(placed: Placed) -> Vec<[f64; 2]> {
+    match placed {
+        Placed::Point { at, .. } => vec![at],
+        Placed::Lines(lines) => lines.concat(),
+        Placed::Areas(polygons) => polygons.concat().concat(),
     }
 }
 
-fn stands_apart(drawn: &[[f64; 2]], now: &[[f64; 2]], metres: f64) -> Option<f64> {
+fn stands_apart(drawn: &[[f64; 2]], now: &[[f64; 2]], made_by_the_cut: &dyn Fn(&[f64; 2]) -> bool, metres: f64) -> Option<f64> {
     let between = |p: &[f64; 2], q: &[f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) * metres;
     let nearest = |p: &[f64; 2]| now.iter().map(|q| between(p, q)).min_by(f64::total_cmp);
-    let to_any_corner = drawn.iter().filter_map(nearest).min_by(f64::total_cmp)?;
-    let corner_by_corner = drawn.iter().zip(now).map(|(p, q)| between(p, q)).min_by(f64::total_cmp).filter(|_| drawn.len() == now.len());
-    let apart = if to_any_corner < STANDS_ELSEWHERE_METRES { to_any_corner } else { corner_by_corner.unwrap_or(to_any_corner) };
+    let supplied: Vec<usize> = (0..drawn.len()).filter(|i| !made_by_the_cut(&drawn[*i])).collect();
+    let apart = if supplied.is_empty() {
+        drawn.iter().filter_map(nearest).max_by(f64::total_cmp)?
+    } else {
+        let to_any_corner = supplied.iter().filter_map(|i| nearest(&drawn[*i])).min_by(f64::total_cmp)?;
+        let corner_by_corner = supplied.iter().filter(|_| drawn.len() == now.len()).map(|i| between(&drawn[*i], &now[*i])).min_by(f64::total_cmp);
+        if to_any_corner < STANDS_ELSEWHERE_METRES { to_any_corner } else { corner_by_corner.unwrap_or(to_any_corner) }
+    };
     (STANDS_ELSEWHERE_METRES..ANOTHER_PROJECT_LOCATION_METRES).contains(&apart).then_some(apart)
 }
 
-pub(crate) fn placed_by_another_conversion(samples: &BTreeMap<(Uuid, String), Vec<(Record, EntityType)>>, headers: &HashMap<Uuid, originals::Header>) -> Result<Vec<(String, f64)>, String> {
+fn drawn_elsewhere(drawn: &[[f64; 2]], shape: &Shape, kind: &Kind, areas: &[Area], borders: &Borders, metres_per_unit: f64) -> Option<f64> {
+    let placed = placed_of(shape, borders.site, borders.unit);
+    let border = if kind.cut_at_area { Some(borders.around(areas, &placed).ok()??) } else { None };
+    let (_, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area).ok()?;
+    let [from, to] = [0.0, 1.0].map(|x| borders.site.from_drawing([x, 0.0], borders.unit)[0]);
+    stands_apart(drawn, &corners_of(placed), &|p| border.as_ref().is_some_and(|b| b.runs_through(*p)), (to - from) * metres_per_unit)
+}
+
+fn drawn_as_supplied(t: &Thing) -> Option<&Record> {
+    t.record.as_ref().filter(|r| t.fp_ok && shape_is_mine(t, r).is_none())
+}
+
+fn drawn_corners(doc: &CadDocument, t: &Thing) -> Vec<[f64; 2]> {
+    t.parts.iter().filter_map(|p| entity_in(doc, &p.handle)).flat_map(drawn_points).collect()
+}
+
+const SAMPLES_OF_A_DELIVERY: usize = 9;
+
+pub(crate) fn placed_by_another_conversion(doc: &CadDocument, headers: &HashMap<Uuid, originals::Header>) -> Result<Vec<(String, f64)>, String> {
     let (Some(site), Some(target)) = (bridge::site(), bridge::target()) else { return Ok(Vec::new()) };
+    if headers.is_empty() {
+        return Ok(Vec::new());
+    }
     let kinds = copies::kinds()?;
     let forms = copies::forms_of(bridge::xrecords_list(&path(copies::FORM_PATH))?, &kinds);
+    let things = reconcile::reconcile(doc, &Default::default(), &super::binds(&kinds, target.unit_factor), &HashSet::new()).things;
+    let mut samples: BTreeMap<(Uuid, &str), Vec<(&Thing, &Record, u32)>> = BTreeMap::new();
+    for t in &things {
+        let Some((record, origin)) = drawn_as_supplied(t).and_then(|r| Some((r, r.origin.as_ref()?))) else { continue };
+        let of_this_delivery = samples.entry((origin.delivery, &origin.layer)).or_default();
+        if of_this_delivery.len() < SAMPLES_OF_A_DELIVERY {
+            of_this_delivery.push((t, record, origin.row));
+        }
+    }
+    let borders = Borders::new(&site, target.unit_factor);
     let metres = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
     let mut found: BTreeMap<String, f64> = BTreeMap::new();
     for ((delivery, layer), things) in samples {
-        let Some(header) = headers.get(delivery).filter(|h| !h.crs.is_empty()) else { continue };
+        let Some(header) = headers.get(&delivery).filter(|h| !h.crs.is_empty()) else { continue };
         let Some(form) = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form) else { continue };
         let placement = Placement::start();
         let Ok(transform) = form.placing(layer, &placement, header.crs.as_str().into(), &site.crs) else { continue };
+        let areas = areas_of(&header.area);
         let mut apart = Vec::new();
-        for (record, entity) in things {
-            let Some(row) = record.origin.as_ref().map(|o| o.row) else { continue };
-            let Some((_, entries)) = bridge::xrecords_read(&originals::path(delivery), &[&originals::row_name(originals::row_of(row))])?.into_iter().next() else { continue };
+        for (thing, record, row) in things {
+            let Some(kind) = kinds.get(&record.kind) else { continue };
+            let Some((_, entries)) = bridge::xrecords_read(&originals::path(&delivery), &[&originals::row_name(originals::row_of(row))])?.into_iter().next() else { continue };
             let Some((_, feature)) = originals::read_row(&entries)?.into_iter().nth(row as usize % originals::ROWS) else { continue };
             let feature = [serde_json::from_str(&feature).unwrap_or(Json::Null)];
             let outcome = meaning::objects(form, layer, &kinds, &feature)?;
-            let now: Vec<[f64; 2]> = outcome.things.iter().filter_map(|t| compare::shape_of(t, &|x, y| transform.apply([x, y])).ok()).flat_map(|s| points_of(&s)).collect();
-            let drawn: Vec<[f64; 2]> = drawn_points(entity).into_iter().map(|p| site.from_drawing(p, target.unit_factor)).collect();
-            if !drawn.is_empty() && !now.is_empty() {
-                apart.push(stands_apart(&drawn, &now, metres).unwrap_or(0.0));
-            }
+            let Some(shape) = outcome.things.first().and_then(|t| compare::shape_of(t, &|x, y| transform.apply([x, y])).ok()) else { continue };
+            apart.push(drawn_elsewhere(&drawn_corners(doc, thing), &shape, kind, &areas, &borders, metres).unwrap_or(0.0));
         }
         apart.sort_by(f64::total_cmp);
         let middle = apart.get(apart.len() / 2).copied().unwrap_or(0.0);
@@ -535,11 +573,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let mut set_right: Vec<f64> = Vec::new();
             for (i, j, d) in &mut c.pairs {
                 let t = &here.things[old_list[*i].index];
-                if d.moved.is_some() || t.record.as_ref().is_none_or(|r| shape_is_mine(t, r).is_some()) {
-                    continue;
-                }
-                let drawn: Vec<[f64; 2]> = t.parts.iter().filter_map(|p| here.entity(&p.handle)).flat_map(drawn_points).map(|p| site.from_drawing(p, here.unit_factor)).collect();
-                if let Some(m) = stands_apart(&drawn, &points_of(&shapes[*j]), metres_per_unit) {
+                let Some(r) = drawn_as_supplied(t).filter(|_| d.moved.is_none()) else { continue };
+                let Some(kind) = here.kinds.get(&r.kind) else { continue };
+                let placed_in = r.origin.as_ref().and_then(|o| here.headers.get(&o.delivery)).map(|h| areas_of(&h.area)).unwrap_or_default();
+                if let Some(m) = drawn_elsewhere(&drawn_corners(&here.doc, t), &shapes[*j], kind, &placed_in, &borders, metres_per_unit) {
                     d.moved = Some(Moved::By(m));
                     set_right.push(m);
                 }
@@ -1541,8 +1578,12 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
-        let transform = form.placing(&layer, &Placement::start(), crs.as_str().into(), &site.crs)?;
+        let placement = Placement::start();
+        let transform = form.placing(&layer, &placement, crs.as_str().into(), &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
+        if let Some(shortfall) = placement.shortfall(&site.crs) {
+            return Err(format!("{} · {} {shortfall}", header.form, tr("Niet opnieuw getekend, omdat het correctiegrid voor de juiste plek er niet is; de objecten zouden naast hun buren komen te staan.", "Not drawn again, because the correction grid for the right position is not here; the objects would stand beside their neighbours.")));
+        }
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
