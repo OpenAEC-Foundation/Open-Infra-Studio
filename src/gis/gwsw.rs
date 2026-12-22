@@ -112,10 +112,7 @@ pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Re
     } else {
         super::site::envelope(site.bbox(), &super::crs::Transformer::new(&site.crs, "EPSG:28992")?)?
     };
-    collections
-        .iter()
-        .map(|c| ogcapi::fetch_items(API, c, b, 28992, None, 50_000, progress).map(|(f, _)| (c.to_string(), f)))
-        .collect()
+    ogcapi::fetch_collections(API, collections, b, None, progress)
 }
 
 pub const OROX_VERSIE: &str = "1.7";

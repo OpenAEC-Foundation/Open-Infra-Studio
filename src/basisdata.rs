@@ -192,8 +192,9 @@ pub struct Cadastre {
 
 pub fn cadastre_fetch(site: &Site, numbers: bool, progress: &dyn Fn(String)) -> Result<Cadastre, String> {
     let b = rd_bbox(site)?;
-    let (boundaries, _) = ogcapi::fetch_items(BRK_API, "kadastralegrens", b, 28992, None, 50_000, progress)?;
-    let parcels = if numbers { ogcapi::fetch_items(BRK_API, "perceel", b, 28992, None, 50_000, progress)?.0 } else { Vec::new() };
+    let collections: &[&str] = if numbers { &["kadastralegrens", "perceel"] } else { &["kadastralegrens"] };
+    let mut found = ogcapi::fetch_collections(BRK_API, collections, b, None, progress)?.into_iter().map(|(_, features)| features);
+    let (boundaries, parcels) = (found.next().unwrap_or_default(), found.next().unwrap_or_default());
     Ok(Cadastre { boundaries, parcels })
 }
 
