@@ -104,12 +104,6 @@ fn site_ring(site: &Site) -> Option<Vec<LonLat>> {
     Some(ring)
 }
 
-#[derive(Clone, Copy)]
-enum PlacedBy {
-    LonLat,
-    Origin,
-}
-
 #[derive(Default)]
 struct LocationPage {
     query: String,
@@ -1098,7 +1092,7 @@ pub struct App {
     pub(super) widget_scope: u64,
     tab: Tab,
     draft: Site,
-    placed_by: Option<PlacedBy>,
+    placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
     message: Option<(bool, String)>,
@@ -1591,7 +1585,7 @@ impl App {
             has_site: site.is_some(),
             map: MapView::new([draft.lon, draft.lat], 15.0),
             draft,
-            placed_by: None,
+            placed: false,
             saved_draft_base: site,
             fit_pending: true,
             message: None,
@@ -1639,19 +1633,15 @@ impl App {
         self.has_site = self.saved_draft_base.is_some();
         self.draft = self.saved_draft_base.clone()
             .unwrap_or_else(|| Site::for_region(crate::localisation::current()));
-        self.placed_by = None;
+        self.placed = false;
         self.fit_pending = true;
     }
 
-    fn place_draft(&mut self, placed_by: PlacedBy, place: impl FnOnce(&mut Site) -> Result<(), String>) {
+    fn place_draft(&mut self, place: impl FnOnce(&mut Site) -> Result<(), String>) {
         match place(&mut self.draft) {
-            Ok(()) => self.placed_by = Some(placed_by),
+            Ok(()) => self.placed = true,
             Err(e) => self.err(e),
         }
-    }
-
-    fn choose_crs(&mut self, code: &str) {
-        crs::Placement::for_interactive_step(|| self.place_draft(PlacedBy::LonLat, |site| site.use_crs(code)));
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -1805,7 +1795,7 @@ impl App {
         if let Some(r) = poll(&mut self.loc.crs_job) {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
-                Ok(info) => self.choose_crs(&info.code),
+                Ok(info) => self.place_draft(|site| site.use_crs(&info.code)),
                 Err(e) => self.err(e),
             }
         }
@@ -1825,7 +1815,7 @@ impl App {
         page_header(ui, "location", tr("Geografische locatie instellen", "Set geographic location"), tr("Kies de projectlocatie op de kaart of zoek een adres; teken of typ de begrenzing van het importgebied.", "Pick the project location on the map or search for an address. Draw or enter the import area bounds."));
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
-            Some(MapEvent::Clicked(ll)) => self.place_draft(PlacedBy::LonLat, |site| {
+            Some(MapEvent::Clicked(ll)) => self.place_draft(|site| {
                 site.place_at(ll[0], ll[1])?;
                 site.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
                 Ok(())
@@ -1845,7 +1835,7 @@ impl App {
                 match drawn {
                     Ok(()) => {
                         self.draft = next;
-                        self.placed_by = Some(PlacedBy::Origin);
+                        self.placed = true;
                         self.map.area_mode = false;
                     }
                     Err(e) => self.err(e),
@@ -1928,7 +1918,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.choose_crs(&c);
+                        self.place_draft(|site| site.use_crs(&c));
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1938,7 +1928,7 @@ impl App {
                 });
                 ui.end_row();
 
-                if let Some(caution) = self.draft.position_caution() {
+                if let Some(caution) = self.draft.position_caution(&crs::Placement::default()) {
                     ui.label("");
                     ui.colored_label(WARN, caution);
                     ui.end_row();
@@ -1950,7 +1940,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
                     let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        self.place_draft(PlacedBy::LonLat, |site| site.place_at(lon, lat));
+                        self.place_draft(|site| site.place_at(lon, lat));
                     }
                 });
                 ui.end_row();
@@ -1988,7 +1978,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        self.place_draft(PlacedBy::Origin, |site| site.set_origin(e, n));
+                        self.place_draft(|site| site.set_origin(e, n));
                     }
                 });
                 ui.end_row();
@@ -2109,11 +2099,11 @@ impl App {
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, ..self.draft.clone() };
+        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
         match next.use_crs(&code) {
             Ok(()) => {
                 self.draft = next;
-                self.placed_by = Some(PlacedBy::LonLat);
+                self.placed = true;
             }
             Err(e) => self.err(e),
         }
@@ -2520,7 +2510,7 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
-                Ok(info) if crs::is_geographic(&self.coords.crs) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
+                Ok(info) if crs::is_geographic(&self.coords.crs) && self.coords.xy.iter().all(|v| v.is_finite()) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
                     self.ok(tr_format!("De getallen zijn geen lengte- en breedtegraad in {}. Ze blijven staan en gelden nu in {}.", "The numbers are not a longitude and latitude in {}. They stay as typed and now count in {}.", self.coords.crs, info.code));
                     self.coords.crs = info.code;
                 }
@@ -2608,18 +2598,16 @@ impl App {
 
     fn apply_location(&mut self) {
         let mut site = self.draft.clone();
-        let placed_by = self.placed_by;
+        let placed = self.placed;
         let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
         self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
-            match placed_by {
-                Some(PlacedBy::LonLat) => site.place_at(site.lon, site.lat)?,
-                Some(PlacedBy::Origin) => site.set_origin(site.origin_e, site.origin_n)?,
-                None => {}
+            if placed {
+                site.use_crs(&site.crs.clone())?;
             }
             bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
-            out.extend(site.position_caution());
+            out.extend(site.position_caution(&crs::Placement::current()));
             if origin || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
                 out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);

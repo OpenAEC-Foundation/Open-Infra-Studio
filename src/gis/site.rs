@@ -27,6 +27,8 @@ pub struct Site {
     pub crs_frame: String,
     pub origin_e: f64,
     pub origin_n: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub origin_given: bool,
     pub width: f64,
     pub height: f64,
     pub absolute: bool,
@@ -86,6 +88,7 @@ impl Default for Site {
             crs_frame: String::new(),
             origin_e: 0.0,
             origin_n: 0.0,
+            origin_given: false,
             width: 500.0,
             height: 500.0,
             absolute: true,
@@ -128,12 +131,13 @@ impl Site {
         self.crs_frame = crs::known_frame(&self.crs).unwrap_or_default();
         self.origin_e = (e * 1000.0).round() / 1000.0;
         self.origin_n = (n * 1000.0).round() / 1000.0;
+        self.origin_given = false;
         Ok(())
     }
 
-    pub fn position_caution(&self) -> Option<String> {
+    pub fn position_caution(&self, conversions: &crs::Placement) -> Option<String> {
         let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
-            return crs::Placement::current().shortfall(&self.crs);
+            return conversions.shortfall(&self.crs);
         };
         let reason = match left_out {
             crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
@@ -146,7 +150,13 @@ impl Site {
     }
 
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
-        let mut next = Site { crs: code.to_string(), ..self.clone() };
+        let code = crs::ensure(code)?.code;
+        let mut next = self.clone();
+        if self.origin_given && next.set_origin(self.origin_e, self.origin_n).is_ok() && code == self.crs {
+            *self = next;
+            return Ok(());
+        }
+        next.crs = code;
         next.reproject_origin()?;
         if self.crs_unit_in_metres() != next.crs_unit_in_metres() {
             let [width, height] = self.size_in_metres();
@@ -167,6 +177,7 @@ impl Site {
         let [lon, lat] = crs::transform(&self.crs, "EPSG:4326", [e, n])?;
         self.origin_e = e;
         self.origin_n = n;
+        self.origin_given = true;
         self.lon = lon;
         self.lat = lat;
         Ok(())

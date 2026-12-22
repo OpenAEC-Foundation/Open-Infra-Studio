@@ -972,7 +972,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
 }
 
 fn say_with_caution(site: &Site, stored: String) {
-    bridge::info(&[Some(stored), site.position_caution()].into_iter().flatten().collect::<Vec<_>>().join(" "));
+    bridge::info(&[Some(stored), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" "));
 }
 
 fn save_site_reply(site: Site) {
