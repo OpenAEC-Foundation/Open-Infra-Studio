@@ -106,6 +106,9 @@ pub trait Coverage: Send {
     fn missing(&self) -> usize {
         0
     }
+    fn on_own_cells(&self, bbox: [f64; 4], cell: f64) -> ([f64; 4], f64) {
+        (bbox, cell)
+    }
     fn read(&mut self, server: &Server, bbox: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault>;
 }
 
@@ -179,7 +182,7 @@ impl Ground {
             Some(name) => form.layer(name).ok_or_else(|| format!("{name} · {}", tr("geen laag van dit formulier", "not a layer of this form")))?,
             None => form.layers.first().ok_or_else(|| tr("het formulier heeft geen laag", "the form has no layer").to_string())?,
         };
-        let key = key.map(str::to_owned).or_else(|| store::key_for(form));
+        let key = key.map(str::to_owned);
         let coverage = Server::new(form, layer, key.as_deref(), &never).coverage()?;
         let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
         crs::ensure(&crs)?;
@@ -263,8 +266,10 @@ impl Ground {
         let mut grid = Grid { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] };
         let around = if self.between_cells { 2 } else { 0 };
         let side = ((self.coverage.most() as f64).sqrt().floor() as usize).saturating_sub(2 * around).max(1);
-        let (step, margin) = (side as f64 * cell, around as f64 * cell);
-        let (nx, ny) = (((x1 - x0) / step).ceil() as usize, ((y1 - y0) / step).ceil() as usize);
+        let (whole, read_cell) = self.coverage.on_own_cells([x0, y0, x1, y1], cell);
+        let (step, margin) = (side as f64 * read_cell, around as f64 * read_cell);
+        let (nx, ny) = (((whole[2] - whole[0]) / step - 1e-6).ceil() as usize, ((whole[3] - whole[1]) / step - 1e-6).ceil() as usize);
+        let first_centre_from = |edge: f64| (edge / cell - 0.5 - 1e-6).ceil().max(0.0) as usize;
         let name = self.name();
         for ty in 0..ny {
             for tx in 0..nx {
@@ -272,10 +277,10 @@ impl Ground {
                     return Err(tr("Afgebroken.", "Cancelled.").into());
                 }
                 progress(format!("{name}: {} {}/{}…", tr("tegel", "tile"), ty * nx + tx + 1, nx * ny));
-                let b = [x0 + tx as f64 * step, y0 + ty as f64 * step, (x0 + (tx + 1) as f64 * step).min(x1), (y0 + (ty + 1) as f64 * step).min(y1)];
-                let pieces = self.read([b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin], cell, cancelled)?;
-                let (c0, c1) = (((b[0] - x0) / cell).round() as usize, ((b[2] - x0) / cell).round() as usize);
-                let (r0, r1) = (((y1 - b[3]) / cell).round() as usize, ((y1 - b[1]) / cell).round() as usize);
+                let b = [whole[0] + tx as f64 * step, whole[1] + ty as f64 * step, (whole[0] + (tx + 1) as f64 * step).min(whole[2]), (whole[1] + (ty + 1) as f64 * step).min(whole[3])];
+                let pieces = self.read([b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin], read_cell, cancelled)?;
+                let (c0, c1) = (first_centre_from(b[0] - x0), first_centre_from(b[2] - x0));
+                let (r0, r1) = (first_centre_from(y1 - b[3]), first_centre_from(y1 - b[1]));
                 for r in r0..r1.min(h) {
                     for c in c0..c1.min(w) {
                         let [x, y] = grid.centre(c, r);
@@ -315,9 +320,9 @@ impl Ground {
         };
         let native_cell = (cell * scale).max(self.native_in_crs());
         let margin = 2.0 * native_cell;
-        let native_box = [native_box[0] - margin, native_box[1] - margin, native_box[2] + margin, native_box[3] + margin];
+        let (native_box, native_cell) = self.coverage.on_own_cells([native_box[0] - margin, native_box[1] - margin, native_box[2] + margin, native_box[3] + margin], native_cell);
         let side = ((self.coverage.most() as f64).sqrt().floor() as usize).max(1) as f64 * native_cell;
-        let (nx, ny) = (((native_box[2] - native_box[0]) / side).ceil().max(1.0) as usize, ((native_box[3] - native_box[1]) / side).ceil().max(1.0) as usize);
+        let (nx, ny) = (((native_box[2] - native_box[0]) / side - 1e-6).ceil().max(1.0) as usize, ((native_box[3] - native_box[1]) / side - 1e-6).ceil().max(1.0) as usize);
         let name = self.name();
         let mut pieces = Vec::new();
         for ty in 0..ny {

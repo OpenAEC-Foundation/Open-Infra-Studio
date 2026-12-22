@@ -366,7 +366,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 panel.message = Some((TextStyle::Warning, tr("Typ eerst de sleutel.", "Type the key first.").into()));
                 return Next::Redraw;
             }
-            panel.message = Some(match store::save_key(&kept.id, &typed) {
+            panel.message = Some(match store::open(&kept.id).and_then(|(form, _)| store::save_key(&form, &typed)) {
                 Ok(()) => (TextStyle::Success, tr("Sleutel bewaard op deze computer; hij staat niet in het formulier.", "Key kept on this computer; it is not in the form.").into()),
                 Err(e) => (TextStyle::Danger, e),
             });

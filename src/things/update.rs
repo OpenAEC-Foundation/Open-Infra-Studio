@@ -416,9 +416,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if outcome.things.is_empty() && left.is_empty() {
                 return Err(format!("{form_id} · {} {} {}", tr("de bron leverde niets in dit gebied, terwijl de tekening er", "the source delivered nothing in this area, while the drawing holds"), objects(list.len()), tr("van heeft. Dat wijst op een ander adres, stelsel of gebied, niet op verdwenen objecten; controleer het formulier.", "of it. That points to another address, coordinate system or area, not to things that are gone; check the form.")));
             }
-            if !outcome.unjoined.is_empty() {
-                notes.push(format!("{form_id}: {}", meaning::unjoined_says(outcome.unjoined.len())));
-            }
+            notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
             let unreadable: HashMap<&str, &str> = outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str()))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();

@@ -225,7 +225,7 @@ fn by_answer(fetched: &http::Fetched) -> Option<Service> {
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.into()),
-        Some(code) if error.markup => Found::Closed(code),
+        Some(code) if error.is_closed_page() => Found::Closed(code),
         Some(code @ (404 | 410)) => Found::Missing(code),
         Some(code) => Found::Failed(code),
         None => Found::Unreachable(error.into()),
@@ -287,7 +287,7 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
     };
     let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
         Ok(fetched) => fetched,
-        Err(error) if error.is_locked() && !error.withheld && !error.markup => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
+        Err(error) if error.is_locked() && !error.withheld && !error.is_closed_page() => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
         Err(error) => return refused(error),
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();

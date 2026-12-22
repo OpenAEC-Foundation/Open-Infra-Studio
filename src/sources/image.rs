@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::gis::crs::{Placement, Transformer};
 use crate::gis::http::Caller;
-use crate::gis::raster::{Laid, PlacedImage};
+use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
 use crate::lang::tr;
 use crate::sources::fetch::{Fault, Server};
@@ -22,7 +22,8 @@ pub struct Asked<'a> {
 #[serde(tag = "note", rename_all = "kebab-case")]
 pub enum Note {
     Gaps { share: f64 },
-    Coarser,
+    TileLimit,
+    TilesMissing,
     Partial,
 }
 
@@ -30,7 +31,8 @@ impl Note {
     pub fn says(&self) -> String {
         match self {
             Note::Gaps { share } => format!("{} {}", crate::sources::heights::percent(*share), tr("van het gebied zonder beeld: de dienst dekt het niet, of er ontbreken tegels.", "of the area without an image: the service does not cover it, or tiles are missing.")),
-            Note::Coarser => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
+            Note::TileLimit => format!("{} {} {}", tr("Grover getekend dan gevraagd: zo fijn heeft dit gebied meer dan", "Drawn coarser than asked: this fine the area takes more than"), raster::MAX_TILES, tr("tegels. Kies een kleiner gebied voor meer detail.", "tiles. Choose a smaller area for more detail.")),
+            Note::TilesMissing => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
             Note::Partial => tr("De dienst zegt dat hij maar een deel van dit gebied dekt.", "The service says it covers only part of this area.").into(),
         }
     }
@@ -47,7 +49,7 @@ impl Pictured {
     pub fn add(&mut self, laid: Laid) {
         self.images.extend(laid.images);
         let gaps = (laid.covered < 1.0).then(|| Note::Gaps { share: 1.0 - laid.covered });
-        for note in gaps.into_iter().chain(laid.coarser.then_some(Note::Coarser)) {
+        for note in gaps.into_iter().chain(laid.limited.then_some(Note::TileLimit)).chain(laid.lacking.then_some(Note::TilesMissing)) {
             if !self.notes.contains(&note) {
                 self.notes.push(note);
             }
@@ -100,7 +102,10 @@ pub fn server<'a>(form: &'a Form, key: Option<&'a str>, cancelled: &'a dyn Fn() 
 }
 
 pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
-    let pictured = server.pictures(asked)?;
+    let mut pictured = server.pictures(asked)?;
+    if asked.resolution.is_none() {
+        pictured.notes.retain(|note| *note != Note::TileLimit);
+    }
     if pictured.images.is_empty() {
         return Err(tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.").into());
     }

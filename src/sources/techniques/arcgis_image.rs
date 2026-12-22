@@ -64,12 +64,16 @@ impl Coverage for Image {
         self.extent
     }
 
-    fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+    fn on_own_cells(&self, b: [f64; 4], cell: f64) -> ([f64; 4], f64) {
         let own = self.cell.filter(|n| cell <= n * 1.01).zip(self.extent);
-        let (b, cell) = own.map_or((b, cell), |(n, e)| {
+        own.map_or((b, cell), |(n, e)| {
             let edge = |v: f64, from: f64, up: bool| from + if up { ((v - from) / n - 1e-6).ceil() } else { ((v - from) / n + 1e-6).floor() } * n;
             ([edge(b[0], e[0], false), edge(b[1], e[3], false), edge(b[2], e[0], true), edge(b[3], e[3], true)], n)
-        });
+        })
+    }
+
+    fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        let (b, cell) = self.on_own_cells(b, cell);
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
         let interpolation = if self.cell.is_some_and(|n| cell > n * 1.01) { "RSP_BilinearInterpolation" } else { "RSP_NearestNeighbor" };
         let mut params = vec![

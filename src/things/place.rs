@@ -401,7 +401,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
         let mut datums: BTreeMap<String, usize> = BTreeMap::new();
-        let (mut missing, mut differs, mut unjoined) = (0usize, 0usize, 0usize);
+        let (mut missing, mut differs) = (0usize, 0usize);
+        let mut no_start: BTreeMap<meaning::NoStart, usize> = BTreeMap::new();
         let built = Instant::now();
         for thing in &outcome.things {
             if cancelled() {
@@ -433,7 +434,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     }
                     r.original = original;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
-                    unjoined += usize::from(outcome.unjoined.contains(&thing.row));
+                    if let Some(why) = outcome.no_start.get(&thing.row) {
+                        *no_start.entry(*why).or_default() += 1;
+                    }
                     things.push(r);
                 }
                 Err(reason) => refused.push(json!({"row": thing.row, "source": source, "reason": reason})),
@@ -444,8 +447,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         for (what, n) in reached {
             report[what] = json!(n);
         }
-        if unjoined > 0 {
-            report["unjoined"] = json!(unjoined);
+        for (why, n) in no_start {
+            report[why.field()] = json!(n);
         }
         report["refused"] = json!(refused.len());
         refused.truncate(50);
@@ -809,9 +812,7 @@ pub fn says(report: &Json) -> String {
         if let Some(n) = layer["copies"].as_u64() {
             parts.push(format!("{n} {}", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
         }
-        if let Some(n) = layer["unjoined"].as_u64() {
-            parts.push(meaning::unjoined_says(n as usize));
-        }
+        parts.extend(meaning::NoStart::ALL.into_iter().filter_map(|why| Some(why.says(layer[why.field()].as_u64()? as usize))));
         if let Some(n) = layer["repeated_identifiers"].as_u64() {
             parts.push(format!("{n} {}", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
         }

@@ -340,7 +340,7 @@ pub struct Server<'a> {
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
     let Some(asked) = &form.key else { return http::Caller::ANONYMOUS };
     let given = given.map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned);
-    http::Caller::with(given.or_else(|| store::key_for(form)).map(|value| http::Credential {
+    http::Caller::with(given.or_else(|| store::key_for(form).released()).map(|value| http::Credential {
         name: asked.name.clone(),
         secret: Secret::new(&value),
         in_query: asked.place == KeyIn::Query,
@@ -435,7 +435,10 @@ impl<'a> Server<'a> {
     fn technique(&self) -> Result<&'static dyn Technique, Fault> {
         let technique = techniques::find(&self.form.technique)?;
         match &self.form.key {
-            Some(key) if !self.caller.has_key() => Err(Fault::Keyless(format!("{} · {}", key.name, tr("deze bron vraagt een sleutel", "this source needs a key")))),
+            Some(key) if !self.caller.has_key() => Err(Fault::Keyless(format!("{} · {}", key.name, match store::key_for(self.form) {
+                store::SavedKey::ForOtherAddresses => tr("deze bron vraagt een sleutel. Je bewaarde er een onder deze naam, maar niet zeker is dat hij bij dit adres hoort; hij is daarom niet meegestuurd. Geef hem opnieuw op", "this source needs a key. You saved one under this name, but it is not certain that it belongs to this address, so it was not sent. Give it again"),
+                _ => tr("deze bron vraagt een sleutel", "this source needs a key"),
+            }))),
             _ => Ok(technique),
         }
     }

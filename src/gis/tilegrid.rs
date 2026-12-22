@@ -28,7 +28,8 @@ pub struct Tiled {
     pub bbox: [f64; 4],
     pub pixel: f64,
     pub covered: f64,
-    pub coarser: bool,
+    pub limited: bool,
+    pub lacking: bool,
 }
 
 struct Range {
@@ -99,10 +100,11 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
     let finest = grid.finest();
     let resolution = resolution * finest / super::raster::drawing_pitch(site, &grid.crs, finest)?;
     let mut i = levels.iter().position(|l| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
+    let wanted = i;
     while i > 0 && levels[i].range(b).count() > u64::from(max_tiles) {
         i -= 1;
     }
-    let asked = i;
+    let fitting = i;
     let mut best: Option<(f64, Tiled)> = None;
     let mut first = f64::INFINITY;
     loop {
@@ -147,7 +149,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             true => canvas.get_pixel(x, y)[3] > 0,
             false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
         });
-        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, coarser: i < asked };
+        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, limited: fitting < wanted, lacking: i < fitting };
         if covered >= 1.0 {
             return Ok(tiled);
         }

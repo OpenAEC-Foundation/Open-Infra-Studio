@@ -71,6 +71,10 @@ impl Error {
         matches!(self.status, Some(401 | 403))
     }
 
+    pub fn is_closed_page(&self) -> bool {
+        self.status == Some(403) && self.markup
+    }
+
     pub fn is_refused(&self) -> bool {
         self.is_locked() || matches!(self.status, Some(407 | 429))
     }

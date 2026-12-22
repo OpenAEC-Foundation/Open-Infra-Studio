@@ -111,8 +111,8 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled:
             green = false;
             lines.push((TextStyle::Danger, at(format!("{field} · {}", tr("dit veld komt in geen enkel object voor", "no object has this field")))));
         }
-        if !outcome.unjoined.is_empty() {
-            lines.push((TextStyle::Warning, at(meaning::unjoined_says(outcome.unjoined.len()))));
+        for (why, count) in outcome.without_start() {
+            lines.push((TextStyle::Warning, at(why.says(count))));
         }
         for (property, words) in &outcome.unmapped {
             let mut listed: Vec<(&String, &usize)> = words.iter().collect();
@@ -559,7 +559,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     if !form.check.as_ref().is_some_and(|c| c.expect.values.iter().any(|v| can_fail(&form, v))) {
         return Err(failed(tr("check.expect.values kan niet mislukken: geef minstens één bekende waarde (geen unknown) van een eigenschap of status die het formulier uit een veld van de leverancier leest, niet uit een vaste waarde.", "check.expect.values cannot fail: give at least one known value (not unknown) of a property or status the form reads from a supplier's field, not from a fixed value.")));
     }
-    let key = store::key_for(&form);
+    let key = store::key_for(&form).released();
     let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()), read: BTreeMap::new() };
     let titles: Vec<String> = form.layers.iter().filter_map(|layer| {
         let server = Server::new(&form, layer, key.as_deref(), cancelled);
@@ -1290,7 +1290,7 @@ fn terms_seen(caller: &Caller, form: &Form, described: &Offered) -> Json {
 fn terms_of(reference: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let (form, path, _) = load(reference)?;
     let layer = form.layers.first().ok_or_else(|| failed(tr("Kies een laag.", "Choose a layer.")))?;
-    let key = store::key_for(&form);
+    let key = store::key_for(&form).released();
     let server = Server::new(&form, layer, key.as_deref(), cancelled);
     let described = server.describe().map_err(failed)?;
     Ok(json!({"form": form.id, "file": path, "terms": form.terms, "note": form.terms_note(), "terms_first": terms_seen(server.caller(), &form, &described)}))

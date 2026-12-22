@@ -590,7 +590,7 @@ fn save_wms_mosaic(img: &RgbaImage, layer: &str, out_dir: &Path, jpeg: bool) -> 
 }
 
 const ORIGIN: f64 = std::f64::consts::PI * 6_378_137.0;
-const MAX_TILES: u32 = 64;
+pub(crate) const MAX_TILES: u32 = 64;
 
 pub fn tile_url(template: &str, z: i32, x: i64, y: i64) -> String {
     let quadkey = || {
@@ -1265,6 +1265,7 @@ pub struct XyzPlan {
     x: [i64; 2],
     y: [i64; 2],
     pub size: [u32; 2],
+    limited: bool,
 }
 
 pub fn xyz_plan(site: &Site, server: &MapServer, resolution: f64) -> Result<XyzPlan, String> {
@@ -1284,6 +1285,7 @@ fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolut
         let y1 = ((ORIGIN - merc[1]) / size).floor() as i64;
         ([x0, x1], [y0, y1])
     };
+    let wanted = z;
     let mut r = range(z);
     while z > 0 && ((r.0[1] - r.0[0] + 1) * (r.1[1] - r.1[0] + 1)) as u32 > MAX_TILES {
         z -= 1;
@@ -1291,7 +1293,7 @@ fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolut
     }
     below_min_zoom(server, z)?;
     let pitch = drawing_pitch(site, "EPSG:3857", mercator_pixel(z))?;
-    Ok(XyzPlan { z, x: r.0, y: r.1, size: tile_image_size(site, resolution, pitch) })
+    Ok(XyzPlan { z, x: r.0, y: r.1, size: tile_image_size(site, resolution, pitch), limited: z < wanted })
 }
 
 fn tile_image_size(site: &Site, resolution: f64, pitch: f64) -> [u32; 2] {
@@ -1326,23 +1328,24 @@ fn fetch_tiles(caller: &Caller, server: &MapServer, plan: &XyzPlan, progress: &d
 pub struct Laid {
     pub images: Vec<PlacedImage>,
     pub covered: f64,
-    pub coarser: bool,
+    pub limited: bool,
+    pub lacking: bool,
 }
 
 pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
-    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, coarser } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, MAX_TILES, progress)?;
+    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, limited, lacking } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, MAX_TILES, progress)?;
     let path = out_dir.join(format!("{}_{}.png", slug(name), stamp()));
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
         let px = [img.width(), img.height()];
-        return Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }], covered, coarser });
+        return Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }], covered, limited, lacking });
     }
     progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }], covered, coarser })
+    Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }], covered, limited, lacking })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1365,7 +1368,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
     }
     let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, xyz_max_zoom(server))?;
     let min_zoom = server.min_zoom.unwrap_or(0) as i32;
-    let deepest = plan.z;
+    let (deepest, limited) = (plan.z, plan.limited);
     let canvas = loop {
         match fetch_tiles(caller, server, &plan, progress) {
             Ok(canvas) => break canvas,
@@ -1376,7 +1379,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
             Err(e) => return Err(e),
         }
     };
-    let XyzPlan { z, x: [x0, x1], y: [y0, y1], size: [w, h] } = plan;
+    let XyzPlan { z, x: [x0, x1], y: [y0, y1], size: [w, h], .. } = plan;
     let size = 2.0 * ORIGIN / 2f64.powi(z);
     let src_bbox = [
         x0 as f64 * size - ORIGIN,
@@ -1387,7 +1390,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
     progress(format!("Herprojecteren naar {}…", site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
-    Ok(Laid { images: vec![PlacedImage { path, bbox, px: [w, h] }], covered: 1.0, coarser: z < deepest })
+    Ok(Laid { images: vec![PlacedImage { path, bbox, px: [w, h] }], covered: 1.0, limited, lacking: z < deepest })
 }
 
 #[cfg(test)]
