@@ -907,7 +907,6 @@ pub fn unsure_here() {
 }
 
 impl ViewWrites {
-
     pub fn written(mut self, added: &[Handle]) -> Vec<Json> {
         views_done(self.tab, self.made, &self.update, &self.remove, &mut self.add, added);
         self.reports
