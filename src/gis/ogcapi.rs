@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::vector::{parse_geojson, Feature};
+use crate::lang::tr;
 
 const RD_NEW: &str = "http://www.opengis.net/def/crs/EPSG/0/28992";
 const PAGE: usize = 1000;
@@ -71,11 +72,17 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
             let (name, features) = (collections[job.collection], &mut found[job.collection]);
             features.extend(page.features);
             progress(format!("{name}: {} objecten…", features.len()));
-            let next = page.next.filter(|_| features.len() < FEATURES_PER_COLLECTION);
-            Ok(next.map_or_else(Vec::new, |next| follow_up(job, next)))
+            if features.len() > FEATURES_PER_COLLECTION {
+                return Err(format!(
+                    "{name}: {} {FEATURES_PER_COLLECTION} {}",
+                    tr("meer dan", "more than"),
+                    tr("objecten in dit gebied; kies een kleiner gebied", "objects in this area; choose a smaller area"),
+                ));
+            }
+            Ok(page.next.map_or_else(Vec::new, |next| follow_up(job, next)))
         }
         Err(_) if !job.second_attempt => Ok(vec![Job { second_attempt: true, ..job }]),
         Err(e) => Err(e),
     })?;
-    Ok(collections.iter().zip(found).map(|(name, features)| (name.to_string(), features.into_values().take(FEATURES_PER_COLLECTION).collect())).collect())
+    Ok(collections.iter().zip(found).map(|(name, features)| (name.to_string(), features.into_values().collect())).collect())
 }
