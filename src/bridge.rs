@@ -2195,23 +2195,31 @@ pub(crate) fn witness_of(layer: &str) -> Result<Option<EntityType>, String> {
     Ok(query_page(&serde_json::json!({"layer": layer, "limit": 1}))?.entities.into_iter().find(|e| !matches!(e, EntityType::AttributeEntity(_))))
 }
 
-pub(crate) fn hand_locked<'a>(there: impl IntoIterator<Item = &'a EntityType>) -> Result<Vec<EntityType>, String> {
+#[derive(Default)]
+pub(crate) struct Probed {
+    pub(crate) locked: Vec<EntityType>,
+    pub(crate) unsure: Vec<String>,
+}
+
+pub(crate) fn hand_locked<'a>(there: impl IntoIterator<Item = &'a EntityType>) -> Result<Probed, String> {
     let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
     for e in there.into_iter().filter(|e| !e.common().handle.is_null() && !matches!(e, EntityType::AttributeEntity(_))) {
         on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
     }
     let witnesses: Vec<EntityType> = on.into_values().collect();
+    let mut probed = Probed::default();
     if matches!(probe(&witnesses)?, Probe::Open) {
-        return Ok(Vec::new());
+        return Ok(probed);
     }
     let ours = locked_by_imports();
-    let mut locked = Vec::new();
     for e in witnesses.into_iter().filter(|e| !ours.contains(&normalize_name(&e.common().layer))) {
-        if matches!(probe(std::slice::from_ref(&e))?, Probe::Locked) {
-            locked.push(e);
+        match probe(std::slice::from_ref(&e))? {
+            Probe::Locked => probed.locked.push(e),
+            Probe::Unsure => probed.unsure.push(e.common().layer.clone()),
+            Probe::Open => {}
         }
     }
-    Ok(locked)
+    Ok(probed)
 }
 
 pub(crate) fn layer_names(witnesses: &[EntityType]) -> String {

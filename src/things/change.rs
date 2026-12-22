@@ -439,17 +439,13 @@ fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followe
 
 pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
     bridge::as_one_step(label, || {
-        let mut in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
-        let mut removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
-        let mut adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
+        let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
+        let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
+        let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
         let removed: Vec<EntityType> = bridge::entities(&removes)?.into_iter().flatten().collect();
-        let (removed_views, removed_things): (Vec<&EntityType>, Vec<&EntityType>) = removed.iter().partition(|e| super::follow::is_view(e));
-        let things_locked = super::follow::locked_layers(
-            in_place.iter().filter(|e| !super::follow::is_view(e)).chain(removed_things),
-            adds.iter().filter(|e| !super::follow::is_view(e)).map(|e| e.common().layer.as_str()),
-        )?;
-        if !things_locked.is_empty() {
-            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&things_locked)));
+        let own_locked = super::follow::locked_layers(in_place.iter().chain(&removed), adds.iter().map(|e| e.common().layer.as_str()))?;
+        if !own_locked.is_empty() {
+            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&own_locked)));
         }
         let mut made = HashSet::new();
         for spec in writes.iter().flat_map(|w| &w.layers) {
@@ -477,19 +473,10 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             None => Vec::new(),
         };
         let views_locked = super::follow::locked_layers(
-            in_place.iter().filter(|e| super::follow::is_view(e)).chain(removed_views.iter().copied()).chain(planned.iter().flat_map(|p| p.updates())).chain(&planned_removed),
-            adds.iter().filter(|e| super::follow::is_view(e)).chain(planned.iter().flat_map(|p| p.adds())).map(|e| e.common().layer.as_str()),
+            planned.iter().flat_map(|p| p.updates()).chain(&planned_removed),
+            planned.iter().flat_map(|p| p.adds()).map(|e| e.common().layer.as_str()),
         )?;
-        let views = match views_locked.is_empty() {
-            true => planned.map(super::follow::Planned::layered),
-            false => {
-                let gone: HashSet<Handle> = removed_views.iter().map(|e| e.common().handle).collect();
-                in_place.retain(|e| !super::follow::is_view(e));
-                removes.retain(|h| !gone.contains(h));
-                adds.retain(|e| !super::follow::is_view(e));
-                None
-            }
-        };
+        let views = planned.filter(|_| views_locked.is_empty()).map(super::follow::Planned::layered);
         for w in &writes {
             match &w.record {
                 Some(r) => j.checkpoint.set(w.id, r.rev, &r.kind),

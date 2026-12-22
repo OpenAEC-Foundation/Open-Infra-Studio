@@ -111,10 +111,6 @@ fn locked_says(witnesses: &[EntityType]) -> String {
     )
 }
 
-pub fn is_view(e: &EntityType) -> bool {
-    crate::identity::view_of(e).is_some() || crate::identity::view_record_of(e).is_some()
-}
-
 pub fn locked_layers<'a>(there: impl IntoIterator<Item = &'a EntityType>, named: impl IntoIterator<Item = &'a str>) -> Result<Vec<EntityType>, String> {
     let tab = here()?;
     let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
@@ -122,23 +118,34 @@ pub fn locked_layers<'a>(there: impl IntoIterator<Item = &'a EntityType>, named:
         on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
     }
     let cached: HashMap<String, EntityType> = TABS.lock().unwrap().get(&tab).map(|t| t.witness.clone()).unwrap_or_default();
+    let mut found = Vec::new();
     for name in named {
         let key = normalize_name(name);
         if on.contains_key(&key) {
             continue;
         }
-        let found = match cached.get(&key) {
-            Some(e) => Some(e.clone()),
-            None => bridge::witness_of(name)?,
-        };
-        if let Some(e) = found {
-            on.insert(key, e);
+        match cached.get(&key) {
+            Some(e) => drop(on.insert(key, e.clone())),
+            None => found.extend(bridge::witness_of(name)?),
         }
     }
-    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
-        t.witness.extend(on.iter().map(|(k, e)| (k.clone(), e.clone())));
+    on.extend(found.iter().map(|e| (normalize_name(&e.common().layer), e.clone())));
+    let probed = bridge::hand_locked(on.values())?;
+    let mut locked = probed.locked;
+    let mut fresh = Vec::new();
+    for layer in &probed.unsure {
+        fresh.extend(bridge::witness_of(layer)?);
     }
-    bridge::hand_locked(on.values())
+    if !fresh.is_empty() {
+        locked.extend(bridge::hand_locked(&fresh)?.locked);
+    }
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        for layer in &probed.unsure {
+            t.witness.remove(&normalize_name(layer));
+        }
+        t.witness.extend(found.into_iter().chain(fresh).map(|e| (normalize_name(&e.common().layer), e)));
+    }
+    Ok(locked)
 }
 
 fn hold(tab: u64, witnesses: Vec<EntityType>, held: Held) -> Option<String> {
@@ -181,7 +188,7 @@ fn release(tab: u64) -> Result<(), String> {
         },
         _ => return Ok(()),
     };
-    if bridge::hand_locked(&witnesses)?.len() == witnesses.len() {
+    if bridge::hand_locked(&witnesses)?.locked.len() == witnesses.len() {
         return Ok(());
     }
     let mut tabs = TABS.lock().unwrap();
