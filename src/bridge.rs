@@ -1372,6 +1372,10 @@ pub fn json_record_read(name: &str) -> Option<String> {
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() }) else {
         return None;
     };
+    record_text(entries)
+}
+
+fn record_text(entries: Vec<XRecordEntry>) -> Option<String> {
     let text: String = entries.into_iter().filter_map(|e| match e.value {
         XRecordValue::String(s) => Some(s),
         _ => None,
@@ -3549,6 +3553,137 @@ pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     format!("{}{code}", head.trim_end())
 }
 
+#[derive(Default)]
+struct Claims {
+    own: BTreeSet<String>,
+    other: HashSet<String>,
+}
+
+impl Claims {
+    fn record(&mut self, name: &str, same: bool) {
+        if same {
+            self.own.insert(name.to_owned());
+        } else {
+            self.other.insert(normalize_name(name));
+        }
+    }
+
+    fn unique(&self) -> Result<Option<&String>, String> {
+        let first = self.own.first();
+        if self.own.len() > 1 || first.is_some_and(|s| self.other.contains(&normalize_name(s))) {
+            return Err(ambiguous_import());
+        }
+        Ok(first)
+    }
+
+    fn resolve(&self, plain: &str, key: &str) -> Result<String, String> {
+        let occupied = self.other.contains(&normalize_name(plain));
+        if self.own.contains(plain) {
+            return if occupied { Err(ambiguous_import()) } else { Ok(plain.to_owned()) };
+        }
+        if !occupied && self.own.is_empty() {
+            return Ok(plain.to_owned());
+        }
+        let mut available = (!occupied).then(|| plain.to_owned());
+        for i in 0..32 {
+            let name = coded(plain, &format!("{key}/{plain}/{i}"), 60);
+            if self.other.contains(&normalize_name(&name)) {
+                continue;
+            }
+            if self.own.is_empty() || self.own.contains(&name) {
+                return Ok(name);
+            }
+            available.get_or_insert(name);
+        }
+        available.ok_or_else(ambiguous_import)
+    }
+}
+
+fn ambiguous_import() -> String {
+    crate::lang::tr("Geen eenduidige laag voor deze import. Controleer de bestaande importen.",
+        "Cannot identify a unique layer for this import. Check the existing imports.").into()
+}
+
+#[derive(Default)]
+pub(crate) struct ImportNames {
+    layers: Claims,
+    sources: Claims,
+    key: String,
+}
+
+impl ImportNames {
+    pub(crate) fn read(source: &str, web: Option<(&str, &str)>) -> Result<Self, String> {
+        let source = source.trim();
+        let mut names = Self {
+            key: match web {
+                Some((service, topic)) => format!("{source}\n{service}\n{topic}"),
+                None => source.to_owned(),
+            },
+            ..Self::default()
+        };
+        let matches = |group: &str, service: Option<&str>, contains: bool, count: usize| -> Result<bool, String> {
+            let Some((server, _)) = web else { return Ok(group == source) };
+            if group.split('-').next() != source.split('-').next() || service != Some(server) || !contains {
+                return Ok(false);
+            }
+            if count != 1 {
+                return Err(ambiguous_import());
+            }
+            Ok(true)
+        };
+        let topic = web.map(|(_, topic)| topic).unwrap_or_default();
+        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+        let listed = match request(PluginRequest::ListXRecords { dictionary_path: path.clone() })? {
+            PluginResponse::XRecordNames(Ok(names)) => names,
+            PluginResponse::XRecordNames(Err(e)) if e == format!("dictionary {:?} does not exist", SITE_DICT[0]) => Vec::new(),
+            PluginResponse::XRecordNames(Err(e)) => return Err(e),
+            _ => return Err(ambiguous_import()),
+        };
+        let imports: Vec<&str> = listed.iter().map(String::as_str).filter(|n| n.starts_with(IMPORT_RECORD)).collect();
+        for batch in imports.chunks(32) {
+            let mut fetched = xrecords_fetch(&path, batch).unwrap_or_default();
+            for &id in batch {
+                let json = fetched.remove(id).flatten().and_then(record_text)
+                    .or_else(|| json_record_read(id)).ok_or_else(ambiguous_import)?;
+                let record: ImportRecord = serde_json::from_str(&json).map_err(|_| ambiguous_import())?;
+                let same = matches(&record.source, record.service.as_deref(), record.asked.contains_key(topic), record.asked.len())?;
+                names.include(&record.source, same, record.layers.keys());
+            }
+        }
+        STEP_IMPORTS.with(|step| -> Result<(), String> {
+            for ((group, service), write) in step.borrow().iter().flat_map(|step| &step.sources) {
+                let same = matches(group, service.as_deref(), write.asked.contains_key(topic), write.asked.len())?;
+                names.include(group, same, write.drawn_on.keys());
+            }
+            Ok(())
+        })?;
+        Ok(names)
+    }
+
+    fn include<'a>(&mut self, source: &str, same: bool, layers: impl Iterator<Item = &'a String>) {
+        self.sources.record(source, same);
+        for layer in layers {
+            self.layers.record(layer, same);
+        }
+    }
+
+    pub(crate) fn layer(&self, name: &str) -> Result<String, String> {
+        self.layers.resolve(name, &self.key)
+    }
+
+    pub(crate) fn can_adopt(&self, layer: &str) -> bool {
+        self.layers.own.is_empty() && !self.layers.other.contains(&normalize_name(layer))
+    }
+
+    pub(crate) fn web(&self, layer: &str, source: &str) -> Result<(String, String), String> {
+        match (self.layers.unique()?, self.sources.unique()?) {
+            (Some(old), Some(group)) => Ok((old.clone(), group.clone())),
+            (None, None) => Ok((self.layer(layer)?, self.sources.resolve(source.trim(), &self.key)?)),
+            _ => Err(ambiguous_import()),
+        }
+    }
+}
+
 pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
     import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
 }
@@ -5080,6 +5215,12 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     Some(_) => Ok(ocs_plugin_api::host::codec::objects::XRecord::new()),
                     None => Err(format!("{name} does not exist")),
                 }),
+                Q::ReadXRecords { reads } => {
+                    let records = self.records.lock().unwrap();
+                    A::ReadXRecordsResult(Ok(reads.into_iter().map(|read| {
+                        records.get(&read.name).cloned().ok_or_else(|| format!("{} does not exist", read.name))
+                    }).collect()))
+                }
                 Q::ListXRecords { .. } => A::XRecordNames(Ok(self.records.lock().unwrap().keys().cloned().chain(["INDEX".to_string()]).collect())),
                 Q::DocumentSnapshot => A::Document(Box::new(self.snapshot(&doc).into())),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(self.index.lock().unwrap().clone())),
