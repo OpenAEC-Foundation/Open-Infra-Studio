@@ -920,7 +920,10 @@ impl Grond {
     }
 
     pub fn label(&self) -> String {
-        if self.used.is_empty() { tr("geen maaiveld", "no ground level").into() } else { self.used.iter().cloned().collect::<Vec<_>>().join(" + ") }
+        if self.used.is_empty() {
+            return tr("geen maaiveld", "no ground level").into();
+        }
+        self.used.iter().cloned().collect::<Vec<_>>().join(" + ") + &self.tins.said_caveats()
     }
 
     fn attribution(&self) -> Option<String> {

@@ -498,6 +498,14 @@ impl Ground {
         self.used().map(Delivery::label).collect()
     }
 
+    pub fn said_caveats(&self) -> String {
+        let doubtful: Vec<&Delivery> = self.used().filter(|d| d.claim() != GroundClaim::Ground).collect();
+        if doubtful.is_empty() {
+            return String::new();
+        }
+        format!(" ({})", doubtful.iter().map(|d| d.claim().after(d.name.clone())).collect::<Vec<_>>().join("; "))
+    }
+
     pub fn name_list(&self) -> Vec<String> {
         self.used().map(|d| d.name.clone()).collect()
     }
