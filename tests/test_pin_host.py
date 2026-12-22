@@ -48,8 +48,9 @@ class EditsTest(unittest.TestCase):
         self.assertIn('Update Open CAD Studio to [v2099.1](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2099.1)', text)
 
     def test_schema(self):
-        text = pin.set_schema(read('src/lib.rs'), '0123456789abcdef')
-        self.assertIn('wire_schema(), "0123456789abcdef");', text)
+        for name in ('plugin.toml', 'civiel/plugin.toml'):
+            text = pin.set_schema(read(name), '0123456789abcdef')
+            self.assertIn('\nwire_schema = "0123456789abcdef"\n', text)
 
     def test_moved_line_fails_loudly(self):
         with self.assertRaisesRegex(ValueError, 'plugin.toml'):

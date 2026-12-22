@@ -26,7 +26,7 @@ use crate::gis::{bgt, klic};
 use crate::import::{self, VectorStyle, PDOK};
 use crate::nlcs::{self, Element, Status};
 use crate::tekenblad::{self, SheetInfo};
-use crate::gis::ahn::{self, Model};
+use crate::gis::terrain::{self, Model};
 use crate::gis::pointcloud::{self, Colouring, Edition};
 use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
@@ -195,7 +195,7 @@ struct RasterRequest {
 fn raster_request(page: &RasterPage, site: &Site) -> RasterRequest {
     RasterRequest {
         site: site.clone(),
-        resolution: page.resolution,
+        resolution: site.metres_to_crs(page.resolution),
         format: page.format.clone(),
         server: page.server.clone(),
         layer: page.layer.clone(),
@@ -311,7 +311,14 @@ fn limit_popup(ctx: &egui::Context, id: &str, p: &LimitPopup) -> Option<LimitAns
     shown.inner.or(shown.should_close().then_some(LimitAnswer::Cancel))
 }
 
+fn raster_pitch_in_metres(site: &Site, pitch: f64) -> f64 {
+    (pitch * site.crs_unit_in_metres() * 1e6).round() / 1e6
+}
+
 fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
+    let [width, height] = r.site.size_in_metres();
+    let resolution = hoogte::decimal(raster_pitch_in_metres(&r.site, r.resolution));
+    let fit = hoogte::decimal(raster_pitch_in_metres(&r.site, l.fit));
     let [w, h] = l.size.image;
     let [fw, fh] = l.fit_size.image;
     let millions = hoogte::millions(l.size.pixels());
@@ -327,23 +334,24 @@ fn raster_popup(r: &RasterRequest, l: &RasterLimit) -> LimitPopup {
         text: tr_format!(
             "Het importgebied van {:.0} × {:.0} m wordt bij {} m/px een afbeelding van {w} × {h} px{source}: {millions} miljoen pixels. Dat is meer dan de grens van {limit:.0} miljoen.",
             "The import area of {:.0} × {:.0} m makes an image of {w} × {h} px at {} m/px{source}: {millions} million pixels. That is above the limit of {limit:.0} million.",
-            r.site.width,
-            r.site.height,
-            hoogte::decimal(r.resolution),
+            width,
+            height,
+            resolution,
         ),
-        coarser: tr_format!("Het hele gebied met {} m/px: {fw} × {fh} px, binnen de grens.", "The whole area at {} m/px: {fw} × {fh} px, within the limit.", hoogte::decimal(l.fit)),
+        coarser: tr_format!("Het hele gebied met {} m/px: {fw} × {fh} px, binnen de grens.", "The whole area at {} m/px: {fw} × {fh} px, within the limit.", fit),
         all_label: tr("Alle pixels importeren", "Import all pixels"),
-        all: tr_format!("{} m/px, {millions} miljoen pixels. Dit kan veel werkgeheugen kosten.", "{} m/px, {millions} million pixels. This can use a lot of memory.", hoogte::decimal(r.resolution)),
+        all: tr_format!("{} m/px, {millions} miljoen pixels. Dit kan veel werkgeheugen kosten.", "{} m/px, {millions} million pixels. This can use a lot of memory.", resolution),
     }
 }
 
 fn raster_page_px(site: &Site, resolution: f64, server: Option<&MapServer>) -> [f64; 2] {
+    let resolution = site.metres_to_crs(resolution);
     match server.filter(|s| s.kind == ServerKind::Xyz) {
         Some(s) if !crate::gis::arcgis::is_tile_cache(&s.url) => {
             raster::xyz_plan(site, s, resolution).map(|plan| plan.size).unwrap_or_else(|_| raster::xyz_size(site, resolution)).map(f64::from)
         }
         Some(_) => raster::xyz_size(site, resolution).map(f64::from),
-        None => [site.width / resolution, site.height / resolution],
+        None => raster::raster_size([site.width, site.height], resolution).map(f64::from),
     }
 }
 
@@ -549,6 +557,7 @@ fn answer_all_points(answer: LimitAnswer) -> Option<bool> {
 
 fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
     let (site, p) = (&q.request.site, &q.plan);
+    let [width, height] = site.size_in_metres();
     let limit = pointcloud::POINT_LIMIT / 1_000_000;
     let coarsest = if p.points > pointcloud::POINT_LIMIT { tr(" Grover heeft AHN niet.", " AHN has nothing coarser.") } else { "" };
     LimitPopup {
@@ -557,8 +566,8 @@ fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
             "Bij {} m puntafstand heeft het importgebied van {:.0} × {:.0} m ten hoogste {} miljoen punten (AHN-index, alle klassen). Dat is meer dan de grens van {limit} miljoen.",
             "At {} m point spacing the import area of {:.0} × {:.0} m has at most {} million points (AHN index, all classes). That is above the limit of {limit} million.",
             hoogte::decimal(p.requested_spacing),
-            site.width,
-            site.height,
+            width,
+            height,
             hoogte::millions(p.requested_points),
         ),
         coarser: tr_format!(
@@ -855,8 +864,8 @@ fn drawing_status(status: Status) -> &'static str {
 
 fn elevation_model(model: Model) -> &'static str {
     match model {
-        Model::Dtm => tr(model.label(), "DTM — ground surface"),
-        Model::Dsm => tr(model.label(), "DSM — surface (buildings, trees)"),
+        Model::Ground => tr("DTM — maaiveld", "DTM — ground surface"),
+        Model::Surface => tr("DSM — oppervlak (gebouwen, bomen)", "DSM — surface (buildings, trees)"),
     }
 }
 
@@ -1803,13 +1812,15 @@ impl App {
                 let mut next = self.draft.clone();
                 let drawn = corners.and_then(|(pa, pb)| {
                     next.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round())?;
-                    next.width = (pa[0] - pb[0]).abs().round().max(10.0);
-                    next.height = (pa[1] - pb[1]).abs().round().max(10.0);
+                    let unit = next.crs_unit_in_metres();
+                    let width = ((pa[0] - pb[0]).abs() * unit).round().max(10.0);
+                    let height = ((pa[1] - pb[1]).abs() * unit).round().max(10.0);
+                    next.set_size_in_metres(width, height);
+                    next.label = format!("Getekend gebied {} × {} m", width, height);
                     Ok(())
                 });
                 match drawn {
                     Ok(()) => {
-                        next.label = format!("Getekend gebied {} × {} m", next.width, next.height);
                         self.draft = next;
                         self.map.area_mode = false;
                     }
@@ -1941,7 +1952,11 @@ impl App {
 
         group(ui, tr("Begrenzing en plaatsing", "Bounds and placement"), |ui| {
             egui::Grid::new("bbox").num_columns(2).spacing([14.0, 7.0]).min_col_width(170.0).show(ui, |ui| {
-                ui.label(tr("Basispunt X / Y (m)", "Origin X / Y (m)"));
+                if self.draft.crs_unit_in_metres() == 1.0 && !crs::is_geographic(&self.draft.crs) {
+                    ui.label(tr("Basispunt X / Y (m)", "Origin X / Y (m)"));
+                } else {
+                    ui.label(format!("{} X / Y ({})", tr("Basispunt", "Origin"), self.draft.crs));
+                }
                 ui.horizontal(|ui| {
                     let (mut e, mut n) = (self.draft.origin_e, self.draft.origin_n);
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
@@ -1955,13 +1970,16 @@ impl App {
                 ui.end_row();
                 ui.label(tr("Begrenzing breedte × hoogte (m)", "Area width × height (m)"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut self.draft.width).speed(10.0).range(10.0..=20_000.0));
+                    let [mut width, mut height] = self.draft.size_in_metres();
+                    let width_edit = ui.add(egui::DragValue::new(&mut width).speed(10.0).range(10.0..=20_000.0).clamp_existing_to_range(false));
                     ui.label("×");
-                    ui.add(egui::DragValue::new(&mut self.draft.height).speed(10.0).range(10.0..=20_000.0));
+                    let height_edit = ui.add(egui::DragValue::new(&mut height).speed(10.0).range(10.0..=20_000.0).clamp_existing_to_range(false));
+                    if width_edit.changed() || height_edit.changed() {
+                        self.draft.set_size_in_metres(width, height);
+                    }
                     for s in [250.0, 500.0, 1000.0, 2000.0] {
                         if ui.small_button(format!("{s:.0}")).clicked() {
-                            self.draft.width = s;
-                            self.draft.height = s;
+                            self.draft.set_size_in_metres(s, s);
                         }
                     }
                 });
@@ -2214,7 +2232,8 @@ impl App {
                     let [w, h] = raster_page_px(&site, self.raster.resolution, self.raster.server.as_ref());
                     let at_most = self.raster.server.as_ref().is_some_and(|s| s.kind == ServerKind::Xyz && crate::gis::arcgis::is_tile_cache(&s.url));
                     let bound = if at_most { tr("ten hoogste ", "at most ") } else { "" };
-                    ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m", "{bound}{w:.0} × {h:.0} px for {} × {} m", site.width, site.height)).weak());
+                    let [width, height] = site.rounded_size_in_metres();
+                    ui.label(RichText::new(tr_format!("{bound}{w:.0} × {h:.0} px voor {} × {} m", "{bound}{w:.0} × {h:.0} px for {} × {} m", width, height)).weak());
                     ui.end_row();
                     if let Some(limit) = raster_limit(&raster_request(&self.raster, &site)) {
                         ui.label("");
@@ -2224,7 +2243,7 @@ impl App {
                                 "Zeer groot aantal pixels ({millions} miljoen). Dit kan veel werkgeheugen kosten.",
                                 "Very large number of pixels ({millions} million). This can use a lot of memory.",
                             ));
-                            let fit = hoogte::decimal(limit.fit);
+                            let fit = hoogte::decimal(raster_pitch_in_metres(&site, limit.fit));
                             ui.label(RichText::new(tr_format!(
                                 "Bij OK en importeren kiest u: grover ({fit} m/px) of toch alle pixels.",
                                 "When you click OK and import, you choose: coarser ({fit} m/px) or all pixels anyway.",
@@ -2565,7 +2584,8 @@ impl App {
                         let site = self.draft.clone();
                         self.set_draft_base(Some(site.clone()));
                         let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
-                        let summary = tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, site.width, site.height);
+                        let [width, height] = site.rounded_size_in_metres();
+                        let summary = tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height);
                         if origin || aerial {
                             self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
                                 let mut out = vec![summary];
@@ -2634,7 +2654,7 @@ impl App {
     fn answer_raster(&mut self, job: RasterImport, limit: &RasterLimit, answer: LimitAnswer) {
         let (resolution, confirmed_large) = match answer {
             LimitAnswer::Coarser => {
-                self.raster.resolution = limit.fit;
+                self.raster.resolution = raster_pitch_in_metres(&job.request.site, limit.fit);
                 (limit.fit, false)
             }
             LimitAnswer::All => (job.request.resolution, true),
@@ -2897,8 +2917,7 @@ impl App {
                             if let Err(e) = placed {
                                 self.err(e);
                             } else {
-                                s.width = ((b[2] - b[0]) + 40.0).ceil();
-                                s.height = ((b[3] - b[1]) + 40.0).ceil();
+                                s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
                                 match bridge::save_site(&s) {
                                     Ok(()) => {
@@ -3065,7 +3084,7 @@ impl App {
                     });
                     ui.label("Model");
                     egui::ComboBox::from_id_salt("ahn_model").selected_text(elevation_model(o.model)).show_ui(ui, |ui| {
-                        for m in [Model::Dtm, Model::Dsm] {
+                        for m in [Model::Ground, Model::Surface] {
                             ui.selectable_value(&mut o.model, m, elevation_model(m));
                         }
                     });
@@ -3153,6 +3172,7 @@ impl App {
     }
 
     fn cloud_estimate(&mut self, ui: &mut egui::Ui, site: &Site, opt: &pointcloud::Options) {
+        let [width, height] = site.size_in_metres();
         let request = cloud_request(site, opt);
         let area = cloud_area(&request);
         if self.ahn.cloud && self.ahn.index.is_none() && cloud_count(self.ahn.counted.as_ref(), &area).is_none() {
@@ -3170,8 +3190,8 @@ impl App {
             }
             None => {
                 let reading = if self.ahn.cloud { tr(" AHN-index lezen…", " Reading the AHN index…") } else { "" };
-                let estimate = site.width * site.height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
-                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, site.width, site.height, reading)).small().weak());
+                let estimate = width * height * (1.0 / (opt.spacing * opt.spacing)).min(20.0);
+                ui.label(RichText::new(tr_format!("Ongeveer {:.1} miljoen punten voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.{}", "About {:.1} million points for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.{}", estimate / 1e6, width, height, reading)).small().weak());
                 return;
             }
         };
@@ -3180,7 +3200,7 @@ impl App {
         }
         let plan = pointcloud::plan(&tiles.tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
         if plan.requested_points <= pointcloud::POINT_LIMIT {
-            ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), site.width, site.height)).small().weak());
+            ui.label(RichText::new(tr_format!("Ten hoogste {} miljoen punten (AHN-index, alle klassen) voor {:.0} × {:.0} m; alleen de nodige delen van de 1 km-tegels worden gedownload.", "At most {} million points (AHN index, all classes) for {:.0} × {:.0} m. Only the relevant parts of the 1 km tiles are downloaded.", hoogte::millions(plan.requested_points), width, height)).small().weak());
             return;
         }
         ui.colored_label(WARN, tr_format!("Zeer groot aantal punten ({} miljoen). Dit kan veel werkgeheugen kosten.", "Very large number of points ({} million). This can use a lot of memory.", hoogte::millions(plan.requested_points)));
@@ -3219,14 +3239,15 @@ impl App {
             if ui.add_enabled(!busy, egui::Button::new(tr("Test — hoogtelijnen op de kaart", "Test — contours on map"))).clicked() {
                 let (s, opt) = (site.clone(), settings);
                 self.ahn.test = Some(Job::spawn(tr("AHN ophalen…", "Fetching AHN data…"), move |p| {
-                    let b = crate::basisdata::rd_bbox(&s)?;
-                    let mut grid = ahn::fetch(b, Model::Dtm, opt.contour_cell, p)?;
+                    let src = terrain::Source::for_site(&s, Model::Ground)?;
+                    let b = src.bbox(&s)?;
+                    let mut grid = src.fetch(b, opt.contour_cell, p)?;
                     if opt.smooth {
                         grid = grid.smoothed();
                     }
-                    let range = grid.range().ok_or(tr("AHN heeft hier geen hoogtes", "AHN has no elevations here"))?;
-                    let lines = ahn::contours(&grid, &ahn::levels(range, opt.interval), (8.0 * opt.contour_cell).max(10.0));
-                    let to = vector::data_to(&s, "EPSG:28992", "EPSG:4326", &[])?;
+                    let range = grid.range().ok_or_else(|| format!("{} {}", src.label(), tr("heeft hier geen hoogtes", "has no elevations here")))?;
+                    let lines = terrain::contours(&grid, &terrain::levels(range, opt.interval), (8.0 * opt.contour_cell).max(10.0));
+                    let to = vector::data_to(&s, &src.crs, "EPSG:4326", &[])?;
                     let mut out = Vec::new();
                     for (level, polys) in &lines {
                         let c = height_colour((level - range.0) / (range.1 - range.0).max(0.01));
@@ -4172,7 +4193,11 @@ impl App {
                 if let Some(s) = bridge::site() {
                     ui.label(RichText::new(&s.label).small());
                     ui.label(RichText::new(s.region.label()).small().strong());
-                    ui.label(RichText::new(format!("{}\nX {:.1}\nY {:.1}\n{} × {} m · {}", s.crs, s.origin_e, s.origin_n, s.width, s.height, if s.absolute { tr("absoluut", "absolute") } else { tr("relatief", "relative") })).small().monospace().weak());
+                    if let Some(notice) = s.scale_notice() {
+                        ui.label(RichText::new(notice).small().color(WARN));
+                    }
+                    let [width, height] = s.rounded_size_in_metres();
+                    ui.label(RichText::new(format!("{}\nX {:.1}\nY {:.1}\n{} × {} m · {}", s.crs, s.origin_e, s.origin_n, width, height, if s.absolute { tr("absoluut", "absolute") } else { tr("relatief", "relative") })).small().monospace().weak());
                 } else {
                     ui.label(RichText::new(tr("Nog niet ingesteld", "Not set")).small().color(WARN));
                 }

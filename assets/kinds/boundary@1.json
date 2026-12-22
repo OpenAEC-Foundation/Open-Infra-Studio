@@ -1,0 +1,18 @@
+{
+  "kind": "boundary",
+  "revision": 1,
+  "name": {"en": "Boundary area", "nl": "Grensgebied", "fr": "Limite", "de": "Grenze", "es": "Límite"},
+  "shape": "area",
+  "subject": "admin",
+  "properties": {
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code", "use"]},
+    "level": {"type": "term", "terms": ["country", "region", "municipality", "district", "neighbourhood", "zoning", "protected", "water_board"], "names": {"en": {"country": "country", "region": "region", "municipality": "municipality", "district": "district", "neighbourhood": "neighbourhood", "zoning": "zoning", "protected": "protected area", "water_board": "water board"}, "nl": {"country": "land", "region": "provincie", "municipality": "gemeente", "district": "wijk", "neighbourhood": "buurt", "zoning": "bestemmingsplan", "protected": "beschermd gebied", "water_board": "waterschap"}}, "name": {"en": "Level", "nl": "Niveau"}, "words": [["level", "niveau", "type", "class", "admin", "category", "kind"]]},
+    "code": {"type": "text", "name": {"en": "Code", "nl": "Code"}, "words": [["code", "number", "nummer", "numero", "ref", "zone", "cod", "codigo", "codice"]], "against": ["name", "naam", "nom"]},
+    "use": {"type": "text", "name": {"en": "Designated use", "nl": "Bestemming"}, "words": [["use", "zoning", "bestemming", "affectation", "nutzung", "uso", "designation", "landuse", "zone"]], "against": ["code"]}
+  },
+  "plan": [{"recipe": "label", "text": "{name}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["level", "status"]}, {"rule": "area", "by": ["level", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "cut_at_area": true
+}

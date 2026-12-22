@@ -1,0 +1,20 @@
+{
+  "kind": "bridge",
+  "revision": 1,
+  "name": {"en": "Bridge", "nl": "Brug", "fr": "Pont", "de": "Brücke", "es": "Puente"},
+  "shape": "area",
+  "subject": "structures",
+  "properties": {
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]},
+    "carries": {"type": "term", "terms": ["road", "foot", "rail", "water", "pipes"], "names": {"en": {"road": "road", "foot": "foot and cycle", "rail": "rail", "water": "water", "pipes": "pipes"}, "nl": {"road": "weg", "foot": "voet- en fietsverkeer", "rail": "spoor", "water": "water", "pipes": "leidingen"}}, "name": {"en": "Carries", "nl": "Draagt"}, "words": [["carries", "draagt", "usage", "use", "function", "functie", "type", "traffic"]]},
+    "deck_level": {"quantity": "elevation", "name": {"en": "Deck level", "nl": "Dekhoogte"}, "words": [["deck", "dek", "tablier", "uberbau", "tablero", "top", "road"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the top of the deck"}},
+    "soffit_level": {"quantity": "elevation", "name": {"en": "Soffit level", "nl": "Onderkant dek"}, "words": [["soffit", "underside", "onderkant", "intrados", "unterkante", "bottom"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the underside of the deck"}},
+    "clearance": {"quantity": "length", "name": {"en": "Clearance", "nl": "Doorrijhoogte"}, "words": [["clearance", "doorrijhoogte", "doorvaarthoogte", "gabarit", "durchfahrtshohe", "galibo", "headroom", "vertical"]], "plausible": [1.5, 30.0]},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]}
+  },
+  "plan": [{"recipe": "hatch"}, {"recipe": "label", "text": "{name}"}],
+  "section": {"recipe": "area_extrusion", "bottom": "soffit_level", "top": "deck_level"},
+  "count": [{"rule": "count", "by": ["carries", "status"]}, {"rule": "area", "by": ["carries", "status"]}],
+  "ifc": {"class": "IfcBridge", "predefined": "NOTDEFINED", "body": "area_extrusion"},
+  "geometry_defined": {"en": "The deck's outline seen from above"}
+}

@@ -1,0 +1,324 @@
+use roxmltree::Node;
+use serde_json::{json, Map, Value as Json};
+
+use crate::gis::crs::XY;
+use crate::gis::gml_curve::{self, CurveError};
+use crate::lang::tr;
+
+pub struct Page {
+    pub features: Vec<Json>,
+    pub matched: Option<u64>,
+    pub counted: Option<u64>,
+}
+
+type P = Vec<f64>;
+
+pub const UNREAD: &str = "gml_unread";
+pub const TYPE: &str = "gml_type";
+const GML: [&str; 2] = ["http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2"];
+const ARCS: [&str; 5] = ["Arc", "ArcString", "Circle", "ArcByCenterPoint", "CircleByCenterPoint"];
+
+fn gml(node: Node) -> bool {
+    node.tag_name().namespace().is_some_and(|ns| GML.contains(&ns))
+}
+
+fn numbers(text: &str, separator: Option<char>) -> Result<Vec<f64>, String> {
+    text.split(|c: char| separator.map_or(c.is_whitespace(), |s| c == s)).map(str::trim).filter(|t| !t.is_empty())
+        .map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("{} «{t}»", tr("ongeldig coördinaatgetal", "invalid coordinate number"))))
+        .collect()
+}
+
+fn dimension(node: Node) -> Option<usize> {
+    node.ancestors().find_map(|n| n.attribute("srsDimension")).and_then(|d| d.trim().parse().ok()).filter(|d| *d >= 2)
+}
+
+fn text(node: Node) -> String {
+    node.children().filter(|n| n.is_text()).filter_map(|n| n.text()).collect()
+}
+
+fn positions(node: Node) -> Result<Vec<P>, String> {
+    let incomplete = || tr("onvolledige coördinaat", "incomplete coordinate").to_owned();
+    if let Some(list) = node.descendants().find(|d| d.has_tag_name("posList")) {
+        let values = numbers(&text(list), None)?;
+        let d = list.attribute("count").and_then(|c| c.trim().parse::<usize>().ok()).filter(|c| *c > 0 && values.len() % c == 0).map(|c| values.len() / c)
+            .or_else(|| dimension(list)).unwrap_or(2);
+        if d < 2 || values.len() % d != 0 {
+            return Err(incomplete());
+        }
+        return Ok(values.chunks_exact(d).map(|c| c[..d.min(3)].to_vec()).collect());
+    }
+    let mut out = Vec::new();
+    for pos in node.descendants().filter(|d| d.has_tag_name("pos")) {
+        let values = numbers(&text(pos), None)?;
+        if values.len() < 2 || dimension(pos).is_some_and(|d| d != values.len()) {
+            return Err(incomplete());
+        }
+        out.push(values[..values.len().min(3)].to_vec());
+    }
+    if out.is_empty() {
+        for c in node.descendants().filter(|d| d.has_tag_name("coordinates")) {
+            let separator = c.attribute("cs").and_then(|s| s.chars().next()).unwrap_or(',');
+            let tuples = c.attribute("ts").and_then(|s| s.chars().next());
+            let body = text(c);
+            let parts: Vec<&str> = match tuples {
+                Some(t) if !t.is_whitespace() => body.split(t).collect(),
+                _ => body.split_whitespace().collect(),
+            };
+            for tuple in parts.into_iter().filter(|t| !t.trim().is_empty()) {
+                let values = numbers(tuple, Some(separator))?;
+                if values.len() < 2 {
+                    return Err(incomplete());
+                }
+                out.push(values[..values.len().min(3)].to_vec());
+            }
+        }
+    }
+    if out.is_empty() {
+        for c in node.descendants().filter(|d| d.has_tag_name("coord")) {
+            let at = |axis: &str| c.children().find(|n| n.has_tag_name(axis)).and_then(|n| n.text()).and_then(|t| t.trim().parse::<f64>().ok());
+            let mut p = vec![at("X").ok_or_else(incomplete)?, at("Y").ok_or_else(incomplete)?];
+            p.extend(at("Z"));
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+fn has_arcs(node: Node) -> bool {
+    node.descendants().any(|d| ARCS.contains(&d.tag_name().name()))
+}
+
+fn along(control: &[P], at: XY) -> Option<f64> {
+    if control.iter().any(|p| p.len() < 3) {
+        return None;
+    }
+    let mut best = (f64::INFINITY, control.first()?[2]);
+    for pair in control.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let span = dx * dx + dy * dy;
+        let t = if span > 0.0 { (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / span).clamp(0.0, 1.0) } else { 0.0 };
+        let gap = (a[0] + t * dx - at[0]).hypot(a[1] + t * dy - at[1]);
+        if gap < best.0 {
+            best = (gap, a[2] + t * (b[2] - a[2]));
+        }
+    }
+    Some(best.1)
+}
+
+struct Reader<'a, 'i, 'm> {
+    ids: std::collections::HashMap<&'a str, Node<'a, 'i>>,
+    metres: &'m dyn Fn() -> Result<bool, String>,
+}
+
+impl<'a, 'i> Reader<'a, 'i, '_> {
+    fn line(&self, node: Node<'a, 'i>) -> Result<Vec<P>, String> {
+        if !has_arcs(node) && node.descendants().all(|d| d.attribute(("http://www.w3.org/1999/xlink", "href")).is_none()) {
+            return positions(node);
+        }
+        let control = positions(node)?;
+        let resolve = |href: &str| -> Result<Node<'a, 'i>, CurveError> {
+            href.strip_prefix('#').and_then(|id| self.ids.get(id).copied())
+                .ok_or_else(|| CurveError::Invalid(format!("{} «{href}»", tr("verwijzing naar een onbekende geometrie", "reference to an unknown geometry"))))
+        };
+        let flat = |n: Node<'a, 'i>| -> Result<Vec<XY>, CurveError> { positions(n).map(|p| p.iter().map(|p| [p[0], p[1]]).collect()).map_err(CurveError::Invalid) };
+        let drawn = gml_curve::curve(node, &flat, &resolve, self.metres).map_err(|e: CurveError| e.to_string())?;
+        Ok(drawn.into_iter().map(|p| match along(&control, p) {
+            Some(z) => vec![p[0], p[1], z],
+            None => vec![p[0], p[1]],
+        }).collect())
+    }
+
+    fn rings(&self, node: Node<'a, 'i>) -> Result<Vec<Vec<P>>, String> {
+        let boundary = |n: &Node| matches!(n.tag_name().name(), "exterior" | "interior" | "outerBoundaryIs" | "innerBoundaryIs");
+        let mut rings = Vec::new();
+        for b in node.descendants().filter(boundary) {
+            let ring = b.children().find(|n| n.is_element()).ok_or_else(|| tr("rand zonder ring", "boundary without ring").to_owned())?;
+            let mut points = self.line(ring)?;
+            if points.first() != points.last() {
+                if let Some(first) = points.first().cloned() {
+                    points.push(first);
+                }
+            }
+            if points.len() < 4 {
+                return Err(tr("ring met te weinig punten", "ring with too few points").into());
+            }
+            let outer = matches!(b.tag_name().name(), "exterior" | "outerBoundaryIs");
+            if outer { rings.insert(0, points) } else { rings.push(points) }
+        }
+        Ok(rings)
+    }
+
+    fn polygons(&self, node: Node<'a, 'i>) -> Result<Vec<Vec<Vec<P>>>, String> {
+        let patches: Vec<Node> = node.descendants().filter(|d| matches!(d.tag_name().name(), "Polygon" | "PolygonPatch") && gml(*d)).collect();
+        if patches.is_empty() {
+            return Ok(vec![self.rings(node)?]);
+        }
+        patches.into_iter().map(|p| self.rings(p)).collect()
+    }
+
+    fn geometry(&self, node: Node<'a, 'i>) -> Result<Json, String> {
+        let name = node.tag_name().name();
+        let coordinates = |p: &P| json!(p);
+        let members = || node.children().filter(|c| c.is_element()).flat_map(|m| m.children().filter(|c| c.is_element())).collect::<Vec<_>>();
+        Ok(match name {
+            "Point" => {
+                let p = positions(node)?;
+                let [one] = p.as_slice() else { return Err(tr("punt zonder één coördinaat", "point without one coordinate").into()) };
+                json!({"type": "Point", "coordinates": coordinates(one)})
+            }
+            "LineString" | "Curve" | "CompositeCurve" | "OrientableCurve" | "LineStringSegment" => {
+                json!({"type": "LineString", "coordinates": self.line(node)?})
+            }
+            "Polygon" | "PolygonPatch" => json!({"type": "Polygon", "coordinates": self.rings(node)?}),
+            "Surface" | "CompositeSurface" | "PolyhedralSurface" | "TriangulatedSurface" | "MultiSurface" | "MultiPolygon" => {
+                let polygons = self.polygons(node)?;
+                if polygons.len() == 1 && !name.starts_with("Multi") {
+                    json!({"type": "Polygon", "coordinates": polygons[0]})
+                } else {
+                    json!({"type": "MultiPolygon", "coordinates": polygons})
+                }
+            }
+            "MultiPoint" => {
+                let points: Vec<Json> = members().into_iter().map(|m| positions(m).map(|p| p.first().map(coordinates).unwrap_or(Json::Null))).collect::<Result<_, _>>()?;
+                json!({"type": "MultiPoint", "coordinates": points})
+            }
+            "MultiCurve" | "MultiLineString" => {
+                let lines: Vec<Vec<P>> = members().into_iter().map(|m| self.line(m)).collect::<Result<_, _>>()?;
+                json!({"type": "MultiLineString", "coordinates": lines})
+            }
+            "MultiGeometry" => {
+                let parts: Vec<Json> = members().into_iter().map(|m| self.geometry(m)).collect::<Result<_, _>>()?;
+                json!({"type": "GeometryCollection", "geometries": parts})
+            }
+            "Envelope" => {
+                let corner = |tag: &str| node.children().find(|c| c.has_tag_name(tag)).map(|c| numbers(&text(c), None)).transpose();
+                let (Some(lo), Some(hi)) = (corner("lowerCorner")?, corner("upperCorner")?) else { return Err(tr("envelope zonder hoeken", "envelope without corners").into()) };
+                if lo.len() < 2 || hi.len() < 2 {
+                    return Err(tr("envelope zonder hoeken", "envelope without corners").into());
+                }
+                json!({"type": "Polygon", "coordinates": [[[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]], [lo[0], lo[1]]]]})
+            }
+            other => return Err(format!("{} {other}", tr("geometrie die niet gelezen kan worden:", "geometry that cannot be read:"))),
+        })
+    }
+}
+
+fn geometric<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    node.children().find(|c| c.is_element() && gml(*c) && c.tag_name().name() != "FeatureCollection")
+}
+
+fn held<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    node.children().filter(|c| c.is_element() && !gml(*c)).find_map(|c| geometric(c).or_else(|| held(c)))
+}
+
+fn flatten(node: Node, at: String, into: &mut Map<String, Json>) {
+    flatten_but(node, at, into, None);
+}
+
+fn flatten_but(node: Node, at: String, into: &mut Map<String, Json>, shape: Option<Node>) {
+    let elements: Vec<Node> = node.children().filter(|c| c.is_element() && Some(*c) != shape).collect();
+    for attribute in node.attributes() {
+        let name = attribute.name();
+        if attribute.namespace() == Some("http://www.w3.org/2001/XMLSchema-instance") {
+            if name == "nil" && attribute.value() == "true" {
+                into.insert(at.clone(), Json::Null);
+            }
+            continue;
+        }
+        if name != "id" && name != "fid" {
+            into.insert(format!("{at}@{name}"), Json::String(attribute.value().to_owned()));
+        }
+    }
+    if elements.is_empty() {
+        let value = text(node);
+        let value = value.trim();
+        if !value.is_empty() || !into.contains_key(&at) {
+            into.insert(at, if value.is_empty() && node.attribute(("http://www.w3.org/2001/XMLSchema-instance", "nil")) == Some("true") { Json::Null } else { Json::String(value.to_owned()) });
+        }
+        return;
+    }
+    for child in elements {
+        flatten_but(child, format!("{at}.{}", child.tag_name().name()), into, shape);
+    }
+}
+
+fn feature(node: Node, reader: &Reader) -> Json {
+    let id = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| GML.contains(&ns))).or_else(|| node.attributes().find(|a| a.name() == "fid")).map(|a| a.value().to_owned());
+    let mut properties = Map::new();
+    let mut geometry = Json::Null;
+    let mut more = 0;
+    for property in node.children().filter(|c| c.is_element()) {
+        let name = property.tag_name().name().to_owned();
+        if gml(property) && matches!(name.as_str(), "boundedBy" | "name" | "description" | "identifier") {
+            if name != "boundedBy" {
+                properties.insert(format!("gml_{name}"), Json::String(text(property).trim().to_owned()));
+            }
+            continue;
+        }
+        let direct = geometric(property);
+        match direct.or_else(|| held(property)) {
+            Some(shape) if geometry.is_null() && !properties.contains_key(UNREAD) => {
+                match reader.geometry(shape) {
+                    Ok(read) => geometry = read,
+                    Err(e) => {
+                        properties.insert(UNREAD.into(), Json::String(e));
+                    }
+                }
+                if direct.is_none() {
+                    flatten_but(property, name, &mut properties, Some(shape));
+                }
+            }
+            Some(_) => more += 1,
+            None => flatten(property, name, &mut properties),
+        }
+    }
+    if more > 0 {
+        properties.insert("gml_other_geometries".into(), json!(more));
+    }
+    let mut out = json!({"type": "Feature", "geometry": geometry, "properties": properties});
+    if let Some(id) = id {
+        out["id"] = Json::String(id);
+    }
+    out
+}
+
+fn count(root: Node, name: &str) -> Option<u64> {
+    root.attribute(name).and_then(|n| n.trim().parse().ok())
+}
+
+pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>) -> Result<Page, String> {
+    let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
+    let root = doc.root_element();
+    if root.tag_name().name().contains("Exception") {
+        return Err(crate::gis::http::service_error(text).unwrap_or_else(|| tr("de server gaf een foutmelding", "the server answered with an error").into()));
+    }
+    let ids = doc.descendants().filter(|n| n.is_element())
+        .filter_map(|n| n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| GML.contains(&ns))).map(|a| (a.value(), n)))
+        .collect();
+    let reader = Reader { ids, metres };
+    let mut members: Vec<Node> = Vec::new();
+    for m in root.children().filter(|c| c.is_element()) {
+        match m.tag_name().name() {
+            "featureMember" | "member" | "featureMembers" => members.extend(m.children().filter(|c| c.is_element())),
+            _ => {}
+        }
+    }
+    let nested: Vec<Node> = members.iter().filter(|m| m.tag_name().name() == "FeatureCollection").flat_map(|c| {
+        c.children().filter(|m| m.is_element() && matches!(m.tag_name().name(), "featureMember" | "member" | "featureMembers")).flat_map(|m| m.children().filter(|c| c.is_element())).collect::<Vec<_>>()
+    }).collect();
+    members.retain(|m| m.tag_name().name() != "FeatureCollection");
+    members.extend(nested);
+    let mixed = members.iter().any(|m| m.tag_name().name() != members[0].tag_name().name());
+    Ok(Page {
+        features: members.into_iter().map(|m| {
+            let mut read = feature(m, &reader);
+            if mixed {
+                read["properties"][TYPE] = Json::String(m.tag_name().name().to_owned());
+            }
+            read
+        }).collect(),
+        matched: count(root, "numberMatched"),
+        counted: count(root, "numberReturned").or_else(|| count(root, "numberOfFeatures")),
+    })
+}

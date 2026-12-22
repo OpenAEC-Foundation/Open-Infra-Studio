@@ -1,0 +1,113 @@
+{
+  "form": 1,
+  "id": "usgs-imagery",
+  "revision": 2,
+  "name": {
+    "en": "USGS imagery (USA)"
+  },
+  "provider": "U.S. Geological Survey",
+  "subject": "aerial",
+  "coverage": {
+    "box": [
+      -125.0,
+      24.0,
+      -66.0,
+      50.0
+    ]
+  },
+  "attribution": "USGS The National Map. Map services and data available from U.S. Geological Survey, National Geospatial Program.",
+  "terms": {
+    "read": [
+      "https://basemap.nationalmap.gov/arcgis/rest/services",
+      "https://www.usgs.gov/the-national-map-data-delivery/",
+      "https://www.usgs.gov/science/faqs",
+      "https://www.usgs.gov/science/faqs/maps-and-mapping",
+      "https://www.usgs.gov/science/faqs/maps-and-mapping?page=3",
+      "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "USGSImageryOnly (MapServer)",
+        "at": "page https://basemap.nationalmap.gov/arcgis/rest/services"
+      },
+      {
+        "says": "Web Services and Basemaps Connect to The National Map web services",
+        "at": "page https://www.usgs.gov/the-national-map-data-delivery/"
+      },
+      {
+        "says": "Maps and Mapping",
+        "at": "page https://www.usgs.gov/science/faqs"
+      },
+      {
+        "says": "Maps and Mapping",
+        "at": "page https://www.usgs.gov/science/faqs/maps-and-mapping"
+      },
+      {
+        "says": "What are the terms of use/licensing for map services and data from The National Map?",
+        "at": "page https://www.usgs.gov/science/faqs/maps-and-mapping?page=3"
+      },
+      {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      }
+    ],
+    "evidence": {
+      "automated": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "commercial": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "copies": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      },
+      "public_sample": {
+        "says": "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions",
+        "at": "page https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+      }
+    }
+  },
+  "technique": "arcgis_map",
+  "url": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
+  "layers": [
+    {
+      "name": "map"
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "delivery": "image",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        585000.0,
+        4512000.0,
+        585256.0,
+        4512256.0
+      ],
+      "crs": "EPSG:32618"
+    },
+    "expect": {
+      "values": [
+        {
+          "id": "585000 4512000 585256 4512256",
+          "property": "image",
+          "equals": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export?bbox=585000,4512000,585256,4512256&bboxSR=32618&imageSR=32618&size=512,512&format=png&f=image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "checked": "2026-12-16T14:03:53.145693130+01:00",
+    "result": "1 objects, 0 pieces of evidence found",
+    "by": "checker",
+    "digest": "592a2654ddb05e49"
+  }
+}

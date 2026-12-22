@@ -1,0 +1,74 @@
+{
+  "attribution": "出典：国土地理院 (地理院タイル, https://maps.gsi.go.jp/development/ichiran.html)",
+  "axis_order": "auto",
+  "check": {
+    "by": "joiner",
+    "checked": "2026-12-21T16:29:05.213778586+01:00",
+    "digest": "04eb8cbdb50b5934",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://cyberjapandata.gsi.go.jp/xyz/std/17/116423/51613.png",
+          "id": "15558604.233 4256625.231 15558909.982 4256930.979",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        15558604.233,
+        4256625.231,
+        15558909.982,
+        4256930.979
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "coverage": {
+    "box": [
+      122.0,
+      20.0,
+      154.0,
+      46.0
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "gsi-std",
+  "layers": [
+    {
+      "name": "tiles"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "GSI standard map (Japan)"
+  },
+  "provider": "Geospatial Information Authority of Japan (GSI)",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "xyz",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html",
+        "says": "地理院タイルは、 国土地理院コンテンツ利用規約 に従って利用できます。"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "unclear",
+    "public_sample": "unclear",
+    "read": [
+      "https://maps.gsi.go.jp/development/ichiran.html"
+    ]
+  },
+  "tiles": {
+    "max_zoom": 18,
+    "min_zoom": 2
+  },
+  "url": "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png"
+}

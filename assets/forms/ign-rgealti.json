@@ -1,0 +1,970 @@
+{
+  "form": 1,
+  "id": "ign-rgealti",
+  "revision": 2,
+  "name": {
+    "en": "IGN RGE ALTI ground model (mainland France)",
+    "nl": "IGN RGE ALTI maaiveld (Frankrijk zonder Corsica)"
+  },
+  "provider": "Institut national de l'information géographique et forestière (IGN)",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      -5.2,
+      42.3,
+      8.3,
+      51.1
+    ]
+  },
+  "attribution": "IGN RGE ALTI, Licence Ouverte Etalab 2.0, https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_RGE-ALTI",
+  "terms": {
+    "read": [
+      "https://data.geopf.fr/csw?SERVICE=CSW&VERSION=2.0.2&REQUEST=GetRecordById&ID=IGNF_RGE-ALTI&elementsetname=full&outputSchema=http://www.isotc211.org/2005/gmd",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ],
+    "commercial": "yes",
+    "automated": "unclear",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Licence Ouverte / Open License (compatible ODC-BY, CC-BY 2.0)",
+        "at": "page https://data.geopf.fr/csw?SERVICE=CSW&VERSION=2.0.2&REQUEST=GetRecordById&ID=IGNF_RGE-ALTI&elementsetname=full&outputSchema=http://www.isotc211.org/2005/gmd"
+      }
+    ],
+    "evidence": {
+      "commercial": {
+        "says": "de l’exploiter à titre commercial",
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+      },
+      "copies": {
+        "says": "de la communiquer, la reproduire, la copier",
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+      },
+      "public_sample": {
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre",
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+      }
+    }
+  },
+  "technique": "wms",
+  "url": "https://data.geopf.fr/wms-r/wms",
+  "layers": [
+    {
+      "name": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:5720"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "model": {
+            "says": "Le RGE ALTI® est un Modèle Numérique de Terrain (MNT) aux pas de 1 m et 5m décrivant la forme et l’altitude normale du sol.",
+            "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI"
+          },
+          "properties.height": {
+            "says": "Modèle Numérique de Terrain issu du RGEALTI",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "RGF93 Lambert 93 et NGF-IGN 1969",
+            "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI"
+          },
+          "properties.height.unit": {
+            "measured": {
+              "first": {
+                "by": "filler",
+                "on": "2026-12-16",
+                "against": {
+                  "address": "https://data.mulhouse-alsace.fr/api/explore/v2.1/catalog/datasets/m2a_reperes-de-nivellement-m2a",
+                  "unit": "m",
+                  "datum": "EPSG:5720",
+                  "said": {
+                    "says": "unit m",
+                    "at": "page https://data.mulhouse-alsace.fr/api/explore/v2.1/catalog/datasets/m2a_reperes-de-nivellement-m2a"
+                  }
+                },
+                "sample": {
+                  "area": [
+                    2022301.0,
+                    7179186.0,
+                    2026805.0,
+                    7183690.0
+                  ],
+                  "crs": "EPSG:3948"
+                },
+                "objects": 60,
+                "result": "Mulhouse Alsace Agglomération levelling marks (altitude, Altitude NGF-IGN69, unit m in the field's annotations), the first 60 façade marks in Mulhouse by number, minus this ground: 60 of 60 within [-0.5, 2.0] m (marks sit on façades above the pavement), median 0.551 m; read as cm, mm, km or ft none fit.",
+                "rows": [
+                  {
+                    "id": "2024968 7180325",
+                    "value": 240.205,
+                    "reference": 241.094
+                  },
+                  {
+                    "id": "2025079 7180513",
+                    "value": 239.086,
+                    "reference": 239.773
+                  },
+                  {
+                    "id": "2025181 7180651",
+                    "value": 239.761,
+                    "reference": 240.473
+                  },
+                  {
+                    "id": "2024512 7180934",
+                    "value": 240.347,
+                    "reference": 241.358
+                  },
+                  {
+                    "id": "2024449 7181119",
+                    "value": 240.621,
+                    "reference": 241.713
+                  },
+                  {
+                    "id": "2024696 7181034",
+                    "value": 240.495,
+                    "reference": 241.614
+                  },
+                  {
+                    "id": "2025012 7180849",
+                    "value": 239.875,
+                    "reference": 240.601
+                  },
+                  {
+                    "id": "2025215 7180812",
+                    "value": 239.954,
+                    "reference": 241.103
+                  },
+                  {
+                    "id": "2025321 7180923",
+                    "value": 240.54,
+                    "reference": 241.057
+                  },
+                  {
+                    "id": "2024549 7181732",
+                    "value": 239.695,
+                    "reference": 240.268
+                  },
+                  {
+                    "id": "2024372 7181636",
+                    "value": 240.276,
+                    "reference": 241.012
+                  },
+                  {
+                    "id": "2024306 7181811",
+                    "value": 239.754,
+                    "reference": 240.28
+                  },
+                  {
+                    "id": "2024499 7182250",
+                    "value": 239.21,
+                    "reference": 239.885
+                  },
+                  {
+                    "id": "2024961 7181890",
+                    "value": 238.016,
+                    "reference": 238.857
+                  },
+                  {
+                    "id": "2025404 7181973",
+                    "value": 237.008,
+                    "reference": 237.322
+                  },
+                  {
+                    "id": "2025358 7181728",
+                    "value": 237.775,
+                    "reference": 238.18
+                  },
+                  {
+                    "id": "2025609 7181345",
+                    "value": 237.666,
+                    "reference": 238.196
+                  },
+                  {
+                    "id": "2025206 7182695",
+                    "value": 237.092,
+                    "reference": 237.618
+                  },
+                  {
+                    "id": "2024313 7180985",
+                    "value": 240.809,
+                    "reference": 241.738
+                  },
+                  {
+                    "id": "2023812 7180536",
+                    "value": 241.067,
+                    "reference": 241.818
+                  },
+                  {
+                    "id": "2024279 7181380",
+                    "value": 239.761,
+                    "reference": 240.174
+                  },
+                  {
+                    "id": "2023873 7181173",
+                    "value": 241.234,
+                    "reference": 241.939
+                  },
+                  {
+                    "id": "2023828 7181498",
+                    "value": 241.15,
+                    "reference": 241.659
+                  },
+                  {
+                    "id": "2023552 7180629",
+                    "value": 241.794,
+                    "reference": 242.627
+                  },
+                  {
+                    "id": "2026389 7180952",
+                    "value": 240.494,
+                    "reference": 241.243
+                  },
+                  {
+                    "id": "2024805 7179703",
+                    "value": 256.124,
+                    "reference": 256.08
+                  },
+                  {
+                    "id": "2025872 7179340",
+                    "value": 308.975,
+                    "reference": 309.667
+                  },
+                  {
+                    "id": "2023202 7180507",
+                    "value": 242.53,
+                    "reference": 243.06
+                  },
+                  {
+                    "id": "2023556 7179975",
+                    "value": 247.366,
+                    "reference": 247.691
+                  },
+                  {
+                    "id": "2023116 7179990",
+                    "value": 245.679,
+                    "reference": 246.242
+                  },
+                  {
+                    "id": "2024830 7181229",
+                    "value": 239.452,
+                    "reference": 239.69
+                  },
+                  {
+                    "id": "2023838 7180284",
+                    "value": 242.625,
+                    "reference": 242.69
+                  },
+                  {
+                    "id": "2023420 7180502",
+                    "value": 242.398,
+                    "reference": 242.93
+                  },
+                  {
+                    "id": "2023110 7179646",
+                    "value": 250.253,
+                    "reference": 251.106
+                  },
+                  {
+                    "id": "2023726 7183506",
+                    "value": 239.633,
+                    "reference": 240.24
+                  },
+                  {
+                    "id": "2023869 7183690",
+                    "value": 237.987,
+                    "reference": 238.554
+                  },
+                  {
+                    "id": "2025531 7179186",
+                    "value": 328.239,
+                    "reference": 328.662
+                  },
+                  {
+                    "id": "2023233 7179800",
+                    "value": 250.991,
+                    "reference": 251.572
+                  },
+                  {
+                    "id": "2023264 7180182",
+                    "value": 244.927,
+                    "reference": 245.375
+                  },
+                  {
+                    "id": "2023422 7180332",
+                    "value": 243.108,
+                    "reference": 243.4
+                  },
+                  {
+                    "id": "2022963 7180523",
+                    "value": 245.105,
+                    "reference": 245.557
+                  },
+                  {
+                    "id": "2022839 7180418",
+                    "value": 247.947,
+                    "reference": 248.6
+                  },
+                  {
+                    "id": "2022301 7180136",
+                    "value": 261.903,
+                    "reference": 262.382
+                  },
+                  {
+                    "id": "2024706 7181559",
+                    "value": 239.272,
+                    "reference": 239.643
+                  },
+                  {
+                    "id": "2024031 7182540",
+                    "value": 239.657,
+                    "reference": 240.186
+                  },
+                  {
+                    "id": "2023939 7182058",
+                    "value": 241.406,
+                    "reference": 241.818
+                  },
+                  {
+                    "id": "2023662 7181599",
+                    "value": 241.638,
+                    "reference": 242.188
+                  },
+                  {
+                    "id": "2022991 7181562",
+                    "value": 243.212,
+                    "reference": 243.764
+                  },
+                  {
+                    "id": "2025136 7182469",
+                    "value": 237.945,
+                    "reference": 238.489
+                  },
+                  {
+                    "id": "2025058 7182092",
+                    "value": 237.903,
+                    "reference": 238.408
+                  },
+                  {
+                    "id": "2025917 7182706",
+                    "value": 236.73,
+                    "reference": 236.911
+                  },
+                  {
+                    "id": "2025643 7181641",
+                    "value": 237.511,
+                    "reference": 238.087
+                  },
+                  {
+                    "id": "2026057 7181541",
+                    "value": 237.189,
+                    "reference": 237.712
+                  },
+                  {
+                    "id": "2026158 7181653",
+                    "value": 237.514,
+                    "reference": 238.0
+                  },
+                  {
+                    "id": "2026805 7182426",
+                    "value": 236.636,
+                    "reference": 237.333
+                  },
+                  {
+                    "id": "2023960 7180431",
+                    "value": 241.871,
+                    "reference": 242.348
+                  },
+                  {
+                    "id": "2024092 7180788",
+                    "value": 241.19,
+                    "reference": 242.917
+                  },
+                  {
+                    "id": "2025568 7180605",
+                    "value": 243.329,
+                    "reference": 244.936
+                  },
+                  {
+                    "id": "2023821 7183144",
+                    "value": 239.953,
+                    "reference": 240.415
+                  },
+                  {
+                    "id": "2025258 7180740",
+                    "value": 239.974,
+                    "reference": 240.567
+                  }
+                ],
+                "expect": [
+                  -0.5,
+                  2.0
+                ]
+              },
+              "repeated": {
+                "by": "repeater",
+                "on": "2026-12-16",
+                "against": {
+                  "address": "https://data.mulhouse-alsace.fr/api/explore/v2.1/catalog/datasets/m2a_reperes-de-nivellement-m2a",
+                  "unit": "m",
+                  "datum": "EPSG:5720",
+                  "said": {
+                    "says": "unit m",
+                    "at": "page https://data.mulhouse-alsace.fr/api/explore/v2.1/catalog/datasets/m2a_reperes-de-nivellement-m2a"
+                  }
+                },
+                "sample": {
+                  "area": [
+                    2019800.0,
+                    7177600.0,
+                    2027600.0,
+                    7184800.0
+                  ],
+                  "crs": "EPSG:3948"
+                },
+                "objects": 92,
+                "result": "Mulhouse Alsace Agglomération levelling marks (altitude, «Altitude NGF-IGN69», unit m in the field's annotations), sealed in façades and walls and so expected 0 to 2 m above the ground, with −0.5 m allowed for 1 m cells beside a wall; rule fixed before looking: every mark outside the commune of Mulhouse except those on bridges (support «pont»), by INSEE code and number, 92 marks in Brunstatt-Didenheim, Pfastatt, Riedisheim, Illzach, Lutterbach, Morschwiller-le-Bas, Kingersheim and Sausheim: 87 of 92 within [−0.5, 2.0] m, median 0.348 m; read as cm, mm, km or ft none fit.",
+                "rows": [
+                  {
+                    "id": "2024100 7178957",
+                    "value": 243.01,
+                    "reference": 243.458
+                  },
+                  {
+                    "id": "2022405 7177647",
+                    "value": 253.242,
+                    "reference": 253.54
+                  },
+                  {
+                    "id": "2022496 7177639",
+                    "value": 249.113,
+                    "reference": 249.371
+                  },
+                  {
+                    "id": "2023878 7179142",
+                    "value": 243.232,
+                    "reference": 243.665
+                  },
+                  {
+                    "id": "2025024 7178630",
+                    "value": 315.08,
+                    "reference": 315.628
+                  },
+                  {
+                    "id": "2021866 7177980",
+                    "value": 277.158,
+                    "reference": 277.185
+                  },
+                  {
+                    "id": "2021080 7178058",
+                    "value": 268.513,
+                    "reference": 268.779
+                  },
+                  {
+                    "id": "2022191 7177690",
+                    "value": 266.635,
+                    "reference": 265.715
+                  },
+                  {
+                    "id": "2023342 7179072",
+                    "value": 267.767,
+                    "reference": 268.956
+                  },
+                  {
+                    "id": "2022842 7178561",
+                    "value": 280.528,
+                    "reference": 280.568
+                  },
+                  {
+                    "id": "2022679 7178159",
+                    "value": 265.431,
+                    "reference": 265.536
+                  },
+                  {
+                    "id": "2022693 7177851",
+                    "value": 245.922,
+                    "reference": 245.768
+                  },
+                  {
+                    "id": "2023172 7179025",
+                    "value": 275.241,
+                    "reference": 275.506
+                  },
+                  {
+                    "id": "2023465 7179131",
+                    "value": 260.458,
+                    "reference": 260.44
+                  },
+                  {
+                    "id": "2024310 7179311",
+                    "value": 244.206,
+                    "reference": 244.498
+                  },
+                  {
+                    "id": "2024968 7178680",
+                    "value": 315.139,
+                    "reference": 315.665
+                  },
+                  {
+                    "id": "2023411 7177787",
+                    "value": 246.537,
+                    "reference": 247.071
+                  },
+                  {
+                    "id": "2023163 7177816",
+                    "value": 246.512,
+                    "reference": 247.115
+                  },
+                  {
+                    "id": "2022701 7177608",
+                    "value": 245.738,
+                    "reference": 246.069
+                  },
+                  {
+                    "id": "2021992 7178718",
+                    "value": 269.986,
+                    "reference": 270.334
+                  },
+                  {
+                    "id": "2021753 7178422",
+                    "value": 270.167,
+                    "reference": 271.92
+                  },
+                  {
+                    "id": "2021464 7178701",
+                    "value": 277.392,
+                    "reference": 278.804
+                  },
+                  {
+                    "id": "2024741 7178805",
+                    "value": 279.964,
+                    "reference": 280.23
+                  },
+                  {
+                    "id": "2024769 7178574",
+                    "value": 290.403,
+                    "reference": 290.425
+                  },
+                  {
+                    "id": "2023019 7178788",
+                    "value": 287.414,
+                    "reference": 288.103
+                  },
+                  {
+                    "id": "2026652 7183907",
+                    "value": 234.05,
+                    "reference": 234.369
+                  },
+                  {
+                    "id": "2024998 7184710",
+                    "value": 233.664,
+                    "reference": 234.566
+                  },
+                  {
+                    "id": "2025646 7183541",
+                    "value": 235.399,
+                    "reference": 235.635
+                  },
+                  {
+                    "id": "2026635 7183413",
+                    "value": 235.957,
+                    "reference": 236.69
+                  },
+                  {
+                    "id": "2026596 7183651",
+                    "value": 235.866,
+                    "reference": 236.232
+                  },
+                  {
+                    "id": "2026976 7183308",
+                    "value": 234.587,
+                    "reference": 234.977
+                  },
+                  {
+                    "id": "2026602 7183100",
+                    "value": 235.359,
+                    "reference": 235.886
+                  },
+                  {
+                    "id": "2026126 7182696",
+                    "value": 236.079,
+                    "reference": 236.289
+                  },
+                  {
+                    "id": "2025134 7184051",
+                    "value": 234.192,
+                    "reference": 234.495
+                  },
+                  {
+                    "id": "2027179 7182993",
+                    "value": 234.887,
+                    "reference": 235.241
+                  },
+                  {
+                    "id": "2027583 7182858",
+                    "value": 235.516,
+                    "reference": 235.835
+                  },
+                  {
+                    "id": "2025878 7182994",
+                    "value": 235.775,
+                    "reference": 236.118
+                  },
+                  {
+                    "id": "2027077 7182851",
+                    "value": 234.82,
+                    "reference": 235.321
+                  },
+                  {
+                    "id": "2023542 7184268",
+                    "value": 238.384,
+                    "reference": 239.356
+                  },
+                  {
+                    "id": "2022985 7184204",
+                    "value": 239.19,
+                    "reference": 239.427
+                  },
+                  {
+                    "id": "2024233 7184489",
+                    "value": 235.465,
+                    "reference": 236.081
+                  },
+                  {
+                    "id": "2020907 7180939",
+                    "value": 249.256,
+                    "reference": 249.893
+                  },
+                  {
+                    "id": "2019901 7181887",
+                    "value": 253.405,
+                    "reference": 253.609
+                  },
+                  {
+                    "id": "2020004 7181562",
+                    "value": 251.758,
+                    "reference": 252.287
+                  },
+                  {
+                    "id": "2020289 7181775",
+                    "value": 251.547,
+                    "reference": 251.958
+                  },
+                  {
+                    "id": "2021856 7181849",
+                    "value": 246.77,
+                    "reference": 246.442
+                  },
+                  {
+                    "id": "2021583 7181642",
+                    "value": 245.373,
+                    "reference": 246.346
+                  },
+                  {
+                    "id": "2021206 7182070",
+                    "value": 248.075,
+                    "reference": 248.501
+                  },
+                  {
+                    "id": "2020936 7182351",
+                    "value": 257.982,
+                    "reference": 257.979
+                  },
+                  {
+                    "id": "2020914 7182360",
+                    "value": 257.771,
+                    "reference": 257.74
+                  },
+                  {
+                    "id": "2020918 7182362",
+                    "value": 257.72,
+                    "reference": 257.74
+                  },
+                  {
+                    "id": "2020745 7178269",
+                    "value": 273.847,
+                    "reference": 274.474
+                  },
+                  {
+                    "id": "2020357 7178515",
+                    "value": 287.099,
+                    "reference": 288.57
+                  },
+                  {
+                    "id": "2019947 7178780",
+                    "value": 298.499,
+                    "reference": 298.745
+                  },
+                  {
+                    "id": "2020418 7179001",
+                    "value": 306.676,
+                    "reference": 305.39
+                  },
+                  {
+                    "id": "2020499 7179113",
+                    "value": 293.207,
+                    "reference": 293.348
+                  },
+                  {
+                    "id": "2020769 7179714",
+                    "value": 263.129,
+                    "reference": 263.686
+                  },
+                  {
+                    "id": "2019840 7179685",
+                    "value": 255.757,
+                    "reference": 256.09
+                  },
+                  {
+                    "id": "2022714 7183250",
+                    "value": 250.864,
+                    "reference": 250.64
+                  },
+                  {
+                    "id": "2022273 7183230",
+                    "value": 244.863,
+                    "reference": 244.933
+                  },
+                  {
+                    "id": "2023057 7183723",
+                    "value": 240.532,
+                    "reference": 240.857
+                  },
+                  {
+                    "id": "2022467 7182096",
+                    "value": 242.124,
+                    "reference": 242.572
+                  },
+                  {
+                    "id": "2023326 7182680",
+                    "value": 238.832,
+                    "reference": 239.27
+                  },
+                  {
+                    "id": "2022929 7183843",
+                    "value": 239.815,
+                    "reference": 240.176
+                  },
+                  {
+                    "id": "2021839 7182319",
+                    "value": 245.758,
+                    "reference": 246.299
+                  },
+                  {
+                    "id": "2023016 7183175",
+                    "value": 241.72,
+                    "reference": 242.097
+                  },
+                  {
+                    "id": "2022433 7183583",
+                    "value": 242.497,
+                    "reference": 242.721
+                  },
+                  {
+                    "id": "2022555 7183230",
+                    "value": 253.245,
+                    "reference": 253.908
+                  },
+                  {
+                    "id": "2022307 7183096",
+                    "value": 253.749,
+                    "reference": 254.003
+                  },
+                  {
+                    "id": "2021795 7183228",
+                    "value": 245.307,
+                    "reference": 245.686
+                  },
+                  {
+                    "id": "2022536 7182986",
+                    "value": 264.898,
+                    "reference": 265.256
+                  },
+                  {
+                    "id": "2022500 7182649",
+                    "value": 242.264,
+                    "reference": 242.572
+                  },
+                  {
+                    "id": "2023273 7182721",
+                    "value": 239.723,
+                    "reference": 240.051
+                  },
+                  {
+                    "id": "2022122 7183712",
+                    "value": 242.469,
+                    "reference": 242.617
+                  },
+                  {
+                    "id": "2022453 7183294",
+                    "value": 245.074,
+                    "reference": 245.416
+                  },
+                  {
+                    "id": "2022694 7183734",
+                    "value": 239.912,
+                    "reference": 240.303
+                  },
+                  {
+                    "id": "2026355 7180499",
+                    "value": 267.601,
+                    "reference": 267.018
+                  },
+                  {
+                    "id": "2026537 7180576",
+                    "value": 270.204,
+                    "reference": 269.21
+                  },
+                  {
+                    "id": "2026983 7179979",
+                    "value": 255.929,
+                    "reference": 256.336
+                  },
+                  {
+                    "id": "2026907 7180143",
+                    "value": 265.506,
+                    "reference": 265.752
+                  },
+                  {
+                    "id": "2026526 7180218",
+                    "value": 259.815,
+                    "reference": 260.021
+                  },
+                  {
+                    "id": "2026581 7179506",
+                    "value": 270.119,
+                    "reference": 269.079
+                  },
+                  {
+                    "id": "2026822 7181387",
+                    "value": 237.948,
+                    "reference": 238.33
+                  },
+                  {
+                    "id": "2026977 7181583",
+                    "value": 243.788,
+                    "reference": 243.773
+                  },
+                  {
+                    "id": "2027130 7182395",
+                    "value": 235.934,
+                    "reference": 236.128
+                  },
+                  {
+                    "id": "2026350 7180264",
+                    "value": 264.2,
+                    "reference": 264.667
+                  },
+                  {
+                    "id": "2027070 7180100",
+                    "value": 256.073,
+                    "reference": 256.561
+                  },
+                  {
+                    "id": "2026798 7179840",
+                    "value": 258.738,
+                    "reference": 259.198
+                  },
+                  {
+                    "id": "2026554 7180991",
+                    "value": 244.174,
+                    "reference": 244.615
+                  },
+                  {
+                    "id": "2026845 7179933",
+                    "value": 256.36,
+                    "reference": 257.028
+                  },
+                  {
+                    "id": "2026745 7184392",
+                    "value": 233.27,
+                    "reference": 233.634
+                  },
+                  {
+                    "id": "2026916 7184731",
+                    "value": 233.108,
+                    "reference": 233.748
+                  }
+                ],
+                "expect": [
+                  -0.5,
+                  2.0
+                ]
+              }
+            }
+          }
+        },
+        "model": "ground"
+      }
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {
+    "max_pixels": 25100100
+  },
+  "tiles": {
+    "format": "image/geotiff"
+  },
+  "encoding": {
+    "band": {
+      "index": 1,
+      "scale": 1.0,
+      "offset": 0.0,
+      "nodata": -99999.0
+    }
+  },
+  "crs": "EPSG:2154",
+  "cell": 1.0,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        2024000.0,
+        7179500.0,
+        2026500.0,
+        7181500.0
+      ],
+      "crs": "EPSG:3948"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+          "id": "2024968 7180325",
+          "property": "height",
+          "equals": 241.094,
+          "tolerance": 2.0,
+          "datum": "EPSG:5720"
+        },
+        {
+          "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+          "id": "2025079 7180513",
+          "property": "height",
+          "equals": 239.773,
+          "tolerance": 2.0,
+          "datum": "EPSG:5720"
+        },
+        {
+          "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+          "id": "2025181 7180651",
+          "property": "height",
+          "equals": 240.473,
+          "tolerance": 2.0,
+          "datum": "EPSG:5720"
+        }
+      ]
+    },
+    "checked": "2026-12-16T14:30:47.883411930+01:00",
+    "result": "32000 objects, 4 pieces of evidence found",
+    "by": "checker",
+    "digest": "21529373f5dcb858"
+  }
+}

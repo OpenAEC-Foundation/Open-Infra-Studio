@@ -1,0 +1,64 @@
+use ocs_plugin_api::host::XRecordEntry;
+
+use super::journal::Named;
+use super::kinds::{Kind, Kinds};
+use crate::bridge;
+use crate::sources::form::Form;
+
+pub const KIND_PATH: &[&str] = &["OPENINFRA", "KIND"];
+pub const FORM_PATH: &[&str] = &["OPENINFRA", "FORM"];
+
+fn path(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| s.to_string()).collect()
+}
+
+fn named(name: String, text: &str) -> Named {
+    let chars: Vec<char> = text.chars().collect();
+    (name, chars.chunks(250).map(|c| XRecordEntry::string(1, c.iter().collect::<String>())).collect())
+}
+
+fn text(entries: &[XRecordEntry]) -> String {
+    entries.iter().filter_map(|e| e.value.as_string()).collect()
+}
+
+pub fn kind(kind: &Kind) -> Result<Named, String> {
+    Ok(named(kind.id(), &serde_json::to_string(kind).map_err(|e| e.to_string())?))
+}
+
+pub fn form(form: &Form) -> Result<Named, String> {
+    Ok(named(format!("{}@{}", form.id, form.revision), &serde_json::to_string(form).map_err(|e| e.to_string())?))
+}
+
+pub fn kinds_here() -> Result<Vec<Kind>, String> {
+    Ok(parsed(bridge::xrecords_list(&path(KIND_PATH))?))
+}
+
+fn parsed(records: Vec<Named>) -> Vec<Kind> {
+    records.into_iter().filter_map(|(_, e)| Kind::parse(&text(&e)).ok()).collect()
+}
+
+pub fn kinds_of(records: Vec<Named>) -> Result<Kinds, String> {
+    let mut known = Kinds::shipped()?;
+    for kind in parsed(records) {
+        known = known.with(vec![kind])?;
+    }
+    Ok(known)
+}
+
+pub fn kinds() -> Result<Kinds, String> {
+    kinds_of(bridge::xrecords_list(&path(KIND_PATH))?)
+}
+
+pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
+    records.into_iter().filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok()).collect()
+}
+
+pub fn form_here(id: &str, kinds: &Kinds) -> Result<Option<Form>, String> {
+    let mut found: Vec<Form> = bridge::xrecords_list(&path(FORM_PATH))?
+        .into_iter()
+        .filter(|(name, _)| name == id || name.split('@').next() == Some(id))
+        .filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok())
+        .collect();
+    found.sort_by_key(|f| f.revision);
+    Ok(found.pop())
+}

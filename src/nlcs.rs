@@ -285,6 +285,18 @@ pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     parse_pattern(def)
 }
 
+pub fn linetype_description(name: &str) -> String {
+    let neutral = LINETYPES.lines().skip(1).any(|l| {
+        let mut c = l.split('\t');
+        c.next().is_some_and(|n| n.eq_ignore_ascii_case(name)) && c.next() == Some("neutral")
+    });
+    match (neutral, linetype_is_complex(name)) {
+        (true, _) => name.to_string(),
+        (false, true) => format!("NLCS {name} (vereenvoudigd, zonder symbolen)"),
+        (false, false) => format!("NLCS {name}"),
+    }
+}
+
 pub fn linetype_is_complex(name: &str) -> bool {
     LINETYPES.lines().skip(1).any(|l| {
         let mut c = l.split('\t');

@@ -16,6 +16,7 @@ use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
 use crate::object_data::DrawingPoint;
+use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
 use step::{coord, coord_list, index_list, opt_text, real, refs, text, Id, Step};
 use uuid::Uuid;
@@ -26,6 +27,7 @@ pub const SCHEMA: &str = "IFC4X3_ADD2";
 pub struct Options {
     pub only: Option<HashSet<Handle>>,
     pub no_texts: bool,
+    pub things: bool,
 }
 
 pub struct Source<'a> {
@@ -47,6 +49,9 @@ pub struct Report {
     pub height_warning: Option<String>,
     pub superseded: BTreeSet<String>,
     pub identities: Vec<(Handle, String, ocs_plugin_api::host::ExtendedDataRecord)>,
+    pub things: BTreeMap<String, usize>,
+    pub without_body: BTreeMap<String, usize>,
+    pub things_skipped: BTreeMap<String, usize>,
 }
 
 impl Report {
@@ -74,6 +79,16 @@ impl Report {
             let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{k} {v}")).collect();
             s.push_str(&format!("; {}: {}", tr("niet in IFC", "not in IFC"), sk.join(", ")));
         }
+        let listed = |m: &BTreeMap<String, usize>| m.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", ");
+        if !self.things.is_empty() {
+            s.push_str(&format!("; {}: {}", tr("dingen", "things"), listed(&self.things)));
+        }
+        for (sentence, n) in &self.without_body {
+            s.push_str(&format!(". {n}× {sentence}"));
+        }
+        if !self.things_skipped.is_empty() {
+            s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
+        }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
         }
@@ -97,7 +112,8 @@ fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::out
 }
 
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
-    let mut x = Exporter::new(src, out)?;
+    let plan = opt.things && src.doc.model_space_entities().any(|e| e.common().extended_data.get_record(crate::things::record::APP).is_some());
+    let mut x = Exporter::new(src, out, plan)?;
     x.run(opt, report)?;
     report.instances = x.step.count();
     x.step.finish()
@@ -117,7 +133,8 @@ impl Frame {
             Some(s) => {
                 let o = s.from_drawing([0.0, 0.0], f);
                 let base = [s.origin_e, s.origin_n];
-                (Frame { f, dx: o[0] - base[0], dy: o[1] - base[1] }, base)
+                let unit = s.drawing_metres_per_unit();
+                (Frame { f, dx: (o[0] - base[0]) * unit, dy: (o[1] - base[1]) * unit }, base)
             }
             None => (Frame { f, dx: 0.0, dy: 0.0 }, [0.0, 0.0]),
         }
@@ -165,6 +182,14 @@ impl Geo {
             Geo::Curve { pts, mids, .. } => pts.iter().chain(mids.iter().flatten()).any(|p| p[2].abs() > 1e-9),
             _ => true,
         }
+    }
+}
+
+fn body_kind(kinds: &[&'static str]) -> &'static str {
+    match kinds.split_first() {
+        Some((first, rest)) if rest.iter().all(|k| k == first) => first,
+        Some(_) => "SolidModel",
+        None => "CSG",
     }
 }
 
@@ -569,6 +594,14 @@ fn tail(ifc: &str) -> (bool, bool) {
     }
 }
 
+fn facility(ifc: &str, predefined: &str) -> Option<String> {
+    match ifc {
+        "IfcBuilding" => Some("$,.ELEMENT.,$,$,$".into()),
+        "IfcBridge" | "IfcRoad" | "IfcRailway" | "IfcMarineFacility" => Some(format!("$,.ELEMENT.,{predefined}")),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Merged {
     verts: Vec<[f64; 3]>,
@@ -621,6 +654,7 @@ struct Group {
 }
 
 struct Common {
+    world: Id,
     z_axis: Id,
     identity2: Id,
     line2: Id,
@@ -632,6 +666,14 @@ struct Common {
     reference: Id,
     placement: Id,
     metre: Id,
+    plan: Option<Plan2D>,
+}
+
+#[derive(Clone, Copy)]
+struct Plan2D {
+    footprint: Id,
+    axis: Id,
+    reference: Id,
 }
 
 struct Exporter<'a, W: Write> {
@@ -647,6 +689,7 @@ struct Exporter<'a, W: Write> {
     curve_styles: HashMap<(u8, u8, u8), Id>,
     layer_colours: HashMap<String, (u8, u8, u8)>,
     layer_items: BTreeMap<String, Vec<Id>>,
+    standing: BTreeMap<String, (Id, Vec<Id>)>,
     project: Id,
     site: Id,
 }
@@ -656,7 +699,7 @@ fn is_line_index(mids: &[Option<[f64; 3]>]) -> bool {
 }
 
 impl<'a, W: Write> Exporter<'a, W> {
-    fn new(src: &'a Source<'a>, out: W) -> io::Result<Self> {
+    fn new(src: &'a Source<'a>, out: W, plan: bool) -> io::Result<Self> {
         let (fr, base) = Frame::new(src.f, src.site);
         let time = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
         let system = format!("Open Infra Studio {}", env!("CARGO_PKG_VERSION"));
@@ -678,6 +721,13 @@ impl<'a, W: Write> Exporter<'a, W> {
         let footprint = sub(&mut step, "FootPrint", "Model", "PLAN_VIEW")?;
         let annotation = sub(&mut step, "Annotation", "Plan", "PLAN_VIEW")?;
         let reference = sub(&mut step, "Reference", "Model", "MODEL_VIEW")?;
+        let plan = if plan {
+            let root = step.add("IFCGEOMETRICREPRESENTATIONCONTEXT", &format!("$,'Plan',2,1.E-05,{identity2},$"))?;
+            let sub = |step: &mut Step<W>, id: &str| step.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", &format!("'{id}','Plan',*,*,*,*,{root},$,.PLAN_VIEW.,$"));
+            Some((root, Plan2D { footprint: sub(&mut step, "FootPrint")?, axis: sub(&mut step, "Axis")?, reference: sub(&mut step, "Reference")? }))
+        } else {
+            None
+        };
         let metre = step.add("IFCSIUNIT", "*,.LENGTHUNIT.,$,.METRE.")?;
         let area = step.add("IFCSIUNIT", "*,.AREAUNIT.,$,.SQUARE_METRE.")?;
         let volume = step.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE.")?;
@@ -690,7 +740,13 @@ impl<'a, W: Write> Exporter<'a, W> {
         let project_name = src.site.map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| src.name.clone());
         let project = step.add(
             "IFCPROJECT",
-            &format!("{},$,{},{},$,$,$,({model}),{units}", text(&g("project")), text(&project_name), text(&format!("Open Infra Studio — {}", src.name))),
+            &format!(
+                "{},$,{},{},$,$,$,{},{units}",
+                text(&g("project")),
+                text(&project_name),
+                text(&format!("Open Infra Studio — {}", src.name)),
+                refs(&[model].into_iter().chain(plan.map(|(root, _)| root)).collect::<Vec<Id>>())
+            ),
         )?;
         let site_placement = step.add("IFCLOCALPLACEMENT", &format!("$,{world}"))?;
         let placement = step.add("IFCLOCALPLACEMENT", &format!("{site_placement},{world}"))?;
@@ -703,7 +759,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             &format!("{},$,{},$,$,{site_placement},$,$,.ELEMENT.,{lat},{lon},$,$,$", text(&g("site")), text(&project_name)),
         )?;
         step.add("IFCRELAGGREGATES", &format!("{},$,$,$,{project},({site})", text(&g("rel:project-site"))))?;
-        let c = Common { z_axis, identity2, line2, model, body, axis, footprint, annotation, reference, placement, metre };
+        let c = Common { world, z_axis, identity2, line2, model, body, axis, footprint, annotation, reference, placement, metre, plan: plan.map(|(_, p)| p) };
         let mut x = Exporter {
             src,
             step,
@@ -717,6 +773,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             curve_styles: HashMap::new(),
             layer_colours: HashMap::new(),
             layer_items: BTreeMap::new(),
+            standing: BTreeMap::new(),
             project,
             site,
         };
@@ -745,13 +802,22 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         };
         let Some(site) = self.src.site else { return Ok(()) };
+        let unit = site.crs_unit_in_metres();
+        let (map_unit, scale) = if (unit - 1.0).abs() < 1e-12 {
+            (self.c.metre.clone(), "$".to_owned())
+        } else {
+            let name = if (unit - 1200.0 / 3937.0).abs() < 1e-12 { "US SURVEY FOOT" } else if (unit - 0.3048).abs() < 1e-12 { "FOOT" } else { "MAP UNIT" };
+            let dimensions = self.step.add("IFCDIMENSIONALEXPONENTS", "1,0,0,0,0,0,0")?;
+            let measure = self.step.add("IFCMEASUREWITHUNIT", &format!("IFCLENGTHMEASURE({}),{}", real(unit), self.c.metre))?;
+            (self.step.add("IFCCONVERSIONBASEDUNIT", &format!("{dimensions},.LENGTHUNIT.,{},{measure}", text(name)))?, real(1.0 / site.drawing_metres_per_unit()))
+        };
         let crs = self.step.add(
             "IFCPROJECTEDCRS",
-            &format!("{},{},$,{vertical},$,$,{}", text(&site.crs), opt_text(Some(&site.crs_name)), self.c.metre),
+            &format!("{},{},$,{vertical},$,$,{map_unit}", text(&site.crs), opt_text(Some(&site.crs_name))),
         )?;
         self.step.add(
             "IFCMAPCONVERSION",
-            &format!("{},{crs},{},{},0.,1.,0.,$", self.c.model, real(self.base[0]), real(self.base[1])),
+            &format!("{},{crs},{},{},0.,1.,0.,{scale}", self.c.model, real(self.base[0]), real(self.base[1])),
         )?;
         report.crs = Some(site.crs.clone());
         Ok(())
@@ -893,6 +959,10 @@ impl<'a, W: Write> Exporter<'a, W> {
     }
 
     fn shape(&mut self, reps: &BTreeMap<(&'static str, &'static str), Vec<Id>>) -> io::Result<String> {
+        self.shape_in(reps, None)
+    }
+
+    fn shape_in(&mut self, reps: &BTreeMap<(&'static str, &'static str), Vec<Id>>, plan: Option<Plan2D>) -> io::Result<String> {
         if reps.is_empty() {
             return Ok("$".into());
         }
@@ -900,7 +970,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut keys: Vec<_> = reps.keys().copied().collect();
         keys.sort_by_key(|(id, _)| if *id == "Body" { 0 } else { 1 });
         for key in keys {
-            let ctx = self.context_of(key.0);
+            let ctx = match (plan, key) {
+                (Some(p), ("FootPrint", _)) => p.footprint,
+                (Some(p), ("Axis", "Curve2D")) => p.axis,
+                (Some(p), ("Reference", _)) => p.reference,
+                _ => self.context_of(key.0),
+            };
             ids.push(self.step.add("IFCSHAPEREPRESENTATION", &format!("{ctx},'{}','{}',{}", key.0, key.1, refs(&reps[&key])))?);
         }
         Ok(format!("{}", self.step.add("IFCPRODUCTDEFINITIONSHAPE", &format!("$,$,{}", refs(&ids)))?))
@@ -1028,11 +1103,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut groups: Vec<Group> = Vec::new();
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut axes: Vec<(&EntityType, Data)> = Vec::new();
+        let things_on = opt.things;
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
         let library_part = host::output_parts(doc, fr.f);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
-            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) {
+            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) || (things_on && things_ifc::is_thing(e)) {
                 continue;
             }
             if opt.only.is_none() && crate::civiel::levering::superseded_by(e).is_some() {
@@ -1220,6 +1296,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         }
         report.alignments = alignments.len();
+        let things = if things_on { self.prepare_things(opt, report, &mut heights)? } else { Vec::new() };
         self.georeference(report, &heights)?;
 
         let ground_groups: Vec<_> = groups.iter().enumerate().filter(|(_, g)| {
@@ -1357,6 +1434,15 @@ impl<'a, W: Write> Exporter<'a, W> {
                 self.pset(object, "riool", "OpenInfra_Sewer", &sewer, id)?;
             }
         }
+        for el in &things {
+            let (id, facility) = self.thing(el, report)?;
+            if facility {
+                buildings.push(id);
+            } else {
+                contained.push(id);
+            }
+        }
+        self.standing_types()?;
         for (host, cut, object) in cuts {
             let ground = written[host].ok_or_else(|| io::Error::other("IFC cut without an exported ground"))?;
             let g = self.guid(object, "rel:voids");
@@ -1433,6 +1519,252 @@ impl<'a, W: Write> Exporter<'a, W> {
             .map(|(h, record)| (h, doc.get_entity(h).map(|e| e.common().layer.clone()).unwrap_or_default(), record))
             .collect();
         Ok(())
+    }
+
+    fn prepare_things(&mut self, opt: &Options, report: &mut Report, heights: &mut HeightReferences) -> io::Result<Vec<things_ifc::Element>> {
+        let doc = self.src.doc;
+        let (found, unread) = things_ifc::gather(doc.model_space_entities().filter(|e| opt.only.as_ref().is_none_or(|s| s.contains(&e.common().handle))), &self.ids);
+        if unread > 0 {
+            *report.things_skipped.entry(crate::lang::tr("onleesbaar record", "unreadable record").into()).or_insert(0) += unread;
+        }
+        if found.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = crate::things::store::of(doc);
+        let kinds = things_ifc::kinds_in(store).map_err(io::Error::other)?;
+        let deliveries = things_ifc::deliveries_in(store, &kinds).map_err(io::Error::other)?;
+        let ground = crate::things::ground::Ground::read(doc, self.src.f).map_err(io::Error::other)?;
+        let datum = things_ifc::datum(&found, &kinds, self.src.site.and_then(crate::things::place::project_datum), ground.as_ref());
+        let fr = self.fr;
+        let to_map = |x: f64, y: f64| {
+            let p = fr.p(x, y, 0.0);
+            [p[0], p[1]]
+        };
+        let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
+        let mut sayings = crate::things::originals::Sayings::new(store);
+        let said: std::collections::BTreeMap<_, _> = found.iter().map(|t| (t.id, sayings.of(&t.record))).filter(|(_, s)| !s.is_empty()).collect();
+        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
+        let mut out = Vec::with_capacity(found.len());
+        for t in &found {
+            match things_ifc::element(t, &cx) {
+                Ok(el) => out.push(el),
+                Err(why) => *report.things_skipped.entry(why.says()).or_insert(0) += 1,
+            }
+        }
+        if let Some(d) = datum.filter(|_| out.iter().any(|el| el.in_datum)) {
+            heights.add(if d == 5709 { HeightReference::nap() } else { HeightReference::new(&crate::things::views::datum_name(d), &format!("EPSG:{d}")).map_err(io::Error::other)? });
+        }
+        Ok(out)
+    }
+
+    fn solid(&mut self, s: &Solid) -> io::Result<(&'static str, Id)> {
+        fn point<W: Write>(step: &mut Step<W>, p: [f64; 3]) -> io::Result<Id> {
+            step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(p[0]), coord(p[1]), coord(p[2])))
+        }
+        fn ring<W: Write>(step: &mut Step<W>, pts: &[[f64; 2]]) -> io::Result<Id> {
+            let list = step.add("IFCCARTESIANPOINTLIST2D", &format!("{},$", coord_list(pts)))?;
+            let index: Vec<String> = (1..=pts.len()).chain([1]).map(|i| i.to_string()).collect();
+            step.add("IFCINDEXEDPOLYCURVE", &format!("{list},(IFCLINEINDEX(({}))),.F.", index.join(",")))
+        }
+        Ok(match s {
+            Solid::Extrusion { outer, holes, bottom, depth } => {
+                let outer = ring(&mut self.step, outer)?;
+                let profile = if holes.is_empty() {
+                    self.step.add("IFCARBITRARYCLOSEDPROFILEDEF", &format!(".AREA.,$,{outer}"))?
+                } else {
+                    let inner = holes.iter().map(|h| ring(&mut self.step, h)).collect::<io::Result<Vec<Id>>>()?;
+                    self.step.add("IFCARBITRARYPROFILEDEFWITHVOIDS", &format!(".AREA.,$,{outer},{}", refs(&inner)))?
+                };
+                let o = point(&mut self.step, [0.0, 0.0, *bottom])?;
+                let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},$,$"))?;
+                ("SweptSolid", self.step.add("IFCEXTRUDEDAREASOLID", &format!("{profile},{place},{},{}", self.c.z_axis, real(*depth)))?)
+            }
+            Solid::Disk { path, radius } => {
+                let pts = path.iter().map(|p| point(&mut self.step, *p)).collect::<io::Result<Vec<Id>>>()?;
+                let line = self.step.add("IFCPOLYLINE", &refs(&pts))?;
+                ("AdvancedSweptSolid", self.step.add("IFCSWEPTDISKSOLID", &format!("{line},{},$,$,$", real(*radius)))?)
+            }
+            Solid::Cylinder { at, height, radius } => {
+                let o = point(&mut self.step, *at)?;
+                let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},$,$"))?;
+                let profile = self.step.add("IFCCIRCLEPROFILEDEF", &format!(".AREA.,$,$,{}", real(*radius)))?;
+                ("SweptSolid", self.step.add("IFCEXTRUDEDAREASOLID", &format!("{profile},{place},{},{}", self.c.z_axis, real(*height)))?)
+            }
+            Solid::Crown { at, shape } => {
+                let half = ring(&mut self.step, &shape.profile())?;
+                let profile = self.step.add("IFCARBITRARYCLOSEDPROFILEDEF", &format!(".AREA.,$,{half}"))?;
+                let o = point(&mut self.step, *at)?;
+                let normal = self.step.add("IFCDIRECTION", "(0.,-1.,0.)")?;
+                let horizontal = self.step.add("IFCDIRECTION", "(1.,0.,0.)")?;
+                let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},{normal},{horizontal}"))?;
+                let centre = point(&mut self.step, [0.0; 3])?;
+                let vertical = self.step.add("IFCDIRECTION", "(0.,1.,0.)")?;
+                let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
+                ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
+            }
+        })
+    }
+
+    fn typed_pset(&mut self, object: Uuid, key: &str, name: &str, props: &[things_ifc::Property], owner: Id) -> io::Result<()> {
+        let mut ids = Vec::with_capacity(props.len());
+        for p in props {
+            let value = match &p.value {
+                Some(Measure::Length(v)) => format!("IFCLENGTHMEASURE({})", real(*v)),
+                Some(Measure::Area(v)) => format!("IFCAREAMEASURE({})", real(*v)),
+                Some(Measure::Angle(v)) => format!("IFCPLANEANGLEMEASURE({})", real(*v)),
+                Some(Measure::Number(v)) => format!("IFCREAL({})", real(*v)),
+                Some(Measure::Text(t)) => format!("IFCTEXT({})", text(t)),
+                Some(Measure::Label(t)) if t.chars().count() <= 255 => format!("IFCLABEL({})", text(t)),
+                Some(Measure::Label(t)) => format!("IFCTEXT({})", text(t)),
+                None => "$".into(),
+            };
+            let note = if p.note.is_empty() { "$".to_string() } else { text(&p.note) };
+            ids.push(self.step.add("IFCPROPERTYSINGLEVALUE", &format!("{},{note},{value},$", text(&p.name)))?);
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let g = self.guid(object, &format!("pset:{key}"));
+        let set = self.step.add("IFCPROPERTYSET", &format!("{g},$,{},$,{}", text(name), refs(&ids)))?;
+        let g = self.guid(object, &format!("rel:{key}"));
+        self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
+    }
+
+    fn thing(&mut self, el: &things_ifc::Element, report: &mut Report) -> io::Result<(Id, bool)> {
+        let doc = self.src.doc;
+        let shapes: Vec<&EntityType> = el.handles.iter().filter_map(|h| doc.get_entity(*h)).collect();
+        let Some(first) = shapes.first().copied() else { return Err(io::Error::other(format!("{}: no shape", el.id))) };
+        let layer = first.common().layer.clone();
+        let rgb = self.colour(first);
+        let mut reps: BTreeMap<(&'static str, &'static str), Vec<Id>> = BTreeMap::new();
+        match &el.plan {
+            Plan::Shapes => {
+                for e in &shapes {
+                    let Ok(geo) = geometry(e, &self.fr) else { continue };
+                    for (k, item) in self.items(e, &geo, true, true)? {
+                        reps.entry(k).or_default().push(item);
+                    }
+                }
+            }
+            Plan::Point(at) => {
+                for (k, item) in self.items(first, &Geo::Point(*at, None), true, true)? {
+                    reps.entry(k).or_default().push(item);
+                }
+            }
+            Plan::Circle { at, radius } => {
+                let o = self.point2(*at)?;
+                let place = self.step.add("IFCAXIS2PLACEMENT2D", &format!("{o},$"))?;
+                let item = self.step.add("IFCCIRCLE", &format!("{place},{}", real(*radius)))?;
+                let s = self.curve_style(rgb)?;
+                self.style(item, s)?;
+                self.layer_items.entry(layer.clone()).or_default().push(item);
+                reps.entry(("FootPrint", "Curve2D")).or_default().push(item);
+            }
+        }
+        if let Some(points) = el.unsized_stem() {
+            let axis = Geo::Curve { pts: points.to_vec(), mids: vec![None], closed: false };
+            for (key, item) in self.items(first, &axis, true, false)? {
+                reps.entry(key).or_default().push(item);
+            }
+        }
+        match &el.body {
+            Ok(solids) => {
+                let s = self.surface_style(rgb, 0)?;
+                let mut kinds = Vec::with_capacity(solids.len());
+                let mut items = Vec::with_capacity(solids.len());
+                for solid in solids {
+                    let (ty, item) = self.solid(solid)?;
+                    self.style(item, s)?;
+                    self.layer_items.entry(layer.clone()).or_default().push(item);
+                    kinds.push(ty);
+                    items.push(item);
+                }
+                if !items.is_empty() {
+                    reps.entry(("Body", body_kind(&kinds))).or_default().extend(items);
+                }
+            }
+            Err(why) if el.standing.is_some() => *report.without_body.entry(format!("{why}; {}", crate::lang::tr("de vorm boven de voet staat in het type", "its shape above its foot is in its type"))).or_insert(0) += 1,
+            Err(why) => *report.without_body.entry(why.clone()).or_insert(0) += 1,
+        }
+        let plan = self.c.plan;
+        let shape = self.shape_in(&reps, plan)?;
+        let g = self.gid(el.id);
+        let description = format!("DWG {}", el.handles.iter().take(8).map(|h| handle_text(*h)).collect::<Vec<_>>().join(" "));
+        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), self.c.placement);
+        let predefined = el.predefined.as_ref().map_or_else(|| "$".to_string(), |p| format!(".{p}."));
+        let spatial = facility(&el.class, &predefined);
+        let id = match &spatial {
+            Some(rest) => self.step.add(&el.class.to_ascii_uppercase(), &format!("{head},{rest}"))?,
+            None => {
+                let (has_tag, has_type) = tail(&el.class);
+                let mut args = head;
+                if has_tag {
+                    args.push_str(&format!(",{}", text(&handle_text(el.handles[0]))));
+                }
+                if has_type {
+                    args.push_str(&format!(",{predefined}"));
+                }
+                self.step.add(&el.class.to_ascii_uppercase(), &args)?
+            }
+        };
+        if let (Err(_), Some(solids)) = (&el.body, &el.standing) {
+            self.stand(el, solids, id, rgb, &layer)?;
+        }
+        *report.classes.entry(el.class.clone()).or_insert(0) += 1;
+        *report.things.entry(el.kind.clone()).or_insert(0) += 1;
+        self.typed_pset(el.id, "kind", &el.pset, &el.values, id)?;
+        self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
+        Ok((id, spatial.is_some()))
+    }
+
+    fn stand(&mut self, el: &things_ifc::Element, solids: &[things_ifc::Solid], occurrence: Id, rgb: (u8, u8, u8), layer: &str) -> io::Result<()> {
+        let key = format!("{} {:?} {solids:?}", el.class, el.predefined);
+        if let Some((_, members)) = self.standing.get_mut(&key) {
+            members.push(occurrence);
+            return Ok(());
+        }
+        let style = self.surface_style(rgb, 0)?;
+        let mut items = Vec::with_capacity(solids.len());
+        let mut kinds = Vec::with_capacity(solids.len());
+        for solid in solids {
+            let (ty, item) = self.solid(solid)?;
+            self.style(item, style)?;
+            self.layer_items.entry(layer.to_string()).or_default().push(item);
+            items.push(item);
+            kinds.push(ty);
+        }
+        let kind = body_kind(&kinds);
+        let top = solids
+            .iter()
+            .map(|s| match s {
+                things_ifc::Solid::Cylinder { at, height, .. } => at[2] + height,
+                things_ifc::Solid::Crown { at, shape } => at[2] + shape.half_height,
+                _ => 0.0,
+            })
+            .fold(0.0, f64::max);
+        let shape = self.step.add("IFCSHAPEREPRESENTATION", &format!("{},'Body','{kind}',{}", self.c.body, refs(&items)))?;
+        let map = self.step.add("IFCREPRESENTATIONMAP", &format!("{},{shape}", self.c.world))?;
+        let g = self.drawing_guid(&format!("type:{key}"));
+        let name = format!("{}, {} m above its foot, at no known level", el.object_type, (top * 100.0).round() / 100.0);
+        let predefined = el.predefined.as_ref().map_or_else(|| ".NOTDEFINED.".to_string(), |p| format!(".{p}."));
+        let ty = self.step.add(&format!("{}TYPE", el.class.to_ascii_uppercase()), &format!("{g},$,{},$,$,$,({map}),$,$,{predefined}", text(&name)))?;
+        self.standing.insert(key, (ty, vec![occurrence]));
+        Ok(())
+    }
+
+    fn standing_types(&mut self) -> io::Result<()> {
+        let standing = std::mem::take(&mut self.standing);
+        if standing.is_empty() {
+            return Ok(());
+        }
+        let mut types = Vec::with_capacity(standing.len());
+        for (key, (ty, members)) in standing {
+            let g = self.drawing_guid(&format!("rel:type:{key}"));
+            self.step.add("IFCRELDEFINESBYTYPE", &format!("{g},$,$,$,{},{ty}", refs(&members)))?;
+            types.push(ty);
+        }
+        let g = self.drawing_guid("rel:project-types");
+        self.step.add("IFCRELDECLARES", &format!("{g},$,$,$,{},{}", self.project, refs(&types))).map(|_| ())
     }
 
     fn contain(&mut self, guid: &str, members: &[Id], structure: Id) -> io::Result<()> {
@@ -1937,7 +2269,7 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     progress(format!("IFC 4x3 → {}", path.display()));
     let drawing = crate::identity::DrawingId::read();
     let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing: Some(drawing.id) };
-    let (mut report, file) = stage(&src, &Options { only, no_texts: !texts }, &path)?;
+    let (mut report, file) = stage(&src, &Options { only, no_texts: !texts, things: crate::settings::things() }, &path)?;
     let kept = drawing.keep()?;
     report.path = file.publish().inspect_err(|_| {
         if kept {

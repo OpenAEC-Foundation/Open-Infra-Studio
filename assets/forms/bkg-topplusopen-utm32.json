@@ -1,0 +1,88 @@
+{
+  "form": 1,
+  "id": "bkg-topplusopen-utm32",
+  "revision": 1,
+  "name": {
+    "en": "BKG TopPlusOpen map (Germany, ETRS89 / UTM 32N)"
+  },
+  "provider": "Bundesamt für Kartographie und Geodäsie (BKG)",
+  "subject": "basemap",
+  "coverage": {
+    "box": [
+      5.8,
+      47.2,
+      15.1,
+      55.1
+    ]
+  },
+  "attribution": "Kartendarstellung: © BKG (2026) dl-de/by-2-0, Datenquellen: https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_topplusopen.html",
+  "terms": {
+    "read": [
+      "https://sgx.geodatenzentrum.de/wmts_topplus_open/1.0.0/WMTSCapabilities.xml",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ],
+    "commercial": "yes",
+    "automated": "unclear",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Die Daten werden geldleistungsfrei gemäß der Datenlizenz Deutschland Namensnennung 2.0 (https://www.govdata.de/dl-de/by-2-0) zur Verfügung gestellt.",
+        "at": "page https://sgx.geodatenzentrum.de/wmts_topplus_open/1.0.0/WMTSCapabilities.xml"
+      }
+    ],
+    "evidence": {
+      "commercial": {
+        "says": "für die kommerzielle und nicht kommerzielle Nutzung",
+        "at": "page https://www.govdata.de/dl-de/by-2-0"
+      },
+      "copies": {
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden",
+        "at": "page https://www.govdata.de/dl-de/by-2-0"
+      },
+      "public_sample": {
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden",
+        "at": "page https://www.govdata.de/dl-de/by-2-0"
+      }
+    }
+  },
+  "technique": "wmts",
+  "url": "https://sgx.geodatenzentrum.de/wmts_topplus_open/1.0.0/WMTSCapabilities.xml",
+  "layers": [
+    {
+      "name": "web"
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {},
+  "tiles": {
+    "matrix_set": "EU_EPSG_25832_TOPPLUS"
+  },
+  "delivery": "image",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        477000.0,
+        5550000.0,
+        479048.0,
+        5552048.0
+      ],
+      "crs": "EPSG:25832"
+    },
+    "expect": {
+      "values": [
+        {
+          "id": "477000 5550000 479048 5552048",
+          "property": "image",
+          "equals": "https://sgx.geodatenzentrum.de/wms_topplus_open?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=web&STYLES=&CRS=EPSG:25832&BBOX=477000,5550000,479048,5552048&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:20:20.292365346+01:00",
+    "result": "1 objects, 0 pieces of evidence found",
+    "by": "checker",
+    "digest": "d4df6801673d5485"
+  }
+}

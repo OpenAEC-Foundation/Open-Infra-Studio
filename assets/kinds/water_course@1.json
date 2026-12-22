@@ -1,0 +1,20 @@
+{
+  "kind": "water_course",
+  "revision": 1,
+  "name": {"en": "Water course", "nl": "Watergang", "fr": "Cours d'eau", "de": "Gewässer", "es": "Cauce"},
+  "shape": "line",
+  "subject": "water",
+  "properties": {
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]},
+    "water_type": {"type": "term", "terms": ["river", "stream", "canal", "ditch", "drain", "channel"], "names": {"en": {"river": "river", "stream": "stream", "canal": "canal", "ditch": "ditch", "drain": "drain", "channel": "channel"}, "nl": {"river": "rivier", "stream": "beek", "canal": "kanaal", "ditch": "sloot", "drain": "greppel", "channel": "geul"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "waterway", "watercourse", "hierarchy", "order"]]},
+    "width": {"quantity": "length", "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth"]], "defined": {"en": "Width of the water surface"}},
+    "bed_level": {"quantity": "elevation", "name": {"en": "Bed level", "nl": "Bodemhoogte"}, "words": [["bed", "bodem", "fond", "sohle", "lecho", "bottom", "invert"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the bed at the deepest point"}},
+    "water_level": {"quantity": "elevation", "name": {"en": "Water level", "nl": "Waterpeil"}, "words": [["water", "peil", "plan", "wasser", "agua", "surface", "stage"], ["level", "niveau", "peil", "elevation", "elev", "spiegel", "stand", "nivel"]], "against": ["bed", "bodem", "fond", "sohle"], "defined": {"en": "Level of the normal water surface"}}
+  },
+  "plan": [{"recipe": "label", "text": "{name}"}],
+  "section": {"recipe": "line_box", "bottom": ["bed_level"], "top": ["water_level"], "width": "width", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["water_type", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "line_box"},
+  "geometry_defined": {"en": "The water course's centre line"},
+  "cut_at_area": true
+}

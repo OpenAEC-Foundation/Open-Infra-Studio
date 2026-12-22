@@ -305,15 +305,14 @@ pub fn grids() -> Option<&'static Grids> {
     *loaded().lock().unwrap()
 }
 
-pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String> {
-    static DOWNLOAD: Mutex<()> = Mutex::new(());
-    let _guard = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(g) = grids() {
-        return Ok(g);
-    }
-    let dir = grid_dir().ok_or("NSGI_GRIDS")?;
-    progress("NSGI RD-correctiegrid en quasi-geoïde downloaden (7 MB)…".into());
-    let zip_bytes = super::http::get(PACKAGE_URL)?.body;
+pub struct Package {
+    rdcorr: String,
+    nlgeo: String,
+    grids: Grids,
+}
+
+pub fn download_package(wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Package, String> {
+    let zip_bytes = super::http::download(PACKAGE_URL, wanted)?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| format!("NSGI package: {e}"))?;
     let mut take = |suffix: &str| -> Result<String, String> {
         let name = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string())).find(|n| n.ends_with(suffix) && n.to_ascii_lowercase().contains("variant 1")).ok_or_else(|| format!("NSGI package: no {suffix}"))?;
@@ -322,14 +321,20 @@ pub fn ensure_grids(progress: &dyn Fn(String)) -> Result<&'static Grids, String>
         Ok(s)
     };
     let (rdcorr, nlgeo) = (take("rdcorr2018.txt")?, take("nlgeo2018.txt")?);
-    let g = Grids::parse(&rdcorr, &nlgeo)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("rdcorr2018.txt"), rdcorr).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("nlgeo2018.txt"), nlgeo).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("NOTICE.txt"), format!("{ATTRIBUTION}\nSource: {PACKAGE_URL}\nUnchanged grid files of implementation variant 1.\n")).map_err(|e| e.to_string())?;
-    let leaked: &'static Grids = Box::leak(Box::new(g));
-    *loaded().lock().unwrap() = Some(leaked);
-    Ok(leaked)
+    let grids = Grids::parse(&rdcorr, &nlgeo)?;
+    Ok(Package { rdcorr, nlgeo, grids })
+}
+
+impl Package {
+    pub fn install(self) -> Result<(), String> {
+        let dir = grid_dir().ok_or("NSGI_GRIDS")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("rdcorr2018.txt"), self.rdcorr).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("nlgeo2018.txt"), self.nlgeo).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("NOTICE.txt"), format!("{ATTRIBUTION}\nSource: {PACKAGE_URL}\nUnchanged grid files of implementation variant 1.\n")).map_err(|e| e.to_string())?;
+        *loaded().lock().unwrap() = Some(Box::leak(Box::new(self.grids)));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

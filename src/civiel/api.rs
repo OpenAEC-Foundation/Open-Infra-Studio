@@ -93,6 +93,10 @@ impl Args {
         Args { words, kv }
     }
 
+    pub fn of(pairs: &[(&str, String)]) -> Args {
+        Args { words: Vec::new(), kv: pairs.iter().map(|(k, v)| (k.to_ascii_uppercase(), v.clone())).collect() }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && self.kv.is_empty()
     }
@@ -222,6 +226,14 @@ pub fn handle_text(h: Handle) -> String {
 
 thread_local! {
     static DATA: RefCell<Map<String, Value>> = RefCell::new(Map::new());
+}
+
+pub(crate) fn note_site(site: Option<&crate::gis::site::Site>) {
+    let location = site.map(|s| {
+        let [width, height] = s.size_in_metres();
+        serde_json::json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": width, "hoogte": height, "absoluut": s.absolute})
+    });
+    note("projectlocatie", location.unwrap_or(Value::Null));
 }
 
 pub fn note(key: &str, value: impl Into<Value>) {

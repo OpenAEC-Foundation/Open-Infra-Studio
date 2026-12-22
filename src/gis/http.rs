@@ -6,9 +6,10 @@ use ureq::Agent;
 const USER_AGENT: &str = concat!(
     "OpenInfra/",
     env!("CARGO_PKG_VERSION"),
-    " (Open CAD Studio plugin; https://github.com/OpenAEC-Foundation/Open-Infra)"
+    " (Open CAD Studio plugin)"
 );
 const MAX_BODY: u64 = 256 * 1024 * 1024;
+pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
 
 fn agent(timeout_s: u64) -> Agent {
     Agent::config_builder()
@@ -26,15 +27,19 @@ fn default_agent() -> &'static Agent {
 
 pub struct Fetched {
     pub content_type: String,
+    pub content_crs: Option<String>,
     pub body: Vec<u8>,
+    pub url: String,
 }
 
 fn host_of(url: &str) -> &str {
     url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url)
 }
 
-fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Fetched, String> {
-    let mut resp = resp.map_err(|e| format!("{}: {e}", host_of(url)))?;
+fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, String>) -> Result<Fetched, String> {
+    use ureq::ResponseExt;
+    let mut resp = resp?;
+    let reached = resp.get_uri().to_string();
     let status = resp.status().as_u16();
     let content_type = resp
         .headers()
@@ -42,6 +47,7 @@ fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let content_crs = resp.headers().get("content-crs").and_then(|v| v.to_str().ok()).map(|v| v.trim().trim_matches(['<', '>']).to_string());
     let body = resp
         .body_mut()
         .with_config()
@@ -53,7 +59,99 @@ fn finish(url: &str, resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>
         let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
         return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
     }
-    Ok(Fetched { content_type, body })
+    Ok(Fetched { content_type, content_crs, body, url: reached })
+}
+
+pub struct Downloaded {
+    pub unchanged: bool,
+    pub from: String,
+    pub size: u64,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+    pub content_type: String,
+}
+
+fn download_agent() -> &'static Agent {
+    static AGENT: OnceLock<Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_recv_response(Some(Duration::from_secs(120)))
+            .timeout_recv_body(Some(Duration::from_secs(3600)))
+            .user_agent(USER_AGENT)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
+}
+
+pub fn download_to(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>, to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, String> {
+    use std::io::{Read, Write};
+    use ureq::ResponseExt;
+    const RESUMES: usize = 5;
+    let asked = |range: Option<String>| {
+        called(url, credential, |at| {
+            let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
+            match &range {
+                Some(range) => request.header("Range", range),
+                None => request,
+            }
+        })
+    };
+    let mut resp = asked(None)?;
+    let status = resp.status().as_u16();
+    let header = |resp: &ureq::http::Response<ureq::Body>, name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let mut got = Downloaded {
+        unchanged: status == 304,
+        from: resp.get_uri().to_string(),
+        size: 0,
+        etag: header(&resp, "etag"),
+        modified: header(&resp, "last-modified"),
+        content_type: header(&resp, "content-type").unwrap_or_default().to_ascii_lowercase(),
+    };
+    if got.unchanged {
+        return Ok(got);
+    }
+    if !(200..300).contains(&status) {
+        let mut head = Vec::new();
+        let _ = resp.body_mut().with_config().limit(4096).reader().read_to_end(&mut head);
+        let text = String::from_utf8_lossy(&head);
+        let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
+        return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
+    }
+    let resumable = header(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && header(&resp, "content-encoding").is_none_or(|e| e == "identity");
+    let mut file = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?);
+    let mut buffer = vec![0u8; 1 << 16];
+    let mut resumes = 0;
+    loop {
+        let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
+        let broke = loop {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            match reader.read(&mut buffer) {
+                Ok(0) => break None,
+                Ok(n) => {
+                    file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
+                    got.size += n as u64;
+                }
+                Err(e) => break Some(format!("{}: {e}", host_of(url))),
+            }
+        };
+        let Some(error) = broke else { break };
+        if !resumable || resumes == RESUMES || got.size == 0 {
+            return Err(error);
+        }
+        resumes += 1;
+        resp = asked(Some(format!("bytes={}-", got.size)))?;
+        let continues = header(&resp, "content-range").is_some_and(|r| r.starts_with(&format!("bytes {}-", got.size)));
+        let same = header(&resp, "etag") == got.etag && header(&resp, "last-modified") == got.modified;
+        if resp.status().as_u16() != 206 || !continues || !same {
+            return Err(error);
+        }
+    }
+    file.flush().map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(got)
 }
 
 pub fn is_client_error(error: &str) -> bool {
@@ -69,7 +167,126 @@ pub fn is_missing(error: &str) -> bool {
 }
 
 pub fn get(url: &str) -> Result<Fetched, String> {
-    finish(url, default_agent().get(url).header("Accept-Language", "nl,en").call())
+    get_with(url, &[])
+}
+
+pub fn get_with(url: &str, headers: &[(&str, &str)]) -> Result<Fetched, String> {
+    get_signed(url, headers, None)
+}
+
+pub fn get_signed(url: &str, headers: &[(&str, &str)], credential: Option<&Credential>) -> Result<Fetched, String> {
+    let response = called(url, credential, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)));
+    finish(url, response)
+}
+
+pub struct Credential<'a> {
+    pub name: &'a str,
+    pub value: &'a str,
+    pub in_query: bool,
+    pub origins: Vec<String>,
+}
+
+impl<'a> Credential<'a> {
+    pub fn reaches(&self, url: &str) -> bool {
+        origin(url).is_some_and(|o| self.origins.contains(&o))
+    }
+
+    fn on(&self, url: &str) -> (String, Option<(&'a str, &'a str)>) {
+        match (self.reaches(url), self.in_query) {
+            (false, _) => (url.to_owned(), None),
+            (true, true) => (with_params(url, &[(self.name, self.value.to_owned())]), None),
+            (true, false) => (url.to_owned(), Some((self.name, self.value))),
+        }
+    }
+}
+
+pub fn origin(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(())?;
+    Some(format!("{}://{}:{}", url.scheme(), url.host_str()?, url.port_or_known_default()?))
+}
+
+pub fn joined(base: &str, link: &str) -> Option<String> {
+    let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
+    to.set_fragment(None);
+    Some(to.into())
+}
+
+const HOPS: usize = 10;
+
+fn called(url: &str, credential: Option<&Credential>, request: impl Fn(&str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let Some(credential) = credential else {
+        return request(url).call().map_err(|e| format!("{}: {e}", host_of(url)));
+    };
+    let unreadable = |at: &str| format!("{}: {}", host_of(at), crate::lang::tr("geen leesbaar adres", "not a readable address"));
+    let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
+    for _ in 0..=HOPS {
+        let (sent, header) = credential.on(&at);
+        let asked = match header {
+            Some((name, value)) => request(&sent).header(name, value),
+            None => request(&sent),
+        };
+        let response = asked.config().max_redirects(0).build().call().map_err(|e| format!("{}: {e}", host_of(&at)))?;
+        let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            .then(|| response.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_owned))
+            .flatten();
+        match onward {
+            Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
+            None => return Ok(response),
+        }
+    }
+    Err(format!("{}: {}", host_of(url), crate::lang::tr("te vaak doorgestuurd", "redirected too often")))
+}
+
+pub fn get_start(url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, String> {
+    use std::io::Read;
+    let request = headers.iter().fold(default_agent().get(url).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+    let mut resp = request.call().map_err(|e| format!("{}: {e}", host_of(url)))?;
+    let reached = { use ureq::ResponseExt; resp.get_uri().to_string() };
+    let status = resp.status().as_u16();
+    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let (content_type, content_crs) = (header("content-type").unwrap_or_default().to_ascii_lowercase(), header("content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_string()));
+    let mut body = Vec::new();
+    resp.body_mut().with_config().limit(u64::MAX).reader().take(most).read_to_end(&mut body).map_err(|e| format!("{}: {e}", host_of(url)))?;
+    if !(200..300).contains(&status) {
+        let text = String::from_utf8_lossy(&body);
+        let detail = service_error(&text).unwrap_or_else(|| text.chars().take(160).collect());
+        return Err(format!("HTTP {status} van {} — {}", host_of(url), detail.trim()));
+    }
+    Ok(Fetched { content_type, content_crs, body, url: reached })
+}
+
+pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
+    static AGENT: OnceLock<Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        Agent::config_builder()
+            .timeout_connect(Some(DOWNLOAD_IDLE_LIMIT))
+            .timeout_recv_response(Some(DOWNLOAD_IDLE_LIMIT))
+            .timeout_per_read(Some(DOWNLOAD_IDLE_LIMIT))
+            .user_agent(USER_AGENT)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    });
+    let mut resp = agent.get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status} van {}", host_of(url)));
+    }
+    let total = resp.body().content_length();
+    let mut reader = resp.body_mut().with_config().limit(MAX_BODY).reader();
+    let mut body = Vec::with_capacity(total.unwrap_or(0).min(MAX_BODY) as usize);
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut reader, &mut chunk).map_err(|e| format!("{}: {e}", host_of(url)))?;
+        if n == 0 {
+            return Ok(body);
+        }
+        body.extend_from_slice(&chunk[..n]);
+        if !wanted(body.len() as u64, total) {
+            return Err(format!("{}: {}", host_of(url), crate::lang::tr("niet meer nodig", "no longer needed")));
+        }
+    }
 }
 
 pub fn get_text(url: &str) -> Result<String, String> {
@@ -108,7 +325,7 @@ pub fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, String> {
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(500 * attempt));
         }
-        match finish(url, default_agent().get(url).header("Range", &range).call()) {
+        match finish(url, default_agent().get(url).header("Range", &range).call().map_err(|e| format!("{}: {e}", host_of(url)))) {
             Ok(f) => return Ok(f.body),
             Err(e) => last = e,
         }
@@ -172,7 +389,7 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, String> {
-    finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()))
+    finish(url, agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()).map_err(|e| format!("{}: {e}", host_of(url))))
 }
 
 pub fn get_image(url: &str) -> Result<Vec<u8>, String> {
@@ -286,3 +503,4 @@ mod tests {
         assert_eq!(service_error(xml).as_deref(), Some("Bad layer"));
     }
 }
+

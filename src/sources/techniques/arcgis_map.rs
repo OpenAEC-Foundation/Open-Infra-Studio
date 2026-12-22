@@ -1,0 +1,156 @@
+use image::RgbaImage;
+use serde_json::Value as Json;
+
+use crate::gis::crs::Placement;
+use crate::gis::raster::{self, Options, PlacedImage};
+use crate::gis::site::Site;
+use crate::gis::{arcgis, http};
+use crate::lang::tr;
+use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
+use crate::sources::image::{Asked, Pictured, Pictures};
+
+pub struct Reader;
+
+pub const WHOLE: &str = "map";
+
+const PART: u32 = 2048;
+
+fn service_of(address: &str) -> Option<String> {
+    let plain = address.split('?').next().unwrap_or(address).trim_end_matches('/');
+    let lower = plain.to_ascii_lowercase();
+    let end = lower.find("/mapserver").map(|i| i + "/mapserver".len())?;
+    Some(plain[..end].to_owned())
+}
+
+fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
+    let json = server.json(url)?;
+    match json.get("error") {
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
+        None => Ok(json),
+    }
+}
+
+pub(crate) fn service(server: &Server) -> Result<(String, Json), Fault> {
+    let base = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een ArcGIS MapServer-adres", "an ArcGIS MapServer address"))))?;
+    let json = answer(server, &format!("{base}?f=json"))?;
+    Ok((base, json))
+}
+
+pub(crate) fn cached(json: &Json) -> bool {
+    json["singleFusedMapCache"].as_bool().unwrap_or(false) && json["tileInfo"].is_object()
+}
+
+fn epsg(code: &str) -> Result<String, String> {
+    let digits: String = code.rsplit(':').next().unwrap_or(code).chars().filter(char::is_ascii_digit).collect();
+    if digits.is_empty() { Err(format!("{code} · {}", tr("geen EPSG-code", "no EPSG code"))) } else { Ok(digits) }
+}
+
+pub(crate) fn place(placement: &Placement, site: &Site, base: &str, json: &Json, layers: &[String], opt: &Options, out_dir: &std::path::Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+    if layers.iter().all(|l| l == WHOLE) && cached(json) {
+        return raster::import_tiles(placement, site, arcgis::grid_of(base, json)?, opt, base, out_dir, progress);
+    }
+    let wkid = epsg(&site.crs)?;
+    let res = opt.resolution;
+    let bbox = site.bbox();
+    let px = [((bbox[2] - bbox[0]) / res).round().max(1.0) as u32, ((bbox[3] - bbox[1]) / res).round().max(1.0) as u32];
+    if u64::from(px[0]) * u64::from(px[1]) > raster::MAX_TOTAL_PX as u64 {
+        return Err(tr("Het beeld is te groot voor deze resolutie. Kies grovere pixels of een kleiner gebied.", "The image is too large for this resolution. Choose coarser pixels or a smaller area.").into());
+    }
+    let placed = [bbox[0], bbox[3] - f64::from(px[1]) * res, bbox[0] + f64::from(px[0]) * res, bbox[3]];
+    let most = [json["maxImageWidth"].as_u64(), json["maxImageHeight"].as_u64()].map(|n| n.map_or(PART, |n| (n as u32).min(PART)));
+    let shown = layers.iter().filter(|l| *l != WHOLE).cloned().collect::<Vec<_>>().join(",");
+    let mut canvas = RgbaImage::new(px[0], px[1]);
+    let columns = px[0].div_ceil(most[0]);
+    let rows = px[1].div_ceil(most[1]);
+    for row in 0..rows {
+        for column in 0..columns {
+            let (x0, y0) = (column * most[0], row * most[1]);
+            let (w, h) = (most[0].min(px[0] - x0), most[1].min(px[1] - y0));
+            let part = [placed[0] + f64::from(x0) * res, placed[3] - f64::from(y0 + h) * res, placed[0] + f64::from(x0 + w) * res, placed[3] - f64::from(y0) * res];
+            progress(format!("{} {}/{}…", tr("Kaartdeel ophalen", "Fetching map part"), row * columns + column + 1, rows * columns));
+            let mut params = vec![
+                ("bbox", format!("{},{},{},{}", part[0], part[1], part[2], part[3])),
+                ("bboxSR", wkid.clone()),
+                ("imageSR", wkid.clone()),
+                ("size", format!("{w},{h}")),
+                ("dpi", "96".into()),
+                ("format", "png32".into()),
+                ("transparent", "true".into()),
+                ("f", "image".into()),
+            ];
+            if !shown.is_empty() {
+                params.push(("layers", format!("show:{shown}")));
+            }
+            let bytes = http::get_image(&http::with_params(&format!("{base}/export"), &params))?;
+            let img = image::load_from_memory(&bytes).map_err(|e| format!("ArcGIS export: {e}"))?.to_rgba8();
+            if img.dimensions() != (w, h) {
+                return Err(format!("ArcGIS export {}×{} · {} {w}×{h}", img.width(), img.height(), tr("gevraagd was", "asked was")));
+            }
+            image::imageops::overlay(&mut canvas, &img, i64::from(x0), i64::from(y0));
+        }
+    }
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let path = raster::save(&canvas, &out_dir.join(format!("arcgis_export_{stamp:x}.png")), false)?;
+    Ok(vec![PlacedImage { path, bbox: placed, px }])
+}
+
+const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
+
+impl Pictures for Reader {
+    fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
+        let (base, json) = service(server)?;
+        let layers: Vec<String> = server.form.layers.iter().map(|l| l.name.clone()).collect();
+        let whole_cache = layers.iter().all(|l| l == WHOLE) && cached(&json);
+        let finest = if whole_cache {
+            let grid = arcgis::grid_of(&base, &json).map_err(Fault::Failed)?;
+            raster::drawing_pitch(asked.site, &grid.crs, grid.finest()).map_err(Fault::Failed)?
+        } else {
+            asked.site.metres_to_crs(DRAWN_MAP_METRES_PER_PIXEL)
+        };
+        let resolution = asked.resolution.unwrap_or_else(|| raster::map_resolution([asked.site.width, asked.site.height], finest));
+        let opt = Options { resolution, format: String::new(), confirmed_large: false };
+        let images = place(asked.placement, asked.site, &base, &json, &layers, &opt, asked.out_dir, asked.progress).map_err(Fault::Failed)?;
+        Ok(Pictured { images, legends: Vec::new() })
+    }
+}
+
+impl Technique for Reader {
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+        Err(format!("arcgis_map · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")))
+    }
+
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
+        let base = service_of(address)?;
+        answer.is_some_and(|a| cached(a.json)).then(|| (base, Some(WHOLE.to_owned())))
+    }
+
+    fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let (_, json) = service(server)?;
+        let whole = Offered { name: WHOLE.into(), title: json["mapName"].as_str().unwrap_or_default().to_owned(), description: json["serviceDescription"].as_str().unwrap_or_default().to_owned(), ..Offered::default() };
+        let layers = json["layers"].as_array().into_iter().flatten()
+            .filter_map(|l| Some(Offered { name: l["id"].as_u64()?.to_string(), title: l["name"].as_str().unwrap_or_default().to_owned(), ..Offered::default() }));
+        Ok(std::iter::once(whole).chain(layers).collect())
+    }
+
+    fn describe(&self, server: &Server) -> Result<Offered, String> {
+        let (_, json) = service(server).map_err(Fault::message)?;
+        let layer = json["layers"].as_array().into_iter().flatten().find(|l| l["id"].as_u64().map(|i| i.to_string()).as_deref() == Some(server.layer.name.as_str()));
+        if server.layer.name != WHOLE && layer.is_none() {
+            return Err(format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")));
+        }
+        let title = layer.and_then(|l| l["name"].as_str()).or(json["mapName"].as_str()).unwrap_or_default().to_owned();
+        Ok(Offered {
+            name: server.layer.name.clone(),
+            title,
+            description: json["serviceDescription"].as_str().or(json["description"].as_str()).unwrap_or_default().to_owned(),
+            said: [json["copyrightText"].as_str(), json["documentInfo"]["Title"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
+            ..Offered::default()
+        })
+    }
+
+    fn pictures(&self) -> Option<&dyn Pictures> {
+        Some(self)
+    }
+}

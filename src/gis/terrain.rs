@@ -1,40 +1,175 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use super::ahn::{self, Grid, Model, Station};
 use super::crs::{self, Transformer, XY};
-use super::http;
 use super::site::{envelope, Site};
 use crate::lang::tr;
+pub use crate::sources::form::Model;
+use crate::sources::heights::{self, Ground, Note};
 
-pub const TERRARIUM_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
-const MAX_ZOOM: u32 = 15;
-const MAX_TILES: usize = 144;
-const EARTH: f64 = 156_543.033_92;
+const NAP: u32 = 5709;
+const FAITHFUL_SCALE: f64 = 0.005;
+const PROBE_CELLS: f64 = 32.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Ahn,
-    Terrarium,
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Source {
-    pub kind: Kind,
+    ground: Arc<Mutex<Ground>>,
     pub crs: String,
     pub model: Model,
+    pub native: f64,
+    pub datum: Option<u32>,
+    pub proven_model: Option<Model>,
+    short: String,
+    label: String,
+    attribution: String,
+}
+
+fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
+    let utm = crs::utm_code_for(lon, lat);
+    let centre = crs::transform("EPSG:4326", &utm, [lon, lat]).ok()?;
+    let to = Transformer::new(&utm, code).ok()?;
+    let a = to.apply(centre).ok()?;
+    let b = to.apply([centre[0] + 100.0, centre[1]]).ok()?;
+    let c = to.apply([centre[0], centre[1] + 100.0]).ok()?;
+    Some(((b[0] - a[0]).hypot(b[1] - a[1]) + (c[0] - a[0]).hypot(c[1] - a[1])) / 200.0)
+}
+
+fn faithful(code: &str, site: &Site) -> bool {
+    crs::in_metres(code).unwrap_or(false) && scale_at(code, site.lon, site.lat).is_some_and(|k| (k - 1.0).abs() < FAITHFUL_SCALE)
+}
+
+fn grid_crs(native: &str, site: &Site) -> String {
+    if faithful(native, site) {
+        native.to_owned()
+    } else if crs::is_geographic(&site.crs) {
+        crs::utm_code_for(site.lon, site.lat)
+    } else {
+        site.crs.clone()
+    }
+}
+
+fn probed() -> &'static Mutex<HashMap<(String, [i64; 4]), bool>> {
+    static PROBED: OnceLock<Mutex<HashMap<(String, [i64; 4]), bool>>> = OnceLock::new();
+    PROBED.get_or_init(Default::default)
+}
+
+fn opened(form: &crate::sources::form::Form, layer: &str) -> Result<Arc<Mutex<Ground>>, String> {
+    static OPENED: OnceLock<Mutex<HashMap<String, Arc<Mutex<Ground>>>>> = OnceLock::new();
+    let key = format!("{}@{}#{layer}", form.id, form.revision);
+    if let Some(ground) = OPENED.get_or_init(Default::default).lock().unwrap().get(&key) {
+        return Ok(ground.clone());
+    }
+    let ground = Arc::new(Mutex::new(Ground::open(form, Some(layer), None)?));
+    OPENED.get_or_init(Default::default).lock().unwrap().insert(key, ground.clone());
+    Ok(ground)
 }
 
 impl Source {
-    pub fn for_site(site: &Site, model: Model) -> Source {
-        if crs::in_netherlands(site.lon, site.lat) {
-            return Source { kind: Kind::Ahn, crs: "EPSG:28992".into(), model };
-        }
-        let crs = if crs::is_geographic(&site.crs) { crs::utm_code_for(site.lon, site.lat) } else { site.crs.clone() };
-        Source { kind: Kind::Terrarium, crs, model }
+    fn open(form: &crate::sources::form::Form, layer: &str, site: &Site, model: Model) -> Result<Source, String> {
+        let shared = opened(form, layer)?;
+        let ground = shared.lock().unwrap();
+        let crs = grid_crs(&ground.crs, site);
+        let native = if crs::normalize(&crs) == crs::normalize(&ground.crs) {
+            ground.native
+        } else {
+            let in_crs = ground.declared_cell().filter(|_| !crs::in_metres(&ground.crs).unwrap_or(false));
+            match in_crs {
+                Some(degrees) => degrees * 111_320.0 * site.lat.to_radians().cos().abs().max(0.01),
+                None => ground.native * scale_at(&ground.crs, site.lon, site.lat).map_or(1.0, |k| 1.0 / k),
+            }
+        };
+        let short = ground.attribution().split(" (").next().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| ground.name());
+        let label = if form.layers.len() > 1 { format!("{short} {layer}") } else { short.clone() };
+        let (short, label) = match (heights::any_form(), form.id.as_str()) {
+            (false, "ahn4") => ("AHN".to_owned(), label),
+            (false, "terrain-tiles") => (short, "Terrain Tiles (SRTM/NASA, USGS 3DEP)".to_owned()),
+            _ => (short, label),
+        };
+        let native = if !heights::any_form() && form.id == "terrain-tiles" { 5.0 } else { native };
+        let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
+        let (datum, proven_model) = (ground.datum, ground.model);
+        drop(ground);
+        Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
-    pub fn is_ahn(&self) -> bool {
-        self.kind == Kind::Ahn
+    fn holds_data(&self, site: &Site) -> bool {
+        let Ok(b) = self.bbox(site) else { return false };
+        let key = (format!("{}#{}", self.reference(), self.crs), b.map(|v| v.round() as i64));
+        if let Some(known) = probed().lock().unwrap().get(&key) {
+            return *known;
+        }
+        let cell = ((b[2] - b[0]).max(b[3] - b[1]) / PROBE_CELLS).max(self.native);
+        let found = self.fetch(b, cell, &|_| {}).is_ok_and(|g| g.z.iter().any(|z| z.is_finite()));
+        probed().lock().unwrap().insert(key, found);
+        found
+    }
+
+    fn candidates(site: &Site, model: Model) -> Result<Vec<(crate::sources::form::Form, String)>, String> {
+        let lonlat = site.bbox_lonlat()?;
+        Ok(heights::chosen(lonlat, model))
+    }
+
+    pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
+        let candidates = Self::candidates(site, model)?;
+        let mut why = Vec::new();
+        let last = candidates.len().saturating_sub(1);
+        for (i, (form, layer)) in candidates.iter().enumerate() {
+            match Source::open(form, layer, site, model) {
+                Ok(src) if i == last || src.holds_data(site) => return Ok(src),
+                Ok(src) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
+                Err(e) => why.push(e),
+            }
+        }
+        if why.is_empty() {
+            return Err(tr(
+                "geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier dekt haar. Vul er een in (GIS_FORM_DRAFT), laat het controleren (GIS_FORM_CHECK) en bewaar het (GIS_FORM_SAVE), of kies er een met BRON=<formulier>.",
+                "no height source for this place: no checked heights form covers it. Fill one in (GIS_FORM_DRAFT), have it checked (GIS_FORM_CHECK) and save it (GIS_FORM_SAVE), or name one with BRON=<form>.",
+            )
+            .into());
+        }
+        Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
+    }
+
+    pub fn of_form(form: &crate::sources::form::Form, layer: Option<&str>, site: &Site) -> Result<Source, String> {
+        let layer = match layer {
+            Some(name) => name.to_owned(),
+            None => form.layers.first().map(|l| l.name.clone()).ok_or_else(|| tr("het formulier heeft geen laag", "the form has no layer").to_string())?,
+        };
+        if let (Some(coverage), Ok(here)) = (&form.coverage, site.bbox_lonlat()) {
+            let [w, s, e, n] = coverage.bbox;
+            if here[2] < w || here[0] > e || here[3] < s || here[1] > n {
+                let name = heights::form_name(form);
+                return Err(format!("{name} {} [{w}, {s}, {e}, {n}]; {}", tr("dekt deze plek niet, alleen", "does not cover this place, only"), tr("GIS_SOURCE COVERING noemt de formulieren die hier hoogtes geven", "GIS_SOURCE COVERING names the forms that give heights here")));
+            }
+        }
+        let model = form.meaning(&layer).and_then(|m| m.model).unwrap_or(Model::Ground);
+        Source::open(form, &layer, site, model)
+    }
+
+    pub fn unit_in_metres(&self) -> f64 {
+        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
+    }
+
+    pub fn thinned(&self, bbox: [f64; 4], metres: f64, budget: u64) -> (f64, Option<Note>) {
+        let unit = self.unit_in_metres();
+        let cells_with_one_beyond_each_side = |extent: f64, metres: f64| (extent * unit / metres).ceil().max(0.0) + 2.0;
+        let points = |metres: f64| (cells_with_one_beyond_each_side(bbox[2] - bbox[0], metres) * cells_with_one_beyond_each_side(bbox[3] - bbox[1], metres)) as u64;
+        let native = self.native * unit;
+        let asked = metres.max(native);
+        if points(asked) <= budget {
+            return (asked, None);
+        }
+        let step = native.max(0.1);
+        let mut used = ((asked * (points(asked) as f64 / budget as f64).sqrt()) / step).ceil() * step;
+        while points(used) > budget {
+            used += step;
+        }
+        (used, Some(Note::Thinned { asked, used, points: points(used), budget }))
+    }
+
+    pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
+        let candidates = Self::candidates(site, Model::Surface).ok()?;
+        candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site))
     }
 
     pub fn bbox(&self, site: &Site) -> Result<[f64; 4], String> {
@@ -46,312 +181,473 @@ impl Source {
         }
     }
 
+    pub fn reference(&self) -> String {
+        self.ground.lock().unwrap().reference()
+    }
+
     pub fn label(&self) -> String {
-        match self.kind {
-            Kind::Ahn => format!("AHN4 {}", self.model.coverage()),
-            Kind::Terrarium => "Terrain Tiles (SRTM/NASA, USGS 3DEP)".into(),
+        self.label.clone()
+    }
+
+    pub fn short(&self) -> &str {
+        &self.short
+    }
+
+    pub fn model_label(&self) -> String {
+        match self.proven_model {
+            Some(Model::Ground) => format!("{} {}", self.short, tr("maaiveld (DTM)", "ground (DTM)")),
+            Some(Model::Surface) => format!("{} {}", self.short, tr("oppervlak (DSM)", "surface (DSM)")),
+            None => self.label.clone(),
         }
     }
 
-    pub fn short(&self) -> &'static str {
-        match self.kind {
-            Kind::Ahn => "AHN",
-            Kind::Terrarium => "Terrain Tiles",
-        }
+    pub fn attribution(&self) -> &str {
+        &self.attribution
     }
 
-    pub fn attribution(&self) -> &'static str {
-        match self.kind {
-            Kind::Ahn => "AHN4 (PDOK, CC0)",
-            Kind::Terrarium => "Terrain Tiles (AWS Open Data: SRTM, GMTED, ETOPO1, USGS 3DEP and others)",
-        }
+    pub fn in_nap(&self) -> bool {
+        self.datum == Some(NAP)
     }
 
-    pub fn datum(&self) -> &'static str {
-        match self.kind {
-            Kind::Ahn => "NAP",
-            Kind::Terrarium => tr("zeeniveau", "MSL"),
+    pub fn on_rd(&self) -> bool {
+        self.in_nap() && crs::normalize(&self.crs) == "EPSG:28992"
+    }
+
+    pub fn fine(&self) -> bool {
+        self.native <= 1.0
+    }
+
+    pub fn datum(&self) -> String {
+        match self.datum {
+            Some(code) => heights::datum_name(code).unwrap_or_else(|| format!("EPSG:{code}")),
+            None if !heights::any_form() && self.reference().starts_with("terrain-tiles@") => tr("zeeniveau", "MSL").into(),
+            None => tr("peil onbekend", "datum unknown").into(),
         }
     }
 
     pub fn native_cell(&self) -> f64 {
-        match self.kind {
-            Kind::Ahn => ahn::NATIVE_CELL,
-            Kind::Terrarium => 5.0,
-        }
+        self.native
+    }
+
+    pub fn claims_said(&self) -> Vec<Note> {
+        self.ground.lock().unwrap().claims_said()
+    }
+
+    pub fn notes(&self, grid: &Grid) -> Vec<Note> {
+        self.ground.lock().unwrap().notes(grid)
     }
 
     pub fn fetch(&self, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
-        match self.kind {
-            Kind::Ahn => ahn::fetch(bbox, self.model, cell, progress),
-            Kind::Terrarium => terrarium_grid(&self.crs, bbox, cell.max(self.native_cell()), progress),
-        }
+        self.fetch_in(&self.crs.clone(), bbox, cell, progress)
     }
 
-    pub fn profile(&self, route: &[XY], step: f64, surface: bool, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
-        match self.kind {
-            Kind::Ahn => ahn::profile(route, step, surface, ahn::NATIVE_CELL, progress),
-            Kind::Terrarium => {
-                let positions = ahn::stations(route, step.max(1.0));
-                if positions.is_empty() {
-                    return Err(tr("een profiel heeft twee verschillende punten nodig", "a profile needs two distinct points").into());
-                }
-                let to_ll = Transformer::new(&self.crs, "EPSG:4326")?;
-                let lat = to_ll.apply(route[0]).map(|p| p[1]).unwrap_or(0.0);
-                let mut mosaic = Mosaic::new(zoom_for(lat, 10.0));
-                let n = positions.len();
-                let mut out = Vec::with_capacity(n);
-                for (k, (chainage, at)) in positions.into_iter().enumerate() {
-                    if k % 200 == 0 {
-                        progress(format!("{} {k}/{n}…", tr("Hoogtes langs het profiel:", "Heights along the profile:")));
-                    }
-                    let ground = to_ll.apply(at).ok().and_then(|ll| mosaic.sample(ll[0], ll[1]));
-                    out.push(Station { chainage, at, ground, surface: None });
-                }
-                if out.iter().all(|s| s.ground.is_none()) {
-                    return Err(mosaic.error.unwrap_or_else(|| tr("geen hoogtes langs deze lijn", "no heights along this line").into()));
-                }
-                Ok(out)
+    pub fn fetch_in(&self, target: &str, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
+        let cell = if crs::normalize(target) == crs::normalize(&self.crs) { cell.max(self.native) } else { cell };
+        self.ground.lock().unwrap().grid_in(target, bbox, cell, &crate::things::stopping, progress)
+    }
+
+    pub fn sampler(&self, cell: f64) -> Result<Sampler, String> {
+        self.sampler_in(&self.crs, cell)
+    }
+
+    pub fn sampler_in(&self, crs: &str, cell: f64) -> Result<Sampler, String> {
+        heights::Sampler::new(self.ground.clone(), crs, cell.max(self.native))
+    }
+
+    pub fn profile(&self, route: &[XY], step: f64, surface: Option<&Source>, progress: &dyn Fn(String)) -> Result<Vec<Station>, String> {
+        let positions = stations(route, step.max(0.1));
+        if positions.is_empty() {
+            return Err(tr("een profiel heeft twee verschillende punten nodig", "a profile needs two distinct points").into());
+        }
+        let mut ground = self.sampler(self.native)?;
+        let mut top = surface.map(|s| s.sampler_in(&self.crs, s.native)).transpose()?;
+        let n = positions.len();
+        let mut out = Vec::with_capacity(n);
+        for (k, (chainage, at)) in positions.into_iter().enumerate() {
+            if k % 200 == 0 {
+                progress(format!("{} {k}/{n}…", tr("Hoogtes langs het profiel:", "Heights along the profile:")));
             }
+            let surface = top.as_mut().and_then(|s| s.height(at[0], at[1]));
+            out.push(Station { chainage, at, ground: ground.height(at[0], at[1]), surface });
         }
-    }
-}
-
-pub struct Sampler {
-    inner: SamplerKind,
-}
-
-enum SamplerKind {
-    Ahn(ahn::Sampler),
-    World { to_ll: Transformer, mosaic: Mosaic },
-}
-
-impl Source {
-    pub fn sampler(&self, lat: f64, cell: f64) -> Result<Sampler, String> {
-        Ok(Sampler {
-            inner: match self.kind {
-                Kind::Ahn => SamplerKind::Ahn(ahn::Sampler::new(self.model, cell)),
-                Kind::Terrarium => {
-                    crs::ensure(&self.crs)?;
-                    SamplerKind::World { to_ll: Transformer::new(&self.crs, "EPSG:4326")?, mosaic: Mosaic::new(zoom_for(lat, cell.max(self.native_cell()))) }
-                }
-            },
-        })
-    }
-}
-
-impl Sampler {
-    pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
-        match &mut self.inner {
-            SamplerKind::Ahn(s) => s.height(x, y),
-            SamplerKind::World { to_ll, mosaic } => {
-                let ll = to_ll.apply([x, y]).ok()?;
-                mosaic.sample(ll[0], ll[1])
-            }
+        if out.iter().all(|s| s.ground.is_none() && s.surface.is_none()) {
+            return Err(ground.error.take().or_else(|| top.and_then(|mut s| s.error.take())).unwrap_or_else(|| {
+                format!("{} {}", self.label, tr(
+                    "gaf geen hoogtes op de meetpunten van deze lijn. Waarschijnlijk liggen ze op water, of buiten de dekking; een maaiveldmodel (DTM) heeft ook geen hoogtes onder gebouwen",
+                    "returned no heights at the sample points of this line. They probably lie on water or outside the coverage; a ground model (DTM) also has no heights under buildings",
+                ))
+            }));
         }
-    }
-
-    pub fn error(&self) -> Option<String> {
-        match &self.inner {
-            SamplerKind::Ahn(s) => s.error.clone(),
-            SamplerKind::World { mosaic, .. } => mosaic.error.clone(),
-        }
+        Ok(out)
     }
 }
 
-fn ground_resolution(lat: f64, z: u32) -> f64 {
-    EARTH * lat.to_radians().cos().abs().max(0.01) / 2f64.powi(z as i32)
+pub type Sampler = heights::Sampler;
+
+pub struct Spot {
+    pub source: String,
+    pub datum: String,
+    pub nap: bool,
+    pub ground: Option<f64>,
+    pub surface: Option<f64>,
 }
 
-fn zoom_for(lat: f64, cell: f64) -> u32 {
-    let mut z = 1;
-    while z < MAX_ZOOM && ground_resolution(lat, z) > cell {
-        z += 1;
-    }
-    z
+pub fn heights_at(lon: f64, lat: f64) -> Option<Spot> {
+    let lonlat = [lon, lat, lon, lat];
+    let covering = |model: Model| heights::covering(lonlat, Some(model)).into_iter().filter(|(f, o)| o.covers && o.model == Some(model) && (heights::any_form() || f.id == "ahn4")).collect::<Vec<_>>();
+    let read = |form: &crate::sources::form::Form, layer: &str| -> Option<(Source, Option<f64>)> {
+        let mut site = Site::default();
+        (site.lon, site.lat) = (lon, lat);
+        site.crs = "EPSG:4326".into();
+        let src = Source::open(form, layer, &site, Model::Ground).ok()?;
+        let p = crs::transform("EPSG:4326", &src.crs, [lon, lat]).ok()?;
+        let h = src.sampler(src.native).ok()?.height(p[0], p[1]);
+        Some((src, h))
+    };
+    let (src, ground) = covering(Model::Ground).iter().find_map(|(f, o)| read(f, &o.layer))?;
+    let surface = covering(Model::Surface).iter().find_map(|(f, o)| read(f, &o.layer).filter(|(s, _)| s.datum == src.datum)).and_then(|(_, h)| h);
+    Some(Spot { source: src.short.clone(), datum: src.datum(), nap: src.in_nap(), ground, surface })
 }
 
-fn pixel(lon: f64, lat: f64, z: u32) -> (f64, f64) {
-    let n = 2f64.powi(z as i32) * 256.0;
-    let lat = lat.clamp(-85.05, 85.05).to_radians();
-    let x = (lon + 180.0) / 360.0 * n;
-    let y = (1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / std::f64::consts::PI) / 2.0 * n;
-    (x, y)
+#[derive(Clone, Debug)]
+pub struct Grid {
+    pub x0: f64,
+    pub y1: f64,
+    pub cell: f64,
+    pub w: usize,
+    pub h: usize,
+    pub z: Vec<f32>,
 }
 
-pub fn decode_terrarium(png: &[u8]) -> Result<Vec<f32>, String> {
-    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("Terrain Tiles: {e}"))?.to_rgb8();
-    if img.width() != 256 || img.height() != 256 {
-        return Err(format!("Terrain Tiles: tile of {}×{} px", img.width(), img.height()));
-    }
-    Ok(img.pixels().map(|p| (p[0] as f32 * 256.0 + p[1] as f32 + p[2] as f32 / 256.0) - 32768.0).collect())
-}
-
-fn tile_url(z: u32, x: u32, y: u32) -> String {
-    TERRARIUM_URL.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string())
-}
-
-type Fetched = ((u32, u32), Result<Vec<f32>, String>);
-
-struct Mosaic {
-    z: u32,
-    tiles: HashMap<(u32, u32), Option<Vec<f32>>>,
-    error: Option<String>,
-}
-
-impl Mosaic {
-    fn new(z: u32) -> Self {
-        Self { z, tiles: HashMap::new(), error: None }
+impl Grid {
+    pub fn blank(x0: f64, y1: f64, cell: f64, w: usize, h: usize) -> Self {
+        Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] }
     }
 
-    fn load(&mut self, keys: &[(u32, u32)], progress: &dyn Fn(String)) {
-        let todo: Vec<(u32, u32)> = keys.iter().copied().filter(|k| !self.tiles.contains_key(k)).collect();
-        let z = self.z;
-        let total = todo.len();
-        for (i, chunk) in todo.chunks(8).enumerate() {
-            progress(format!("{} {}/{}…", tr("Hoogtetegels ophalen", "Fetching elevation tiles"), (i * 8 + chunk.len()).min(total), total));
-            let got: Vec<Fetched> = std::thread::scope(|s| {
-                let handles: Vec<_> = chunk.iter().map(|&(x, y)| s.spawn(move || ((x, y), http::get(&tile_url(z, x, y)).and_then(|f| decode_terrarium(&f.body))))).collect();
-                handles.into_iter().filter_map(|h| h.join().ok()).collect()
-            });
-            for (k, r) in got {
-                match r {
-                    Ok(v) => {
-                        self.tiles.insert(k, Some(v));
-                    }
-                    Err(e) => {
-                        self.error.get_or_insert(e);
-                        self.tiles.insert(k, None);
-                    }
-                }
-            }
-        }
-    }
-
-    fn value(&mut self, gx: i64, gy: i64) -> Option<f64> {
-        let n = 1i64 << self.z;
-        let tx = gx.div_euclid(256).rem_euclid(n) as u32;
-        let ty = gy.div_euclid(256);
-        if ty < 0 || ty >= n {
+    pub fn at(&self, col: usize, row: usize) -> Option<f64> {
+        if col >= self.w || row >= self.h {
             return None;
         }
-        let key = (tx, ty as u32);
-        if !self.tiles.contains_key(&key) {
-            self.load(&[key], &|_| {});
-        }
-        let t = self.tiles.get(&key)?.as_ref()?;
-        let v = t[(gy.rem_euclid(256) * 256 + gx.rem_euclid(256)) as usize];
-        (v > -12_000.0).then_some(v as f64)
+        let v = self.z[row * self.w + col];
+        v.is_finite().then_some(v as f64)
     }
 
-    fn sample(&mut self, lon: f64, lat: f64) -> Option<f64> {
-        let (px, py) = pixel(lon, lat, self.z);
-        let (fx, fy) = (px - 0.5, py - 0.5);
-        let (x0, y0) = (fx.floor() as i64, fy.floor() as i64);
-        let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
-        let a = self.value(x0, y0)?;
-        let b = self.value(x0 + 1, y0).unwrap_or(a);
-        let c = self.value(x0, y0 + 1).unwrap_or(a);
-        let d = self.value(x0 + 1, y0 + 1).unwrap_or(a);
-        let top = a + (b - a) * tx;
-        let bottom = c + (d - c) * tx;
-        Some(top + (bottom - top) * ty)
+    pub fn centre(&self, col: usize, row: usize) -> XY {
+        [self.x0 + (col as f64 + 0.5) * self.cell, self.y1 - (row as f64 + 0.5) * self.cell]
+    }
+
+    pub fn sample(&self, x: f64, y: f64) -> Option<f64> {
+        let fx = (x - self.x0) / self.cell - 0.5;
+        let fy = (self.y1 - y) / self.cell - 0.5;
+        if fx < -0.5 || fy < -0.5 || fx > self.w as f64 - 0.5 || fy > self.h as f64 - 0.5 {
+            return None;
+        }
+        let (c0, r0) = (fx.floor().max(0.0) as usize, fy.floor().max(0.0) as usize);
+        let (c1, r1) = ((c0 + 1).min(self.w - 1), (r0 + 1).min(self.h - 1));
+        let (tx, ty) = ((fx - c0 as f64).clamp(0.0, 1.0), (fy - r0 as f64).clamp(0.0, 1.0));
+        match (self.at(c0, r0), self.at(c1, r0), self.at(c0, r1), self.at(c1, r1)) {
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                let top = a + (b - a) * tx;
+                let bottom = c + (d - c) * tx;
+                Some(top + (bottom - top) * ty)
+            }
+            _ => {
+                let col = (fx.round().max(0.0) as usize).min(self.w - 1);
+                let row = (fy.round().max(0.0) as usize).min(self.h - 1);
+                self.at(col, row)
+            }
+        }
+    }
+
+    pub fn range(&self) -> Option<(f64, f64)> {
+        let mut r: Option<(f64, f64)> = None;
+        for v in self.z.iter().filter(|v| v.is_finite()) {
+            let v = *v as f64;
+            r = Some(r.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))));
+        }
+        r
+    }
+
+    pub fn coverage(&self) -> f64 {
+        if self.z.is_empty() {
+            return 0.0;
+        }
+        self.z.iter().filter(|v| v.is_finite()).count() as f64 / self.z.len() as f64
     }
 }
 
-fn terrarium_grid(crs_code: &str, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
-    crs::ensure(crs_code)?;
-    let to_ll = Transformer::new(crs_code, "EPSG:4326")?;
-    let ll = envelope(bbox, &to_ll)?;
-    let lat = (ll[1] + ll[3]) / 2.0;
-    let mut z = zoom_for(lat, cell);
-    let tiles_at = |z: u32| {
-        let (x0, y0) = pixel(ll[0], ll[3], z);
-        let (x1, y1) = pixel(ll[2], ll[1], z);
-        let (a, b) = ((x0 / 256.0).floor() as i64 - 1, (y0 / 256.0).floor() as i64 - 1);
-        let (c, d) = ((x1 / 256.0).floor() as i64 + 1, (y1 / 256.0).floor() as i64 + 1);
-        let n = 1i64 << z;
-        let mut keys = Vec::new();
-        for ty in b.max(0)..=d.min(n - 1) {
-            for tx in a..=c {
-                keys.push((tx.rem_euclid(n) as u32, ty as u32));
+#[derive(Clone, Debug)]
+pub struct Station {
+    pub chainage: f64,
+    pub at: XY,
+    pub ground: Option<f64>,
+    pub surface: Option<f64>,
+}
+
+pub fn stations(route: &[XY], step: f64) -> Vec<(f64, XY)> {
+    let step = step.max(0.1);
+    let mut positions: Vec<(f64, XY)> = Vec::new();
+    let mut run = 0.0;
+    for w in route.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if len <= 0.0 {
+            continue;
+        }
+        if positions.is_empty() {
+            positions.push((0.0, a));
+        }
+        let mut s = ((run / step).floor() + 1.0) * step - run;
+        while s < len - 1e-9 {
+            let t = s / len;
+            positions.push((run + s, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]));
+            s += step;
+        }
+        run += len;
+        positions.push((run, b));
+    }
+    positions.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-6);
+    positions
+}
+
+pub fn levels(range: (f64, f64), interval: f64) -> Vec<f64> {
+    let interval = interval.max(0.01);
+    let mut l = (range.0 / interval).ceil() * interval;
+    let mut out = Vec::new();
+    while l <= range.1 && out.len() < 2000 {
+        out.push((l * 1000.0).round() / 1000.0);
+        l += interval;
+    }
+    out
+}
+
+pub fn contours(grid: &Grid, levels: &[f64], min_length: f64) -> Vec<(f64, Vec<(Vec<XY>, bool)>)> {
+    levels
+        .iter()
+        .map(|l| {
+            let lines: Vec<(Vec<XY>, bool)> = contour_level(grid, *l).into_iter().filter(|(pts, closed)| length(pts, *closed) >= min_length).collect();
+            (*l, lines)
+        })
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+fn length(pts: &[XY], closed: bool) -> f64 {
+    let open: f64 = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+    match (closed, pts.first(), pts.last()) {
+        (true, Some(a), Some(b)) => open + (a[0] - b[0]).hypot(a[1] - b[1]),
+        _ => open,
+    }
+}
+
+impl Grid {
+    pub fn smoothed(&self) -> Grid {
+        let mut out = self.clone();
+        for r in 0..self.h {
+            for c in 0..self.w {
+                if self.at(c, r).is_none() {
+                    continue;
+                }
+                let (mut sum, mut n) = (0.0, 0.0);
+                for dr in -1i64..=1 {
+                    for dc in -1i64..=1 {
+                        let (cc, rr) = (c as i64 + dc, r as i64 + dr);
+                        if cc >= 0 && rr >= 0 {
+                            if let Some(v) = self.at(cc as usize, rr as usize) {
+                                sum += v;
+                                n += 1.0;
+                            }
+                        }
+                    }
+                }
+                out.z[r * self.w + c] = (sum / n) as f32;
             }
         }
-        keys.sort_unstable();
-        keys.dedup();
-        keys
+        out
+    }
+}
+
+type Edge = (usize, usize, u8);
+
+fn contour_level(g: &Grid, level: f64) -> Vec<(Vec<XY>, bool)> {
+    if g.w < 2 || g.h < 2 {
+        return Vec::new();
+    }
+    let above = |v: f64| v >= level;
+    let cross = |e: Edge| -> XY {
+        let (c, r, d) = e;
+        let (c2, r2) = if d == 0 { (c + 1, r) } else { (c, r + 1) };
+        let (a, b) = (g.at(c, r).unwrap_or(level), g.at(c2, r2).unwrap_or(level));
+        let t = if (b - a).abs() < 1e-12 { 0.5 } else { ((level - a) / (b - a)).clamp(0.0, 1.0) };
+        let (p, q) = (g.centre(c, r), g.centre(c2, r2));
+        [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
     };
-    let mut keys = tiles_at(z);
-    while keys.len() > MAX_TILES && z > 1 {
-        z -= 1;
-        keys = tiles_at(z);
+    let mut segments: Vec<(Edge, Edge)> = Vec::new();
+    for r in 0..g.h - 1 {
+        for c in 0..g.w - 1 {
+            let (Some(tl), Some(tr), Some(bl), Some(br)) = (g.at(c, r), g.at(c + 1, r), g.at(c, r + 1), g.at(c + 1, r + 1)) else { continue };
+            let idx = (above(tl) as u8) << 3 | (above(tr) as u8) << 2 | (above(br) as u8) << 1 | above(bl) as u8;
+            let top: Edge = (c, r, 0);
+            let bottom: Edge = (c, r + 1, 0);
+            let left: Edge = (c, r, 1);
+            let right: Edge = (c + 1, r, 1);
+            let centre_above = above((tl + tr + bl + br) / 4.0);
+            match idx {
+                0 | 15 => {}
+                1 | 14 => segments.push((left, bottom)),
+                2 | 13 => segments.push((bottom, right)),
+                3 | 12 => segments.push((left, right)),
+                4 | 11 => segments.push((top, right)),
+                6 | 9 => segments.push((top, bottom)),
+                7 | 8 => segments.push((left, top)),
+                5 => {
+                    if centre_above {
+                        segments.push((left, top));
+                        segments.push((bottom, right));
+                    } else {
+                        segments.push((left, bottom));
+                        segments.push((top, right));
+                    }
+                }
+                10 => {
+                    if centre_above {
+                        segments.push((left, bottom));
+                        segments.push((top, right));
+                    } else {
+                        segments.push((left, top));
+                        segments.push((bottom, right));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    let cell = cell.max(ground_resolution(lat, z) * 0.75);
-    let snap = |v: f64, up: bool| if up { (v / cell).ceil() * cell } else { (v / cell).floor() * cell };
-    let (x0, y0, x1, y1) = (snap(bbox[0], false), snap(bbox[1], false), snap(bbox[2], true), snap(bbox[3], true));
-    let (w, h) = (((x1 - x0) / cell).round() as usize, ((y1 - y0) / cell).round() as usize);
-    if w == 0 || h == 0 {
-        return Err(tr("leeg gebied", "empty area").into());
+    let mut at_edge: HashMap<Edge, Vec<usize>> = HashMap::new();
+    for (i, (a, b)) in segments.iter().enumerate() {
+        at_edge.entry(*a).or_default().push(i);
+        at_edge.entry(*b).or_default().push(i);
     }
-    if w * h > 9_000_000 {
-        return Err(format!("{w} × {h} {}", tr("cellen is te veel; kies een grovere celgrootte of een kleiner gebied", "cells is too many; choose a coarser cell or a smaller area")));
-    }
-    let mut mosaic = Mosaic::new(z);
-    mosaic.load(&keys, progress);
-    if mosaic.tiles.values().all(|t| t.is_none()) {
-        return Err(mosaic.error.unwrap_or_else(|| tr("geen hoogtetegels ontvangen", "no elevation tiles received").into()));
-    }
-    progress(tr("Hoogtes herbemonsteren…", "Resampling heights…").into());
-    let mut z_out = vec![f32::NAN; w * h];
-    for r in 0..h {
-        let y = y1 - (r as f64 + 0.5) * cell;
-        for c in 0..w {
-            let x = x0 + (c as f64 + 0.5) * cell;
-            if let Ok(p) = to_ll.apply([x, y]) {
-                if let Some(v) = mosaic.sample(p[0], p[1]) {
-                    z_out[r * w + c] = v as f32;
+    let mut used = vec![false; segments.len()];
+    let mut lines = Vec::new();
+    for start in 0..segments.len() {
+        if used[start] {
+            continue;
+        }
+        used[start] = true;
+        let mut chain: std::collections::VecDeque<Edge> = [segments[start].0, segments[start].1].into_iter().collect();
+        for forward in [true, false] {
+            loop {
+                let end = if forward { *chain.back().unwrap() } else { *chain.front().unwrap() };
+                let next = at_edge.get(&end).and_then(|v| v.iter().copied().find(|i| !used[*i]));
+                let Some(i) = next else { break };
+                used[i] = true;
+                let (a, b) = segments[i];
+                let other = if a == end { b } else { a };
+                if forward {
+                    chain.push_back(other);
+                } else {
+                    chain.push_front(other);
                 }
             }
         }
+        let closed = chain.len() > 3 && chain.front() == chain.back();
+        let mut pts: Vec<XY> = chain.iter().map(|e| cross(*e)).collect();
+        if closed {
+            pts.pop();
+        }
+        let pts = simplify(&pts, g.cell * 0.25, closed);
+        if pts.len() >= 2 {
+            lines.push((pts, closed));
+        }
     }
-    Ok(Grid { x0, y1, cell, w, h, z: z_out })
+    lines
+}
+
+pub fn simplify(pts: &[XY], tol: f64, closed: bool) -> Vec<XY> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    fn dp(pts: &[XY], tol: f64, keep: &mut [bool], a: usize, b: usize) {
+        if b <= a + 1 {
+            return;
+        }
+        let (p, q) = (pts[a], pts[b]);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let len = dx.hypot(dy);
+        let (mut best, mut at) = (0.0, a);
+        for (i, r) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let d = if len < 1e-12 { (r[0] - p[0]).hypot(r[1] - p[1]) } else { ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx).abs() / len };
+            if d > best {
+                best = d;
+                at = i;
+            }
+        }
+        if best > tol {
+            keep[at] = true;
+            dp(pts, tol, keep, a, at);
+            dp(pts, tol, keep, at, b);
+        }
+    }
+    let n = pts.len();
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    if closed {
+        let far = (1..n).max_by(|i, j| {
+            let d = |k: usize| (pts[k][0] - pts[0][0]).hypot(pts[k][1] - pts[0][1]);
+            d(*i).total_cmp(&d(*j))
+        });
+        if let Some(f) = far {
+            keep[f] = true;
+            dp(pts, tol, &mut keep, 0, f);
+            dp(pts, tol, &mut keep, f, n - 1);
+        }
+    } else {
+        dp(pts, tol, &mut keep, 0, n - 1);
+    }
+    pts.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn terrarium_decoding() {
-        let mut img = image::RgbImage::new(256, 256);
-        for p in img.pixels_mut() {
-            *p = image::Rgb([128, 10, 128]);
+    fn cone() -> Grid {
+        let (w, h) = (21, 21);
+        let mut g = Grid::blank(0.0, 21.0, 1.0, w, h);
+        for r in 0..h {
+            for c in 0..w {
+                let [x, y] = g.centre(c, r);
+                g.z[r * w + c] = (10.0 - (x - 10.5).hypot(y - 10.5)).max(0.0) as f32;
+            }
         }
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        let v = decode_terrarium(&png).unwrap();
-        assert!((v[0] - 10.5).abs() < 1e-3, "{}", v[0]);
+        g
     }
 
     #[test]
-    fn zoom_and_pixels() {
-        assert!(ground_resolution(0.0, 15) < 5.0);
-        assert_eq!(zoom_for(52.0, 30.0), 12);
-        let (x, y) = pixel(0.0, 0.0, 1);
-        assert!((x - 256.0).abs() < 1e-9 && (y - 256.0).abs() < 1e-9);
+    fn samples_and_contours() {
+        let g = cone();
+        assert!((g.sample(10.5, 10.5).unwrap() - 10.0).abs() < 1e-6);
+        let ls = levels(g.range().unwrap(), 2.5);
+        assert_eq!(ls, vec![0.0, 2.5, 5.0, 7.5, 10.0]);
+        let c = contours(&g, &[5.0], 0.0);
+        assert_eq!(c.len(), 1);
+        let (_, lines) = &c[0];
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].1);
+        for p in &lines[0].0 {
+            let r = (p[0] - 10.5).hypot(p[1] - 10.5);
+            assert!((r - 5.0).abs() < 0.3, "radius {r}");
+        }
     }
 
     #[test]
-    fn source_choice() {
-        let mut s = Site::default();
-        s.lon = 4.66;
-        s.lat = 51.81;
-        assert!(Source::for_site(&s, Model::Dtm).is_ahn());
-        s.lon = 8.54;
-        s.lat = 47.37;
-        s.crs = "EPSG:4326".into();
-        let src = Source::for_site(&s, Model::Dtm);
-        assert_eq!(src.kind, Kind::Terrarium);
-        assert_eq!(src.crs, "EPSG:32632");
+    fn profile_stations_follow_the_route() {
+        let route = [[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]];
+        let st = stations(&route, 4.0);
+        let ch: Vec<f64> = st.iter().map(|s| s.0).collect();
+        assert_eq!(ch, vec![0.0, 4.0, 8.0, 10.0, 12.0, 15.0]);
+        assert_eq!(st[4].1, [10.0, 2.0]);
+        assert_eq!(levels((0.2, 1.1), 0.5), vec![0.5, 1.0]);
     }
 }

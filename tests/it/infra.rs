@@ -345,6 +345,7 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
                 &ifc::Options {
                     only: Some(only),
                     no_texts: true,
+                    ..Default::default()
                 },
                 Vec::new(),
                 &mut report,

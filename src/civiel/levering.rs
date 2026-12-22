@@ -416,6 +416,14 @@ impl Ground {
         self.sets.iter().all(|(_, d)| d.is_empty())
     }
 
+    pub fn reference(&self) -> Result<HeightReference, String> {
+        let mut all = HeightReferences::default();
+        for d in self.sets.iter().flat_map(|(_, d)| d) {
+            all.add(d.tin.reference.clone());
+        }
+        all.common()
+    }
+
     pub fn sample(&mut self, p: XY) -> Option<(char, f64)> {
         for (s, (status, deliveries)) in self.sets.iter().enumerate() {
             let mut covering = deliveries.iter().enumerate().filter_map(|(i, d)| d.tin.height(p).map(|z| (i, z)));
@@ -492,6 +500,10 @@ impl Ground {
         } else {
             t!("terrein {} (TIN, {} driehoeken)", "terrain {} (TIN, {} triangles)", self.names(), triangles)
         }
+    }
+
+    pub fn faces_near(&self, lo: XY, hi: XY) -> Vec<[P3; 3]> {
+        self.sets.iter().flat_map(|(_, d)| d).flat_map(|d| d.tin.triangles_near(lo, hi).into_iter().map(|t| d.tin.corners(t))).collect()
     }
 
     pub fn surface_under(&mut self, footprint: &Tin) -> Option<Tin> {

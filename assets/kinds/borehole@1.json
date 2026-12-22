@@ -1,0 +1,21 @@
+{
+  "kind": "borehole",
+  "revision": 1,
+  "name": {"en": "Borehole", "nl": "Boring", "fr": "Forage", "de": "Bohrung", "es": "Sondeo"},
+  "shape": "point",
+  "subject": "subsurface",
+  "properties": {
+    "ground_level": {"quantity": "elevation", "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}, "words": [["ground", "surface", "maaiveld", "collar", "terrain", "gelande", "sol", "top"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "against": ["end", "bottom", "eind"], "sum_of": ["end_level", "depth"]},
+    "end_level": {"quantity": "elevation", "name": {"en": "End level", "nl": "Einddiepte (hoogte)"}, "words": [["end", "bottom", "eind", "final", "fond", "endteufe", "fondo"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]]},
+    "depth": {"quantity": "length", "name": {"en": "Depth", "nl": "Diepte"}, "words": [["depth", "diepte", "profondeur", "tiefe", "profundidad", "length", "drilled", "total"]], "against": ["water"], "defined": {"en": "Depth below the ground level at the top of the hole"}},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "possible": [0.005, 15.0]},
+    "purpose": {"type": "term", "terms": ["geotechnical", "environmental", "groundwater", "water_supply", "geological", "mineral"], "names": {"en": {"geotechnical": "geotechnical", "environmental": "environmental", "groundwater": "groundwater well", "water_supply": "water supply well", "geological": "geological", "mineral": "mineral"}, "nl": {"geotechnical": "geotechnisch", "environmental": "milieukundig", "groundwater": "peilbuis", "water_supply": "put", "geological": "geologisch", "mineral": "delfstoffen"}}, "name": {"en": "Purpose", "nl": "Doel"}, "words": [["purpose", "doel", "type", "objet", "zweck", "proposito", "use", "category"]]},
+    "drilled": {"type": "text", "name": {"en": "Drilled", "nl": "Geboord"}, "words": [["drilled", "date", "datum", "geboord", "year", "jaar", "completed"]], "against": ["depth", "diepte"]},
+    "layers": {"type": "table", "name": {"en": "Layers", "nl": "Lagen"}, "words": [["layers", "lagen", "lithology", "lithologie", "strata", "log", "couches", "schichten"]], "columns": {"top": {"quantity": "length", "name": {"en": "Top below ground", "nl": "Bovenkant onder maaiveld"}}, "bottom": {"quantity": "length", "name": {"en": "Bottom below ground", "nl": "Onderkant onder maaiveld"}}, "soil": {"type": "text", "name": {"en": "Soil", "nl": "Grondsoort"}}}}
+  },
+  "plan": [{"recipe": "label", "text": "{depth:m} m"}],
+  "section": {"recipe": "point_vertical", "top": "ground_level", "bottom": "end_level", "size": "diameter", "base": "under_existing_ground"},
+  "count": [{"rule": "count", "by": ["purpose", "status"]}],
+  "ifc": {"class": "IfcBorehole", "body": "point_vertical"},
+  "geometry_defined": {"en": "The top of the hole"}
+}

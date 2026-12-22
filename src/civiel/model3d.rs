@@ -499,9 +499,8 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let foto = Photo::choose(photo, site.lon, site.lat)?;
     let bron = super::hoogtebron(&ctx)?;
-    let ahn = bron.src.is_ahn();
-    let b = if ahn { project_rd_bbox(&ctx)? } else { bron.src.bbox(&site)? };
-    let cell = cell.unwrap_or(if ahn { 2.0 } else { 10.0 }).max(if ahn { 0.5 } else { bron.src.native_cell() });
+    let b = bron.src.bbox(&site)?;
+    let cell = cell.unwrap_or(if bron.src.fine() { 2.0 } else { 10.0 }).max(bron.src.native_cell());
     let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
     if cells > 400_000.0 {
         return Err(format!("{cells:.0} {} {cell} m", tr("cellen is te veel: kies een grotere cel dan", "cells is too many: choose a cell larger than")));
@@ -561,7 +560,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     super::api::note("kleuren", colours);
     super::api::note("hoogte_min", lo);
     super::api::note("hoogte_max", hi);
-    let datum = if ahn { "NAP".to_string() } else { bron.datum().to_string() };
+    let datum = bron.datum();
     let mut msg = format!(
         "{}: {quads} {} {} m {} {colours} {}, {lo:.1} {} {hi:.1} m {datum} ({} + {}) — {n} {} {}.",
         tr("Terrein met luchtfoto", "Terrain with photo"),
@@ -582,8 +581,8 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     Ok(msg)
 }
 
-fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::ahn::Grid)>> {
-    static G: std::sync::OnceLock<std::sync::Mutex<Option<([f64; 4], crate::gis::ahn::Grid)>>> = std::sync::OnceLock::new();
+fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::terrain::Grid)>> {
+    static G: std::sync::OnceLock<std::sync::Mutex<Option<([f64; 4], crate::gis::terrain::Grid)>>> = std::sync::OnceLock::new();
     G.get_or_init(Default::default)
 }
 

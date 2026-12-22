@@ -1,0 +1,159 @@
+{
+  "form": 1,
+  "id": "swissalti3d",
+  "revision": 2,
+  "name": {
+    "en": "swissALTI3D elevation model",
+    "nl": "swissALTI3D hoogtemodel"
+  },
+  "provider": "Federal Office of Topography swisstopo",
+  "subject": "height",
+  "coverage": {
+    "box": [
+      5.9,
+      45.8,
+      10.5,
+      47.85
+    ]
+  },
+  "attribution": "swissALTI3D (© swisstopo)",
+  "terms": {
+    "read": [
+      "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d",
+      "https://www.swisstopo.admin.ch/de/hoehenmodell-swissalti3d",
+      "https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+      "https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+    ],
+    "commercial": "yes",
+    "automated": "unclear",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "Federal Office of Topography swisstopo",
+        "at": "page https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissalti3d"
+      },
+      {
+        "says": "swissALTI3D ist ein sehr präzises digitales Höhenmodell",
+        "at": "page https://www.swisstopo.admin.ch/de/hoehenmodell-swissalti3d"
+      },
+      {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      }
+    ],
+    "evidence": {
+      "commercial": {
+        "says": "Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      },
+      "copies": {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      },
+      "public_sample": {
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden.",
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+      }
+    }
+  },
+  "technique": "cog",
+  "url": "https://data.geo.admin.ch/api/stac/v0.9",
+  "layers": [
+    {
+      "name": "ch.swisstopo.swissalti3d",
+      "asset": {
+        "eo:gsd": 0.5
+      },
+      "meaning": {
+        "identity": "unknown",
+        "complete": "unknown",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m",
+            "datum": "EPSG:5728"
+          }
+        },
+        "position": null,
+        "evidence": {
+          "accuracy": {
+            "says": "Stereo correlation (more than 2,000 metres above sea level): 1 to 3 m",
+            "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+          },
+          "model": {
+            "says": "without vegetation and development",
+            "at": "layer"
+          },
+          "properties.height": {
+            "says": "swissALTI3D is an extremely precise digital elevation model which describes the surface of Switzerland and the Principality of Liechtenstein",
+            "at": "layer"
+          },
+          "properties.height.datum": {
+            "says": "Coordinate system swissALTI 3D is available in the current Swiss coordinate system: LV95 LN02",
+            "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+          },
+          "properties.height.unit": {
+            "says": "Coordinate system swissALTI 3D is available in the current Swiss coordinate system: LV95 LN02",
+            "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d"
+          }
+        },
+        "model": "ground",
+        "accuracy": {
+          "vertical": 3.0
+        }
+      }
+    }
+  ],
+  "axis_order": "auto",
+  "limits": {
+    "max_pixels": 4000000
+  },
+  "encoding": {
+    "band": {
+      "index": 1,
+      "scale": 1.0,
+      "offset": 0.0,
+      "nodata": -9999.0
+    }
+  },
+  "crs": "EPSG:2056",
+  "cell": 0.5,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "check": {
+    "sample": {
+      "area": [
+        2599600.0,
+        1196000.0,
+        2600700.0,
+        1196800.0
+      ],
+      "crs": "EPSG:2056"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "ch.swisstopo.swissalti3d",
+          "id": "2599872.356 1196488.206",
+          "property": "height",
+          "equals": 855.89,
+          "tolerance": 1.0,
+          "datum": "EPSG:5728"
+        },
+        {
+          "layer": "ch.swisstopo.swissalti3d",
+          "id": "2600392.959 1196243.449",
+          "property": "height",
+          "equals": 858.08,
+          "tolerance": 1.0,
+          "datum": "EPSG:5728"
+        }
+      ]
+    },
+    "checked": "2026-12-16T13:36:45.481794711+01:00",
+    "result": "29346 objects, 5 pieces of evidence found",
+    "by": "checker",
+    "digest": "1a0610b6812b8a6b"
+  }
+}

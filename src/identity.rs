@@ -11,6 +11,13 @@ const ID: &str = "oi.id";
 const PART: &str = "oi.part";
 const FROM: &str = "oi.from";
 const SRC: &str = "oi.src";
+const RING: &str = "oi.ring";
+const PATH: &str = "oi.path";
+const VIEW: &str = "oi.view";
+const VIEW_RECORD: &str = "oi.record";
+const AT: &str = "oi.at";
+const OF: &str = "oi.of";
+const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
 
@@ -70,6 +77,115 @@ pub fn kept(object: Uuid, source: Option<&str>) -> ExtendedDataRecord {
     Identity { object, part: 0, state: State::Stored }.record_from(source)
 }
 
+pub fn thing_part(object: Uuid, part: u32, ring: Option<crate::things::shape::Ring>, path: bool) -> ExtendedDataRecord {
+    let mut r = Identity { object, part, state: State::Stored }.record();
+    match ring {
+        Some(crate::things::shape::Ring::Outer) => r.add_value(XDataValue::String(format!("{RING}=outer"))),
+        Some(crate::things::shape::Ring::Hole(of)) => r.add_value(XDataValue::String(format!("{RING}=hole:{of}"))),
+        None => {}
+    }
+    if path {
+        r.add_value(XDataValue::String(format!("{PATH}=1")));
+    }
+    r
+}
+
+pub fn thing_view(object: Uuid, tag: &str, record: Uuid) -> ExtendedDataRecord {
+    let mut r = ExtendedDataRecord::new(APP);
+    r.add_value(XDataValue::String(format!("{ID}={object}")));
+    r.add_value(XDataValue::String(format!("{VIEW}={tag}")));
+    r.add_value(XDataValue::String(format!("{VIEW_RECORD}={record}")));
+    r
+}
+
+pub struct Marks {
+    pub at: [f64; 2],
+    pub of: [f64; 2],
+    pub hand: bool,
+}
+
+pub fn label_view(object: Uuid, record: Uuid, marks: &Marks) -> ExtendedDataRecord {
+    let mut r = thing_view(object, "label", record);
+    r.add_value(XDataValue::String(format!("{AT}={},{}", marks.at[0], marks.at[1])));
+    r.add_value(XDataValue::String(format!("{OF}={},{}", marks.of[0], marks.of[1])));
+    if marks.hand {
+        r.add_value(XDataValue::String(format!("{HAND}=1")));
+    }
+    r
+}
+
+pub fn marks_of(e: &EntityType) -> Option<Marks> {
+    let r = e.common().extended_data.get_record(APP)?;
+    let point = |key: &str| -> Option<[f64; 2]> {
+        let (x, y) = field(r, key)?.split_once(',')?;
+        Some([x.parse().ok()?, y.parse().ok()?])
+    };
+    Some(Marks { at: point(AT)?, of: point(OF)?, hand: field(r, HAND) == Some("1") })
+}
+
+pub fn renamed(e: &mut EntityType, object: Uuid) {
+    let Some(r) = e.common().extended_data.get_record(APP) else { return };
+    let mut n = ExtendedDataRecord::new(APP);
+    for v in &r.values {
+        match v {
+            XDataValue::String(s) if s.starts_with(&format!("{FROM}=")) => {}
+            XDataValue::String(s) if s.starts_with(&format!("{ID}=")) => n.add_value(XDataValue::String(format!("{ID}={object}"))),
+            v => n.add_value(v.clone()),
+        }
+    }
+    e.common_mut().extended_data.upsert_record(n);
+}
+
+pub fn copied_from(e: &EntityType) -> Option<Uuid> {
+    Uuid::parse_str(field(e.common().extended_data.get_record(APP)?, FROM)?).ok()
+}
+
+pub fn print(e: &EntityType) -> u64 {
+    let text = e.common().extended_data.get_record(APP).map(|r| format!("{:?}", r.values)).unwrap_or_default();
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+pub fn mark_copied(e: &mut EntityType, from: Uuid) {
+    let Some(r) = e.common().extended_data.get_record(APP) else { return };
+    let mut n = r.clone();
+    n.add_value(XDataValue::String(format!("{FROM}={from}")));
+    e.common_mut().extended_data.upsert_record(n);
+}
+
+pub fn view_record_of(e: &EntityType) -> Option<Uuid> {
+    Uuid::parse_str(field(e.common().extended_data.get_record(APP)?, VIEW_RECORD)?).ok()
+}
+
+fn field<'a>(r: &'a ExtendedDataRecord, key: &str) -> Option<&'a str> {
+    r.values.iter().find_map(|v| match v {
+        XDataValue::String(s) => s.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim()),
+        _ => None,
+    })
+}
+
+pub fn ring_of(e: &EntityType) -> Option<crate::things::shape::Ring> {
+    let v = field(e.common().extended_data.get_record(APP)?, RING)?;
+    match v.split_once(':') {
+        None if v == "outer" => Some(crate::things::shape::Ring::Outer),
+        Some(("hole", of)) => of.parse().ok().map(crate::things::shape::Ring::Hole),
+        _ => None,
+    }
+}
+
+pub fn view_of(e: &EntityType) -> Option<(Uuid, String)> {
+    let r = e.common().extended_data.get_record(APP)?;
+    let tag = field(r, VIEW)?;
+    Some((Uuid::parse_str(field(r, ID)?).ok()?, tag.to_string()))
+}
+
+pub fn part_of(e: &EntityType) -> Option<(Uuid, u32)> {
+    stored(e)
+}
+
+fn fragment(e: &EntityType) -> bool {
+    crate::things::shape::is_fragment(e) && e.common().extended_data.get_record(crate::things::record::APP).is_some() && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
+}
+
 pub fn from_file(source: &str, part: u32) -> ExtendedDataRecord {
     Identity { object: from_source(source), part, state: State::Stored }.record_from(Some(source.trim()))
 }
@@ -80,6 +196,7 @@ pub struct Identities {
     instances: Vec<Vec<Handle>>,
     made: std::collections::HashSet<Handle>,
     sources: HashMap<Uuid, String>,
+    exploded: std::collections::HashSet<Handle>,
 }
 
 impl Identities {
@@ -88,6 +205,7 @@ impl Identities {
         let mut made = std::collections::HashSet::new();
         let mut plain = Vec::new();
         let mut sources = HashMap::new();
+        let mut fragments: HashMap<(Uuid, u32), Vec<Handle>> = HashMap::new();
         for e in doc.entities() {
             let h = e.common().handle;
             if h.is_null() {
@@ -102,8 +220,15 @@ impl Identities {
             let data = e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_some();
             match stored(e).map(|(id, part)| (id, Some(part), true)).or_else(|| legacy(e, drawing).map(|(id, part)| (id, part, false))) {
                 Some((id, part, own)) => {
-                    by_id.entry(id).or_default().push((h, part, own));
                     made.insert(h);
+                    if let (true, Some(p)) = (own && fragment(e), part) {
+                        let pieces = fragments.entry((id, p)).or_default();
+                        pieces.push(h);
+                        if pieces.len() > 1 {
+                            continue;
+                        }
+                    }
+                    by_id.entry(id).or_default().push((h, part, own));
                 }
                 None => {
                     if data {
@@ -114,7 +239,7 @@ impl Identities {
             }
         }
         let mut of = HashMap::new();
-        let mut instances = Vec::new();
+        let mut instances: Vec<Vec<Handle>> = Vec::new();
         for (id, mut members) in by_id {
             members.sort_by_key(|m| m.0.value());
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
@@ -162,11 +287,28 @@ impl Identities {
                 instances.push(run.iter().map(|m| m.0).collect());
             }
         }
+        let mut exploded = std::collections::HashSet::new();
+        for pieces in fragments.into_values() {
+            exploded.extend(pieces.iter().copied());
+            let Some(&(identity, at)) = of.get(&pieces[0]) else { continue };
+            for &h in &pieces[1..] {
+                of.insert(h, (identity, at));
+                instances[at].push(h);
+            }
+        }
         for h in plain {
             of.insert(h, (derived(drawing, h), instances.len()));
             instances.push(vec![h]);
         }
-        Identities { drawing, of, instances, made, sources }
+        Identities { drawing, of, instances, made, sources, exploded }
+    }
+
+    pub fn exploded(&self, h: Handle) -> bool {
+        self.exploded.contains(&h)
+    }
+
+    pub fn instance(&self, h: Handle) -> &[Handle] {
+        self.of.get(&h).map(|(_, at)| self.instances[*at].as_slice()).unwrap_or_default()
     }
 
     pub fn drawing(&self) -> Uuid {
@@ -246,7 +388,11 @@ pub(crate) fn stored_id(e: &EntityType) -> Option<Uuid> {
 }
 
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
-    stored_in(e.common().extended_data.get_record(APP)?)
+    let r = e.common().extended_data.get_record(APP)?;
+    if field(r, VIEW).is_some() {
+        return None;
+    }
+    stored_in(r)
 }
 
 fn stored_in(r: &ExtendedDataRecord) -> Option<(Uuid, u32)> {

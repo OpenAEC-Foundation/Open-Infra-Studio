@@ -173,10 +173,10 @@ impl Workbench {
         run: impl FnOnce(&mut app::App, &mut Option<String>),
     ) {
         let tab = target.as_ref().map(|target| target.tab_id);
-        crate::bridge::with_workbench_document(target, site, || {
+        crate::gis::crs::Placement::for_interactive_step(|| crate::bridge::with_workbench_document(target, site, || {
             let app = self.drawings.entry(tab).or_insert_with(app::App::new);
             run(app, &mut self.civiel_offsets);
-        });
+        }));
     }
 
     fn with_document_ui(

@@ -1,0 +1,17 @@
+{
+  "kind": "gully",
+  "revision": 1,
+  "name": {"en": "Gully", "nl": "Kolk", "fr": "Avaloir", "de": "Straßenablauf", "es": "Sumidero"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "gully_type": {"type": "term", "terms": ["road_gully", "kerb_inlet", "grated_inlet", "combined", "slot_drain", "soakaway"], "names": {"en": {"road_gully": "road gully", "kerb_inlet": "kerb inlet", "grated_inlet": "grated inlet", "combined": "combined inlet", "slot_drain": "slot drain", "soakaway": "soakaway"}, "nl": {"road_gully": "straatkolk", "kerb_inlet": "trottoirkolk", "grated_inlet": "roosterkolk", "combined": "combikolk", "slot_drain": "lijngoot", "soakaway": "infiltratiekolk"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "inlet", "pit", "structure"]]},
+    "grate_level": {"quantity": "elevation", "name": {"en": "Grate level", "nl": "Roosterhoogte"}, "words": [["grate", "rooster", "grille", "rost", "rejilla", "cover", "lid", "rim", "top", "surface"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "defined": {"en": "Level of the top of the grate"}},
+    "depth": {"quantity": "length", "name": {"en": "Depth", "nl": "Diepte"}, "words": [["depth", "diepte", "profondeur", "tiefe", "profundidad"]], "defined": {"en": "Depth from the grate down to the bottom of the gully pot"}, "plausible": [0.2, 15.0]},
+    "outlet_diameter": {"quantity": "length", "name": {"en": "Outlet diameter", "nl": "Diameter aansluitleiding"}, "words": [["outlet", "connection", "aansluiting", "lead", "sortie"], ["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "nominal", "nomdia", "pipesize", "bore", "size"]], "plausible": [0.05, 1.0], "possible": [0.005, 5.0]}
+  },
+  "plan": [],
+  "section": {"recipe": "mark", "level": "grate_level", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["gully_type", "status"]}],
+  "ifc": {"class": "IfcWasteTerminal", "predefined": "GULLYSUMP", "body": "mark"}
+}

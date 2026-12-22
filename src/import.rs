@@ -40,6 +40,11 @@ impl MapDestination {
         Self { layer, former, group: format!("XYZ-{}", server.name), owner: None }
     }
 
+    fn named(name: &str, group: String) -> Self {
+        let (layer, former) = bridge::map_layer("GIS", name);
+        Self { layer, former, group, owner: None }
+    }
+
     fn reserve(&mut self) -> Result<(), String> {
         if let Some(key) = &self.owner {
             self.layer = bridge::combination_layer(&self.layer, key, true)?;
@@ -105,6 +110,36 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let layer_name = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(with_note(xyz_summary(site, server, &layer_name, &placed), &placement, site))
+}
+
+pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
+    let t = target()?;
+    let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
+    let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
+    let span = images.iter().fold(first.bbox, |b, i| [b[0].min(i.bbox[0]), b[1].min(i.bbox[1]), b[2].max(i.bbox[2]), b[3].max(i.bbox[3])]);
+    let pixel = ((first.bbox[2] - first.bbox[0]) / f64::from(first.px[0])).max(site.height / 800.0);
+    let gap = (span[2] - span[0]) * 0.02;
+    let mut top = span[3];
+    let legend_images: Vec<raster::PlacedImage> = legends.iter().map(|(path, px)| {
+        let bbox = [span[2] + gap, top - f64::from(px[1]) * pixel, span[2] + gap + f64::from(px[0]) * pixel, top];
+        top = bbox[1] - gap;
+        raster::PlacedImage { path: path.clone(), bbox, px: *px }
+    }).collect();
+    let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
+    let label = format!("GIS {name}");
+    let text_m = (span[3] - span[1]) / 60.0;
+    let layer = bridge::with_import_undo(&label, || {
+        destination.reserve()?;
+        let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
+        entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
+        let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
+        entities.push(emit::text(at, &form.attribution, text_m * t.unit_factor, 0.0, &destination.layer, None));
+        bridge::add_imported_map(&label, &destination.group, entities)?;
+        Ok(destination.layer.clone())
+    })?;
+    bridge::zoom_extents();
+    let rest = format!("{name} {} {layer} ({}).", crate::lang::tr("op laag", "on layer"), form.attribution);
+    Ok(with_note(map_summary(site, false, first, &rest), placement, site))
 }
 
 pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site) -> String {
@@ -206,7 +241,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
     match server.kind {
         ServerKind::Xyz => {
             let resolution = match resolution {
-                Some(r) => r,
+                Some(r) => site.metres_to_crs(r),
                 None => raster::xyz_map_resolution(site, server)?,
             };
             xyz(site, server, &RasterOptions { resolution, format: "image/png".into(), confirmed_large: false }, 0, progress)
@@ -249,7 +284,7 @@ pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLay
     match given {
         Some(res) => {
             crs::ensure(&raster::request_crs(layer, &site.crs))?;
-            raster::wms_fit(site, layer, res)
+            raster::wms_fit(site, layer, site.metres_to_crs(res))
         }
         None => raster::wms_map_resolution(site, caps, layer),
     }
@@ -291,7 +326,8 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
     let t = target()?;
     let f = t.unit_factor;
     let p = site.to_drawing([site.origin_e, site.origin_n], f);
-    let r = (site.width.max(site.height) / 100.0).clamp(0.5, 25.0) * f;
+    let [width, height] = site.drawing_size_in_metres();
+    let r = (width.max(height) / 100.0).clamp(0.5, 25.0) * f;
     let layer = "GIS-BASISPUNT";
     let mut ents = vec![
         EntityType::Line(Line::from_points(Vector3::new(p[0] - 2.0 * r, p[1], 0.0), Vector3::new(p[0] + 2.0 * r, p[1], 0.0))),
@@ -373,7 +409,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
         Dataset::Raster { server } => {
             let srv = servers::find(server).ok_or_else(|| format!("server {server} onbekend"))?;
             if *server == "pdok-luchtfoto" {
-                return prepare_aerial_wms(site, &srv, Photo::Pdok.finest(), progress);
+                return prepare_aerial_wms(site, &srv, site.metres_to_crs(Photo::Pdok.finest()), progress);
             }
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: raster::xyz_map_resolution(site, &srv)?, format: "image/png".into(), confirmed_large: false };
@@ -443,7 +479,7 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
 
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let srv = servers::find(id).ok_or_else(|| format!("server {id} onbekend (zie de serverlijst in het werkvenster)"))?;
-    let given = res.map(|r| r.max(site.width.max(site.height) / 4096.0));
+    let given = res.map(|r| site.metres_to_crs(r).max(site.width.max(site.height) / 4096.0));
     match srv.kind {
         ServerKind::Xyz => {
             let resolution = match given {
@@ -477,7 +513,7 @@ pub(crate) fn prepare_aerial(site: &Site, progress: &dyn Fn(String)) -> Result<P
         return prepare_dataset(site, &Dataset::Raster { server: "pdok-luchtfoto" }, progress);
     }
     let srv = servers::find("eox-s2-wms").ok_or("server eox-s2-wms onbekend")?;
-    let resolution = (site.width.max(site.height) / 2048.0).max(5.0);
+    let resolution = (site.width.max(site.height) / 2048.0).max(site.metres_to_crs(5.0));
     prepare_aerial_wms(site, &srv, resolution, progress)
 }
 
@@ -499,9 +535,6 @@ mod import_layer_tests {
 
     impl PluginRequestSender for Drawing {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
-            if let Q::RemoveEntities { handles } = req {
-                return Ok(A::Bools(handles.into_iter().map(|handle| matches!(self.request(Q::RemoveEntity { handle }), Ok(A::Bool(true)))).collect()));
-            }
             let mut doc = self.0.lock().unwrap();
             Ok(match req {
                 Q::AddLayer(config) => {
@@ -531,6 +564,7 @@ mod import_layer_tests {
                     }
                 }
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
+                Q::RemoveEntities { handles } => A::Bools(handles.into_iter().map(|h| doc.remove_entity(h).is_some()).collect()),
                 Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
                 Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),

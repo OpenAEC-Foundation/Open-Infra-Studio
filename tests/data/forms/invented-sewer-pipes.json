@@ -1,0 +1,64 @@
+{
+  "form": 1,
+  "id": "invented-sewer-pipes",
+  "revision": 1,
+  "name": {"en": "Invented sewer pipes"},
+  "provider": "Open Infra Studio tests",
+  "subject": "utilities",
+  "attribution": "Invented test data",
+  "use_answered_by": "the tester who invented this data",
+  "technique": "arcgis_layer",
+  "url": "https://example.invalid/arcgis/rest/services/Invented/MapServer",
+  "layers": [{"name": "17"}],
+  "limits": {"page_size": 10000},
+  "delivery": "objects",
+  "meaning": {
+    "kind": "sewer_pipe",
+    "identifier": ["id"],
+    "status": {"field": "status", "map": {"A- actual": "existing", "N- not in use": "disused"}},
+    "start": "first_vertex",
+    "properties": {
+      "invert_start": {"from": "invert_level_upstream", "unit": "m", "datum": "EPSG:5711", "missing": [-99.9, -99.89999]},
+      "invert_end": {"from": "invert_level_downstream", "unit": "m", "datum": "EPSG:5711", "missing": [-99.9, -99.89999]},
+      "diameter": {"from": "size_height", "unit": "mm"},
+      "material": {"from": "pipe_material", "missing": ["unknown"], "map": {
+        "AC": "asbestos_cement",
+        "PVC": "pvc",
+        "RC": "reinforced_concrete",
+        "VC": "vitrified_clay"
+      }},
+      "system": {"value": "foul"}
+    },
+    "relations": {"from": "us_manhole_info", "to": "ds_manhole_info"},
+    "evidence": {
+      "kind": {"says": "Invented sewer pipes", "at": "layer"},
+      "identifier": {"says": "ID", "at": "field id"},
+      "status": {"says": "Status", "at": "field status"},
+      "start": {"says": "Each pipe is drawn from its upstream manhole to its downstream manhole.", "at": "layer"},
+      "properties.invert_start": {"says": "U/S Invert", "at": "field invert_level_upstream"},
+      "properties.invert_end": {"says": "D/S Invert", "at": "field invert_level_downstream"},
+      "properties.diameter": {"says": "Nominal Size", "at": "field size_height"},
+      "properties.material": {"says": "Material", "at": "field pipe_material"},
+      "properties.material.missing": {"says": "unknown", "at": "field pipe_material"},
+      "properties.invert_start.missing": {"says": "-99.9", "at": "field invert_level_upstream"},
+      "properties.invert_end.missing": {"says": "-99.9", "at": "field invert_level_downstream"},
+      "properties.system": {"says": "Invented sewer pipes", "at": "layer"},
+      "relations.from": {"says": "U/S Manhole", "at": "field us_manhole_info"},
+      "relations.to": {"says": "D/S Manhole", "at": "field ds_manhole_info"}
+    }
+  },
+  "check": {
+    "expect": {
+      "count": [3, 3],
+      "values": [
+        {"id": "P01036", "property": "invert_start", "equals": {"unknown": "sentinel"}},
+        {"id": "P01036", "property": "invert_end", "equals": {"unknown": "sentinel"}},
+        {"id": "P01025", "property": "invert_start", "equals": {"unknown": "sentinel"}},
+        {"id": "P01025", "property": "invert_end", "equals": {"unknown": "unproven"}},
+        {"id": "P01018", "property": "invert_start", "equals": {"unknown": "unproven"}},
+        {"id": "P01018", "property": "diameter", "equals": {"unknown": "unproven"}},
+        {"id": "P01018", "property": "material", "equals": "reinforced_concrete"}
+      ]
+    }
+  }
+}

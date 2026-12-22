@@ -1,0 +1,400 @@
+use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType, TextHorizontalAlignment};
+use ocs_plugin_api::host::codec::{EntityType, Vector2};
+use uuid::Uuid;
+
+use super::{Looks, View};
+use crate::gis::crs::XY;
+use crate::nlcs::LayerSpec;
+use crate::things::kinds::{Footprint, Kind, Plan, Unit};
+use crate::things::record::{Status, Value};
+use crate::identity::Marks;
+use crate::things::shape::Ring;
+use ocs_plugin_api::host::codec::Handle;
+
+pub enum Placed {
+    Point { at: XY, radius: f64 },
+    Lines(Vec<Vec<XY>>),
+    Areas(Vec<Vec<Vec<XY>>>),
+}
+
+pub struct Drawn {
+    pub layer: LayerSpec,
+    pub entity: EntityType,
+}
+
+pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language: &str) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    let (mut asked, mut known) = (0, 0);
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('}') else { break };
+        let inner = &rest[open + 1..open + close];
+        let (name, unit) = match inner.split_once(':') {
+            Some((n, u)) => (n, Unit::parse(u)),
+            None => (inner, None),
+        };
+        let found = value(name);
+        asked += 1;
+        known += usize::from(!matches!(found, Value::Table(_) | Value::Unknown(_)));
+        out.push_str(&match found {
+            Value::Number(n) => super::number(n / unit.map_or(1.0, Unit::to_si), language),
+            Value::Elevation(e) => super::number(e.metres() / unit.map_or(1.0, Unit::to_si), language),
+            Value::Text(t) => t,
+            Value::Term(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, language)),
+            Value::Table(_) | Value::Unknown(_) => "?".into(),
+        });
+        rest = &rest[open + close + 1..];
+    }
+    if asked > 0 && known == 0 {
+        return String::new();
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn angle(value: Value) -> Option<f64> {
+    match value {
+        Value::Number(a) => Some(a),
+        _ => None,
+    }
+}
+
+fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
+    let mut words = text(kind, template, value, looks.language);
+    if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
+        words = format!("{words} ({})", looks.status_word(status)).trim().to_string();
+    }
+    if words.is_empty() {
+        return None;
+    }
+    let turn = rotation.and_then(|r| angle(value(r)));
+    let (at, rotation, left) = match placed {
+        Placed::Point { at, radius } => match turn {
+            Some(a) => (*at, crate::emit::readable(a), false),
+            None => ([at[0] + radius + height * 0.5, at[1]], 0.0, true),
+        },
+        Placed::Lines(lines) => {
+            let longest = lines.iter().max_by(|a, b| length(a).total_cmp(&length(b)))?;
+            let (mid, a) = crate::emit::label_spot(longest)?;
+            let r = crate::emit::readable(a);
+            let lift = height * 0.8;
+            ([mid[0] - r.sin() * lift, mid[1] + r.cos() * lift], r, false)
+        }
+        Placed::Areas(polygons) => {
+            let rings = polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?;
+            (crate::plannen::label_point(rings)?, turn.map_or(0.0, crate::emit::readable), false)
+        }
+    };
+    let mut e = crate::emit::text(at, &words, height, rotation, &layer.name, None);
+    if let (true, EntityType::Text(t)) = (left, &mut e) {
+        t.horizontal_alignment = TextHorizontalAlignment::Left;
+    }
+    Some(e)
+}
+
+pub fn spot(e: &EntityType) -> Option<XY> {
+    match e {
+        EntityType::Text(t) => {
+            let p = t.alignment_point.unwrap_or(t.insertion_point);
+            Some([p.x, p.y])
+        }
+        _ => None,
+    }
+}
+
+pub fn placed_of(parts: &[(u32, Option<Ring>, EntityType)]) -> Option<Placed> {
+    let points = |e: &EntityType| match e {
+        EntityType::LwPolyline(p) => Some(p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect::<Vec<XY>>()),
+        EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
+        _ => None,
+    };
+    match parts.first()? {
+        (_, _, EntityType::Circle(c)) => Some(Placed::Point { at: [c.center.x, c.center.y], radius: c.radius }),
+        (_, _, EntityType::Point(p)) => Some(Placed::Point { at: [p.location.x, p.location.y], radius: 0.0 }),
+        (_, None, _) => Some(Placed::Lines(parts.iter().filter_map(|(_, _, e)| points(e)).collect())),
+        (_, Some(_), _) => {
+            let mut polygons: Vec<(u32, Vec<Vec<XY>>)> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).filter_map(|(part, _, e)| Some((*part, vec![points(e)?]))).collect();
+            for (_, ring, e) in parts {
+                if let (Some(Ring::Hole(of)), Some(pts)) = (ring, points(e)) {
+                    if let Some((_, rings)) = polygons.iter_mut().find(|(part, _)| part == of) {
+                        rings.push(pts);
+                    }
+                }
+            }
+            Some(Placed::Areas(polygons.into_iter().map(|(_, rings)| rings).collect()))
+        }
+    }
+}
+
+fn length(line: &[XY]) -> f64 {
+    line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+fn area(ring: &[XY]) -> f64 {
+    let n = ring.len();
+    (0..n).map(|i| ring[i][0] * ring[(i + 1) % n][1] - ring[(i + 1) % n][0] * ring[i][1]).sum::<f64>().abs() / 2.0
+}
+
+pub(crate) fn hatch(rings: &[Vec<XY>], spacing: f64, layer: &str) -> EntityType {
+    let angle = std::f64::consts::FRAC_PI_4;
+    let mut pattern = HatchPattern::new("OPEN_INFRA");
+    pattern.add_line(HatchPatternLine {
+        angle,
+        base_point: Vector2::new(rings[0][0][0], rings[0][0][1]),
+        offset: Vector2::new(-angle.sin() * spacing, angle.cos() * spacing),
+        dash_lengths: vec![],
+    });
+    let mut h = Hatch::with_pattern(pattern);
+    h.pattern_type = HatchPatternType::UserDefined;
+    for (i, ring) in rings.iter().enumerate() {
+        let mut path = if i == 0 { BoundaryPath::external() } else { BoundaryPath::new() };
+        path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(ring.iter().map(|p| Vector2::new(p[0], p[1])).collect(), true)));
+        h.paths.push(path);
+    }
+    let mut e = EntityType::Hatch(Box::new(h));
+    e.common_mut().layer = layer.into();
+    e
+}
+
+const OUTLINE: &str = "outline";
+
+pub fn followed(tag: &str) -> bool {
+    matches!(tag, "label" | "hatch" | OUTLINE)
+}
+
+pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
+    let term = |p: &str| match value(p) {
+        Value::Term(t) => Some(t),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for recipe in &kind.plan {
+        match recipe {
+            Plan::Label { text, rotation } => {
+                let look = looks.look(&kind.kind, View::Label, status, &term);
+                let height = looks.paper(look.paper);
+                if let Some(mut e) = label(kind, text, rotation.as_deref(), looks, placed, &look.layer, height, value, status) {
+                    let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
+                    e.common_mut().extended_data.add_record(crate::identity::label_view(id, record, &marks));
+                    out.push(Drawn { layer: look.layer, entity: e });
+                }
+            }
+            Plan::Outline => {
+                let (Placed::Point { at, .. }, Some(footprint)) = (placed, kind.footprint(value)) else { continue };
+                let look = looks.look(&kind.kind, View::Shape, status, &term);
+                let f = looks.unit_factor;
+                let mut e = match footprint {
+                    Footprint::Round { diameter } => crate::emit::marker(*at, &look.layer.name, diameter / 2.0 * f, None),
+                    rectangle @ Footprint::Rectangle { .. } => crate::emit::polyline(&rectangle.corners(*at, f).unwrap_or_default(), true, false, &look.layer.name, 1.0, None),
+                };
+                e.common_mut().extended_data.add_record(crate::identity::thing_view(id, OUTLINE, record));
+                out.push(Drawn { layer: look.layer, entity: e });
+            }
+            Plan::Hatch => {
+                let Placed::Areas(polygons) = placed else { continue };
+                let look = looks.look(&kind.kind, View::Hatch, status, &term);
+                let spacing = looks.paper(look.paper);
+                for rings in polygons {
+                    let mut e = hatch(rings, spacing, &look.layer.name);
+                    e.common_mut().extended_data.add_record(crate::identity::thing_view(id, "hatch", record));
+                    out.push(Drawn { layer: look.layer.clone(), entity: e });
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn anchor(placed: &Placed) -> Option<XY> {
+    match placed {
+        Placed::Point { at, .. } => Some(*at),
+        Placed::Lines(lines) => crate::emit::label_spot(lines.iter().max_by(|a, b| length(a).total_cmp(&length(b)))?).map(|(mid, _)| mid),
+        Placed::Areas(polygons) => crate::plannen::label_point(polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?),
+    }
+}
+
+#[derive(Default)]
+pub struct Followed {
+    pub update: Vec<EntityType>,
+    pub add: Vec<EntityType>,
+    pub remove: Vec<Handle>,
+    pub layers: Vec<LayerSpec>,
+}
+
+impl Followed {
+    pub fn is_empty(&self) -> bool {
+        self.update.is_empty() && self.add.is_empty() && self.remove.is_empty()
+    }
+}
+
+fn near(a: XY, b: XY) -> bool {
+    (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-6
+}
+
+fn plus(a: XY, b: XY, c: XY) -> XY {
+    [a[0] + b[0] - c[0], a[1] + b[1] - c[1]]
+}
+
+fn same_label(a: &EntityType, b: &EntityType) -> bool {
+    let (EntityType::Text(x), EntityType::Text(y)) = (a, b) else { return false };
+    let marks = |e: &EntityType| crate::identity::marks_of(e).map(|m| (m.at, m.of, m.hand));
+    spot(a).zip(spot(b)).is_some_and(|(p, q)| near(p, q)) && x.value == y.value && x.common.layer.eq_ignore_ascii_case(&y.common.layer) && (x.rotation - y.rotation).abs() < 1e-9 && (x.height - y.height).abs() < 1e-9 && x.horizontal_alignment == y.horizontal_alignment && marks(a) == marks(b)
+}
+
+pub(super) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
+    let mut n = made.clone();
+    let ids = n.common().extended_data.get_record(crate::identity::APP).cloned();
+    let layer = n.common().layer.clone();
+    *n.common_mut() = old.common().clone();
+    n.common_mut().layer = layer;
+    if let Some(ids) = ids {
+        n.common_mut().extended_data.upsert_record(ids);
+    }
+    n
+}
+
+fn moved(old: &EntityType, made: &EntityType, to: XY, marks: &Marks, id: Uuid) -> EntityType {
+    let mut n = old.clone();
+    let record = crate::identity::view_record_of(old).unwrap_or_default();
+    if let (EntityType::Text(t), EntityType::Text(m)) = (&mut n, made) {
+        let from = spot(old).unwrap_or(to);
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        t.insertion_point.x += dx;
+        t.insertion_point.y += dy;
+        if let Some(a) = t.alignment_point.as_mut() {
+            a.x += dx;
+            a.y += dy;
+        }
+        t.value = m.value.clone();
+        t.common.layer = m.common.layer.clone();
+    }
+    n.common_mut().extended_data.upsert_record(crate::identity::label_view(id, record, marks));
+    n
+}
+
+fn first_corner(placed: &Placed) -> Option<XY> {
+    let Placed::Areas(polygons) = placed else { return None };
+    polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?.first()?.first().copied()
+}
+
+fn hatch_corner(e: &EntityType) -> Option<XY> {
+    let EntityType::Hatch(h) = e else { return None };
+    match h.paths.first()?.edges.first()? {
+        BoundaryEdge::Polyline(p) => p.vertices.first().map(|v| [v.x, v.y]),
+        _ => None,
+    }
+}
+
+pub fn went_with(view: &EntityType, placed: &Placed) -> bool {
+    match view {
+        EntityType::Text(_) => {
+            let (Some(m), Some(p), Some(a)) = (crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
+            !near(a, m.of) && near(plus(p, m.of, a), m.at)
+        }
+        _ => hatch_corner(view).zip(first_corner(placed)).is_some_and(|(p, q)| near(p, q)),
+    }
+}
+
+pub fn twin(view: &EntityType, shown: &[EntityType], placed: &Placed) -> bool {
+    let (EntityType::Text(_), Some(m), Some(p), Some(a)) = (view, crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
+    let record = crate::identity::view_record_of(view);
+    near(a, m.of) && near(p, m.at) && shown.iter().any(|o| o.common().handle.value() < view.common().handle.value() && crate::identity::view_record_of(o) == record && spot(o).is_some_and(|q| near(p, q)))
+}
+
+pub fn handed_over(view: &EntityType, to: Uuid, placed: &Placed) -> EntityType {
+    let mut n = view.clone();
+    match (crate::identity::marks_of(view), spot(view), anchor(placed)) {
+        (Some(m), Some(p), Some(a)) => {
+            let record = crate::identity::view_record_of(view).unwrap_or_default();
+            n.common_mut().extended_data.upsert_record(crate::identity::label_view(to, record, &Marks { at: p, of: a, hand: m.hand }));
+        }
+        _ => crate::identity::renamed(&mut n, to),
+    }
+    n
+}
+
+pub fn follow(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, shapes: &[(u32, Option<Ring>, EntityType)], shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
+    follow_placed(kind, looks, id, status, value, placed_of(shapes).as_ref(), shown, together)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, placed: Option<&Placed>, shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
+    let mut out = Followed::default();
+    let Some(record) = shown.iter().find_map(crate::identity::view_record_of) else { return out };
+    let Some(placed) = placed else {
+        out.remove = shown.iter().map(|v| v.common().handle).collect();
+        return out;
+    };
+    let fresh = views(kind, looks, id, record, status, placed, value);
+    let a = anchor(placed).unwrap_or_default();
+    let (labels, hatches): (Vec<Drawn>, Vec<Drawn>) = fresh.into_iter().partition(|d| matches!(d.entity, EntityType::Text(_)));
+    let mut hatches = hatches.into_iter();
+    for v in shown {
+        let Some((_, tag)) = crate::identity::view_of(v) else { continue };
+        let (n, layer) = match tag.as_str() {
+            "label" => {
+                let Some(made) = labels.first() else {
+                    let mut n = v.clone();
+                    if let EntityType::Text(t) = &mut n {
+                        t.value.clear();
+                    }
+                    if n != *v {
+                        out.update.push(n);
+                    }
+                    continue;
+                };
+                let rule = spot(&made.entity).unwrap_or(a);
+                let n = match (crate::identity::marks_of(v), spot(v)) {
+                    (Some(m), Some(p)) => {
+                        let (to, by_rule) = if near(p, m.at) {
+                            if m.hand { (plus(a, m.at, m.of), false) } else { (rule, true) }
+                        } else if together(v.common().handle) || near(plus(p, m.of, a), m.at) {
+                            (p, false)
+                        } else {
+                            (plus(a, p, m.of), false)
+                        };
+                        if by_rule || near(to, rule) {
+                            dressed(&made.entity, v)
+                        } else {
+                            moved(v, &made.entity, to, &Marks { at: to, of: a, hand: true }, id)
+                        }
+                    }
+                    _ => {
+                        let mut n = v.clone();
+                        if let (EntityType::Text(t), EntityType::Text(m)) = (&mut n, &made.entity) {
+                            t.value = m.value.clone();
+                            t.common.layer = m.common.layer.clone();
+                        }
+                        n
+                    }
+                };
+                if same_label(&n, v) {
+                    continue;
+                }
+                (n, made.layer.clone())
+            }
+            "hatch" | OUTLINE => {
+                let Some(made) = hatches.next() else {
+                    out.remove.push(v.common().handle);
+                    continue;
+                };
+                if crate::bridge::geometry_print(&made.entity) == crate::bridge::geometry_print(v) && made.entity.common().layer.eq_ignore_ascii_case(&v.common().layer) {
+                    continue;
+                }
+                (dressed(&made.entity, v), made.layer)
+            }
+            _ => continue,
+        };
+        if !n.common().layer.eq_ignore_ascii_case(&v.common().layer) {
+            out.layers.push(layer);
+        }
+        out.update.push(n);
+    }
+    for h in hatches {
+        out.layers.push(h.layer);
+        out.add.push(h.entity);
+    }
+    out
+}

@@ -44,7 +44,7 @@ const STRIP: f64 = 185.0;
 const TITLE_H: f64 = 88.0;
 
 pub fn paper_for(site: &Site, scale: f64) -> (&'static str, f64, f64) {
-    let (w, h) = (site.width * 1000.0 / scale, site.height * 1000.0 / scale);
+    let [w, h] = site.drawing_size_in_metres().map(|m| m * 1000.0 / scale);
     PAPERS.iter().copied().find(|(_, pw, ph)| map_area(*pw, *ph).fits(w, h)).unwrap_or(PAPERS[PAPERS.len() - 1])
 }
 

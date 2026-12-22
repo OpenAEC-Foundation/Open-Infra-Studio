@@ -1,0 +1,930 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::lang::tr;
+
+const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
+const SUM_TOLERANCE_M: f64 = 0.01;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Point,
+    Line,
+    Area,
+    Surface,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Quantity {
+    Length,
+    Elevation,
+    Area,
+    Angle,
+    Number,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueType {
+    Number,
+    Text,
+    Term,
+    Table,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Unit {
+    #[serde(rename = "m")]
+    Metre,
+    #[serde(rename = "cm")]
+    Centimetre,
+    #[serde(rename = "mm")]
+    Millimetre,
+    #[serde(rename = "km")]
+    Kilometre,
+    #[serde(rename = "ft")]
+    Foot,
+    #[serde(rename = "us-ft")]
+    UsSurveyFoot,
+    #[serde(rename = "m2")]
+    SquareMetre,
+    #[serde(rename = "ha")]
+    Hectare,
+    #[serde(rename = "ft2")]
+    SquareFoot,
+    #[serde(rename = "deg")]
+    Degree,
+    #[serde(rename = "gon")]
+    Gon,
+    #[serde(rename = "rad")]
+    Radian,
+    #[serde(rename = "1")]
+    One,
+    #[serde(rename = "%")]
+    Percent,
+}
+
+impl Unit {
+    pub fn to_si(self) -> f64 {
+        match self {
+            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::One => 1.0,
+            Unit::Centimetre | Unit::Percent => 0.01,
+            Unit::Millimetre => 0.001,
+            Unit::Kilometre => 1000.0,
+            Unit::Foot => 0.3048,
+            Unit::UsSurveyFoot => 1200.0 / 3937.0,
+            Unit::Hectare => 10_000.0,
+            Unit::SquareFoot => 0.3048 * 0.3048,
+            Unit::Degree => std::f64::consts::PI / 180.0,
+            Unit::Gon => std::f64::consts::PI / 200.0,
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Unit> {
+        serde_json::from_value(serde_json::Value::String(text.to_owned())).ok()
+    }
+}
+
+impl Quantity {
+    pub fn units(self) -> String {
+        const ALL: [Unit; 14] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
+        ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn accepts(self, unit: Unit) -> bool {
+        use Unit::*;
+        match self {
+            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Foot | UsSurveyFoot),
+            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot),
+            Quantity::Angle => matches!(unit, Degree | Gon | Radian),
+            Quantity::Number => matches!(unit, One | Percent),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LineEnd {
+    Start,
+    End,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Property {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<Quantity>,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub value_type: Option<ValueType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub columns: BTreeMap<String, Property>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sum_of: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<(String, f64)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub name: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub against: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<LineEnd>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub defined: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plausible: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub possible: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<AtLeast>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AtLeast {
+    pub of: String,
+    pub times: f64,
+    pub power: f64,
+    pub ground: BTreeMap<String, String>,
+}
+
+impl AtLeast {
+    pub fn least(&self, of: f64) -> f64 {
+        self.times * of.powf(self.power)
+    }
+}
+
+impl Property {
+    pub fn value_type(&self) -> ValueType {
+        self.value_type.unwrap_or(ValueType::Number)
+    }
+
+    pub fn term_name(&self, term: &str, language: &str) -> String {
+        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().unwrap_or_else(|| term.replace('_', " "))
+    }
+
+    pub fn called(&self, id: &str, language: &str) -> String {
+        called(&self.name, id, language)
+    }
+
+    pub fn groups(&self, id: &str) -> Vec<Vec<String>> {
+        groups(&self.words, id)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub name: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<LineEnd>,
+}
+
+impl Role {
+    pub fn called(&self, id: &str, language: &str) -> String {
+        called(&self.name, id, language)
+    }
+
+    pub fn groups(&self, id: &str) -> Vec<Vec<String>> {
+        groups(&self.words, id)
+    }
+}
+
+fn called(names: &BTreeMap<String, String>, id: &str, language: &str) -> String {
+    names.get(language).or_else(|| names.get("en")).cloned().unwrap_or_else(|| {
+        let text = id.replace('_', " ");
+        let mut chars = text.chars();
+        chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    })
+}
+
+fn groups(words: &[Vec<String>], id: &str) -> Vec<Vec<String>> {
+    if words.is_empty() {
+        id.split('_').filter(|p| !p.is_empty()).map(|p| vec![p.to_owned()]).collect()
+    } else {
+        words.to_vec()
+    }
+}
+
+pub fn tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut last_lower = false;
+    for c in text.chars() {
+        let folded: String = match c {
+            'à' | 'á' | 'â' | 'ä' | 'å' | 'ã' => "a".into(),
+            'è' | 'é' | 'ê' | 'ë' => "e".into(),
+            'ì' | 'í' | 'î' | 'ï' => "i".into(),
+            'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ø' => "o".into(),
+            'ù' | 'ú' | 'û' | 'ü' => "u".into(),
+            'ç' => "c".into(),
+            'ñ' => "n".into(),
+            'ß' => "ss".into(),
+            'æ' => "ae".into(),
+            c => c.to_lowercase().collect(),
+        };
+        let boundary = !c.is_alphanumeric() || (c.is_uppercase() && last_lower);
+        if boundary && !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        if c.is_alphanumeric() {
+            word.push_str(&folded);
+        }
+        last_lower = c.is_lowercase();
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+fn plain_words(words: &[Vec<String>], against: &[String]) -> bool {
+    words.iter().all(|g| !g.is_empty()) && words.iter().flatten().chain(against).all(|w| tokens(w) == [w.clone()])
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BindEntity {
+    Circle,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub half_of: String,
+    pub placeholder: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Bind {
+    pub entity: BindEntity,
+    pub radius: Binding,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "recipe", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Plan {
+    Label {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<String>,
+    },
+    Hatch,
+    Outline,
+}
+
+pub const ROUND: &str = "round";
+pub const SQUARE: &str = "square";
+pub const RECTANGULAR: &str = "rectangular";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Footprint {
+    Round { diameter: f64 },
+    Rectangle { width: f64, length: f64, along: Option<f64> },
+}
+
+impl Footprint {
+    pub fn across(&self) -> f64 {
+        match self {
+            Footprint::Round { diameter } => *diameter,
+            Footprint::Rectangle { width, .. } => *width,
+        }
+    }
+
+    pub fn corners(&self, at: [f64; 2], scale: f64) -> Option<Vec<[f64; 2]>> {
+        let Footprint::Rectangle { width, length, along } = *self else { return None };
+        let (sin, cos) = along.unwrap_or(std::f64::consts::FRAC_PI_2).sin_cos();
+        let (l, w) = (length / 2.0 * scale, width / 2.0 * scale);
+        let corner = |a: f64, b: f64| [at[0] + a * l * cos - b * w * sin, at[1] + a * l * sin + b * w * cos];
+        Some(vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)])
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "recipe", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Section {
+    PointVertical {
+        top: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bottom: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crown: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Base>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<String>,
+    },
+    AreaExtrusion {
+        bottom: String,
+        top: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Base>,
+    },
+    LineCircle {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<[String; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cover: Option<String>,
+        size: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Base>,
+    },
+    LineBox {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bottom: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        top: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Base>,
+    },
+    Mark {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<Base>,
+    },
+}
+
+impl Section {
+    pub fn body(&self) -> Body {
+        match self {
+            Section::PointVertical { .. } => Body::PointVertical,
+            Section::AreaExtrusion { .. } => Body::AreaExtrusion,
+            Section::LineCircle { .. } => Body::LineCircle,
+            Section::LineBox { .. } => Body::LineBox,
+            Section::Mark { .. } => Body::Mark,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Base {
+    ExistingGround,
+    UnderExistingGround,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Body {
+    PointVertical,
+    AreaExtrusion,
+    LineCircle,
+    LineBox,
+    Mark,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Measure {
+    Plan,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Count {
+    Count {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by: Vec<String>,
+    },
+    Length {
+        measure: Measure,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by: Vec<String>,
+    },
+    Area {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc {
+    pub class: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predefined: Option<String>,
+    pub body: Body,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pset: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Kind {
+    pub kind: String,
+    pub revision: u32,
+    pub name: BTreeMap<String, String>,
+    pub shape: Shape,
+    pub properties: BTreeMap<String, Property>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub relations: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<Bind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<Section>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub count: Vec<Count>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ifc: Option<Ifc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<crate::sources::form::Subject>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub roles: BTreeMap<String, Role>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub geometry_defined: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_at_area: bool,
+}
+
+pub fn token(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && text.as_bytes()[0].is_ascii_lowercase()
+}
+
+pub fn placeholders(template: &str) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut found = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find(['{', '}']) {
+        if rest.as_bytes()[open] == b'}' {
+            return Err(format!("{template} · {}", tr("losse }", "stray }")));
+        }
+        let after = &rest[open + 1..];
+        let close = after.find('}').ok_or_else(|| format!("{template} · {}", tr("{ zonder }", "{ without }")))?;
+        let inner = &after[..close];
+        if inner.contains('{') || inner.trim().is_empty() {
+            return Err(format!("{template} · {}", tr("lege of geneste {}", "empty or nested {}")));
+        }
+        let (name, unit) = match inner.split_once(':') {
+            Some((name, unit)) => (name.to_owned(), Some(unit.to_owned())),
+            None => (inner.to_owned(), None),
+        };
+        found.push((name, unit));
+        rest = &after[close + 1..];
+    }
+    Ok(found)
+}
+
+fn fail(kind: &str, what: impl std::fmt::Display) -> String {
+    format!("{kind} · {what}")
+}
+
+impl Kind {
+    pub fn parse(json: &str) -> Result<Kind, String> {
+        let kind: Kind = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        kind.validate()?;
+        Ok(kind)
+    }
+
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.kind, self.revision)
+    }
+
+    pub fn property(&self, name: &str) -> Option<&Property> {
+        self.properties.get(name)
+    }
+
+    pub fn property_name(&self, name: &str, language: &str) -> String {
+        self.property(name).map_or_else(|| called(&BTreeMap::new(), name, language), |p| p.called(name, language))
+    }
+
+    fn quantity(&self, name: &str) -> Option<Quantity> {
+        self.property(name).and_then(|p| p.quantity)
+    }
+
+    fn need(&self, name: &str, allowed: &[Quantity]) -> Result<(), String> {
+        match self.quantity(name) {
+            Some(q) if allowed.contains(&q) => Ok(()),
+            _ => Err(fail(&self.id(), format!("{name} · {} {allowed:?}", tr("verwacht een eigenschap van soort", "expects a property of quantity")))),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let id = self.id();
+        if !token(&self.kind) || self.revision == 0 {
+            return Err(fail(&id, tr("Geef kind als kleine letters en revision vanaf 1.", "Give kind in lowercase and revision from 1.")));
+        }
+        if !self.name.get("en").is_some_and(|n| !n.trim().is_empty()) {
+            return Err(fail(&id, tr("Een Engelse naam is verplicht.", "An English name is required.")));
+        }
+        if self.properties.is_empty() {
+            return Err(fail(&id, tr("Een soort heeft eigenschappen.", "A kind has properties.")));
+        }
+        for (name, property) in &self.properties {
+            if !token(name) || name == "status" {
+                return Err(fail(&id, format!("{name} · {}", tr("ongeldige eigenschapsnaam", "invalid property name"))));
+            }
+            self.check_property(name, property, true)?;
+        }
+        for (role, target) in &self.relations {
+            if !token(role) || !token(target) {
+                return Err(fail(&id, format!("{role} → {target} · {}", tr("ongeldige relatie", "invalid relation"))));
+            }
+        }
+        for (role, said) in &self.roles {
+            if !self.relations.contains_key(role) || !plain_words(&said.words, &[]) {
+                return Err(fail(&id, format!("{role} · {}", tr("roles noemt een relatie uit relations, met woorden zoals tokens ze maken", "roles names a relation from relations, with words as tokens makes them"))));
+            }
+        }
+        let undefined = |d: &BTreeMap<String, String>| !d.is_empty() && !d.get("en").is_some_and(|t| !t.trim().is_empty());
+        if undefined(&self.geometry_defined) || self.properties.values().any(|p| undefined(&p.defined)) {
+            return Err(fail(&id, tr("Een definitie (defined, geometry_defined) heeft een Engelse tekst.", "A definition (defined, geometry_defined) has an English text.")));
+        }
+        if self.cut_at_area && (self.shape == Shape::Point || self.has_ends()) {
+            return Err(fail(&id, tr("Een punt, of een lijn met een begin en een eind, wordt niet afgesneden (cut_at_area).", "A point, or a line with a start and an end, is not cut (cut_at_area).")));
+        }
+        if self.has_ends() && self.shape != Shape::Line {
+            return Err(fail(&id, tr("Alleen een lijn heeft een begin en een eind (end).", "Only a line has a start and an end (end).")));
+        }
+        if let Some(bind) = &self.bind {
+            if self.shape != Shape::Point {
+                return Err(fail(&id, tr("Alleen een punt bindt een cirkel.", "Only a point binds a circle.")));
+            }
+            self.need(&bind.radius.half_of, &[Quantity::Length])?;
+            if !(bind.radius.placeholder.is_finite() && bind.radius.placeholder > 0.0) {
+                return Err(fail(&id, tr("placeholder moet groter dan 0 zijn.", "placeholder must be above 0.")));
+            }
+        }
+        for plan in &self.plan {
+            if let Plan::Label { text, rotation } = plan {
+                self.check_template(text)?;
+                if let Some(rotation) = rotation {
+                    self.need(rotation, &[Quantity::Angle])?;
+                }
+            }
+            if matches!(plan, Plan::Outline) && !matches!(&self.section, Some(Section::PointVertical { size, outline, .. }) if size.is_some() || outline.is_some()) {
+                return Err(fail(&id, tr("Een omtrek tekent de maat van een punt met point_vertical: size of outline.", "An outline draws the size of a point with point_vertical: size or outline.")));
+            }
+            if matches!(plan, Plan::Hatch) && self.shape != Shape::Area {
+                return Err(fail(&id, tr("Alleen een vlak krijgt een arcering.", "Only an area gets a hatch.")));
+            }
+        }
+        if let Some(section) = &self.section {
+            self.check_section(section)?;
+        }
+        for count in &self.count {
+            let by = match count {
+                Count::Count { by } => by,
+                Count::Length { by, .. } if self.shape == Shape::Line => by,
+                Count::Area { by } if self.shape == Shape::Area => by,
+                _ => return Err(fail(&id, tr("Deze telregel past niet bij de vorm.", "This count rule does not fit the shape."))),
+            };
+            for name in by {
+                if name != "status" && !self.property(name).is_some_and(|p| p.value_type() != ValueType::Table) {
+                    return Err(fail(&id, format!("{name} · {}", tr("onbekende eigenschap in by", "unknown property in by"))));
+                }
+            }
+        }
+        if let Some(ifc) = &self.ifc {
+            if !ifc.class.starts_with("Ifc") || !ifc.class.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(fail(&id, format!("{} · {}", ifc.class, tr("geen IFC-klasse", "not an IFC class"))));
+            }
+            if let Some(pset) = &ifc.pset {
+                if pset.is_empty() || pset.len() > 64 || !pset.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || pset.starts_with("Pset_") {
+                    return Err(fail(&id, format!("{pset} · {}", tr("geen eigen naam voor een eigenschappenset", "not an own name for a property set"))));
+                }
+            }
+            if self.section.as_ref().map(Section::body) != Some(ifc.body) {
+                return Err(fail(&id, tr("Het IFC-lichaam volgt de doorsnede van de soort.", "The IFC body follows the kind's section.")));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_property(&self, name: &str, property: &Property, top: bool) -> Result<(), String> {
+        let id = self.id();
+        let at = |what: &str| fail(&id, format!("{name} · {what}"));
+        let value_type = property.value_type();
+        if property.plausible.is_some_and(|[lo, hi]| property.quantity != Some(Quantity::Length) || !(lo > 0.0 && lo < hi && hi.is_finite())) {
+            return Err(at(tr("plausible geldt voor een lengte: [laagste, hoogste] in meters, boven 0.", "plausible is for a length: [lowest, highest] in metres, above 0.")));
+        }
+        if property.possible.is_some_and(|[lo, hi]| property.quantity != Some(Quantity::Length) || !(lo > 0.0 && lo < hi && hi.is_finite())) {
+            return Err(at(tr("possible geldt voor een lengte: [kleinste, grootste] die een echt object kan hebben, in meters, boven 0.", "possible is for a length: [smallest, largest] a real object can have, in metres, above 0.")));
+        }
+        if property.quantity.is_some() != (value_type == ValueType::Number) {
+            return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
+        }
+        if (value_type == ValueType::Term) != !property.terms.is_empty() {
+            return Err(at(tr("Een term heeft een lijst terms; andere eigenschappen niet.", "A term has a list of terms; other properties do not.")));
+        }
+        let unique: BTreeSet<&String> = property.terms.iter().collect();
+        if unique.len() != property.terms.len() || !property.terms.iter().all(|t| token(t)) {
+            return Err(at(tr("terms: unieke kleine woorden.", "terms: unique lowercase words.")));
+        }
+        if property.names.values().flat_map(|n| n.keys()).any(|t| !unique.contains(t)) {
+            return Err(at(tr("names noemt alleen termen uit terms.", "names only names terms from terms.")));
+        }
+        if !plain_words(&property.words, &property.against) {
+            return Err(at(tr("words en against: kleine woorden zonder accenten, zoals tokens ze maken, en geen lege groep.", "words and against: lowercase words without accents, as tokens makes them, and no empty group.")));
+        }
+        if (value_type == ValueType::Table) != (top && !property.columns.is_empty()) {
+            return Err(at(tr("Alleen een tabel heeft kolommen, en een tabel zit niet in een tabel.", "Only a table has columns, and no table is inside a table.")));
+        }
+        for (column, inner) in &property.columns {
+            if !token(column) {
+                return Err(at(tr("ongeldige kolomnaam", "invalid column name")));
+            }
+            self.check_property(&format!("{name}.{column}"), inner, false)?;
+        }
+        if !property.sum_of.is_empty() {
+            let [a, b] = property.sum_of.as_slice() else {
+                return Err(at(tr("sum_of telt precies twee eigenschappen op.", "sum_of adds exactly two properties.")));
+            };
+            let quantities = (property.quantity, self.quantity(a), self.quantity(b));
+            use Quantity::{Elevation, Length};
+            let fits = matches!(quantities,
+                (Some(Elevation), Some(Elevation), Some(Length)) | (Some(Elevation), Some(Length), Some(Elevation))
+                | (Some(Length), Some(Length), Some(Length)));
+            if a == b || a == name || b == name || !top || !fits {
+                return Err(at(tr("sum_of: een hoogte is een hoogte plus een lengte, een lengte twee lengtes.",
+                    "sum_of: an elevation is an elevation plus a length, a length two lengths.")));
+            }
+        }
+        if let Some(rule) = &property.at_least {
+            let lengths = property.quantity == Some(Quantity::Length) && self.quantity(&rule.of) == Some(Quantity::Length);
+            let numbers = [rule.times, rule.power].iter().all(|n| n.is_finite() && *n > 0.0);
+            if rule.of == name || !top || !lengths || !numbers || rule.ground.get("en").is_none_or(|g| g.trim().is_empty()) {
+                return Err(at(tr("at_least: een lengte is minstens times × (een andere lengte)^power, met de grond ervoor in ground.", "at_least: a length is at least times × (another length)^power, with its ground in ground.")));
+            }
+        }
+        if let Some((of, by)) = &property.times {
+            let lengths = property.quantity == Some(Quantity::Length) && self.quantity(of) == Some(Quantity::Length);
+            if of == name || !top || !lengths || !by.is_finite() || *by <= 0.0 {
+                return Err(at(tr("times: een lengte is een andere lengte maal een vast getal groter dan 0.", "times: a length is another length times a fixed number above 0.")));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_template(&self, text: &str) -> Result<(), String> {
+        for (name, unit) in placeholders(text).map_err(|e| fail(&self.id(), e))? {
+            let Some(property) = self.property(&name) else {
+                if name == "status" && unit.is_none() {
+                    continue;
+                }
+                return Err(fail(&self.id(), format!("{{{name}}} · {}", tr("onbekende eigenschap", "unknown property"))));
+            };
+            if let Some(unit) = unit {
+                let fits = Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u));
+                if !fits {
+                    return Err(fail(&self.id(), format!("{{{name}:{unit}}} · {}", tr("eenheid past niet", "unit does not fit"))));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_section(&self, section: &Section) -> Result<(), String> {
+        use Quantity::{Elevation, Length};
+        let under = |base: &Option<Base>| *base == Some(Base::UnderExistingGround);
+        let shape = match section {
+            Section::PointVertical { top, bottom, crown, size, base, outline, width, length, rotation } => {
+                self.need(top, &[Length, Elevation])?;
+                if let Some(rotation) = rotation {
+                    self.need(rotation, &[Quantity::Angle])?;
+                }
+                if let Some(outline) = outline {
+                    let shapes = self.property(outline).filter(|p| p.value_type() == ValueType::Term).map(|p| &p.terms);
+                    if !shapes.is_some_and(|t| t.iter().all(|t| [ROUND, SQUARE, RECTANGULAR].contains(&t.as_str()))) || width.is_none() {
+                        return Err(fail(&self.id(), tr("outline: een term met round, square of rectangular, en een width.", "outline: a term of round, square or rectangular, and a width.")));
+                    }
+                }
+                for name in [bottom, crown, size, width, length].into_iter().flatten() {
+                    self.need(name, if Some(name) == bottom.as_ref() { &[Elevation] } else { &[Length] })?;
+                }
+                if under(base) {
+                    self.rises(bottom.as_deref(), top)?;
+                }
+                Some(Shape::Point)
+            }
+            Section::AreaExtrusion { bottom, top, base } => {
+                self.need(bottom, &[Elevation])?;
+                self.need(top, &[Elevation])?;
+                if under(base) {
+                    self.rises(Some(bottom), top)?;
+                }
+                Some(Shape::Area)
+            }
+            Section::LineCircle { invert, cover, size, base } => {
+                match (invert, cover) {
+                    (Some(pair), None) => {
+                        self.along(pair)?;
+                    }
+                    (None, Some(cover)) if *base == Some(Base::ExistingGround) => self.need(cover, &[Length])?,
+                    _ => return Err(fail(&self.id(), tr("line_circle: invert, of cover met base existing_ground.", "line_circle: invert, or cover with base existing_ground."))),
+                }
+                self.need(size, &[Length])?;
+                Some(Shape::Line)
+            }
+            Section::LineBox { bottom, top, height, width, base } => {
+                if bottom.len() > 2 || top.len() > 2 || under(base) || (bottom.is_empty() && top.is_empty() && height.is_none() && width.is_none()) {
+                    return Err(fail(&self.id(), tr("line_box: bottom en top noemen één of twee hoogtes (begin, eind); er is iets te tekenen; base alleen existing_ground.", "line_box: bottom and top name one or two elevations (start, end); there is something to draw; base only existing_ground.")));
+                }
+                for names in [bottom, top] {
+                    match names.as_slice() {
+                        [one] => self.need(one, &[Elevation])?,
+                        pair => self.along(pair)?,
+                    }
+                }
+                for name in [height, width].into_iter().flatten() {
+                    self.need(name, &[Length])?;
+                }
+                Some(Shape::Line)
+            }
+            Section::Mark { level, base } => {
+                if let Some(level) = level {
+                    self.need(level, &[Elevation])?;
+                }
+                if under(base) {
+                    return Err(fail(&self.id(), tr("mark: base alleen existing_ground.", "mark: base only existing_ground.")));
+                }
+                None
+            }
+        };
+        if shape.is_some_and(|s| s != self.shape) {
+            return Err(fail(&self.id(), tr("De doorsnede past niet bij de vorm.", "The section does not fit the shape.")));
+        }
+        Ok(())
+    }
+
+    fn along(&self, pair: &[String]) -> Result<(), String> {
+        let unmarked = pair.iter().all(|name| self.end_of(name).is_none());
+        for (name, end) in pair.iter().zip([LineEnd::Start, LineEnd::End]) {
+            self.need(name, &[Quantity::Elevation])?;
+            if !unmarked && self.end_of(name) != Some(end) {
+                return Err(fail(&self.id(), format!("{name} · {}", tr("een paar hoogtes langs een lijn noemt een eigenschap met end: start en een met end: end", "a pair of levels along a line names a property with end: start and one with end: end"))));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_ends(&self) -> bool {
+        self.properties.values().any(|p| p.end.is_some()) || self.roles.values().any(|r| r.end.is_some())
+    }
+
+    pub fn end_of(&self, property: &str) -> Option<LineEnd> {
+        self.property(property).and_then(|p| p.end)
+    }
+
+    pub fn role_end(&self, role: &str) -> Option<LineEnd> {
+        self.roles.get(role).and_then(|r| r.end)
+    }
+
+    fn rises(&self, bottom: Option<&str>, top: &str) -> Result<(), String> {
+        let summed = bottom.is_some_and(|b| self.sums().any(|(sum, x, y)| sum == top && (x == b || y == b)));
+        if summed && self.quantity(top) == Some(Quantity::Elevation) {
+            return Ok(());
+        }
+        Err(fail(&self.id(), tr("under_existing_ground: de bovenkant is de onderkant plus een lengte (sum_of), zodat de onderkant onder het maaiveld te vinden is.", "under_existing_ground: the top is the bottom plus a length (sum_of), so the bottom can be found below the ground.")))
+    }
+
+    pub fn sums(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.properties.iter().filter_map(|(name, p)| match p.sum_of.as_slice() {
+            [a, b] => Some((name.as_str(), a.as_str(), b.as_str())),
+            _ => None,
+        })
+    }
+
+    pub fn footprint(&self, value: &dyn Fn(&str) -> crate::things::record::Value) -> Option<Footprint> {
+        let Some(Section::PointVertical { size, outline, width, length, rotation, .. }) = &self.section else { return None };
+        let along = rotation.as_deref().and_then(|r| value(r).number()).map(|(v, _)| v).filter(|v| v.is_finite());
+        let metres = |n: &Option<String>| n.as_deref().and_then(|n| value(n).number()).map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
+        let shape = outline.as_deref().and_then(|o| match value(o) {
+            crate::things::record::Value::Term(t) => Some(t),
+            _ => None,
+        });
+        match shape.as_deref() {
+            Some(ROUND) => metres(size).or(metres(width)).map(|diameter| Footprint::Round { diameter }),
+            Some(SQUARE) => metres(width).or(metres(length)).map(|side| Footprint::Rectangle { width: side, length: metres(length).unwrap_or(side), along }),
+            Some(RECTANGULAR) => metres(width).zip(metres(length)).map(|(width, length)| Footprint::Rectangle { width, length, along }),
+            _ => metres(size).map(|diameter| Footprint::Round { diameter }),
+        }
+    }
+
+    pub fn scaled_together<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
+        let mut together = vec![name];
+        for (scaled, p) in &self.properties {
+            match &p.times {
+                Some((of, _)) if of == name => together.push(scaled),
+                Some((of, _)) if scaled == name => together.push(of),
+                _ => {}
+            }
+        }
+        together
+    }
+
+    pub fn consistent(&self, sum: f64, a: f64, b: f64) -> bool {
+        (sum - (a + b)).abs() <= SUM_TOLERANCE_M
+    }
+
+    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<u32>)>) -> Option<(f64, Option<u32>)> {
+        if let Some(value) = known(name) {
+            return Some(value);
+        }
+        let elevation = |n: &str| self.quantity(n) == Some(Quantity::Elevation);
+        for (scaled, p) in &self.properties {
+            let Some((of, by)) = &p.times else { continue };
+            let found = if name == scaled {
+                known(of).map(|(v, _)| (v * by, None))
+            } else if name == of {
+                known(scaled).map(|(v, _)| (v / by, None))
+            } else {
+                None
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        for (sum, a, b) in self.sums() {
+            let found = if name == sum {
+                known(a).zip(known(b)).map(|((va, da), (vb, db))| (va + vb, if elevation(a) { da } else if elevation(b) { db } else { None }))
+            } else if name == a || name == b {
+                let other = if name == a { b } else { a };
+                known(sum).zip(known(other)).and_then(|((vs, ds), (vo, dov))| match (elevation(name), elevation(other)) {
+                    (true, false) => Some((vs - vo, ds)),
+                    (false, true) => (ds.is_some() && ds == dov).then_some((vs - vo, None)),
+                    _ => Some((vs - vo, None)),
+                })
+            } else {
+                None
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Kinds(Vec<Kind>);
+
+impl Kinds {
+    pub fn shipped() -> Result<Kinds, String> {
+        let mut kinds = Vec::new();
+        for (file, json) in SHIPPED {
+            let kind = Kind::parse(json).map_err(|e| format!("{file} · {e}"))?;
+            if *file != format!("{}.json", kind.id()) {
+                return Err(format!("{file} · {} {}.json", tr("heet", "must be named"), kind.id()));
+            }
+            kinds.push(kind);
+        }
+        Kinds::default().with(kinds)
+    }
+
+    pub fn with(mut self, more: Vec<Kind>) -> Result<Kinds, String> {
+        for kind in more {
+            kind.validate()?;
+            match self.0.iter().find(|k| k.id() == kind.id()) {
+                Some(existing) if *existing != kind => {
+                    return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
+                }
+                Some(_) => {}
+                None => self.0.push(kind),
+            }
+        }
+        Ok(self)
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.0.iter().map(|k| k.kind.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+
+    pub fn get(&self, reference: &str) -> Option<&Kind> {
+        match reference.split_once('@') {
+            Some((kind, revision)) => self.0.iter().find(|k| k.kind == kind && revision.parse() == Ok(k.revision)),
+            None => self.0.iter().filter(|k| k.kind == reference).max_by_key(|k| k.revision),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Kind> {
+        self.0.iter()
+    }
+}

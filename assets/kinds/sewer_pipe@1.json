@@ -1,0 +1,34 @@
+{
+  "kind": "sewer_pipe",
+  "revision": 1,
+  "name": {"en": "Sewer pipe", "nl": "Rioolleiding", "fr": "Conduite d'assainissement"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "invert_start": {"quantity": "elevation", "name": {"en": "Invert level at start", "nl": "Binnenonderkant begin"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il"], ["start", "up", "us", "upstream", "amont", "begin", "from", "oben", "inizio"]]},
+    "invert_end": {"quantity": "elevation", "name": {"en": "Invert level at end", "nl": "Binnenonderkant eind"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il"], ["end", "down", "ds", "downstream", "aval", "eind", "to", "unten", "fine"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "size", "width"]]},
+    "material": {"type": "term", "terms": [
+      "concrete", "reinforced_concrete", "vitrified_clay", "pvc", "pe", "pp", "grp",
+      "cast_iron", "ductile_iron", "steel", "asbestos_cement", "pitch_fibre", "resin_aggregate", "masonry"
+    ], "names": {
+      "en": {"concrete": "concrete", "reinforced_concrete": "RC", "vitrified_clay": "VC", "pvc": "PVC", "pe": "PE", "pp": "PP", "grp": "GRP",
+        "cast_iron": "CI", "ductile_iron": "DI", "steel": "steel", "asbestos_cement": "AC", "pitch_fibre": "pitch fibre", "resin_aggregate": "resin", "masonry": "masonry"},
+      "nl": {"concrete": "beton", "reinforced_concrete": "gewapend beton", "vitrified_clay": "gres", "pvc": "PVC", "pe": "PE", "pp": "PP", "grp": "GVK",
+        "cast_iron": "gietijzer", "ductile_iron": "nodulair gietijzer", "steel": "staal", "asbestos_cement": "asbestcement", "pitch_fibre": "bitumenvezel", "resin_aggregate": "polymeerbeton", "masonry": "metselwerk"}
+    }, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale"]]},
+    "system": {"type": "term", "terms": ["combined", "foul", "storm"], "names": {
+      "en": {"combined": "combined", "foul": "foul", "storm": "storm"},
+      "nl": {"combined": "gemengd", "foul": "DWA", "storm": "HWA"}
+    }, "name": {"en": "System", "nl": "Stelsel"}, "words": [["system", "systeme", "stelsel", "type", "kind", "network", "reseau"]]}
+  },
+  "relations": {"from": "manhole", "to": "manhole"},
+  "roles": {
+    "from": {"name": {"en": "From manhole", "nl": "Van put"}, "words": [["from", "us", "upstream", "start", "begin", "amont", "van"], ["manhole", "mh", "node", "put", "regard", "schacht", "chamber", "structure"]]},
+    "to": {"name": {"en": "To manhole", "nl": "Naar put"}, "words": [["to", "ds", "downstream", "end", "eind", "aval", "naar"], ["manhole", "mh", "node", "put", "regard", "schacht", "chamber", "structure"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{diameter:mm} {material}"}],
+  "section": {"recipe": "line_circle", "invert": ["invert_start", "invert_end"], "size": "diameter"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["diameter", "material", "status"]}],
+  "ifc": {"class": "IfcPipeSegment", "predefined": "RIGIDSEGMENT", "body": "line_circle"}
+}

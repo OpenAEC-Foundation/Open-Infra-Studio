@@ -1,0 +1,474 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Value as Json};
+
+use crate::gis::{crs, http};
+use crate::lang::tr;
+use crate::sources::fetch::{condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::form;
+use crate::sources::meaning::text;
+
+pub struct Reader;
+
+const NAMED: &str = "@name";
+
+type Coded = BTreeMap<String, String>;
+
+#[derive(Default)]
+struct Domains {
+    shared: BTreeMap<String, Coded>,
+    subtype_field: Option<String>,
+    subtypes: BTreeMap<String, (String, BTreeMap<String, Coded>)>,
+}
+
+fn coded(domain: &Json) -> Option<Coded> {
+    let values = domain["codedValues"].as_array()?;
+    Some(values.iter().filter_map(|c| Some((text(&c["code"])?, c["name"].as_str()?.to_owned()))).collect())
+}
+
+impl Domains {
+    fn of(layer: &Json) -> Domains {
+        let shared = layer["fields"].as_array().into_iter().flatten()
+            .filter_map(|f| Some((f["name"].as_str()?.to_owned(), coded(&f["domain"])?)))
+            .collect();
+        let subtypes = layer["types"].as_array().or(layer["subtypes"].as_array()).into_iter().flatten().filter_map(|t| {
+            let code = text(&t["id"]).or_else(|| text(&t["code"]))?;
+            let domains = t["domains"].as_object().into_iter().flatten().filter_map(|(field, d)| Some((field.clone(), coded(d)?))).collect();
+            Some((code, (t["name"].as_str().unwrap_or_default().to_owned(), domains)))
+        }).collect();
+        let subtype_field = layer["typeIdField"].as_str().or(layer["subtypeField"].as_str()).filter(|f| !f.is_empty()).map(str::to_owned);
+        Domains { shared, subtype_field, subtypes }
+    }
+
+    fn name(&self, properties: &mut serde_json::Map<String, Json>) {
+        let subtype = self.subtype_field.as_ref().and_then(|f| text(&properties[f.as_str()])).and_then(|code| self.subtypes.get(&code));
+        let mut named = Vec::new();
+        if let (Some(field), Some((name, _))) = (&self.subtype_field, subtype) {
+            named.push((field.clone(), name.clone()));
+        }
+        for (field, value) in properties.iter() {
+            let domain = subtype.and_then(|(_, domains)| domains.get(field)).or_else(|| self.shared.get(field));
+            if let Some(name) = domain.and_then(|d| d.get(&text(value)?)) {
+                named.push((field.clone(), name.clone()));
+            }
+        }
+        for (field, name) in named {
+            properties.insert(format!("{field}{NAMED}"), Json::String(name));
+        }
+    }
+
+    fn fields(&self) -> Vec<Field> {
+        let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (field, coded) in self.shared.iter().chain(self.subtypes.values().flat_map(|(_, domains)| domains.iter())) {
+            names.entry(field.clone()).or_default().extend(coded.values().cloned());
+        }
+        if let Some(field) = &self.subtype_field {
+            names.entry(field.clone()).or_default().extend(self.subtypes.values().map(|(name, _)| name.clone()));
+        }
+        names.into_iter().map(|(field, values)| Field {
+            name: format!("{field}{NAMED}"),
+            description: Some(format!("{} {field}", tr("de naam bij de code in", "the name for the code in"))),
+            values: values.into_iter().collect(),
+            ..Field::default()
+        }).collect()
+    }
+}
+
+struct Layer<'a> {
+    server: &'a Server<'a>,
+    query: String,
+    crs: String,
+    wkid: u32,
+    area: String,
+    area_wkid: u32,
+    oid: String,
+    domains: Domains,
+    page: u64,
+    paging: bool,
+    ordered: bool,
+    z: bool,
+    condition: String,
+    updated: Option<String>,
+}
+
+fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
+    let json = server.json(url)?;
+    match json.get("error") {
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
+        None => Ok(json),
+    }
+}
+
+fn exceeded(page: &Json) -> bool {
+    page["exceededTransferLimit"] == true || page["properties"]["exceededTransferLimit"] == true
+}
+
+fn service_of(address: &str) -> Option<(String, Option<String>)> {
+    let plain = address.split('?').next().unwrap_or(address).trim_end_matches('/');
+    let lower = plain.to_ascii_lowercase();
+    let end = ["/featureserver", "/mapserver"].iter().filter_map(|s| lower.find(s).map(|i| i + s.len())).min()?;
+    if lower[end..].chars().next().is_some_and(|c| c != '/') {
+        return None;
+    }
+    let next = plain[end..].trim_start_matches('/').split('/').next().unwrap_or_default();
+    if !next.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((plain[..end].to_owned(), (!next.is_empty()).then(|| next.to_owned())))
+}
+
+fn numeric(kind: &str) -> bool {
+    matches!(kind, "esriFieldTypeDouble" | "esriFieldTypeSingle" | "esriFieldTypeInteger" | "esriFieldTypeSmallInteger" | "esriFieldTypeBigInteger" | "esriFieldTypeOID")
+}
+
+fn wkid_of(layer: &Json) -> Option<u32> {
+    let wkid = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
+        .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))?;
+    match wkid {
+        102100 | 102113 => Some(3857),
+        other => u32::try_from(other).ok(),
+    }
+}
+
+fn lonlat_extent(layer: &Json) -> Option<[f64; 4]> {
+    let e = &layer["extent"];
+    let b = [e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?];
+    let wkid = [&e["spatialReference"], &layer["spatialReference"]].into_iter()
+        .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))
+        .map(|w| if matches!(w, 102100 | 102113) { 3857 } else { w })?;
+    lonlat(b, &format!("EPSG:{wkid}"))
+}
+
+fn lonlat(b: [f64; 4], from: &str) -> Option<[f64; 4]> {
+    let code = crs::ensure(from).ok()?.code;
+    let t = crs::Transformer::new(&code, "EPSG:4326").ok()?;
+    let corners = [[b[0], b[1]], [b[2], b[3]], [b[0], b[3]], [b[2], b[1]]].map(|p| t.apply(p).ok());
+    let corners: Vec<[f64; 2]> = corners.into_iter().collect::<Option<_>>()?;
+    let lon = corners.iter().map(|p| p[0]);
+    let lat = corners.iter().map(|p| p[1]);
+    Some([lon.clone().fold(f64::MAX, f64::min), lat.clone().fold(f64::MAX, f64::min), lon.fold(f64::MIN, f64::max), lat.fold(f64::MIN, f64::max)])
+}
+
+fn counted(server: &Server, offered: &[Offered], here: Option<&Area>) -> BTreeMap<String, u64> {
+    let service = server.form.url.split('?').next().unwrap_or_default().trim_end_matches('/');
+    if offered.len() < 2 || !service.to_ascii_lowercase().ends_with("/featureserver") {
+        return BTreeMap::new();
+    }
+    let every: serde_json::Map<String, Json> = offered.iter().map(|o| (o.name.clone(), Json::from("1=1"))).collect();
+    let mut params = vec![("f", "json".to_owned()), ("returnCountOnly", "true".into()), ("layerDefs", Json::Object(every).to_string())];
+    if let Some(area) = here {
+        let Some(b) = lonlat(area.bbox, &area.crs) else { return BTreeMap::new() };
+        params.extend([
+            ("geometry", format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
+            ("geometryType", "esriGeometryEnvelope".into()),
+            ("inSR", "4326".into()),
+            ("spatialRel", "esriSpatialRelIntersects".into()),
+        ]);
+    }
+    let Ok(counts) = answer(server, &http::with_params(&format!("{service}/query"), &params)) else { return BTreeMap::new() };
+    counts["layers"].as_array().into_iter().flatten()
+        .filter_map(|l| Some((l["id"].as_u64()?.to_string(), l["count"].as_u64()?)))
+        .collect()
+}
+
+impl Technique for Reader {
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
+        let found = service_of(address)?;
+        match answer.map(|a| a.json) {
+            Some(json) if json.is_object() && json.get("currentVersion").is_none() && json.get("error").is_none() => None,
+            _ => Some(found),
+        }
+    }
+
+    fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let root = answer(server, &http::with_params(&server.form.url, &[("f", "json".into())]))?;
+        let mut offered: Vec<Offered> = root["layers"].as_array().into_iter().flatten()
+            .filter(|l| l["subLayerIds"].is_null() && l["type"].as_str().is_none_or(|t| t.contains("Feature")))
+            .filter_map(|l| Some(Offered { name: l["id"].as_u64()?.to_string(), title: l["name"].as_str().unwrap_or_default().to_owned(), ..Offered::default() }))
+            .collect();
+        let counts = counted(server, &offered, here);
+        for o in &mut offered {
+            o.count = counts.get(&o.name).copied();
+        }
+        Ok(offered)
+    }
+
+    fn describe(&self, server: &Server) -> Result<Offered, String> {
+        let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
+        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())])).map_err(Fault::message)?;
+        let storage = wkid_of(&layer).map(|w| format!("EPSG:{w}"));
+        let mut fields: Vec<Field> = layer["fields"].as_array().into_iter().flatten()
+            .filter(|f| f["type"] != "esriFieldTypeGeometry")
+            .filter_map(|f| {
+                let name = f["name"].as_str()?.to_owned();
+                Some(Field {
+                    alias: f["alias"].as_str().filter(|a| *a != name).map(str::to_owned),
+                    description: f["description"].as_str().filter(|d| !d.is_empty()).map(str::to_owned),
+                    number: numeric(f["type"].as_str().unwrap_or_default()),
+                    date: f["type"] == "esriFieldTypeDate",
+                    values: f["domain"]["codedValues"].as_array().into_iter().flatten().filter_map(|c| crate::sources::meaning::text(&c["code"])).collect(),
+                    name,
+                })
+            }).collect();
+        fields.extend(Domains::of(&layer).fields());
+        Ok(Offered {
+            name: server.layer.name.clone(),
+            title: layer["name"].as_str().unwrap_or_default().to_owned(),
+            description: layer["description"].as_str().unwrap_or_default().to_owned(),
+            crs: storage.iter().cloned().collect(),
+            storage,
+            extent: lonlat_extent(&layer),
+            fields,
+            identifier: layer["objectIdField"].as_str().map(str::to_owned),
+            count: None,
+            size: None,
+            said: crate::sources::fetch::said(&layer),
+        })
+    }
+
+    fn key(&self) -> Option<form::Key> {
+        Some(form::Key { name: "token".into(), place: form::KeyIn::Query, origins: Vec::new() })
+    }
+
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+        server.objects_only()?;
+        let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
+        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())])).map_err(Fault::message)?;
+        let formats: Vec<&str> = layer["supportedQueryFormats"].as_str().unwrap_or_default().split(',').map(str::trim).collect();
+        if !formats.iter().any(|f| f.eq_ignore_ascii_case("json")) {
+            return Err(format!("{} · {} {}", server.layer.name, tr("geeft geen JSON; de laag geeft", "gives no JSON; the layer gives"), formats.join(", ")));
+        }
+        let fields: Vec<&Json> = layer["fields"].as_array().into_iter().flatten().collect();
+        let oid = layer["objectIdField"].as_str()
+            .or_else(|| fields.iter().find(|f| f["type"] == "esriFieldTypeOID").and_then(|f| f["name"].as_str()))
+            .ok_or_else(|| format!("{} · {}", server.layer.name, tr("de laag noemt geen objectnummer", "the layer names no object id")))?
+            .to_owned();
+        let names: Vec<&str> = fields.iter().filter_map(|f| f["name"].as_str()).collect();
+        let filters = server.filters();
+        if let Some(unknown) = filters.iter().find(|f| !names.contains(&f.field.as_str())) {
+            return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")));
+        }
+        let reference = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
+            .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
+        let area_wkid = match reference {
+            Some(102100 | 102113) => 3857,
+            Some(wkid) => u32::try_from(wkid).map_err(|e| e.to_string())?,
+            None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system"))),
+        };
+        let wkid = match &server.form.request_crs {
+            Some(want) => form::epsg(want).ok_or_else(|| format!("{want} · EPSG:nnnn"))?,
+            None => area_wkid,
+        };
+        let (code, area) = (format!("EPSG:{wkid}"), format!("EPSG:{area_wkid}"));
+        crs::ensure(&code)?;
+        crs::ensure(&area)?;
+        let abilities = &layer["advancedQueryCapabilities"];
+        let updated = ["dataLastEditDate", "lastEditDate"].into_iter().find_map(|at| crate::sources::fetch::date(&layer["editingInfo"][at]));
+        Ok(Box::new(Layer {
+            server,
+            query: format!("{at}/query"),
+            crs: code,
+            wkid,
+            area,
+            area_wkid,
+            oid,
+            domains: Domains::of(&layer),
+            page: server.page(layer["maxRecordCount"].as_u64()),
+            paging: abilities["supportsPagination"] == true,
+            ordered: abilities["supportsOrderBy"] == true,
+            z: layer["hasZ"] == true,
+            condition: condition(&filters).unwrap_or_else(|| "1=1".into()),
+            updated,
+        }))
+    }
+}
+
+fn position(point: &Json) -> Option<Json> {
+    let (x, y) = (point["x"].as_f64()?, point["y"].as_f64()?);
+    Some(match point["z"].as_f64() {
+        Some(z) => json!([x, y, z]),
+        None => json!([x, y]),
+    })
+}
+
+fn signed_area(ring: &[Json]) -> f64 {
+    let at = |p: &Json, i: usize| p[i].as_f64().unwrap_or(0.0);
+    ring.iter().zip(ring.iter().cycle().skip(1)).map(|(p, q)| at(p, 0) * at(q, 1) - at(q, 0) * at(p, 1)).sum::<f64>() / 2.0
+}
+
+fn inside(ring: &[Json], p: &Json) -> bool {
+    let at = |p: &Json, i: usize| p[i].as_f64().unwrap_or(f64::NAN);
+    let (x, y) = (at(p, 0), at(p, 1));
+    let mut odd = false;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let (ax, ay, bx, by) = (at(a, 0), at(a, 1), at(b, 0), at(b, 1));
+        if (ay > y) != (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+fn polygon(rings: &[Json]) -> Json {
+    let rings: Vec<&Vec<Json>> = rings.iter().filter_map(Json::as_array).filter(|r| r.len() >= 4).collect();
+    let (outers, holes): (Vec<&Vec<Json>>, Vec<&Vec<Json>>) = rings.iter().partition(|r| signed_area(r) <= 0.0);
+    let (outers, holes) = if outers.is_empty() { (holes, Vec::new()) } else { (outers, holes) };
+    let mut polygons: Vec<Vec<&Vec<Json>>> = outers.iter().map(|o| vec![*o]).collect();
+    for hole in holes {
+        let around = outers.iter().enumerate().filter(|(_, o)| hole.first().is_some_and(|p| inside(o, p)))
+            .min_by(|(_, a), (_, b)| signed_area(a).abs().total_cmp(&signed_area(b).abs())).map(|(i, _)| i);
+        match around {
+            Some(i) => polygons[i].push(hole),
+            None => polygons.push(vec![hole]),
+        }
+    }
+    match polygons.as_slice() {
+        [one] => json!({"type": "Polygon", "coordinates": one}),
+        _ => json!({"type": "MultiPolygon", "coordinates": polygons}),
+    }
+}
+
+fn geometry(g: &Json) -> Json {
+    if let Some(p) = position(g) {
+        return json!({"type": "Point", "coordinates": p});
+    }
+    if let Some(points) = g["points"].as_array() {
+        return json!({"type": "MultiPoint", "coordinates": points});
+    }
+    if let Some(paths) = g["paths"].as_array() {
+        return match paths.as_slice() {
+            [one] => json!({"type": "LineString", "coordinates": one}),
+            _ => json!({"type": "MultiLineString", "coordinates": paths}),
+        };
+    }
+    match g["rings"].as_array() {
+        Some(rings) if !rings.is_empty() => polygon(rings),
+        _ => Json::Null,
+    }
+}
+
+fn feature(raw: &Json, oid: &str, domains: &Domains) -> Json {
+    let mut properties = raw["attributes"].as_object().cloned().unwrap_or_default();
+    domains.name(&mut properties);
+    json!({"type": "Feature", "id": raw["attributes"][oid], "properties": properties, "geometry": geometry(&raw["geometry"])})
+}
+
+impl Layer<'_> {
+    fn ask(&self, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
+        let mut params = vec![
+            ("f", "json".to_owned()),
+            ("where", self.condition.clone()),
+            ("geometry", format!("{},{},{},{}", bbox[0], bbox[1], bbox[2], bbox[3])),
+            ("geometryType", "esriGeometryEnvelope".into()),
+            ("inSR", self.area_wkid.to_string()),
+            ("spatialRel", "esriSpatialRelIntersects".into()),
+        ];
+        params.extend(more.iter().cloned());
+        answer(self.server, &http::with_params(&self.query, &params))
+    }
+}
+
+impl Layer<'_> {
+    fn by_ids(&self, bbox: [f64; 4], room: u64, out: &[(&str, String)], matched: Option<u64>) -> Option<Part> {
+        let mut part = Part { matched, ..Part::default() };
+        let mut ids: Vec<u64> = match self.ask(bbox, &[("returnIdsOnly", "true".into())]) {
+            Ok(answer) => answer["objectIds"].as_array()?.iter().filter_map(Json::as_u64).collect(),
+            Err(fault) => return Some(Part { end: fault.into(), ..part }),
+        };
+        ids.sort_unstable();
+        ids.dedup();
+        let wanted = ids.len().min(usize::try_from(room).unwrap_or(usize::MAX));
+        for chunk in ids[..wanted].chunks(usize::try_from(self.page.max(1)).unwrap_or(1000)) {
+            let mut ask = out.to_vec();
+            ask.push(("objectIds", chunk.iter().map(u64::to_string).collect::<Vec<_>>().join(",")));
+            let page = match self.ask(bbox, &ask) {
+                Ok(page) => page,
+                Err(fault) => return Some(Part { end: fault.into(), ..part }),
+            };
+            let features: Vec<Json> = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+            if features.len() < chunk.len() {
+                let said = format!("{} {} {} {}", tr("de server gaf", "the server gave"), features.len(), tr("van de gevraagde objectnummers:", "of the object ids asked:"), chunk.len());
+                part.features.extend(features);
+                return Some(Part { end: End::Failed(said), ..part });
+            }
+            part.features.extend(features);
+        }
+        Some(Part { end: if wanted < ids.len() { End::Capped } else { End::All }, ..part })
+    }
+}
+
+impl Session for Layer<'_> {
+    fn crs(&self) -> &str {
+        &self.crs
+    }
+
+    fn area_crs(&self) -> &str {
+        &self.area
+    }
+
+    fn north_first(&self) -> bool {
+        self.server.north_first(false)
+    }
+
+    fn filtered_there(&self) -> bool {
+        self.condition != "1=1"
+    }
+
+    fn updated(&self) -> Option<String> {
+        self.updated.clone()
+    }
+
+    fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        let count = match self.ask(bbox, &[("returnCountOnly", "true".into())]) {
+            Ok(answer) => answer["count"].as_u64(),
+            Err(fault) => return Part { end: fault.into(), ..Part::default() },
+        };
+        let mut part = Part { matched: count, ..Part::default() };
+        if count == Some(0) {
+            return part;
+        }
+        let mut out = vec![("outFields", "*".to_owned()), ("returnGeometry", "true".into()), ("outSR", self.wkid.to_string())];
+        if self.z {
+            out.push(("returnZ", "true".into()));
+        }
+        if !self.paging {
+            return self.by_ids(bbox, room, &out, count).unwrap_or_else(|| match self.ask(bbox, &out) {
+                Ok(page) => {
+                    part.features = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+                    Part { end: if exceeded(&page) { End::Capped } else { End::All }, ..part }
+                }
+                Err(fault) => Part { end: fault.into(), ..part },
+            });
+        }
+        if self.ordered {
+            out.push(("orderByFields", self.oid.clone()));
+        }
+        let mut seen = BTreeSet::new();
+        loop {
+            let got = part.features.len() as u64;
+            let size = self.page.min(room.saturating_sub(got)).max(1);
+            let mut ask = out.clone();
+            ask.extend([("resultOffset", got.to_string()), ("resultRecordCount", size.to_string())]);
+            let page = match self.ask(bbox, &ask) {
+                Ok(page) => page,
+                Err(fault) => return Part { end: fault.into(), ..part },
+            };
+            let features: Vec<Json> = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+            if features.is_empty() {
+                return part;
+            }
+            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            if fresh == 0 {
+                return Part { end: End::Repeated, ..part };
+            }
+            part.features.extend(features);
+            if !exceeded(&page) {
+                return part;
+            }
+            if part.features.len() as u64 >= room {
+                return Part { end: End::Capped, ..part };
+            }
+        }
+    }
+}

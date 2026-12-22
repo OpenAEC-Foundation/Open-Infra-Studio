@@ -38,7 +38,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::NlcsOptions;
 use crate::bridge;
-use crate::gis::ahn::{self, Model};
+use crate::gis::terrain::{Model, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::Site;
 use crate::nlcs::{self, Element, LayerSpec};
@@ -381,24 +381,38 @@ pub fn nice_step(v: f64) -> f64 {
 }
 
 pub struct Hoogtebron {
-    src: crate::gis::terrain::Source,
+    src: Source,
     ground: crate::gis::terrain::Sampler,
-    surface: Option<ahn::Sampler>,
+    surface: Option<crate::gis::terrain::Sampler>,
     site: Site,
     f: f64,
 }
 
 pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
     let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
-    let src = crate::gis::terrain::Source::for_site(&site, Model::Dtm);
-    let ground = src.sampler(site.lat, 1.0)?;
-    let surface = src.is_ahn().then(|| ahn::Sampler::new(Model::Dsm, 1.0));
+    let src = Source::for_site(&site, Model::Ground)?;
+    let ground = src.sampler(1.0)?;
+    let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
     Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
 }
 
 impl Hoogtebron {
+    pub fn of_form(ctx: &Ctx, form: &crate::sources::form::Form, layer: Option<&str>) -> Result<Hoogtebron, String> {
+        let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
+        let src = Source::of_form(form, layer, &site)?;
+        let ground = src.sampler(1.0)?;
+        Ok(Hoogtebron { src, ground, surface: None, site, f: ctx.f })
+    }
+
+    pub fn source(&self) -> &Source {
+        &self.src
+    }
+
     pub(super) fn reference(&self) -> heights::HeightReference {
-        if self.src.is_ahn() { heights::HeightReference::nap() } else { heights::HeightReference::default() }
+        match self.src.datum {
+            Some(code) => heights::HeightReference::new(&self.src.datum(), &format!("{} height (EPSG:{code})", self.src.datum())).unwrap_or_default(),
+            None => heights::HeightReference::default(),
+        }
     }
 
     fn check_fill(&self, tin: &terrein::Tin) -> Result<(), String> {
@@ -430,8 +444,8 @@ impl Hoogtebron {
         }
     }
 
-    pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<ahn::Grid, String> {
-        ahn::fetch(bbox_rd, Model::Dtm, cell, progress)
+    pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<crate::gis::terrain::Grid, String> {
+        self.src.fetch_in("EPSG:28992", bbox_rd, cell, progress)
     }
 
     pub fn error(&self) -> Option<String> {
@@ -439,21 +453,40 @@ impl Hoogtebron {
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        let b = self.src.bbox(&self.site)?;
-        let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
+        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
+    }
+
+    pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
+        if self.site.crs == self.src.crs {
+            Ok(area)
+        } else {
+            crate::gis::site::envelope(area, &crs::Transformer::new(&self.site.crs, &self.src.crs)?)
+        }
+    }
+
+    pub fn drawing_rect_of(&self, area: [f64; 4]) -> [f64; 4] {
+        let (p, q) = (self.site.to_drawing([area[0], area[1]], self.f), self.site.to_drawing([area[2], area[3]], self.f));
+        [p[0], p[1], q[0], q[1]]
+    }
+
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
+        let cell = spacing / self.src.unit_in_metres();
+        let b = self.in_source(area)?;
+        let b = if beyond { [b[0] - cell, b[1] - cell, b[2] + cell, b[3] + cell] } else { b };
+        let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
         if cells > 200_000.0 {
             return Err(format!("{cells:.0} {} {spacing} m", crate::lang::tr("punten is te veel: kies een grotere puntafstand dan", "points is too many: choose a spacing larger than")));
         }
-        let grid = self.src.fetch(b, spacing, progress)?;
+        let grid = self.src.fetch(b, cell, progress)?;
         let to = crate::gis::vector::data_to_site(&self.site, &self.src.crs, &[])?;
-        let rect = self.site.drawing_rect(self.f);
+        let rect = self.drawing_rect_of(area);
         let mut out = Vec::with_capacity(grid.w * grid.h);
         for row in 0..grid.h {
             for col in 0..grid.w {
                 let Some(z) = grid.at(col, row) else { continue };
                 let Some(q) = to(grid.centre(col, row)) else { continue };
                 let p = self.site.to_drawing(q, self.f);
-                if crate::gis::vector::inside(p, rect) {
+                if beyond || crate::gis::vector::inside(p, rect) {
                     out.push([p[0], p[1], z * ctx.f]);
                 }
             }
@@ -465,19 +498,18 @@ impl Hoogtebron {
     }
 
     pub fn label(&self) -> String {
-        Self::label_of(&self.src)
-    }
-
-    fn label_of(src: &crate::gis::terrain::Source) -> String {
-        if src.is_ahn() { "AHN4 maaiveld (DTM)".into() } else { src.label() }
+        match crate::sources::heights::any_form() {
+            true => self.src.model_label(),
+            false if self.src.reference().starts_with("ahn4@") => "AHN4 maaiveld (DTM)".into(),
+            false => self.src.label(),
+        }
     }
 
     pub(crate) fn fetched(bron: &str) -> bool {
-        use crate::gis::terrain::{Kind, Source};
+        const BEFORE_FORMS: [&str; 2] = ["AHN4 maaiveld (DTM)", "Terrain Tiles (SRTM/NASA, USGS 3DEP)"];
         let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
-        let grid = [Kind::Ahn, Kind::Terrarium].into_iter().any(|kind| {
-            let label = Self::label_of(&Source { kind, crs: String::new(), model: Model::Dtm });
-            bron.strip_prefix(label.as_str()).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
+        let grid = BEFORE_FORMS.into_iter().any(|label| {
+            bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
         });
         let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
             [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
@@ -487,11 +519,11 @@ impl Hoogtebron {
         grid || cloud || bron == "CityGML"
     }
 
-    pub fn attribution(&self) -> &'static str {
+    pub fn attribution(&self) -> &str {
         self.src.attribution()
     }
 
-    pub fn datum(&self) -> &'static str {
+    pub fn datum(&self) -> String {
         self.src.datum()
     }
 }
@@ -613,7 +645,7 @@ pub fn info() -> Result<String, String> {
     let (deliveries, overlaps) = levering::info(&doc);
     let superseded = deliveries.iter().filter(|d| d["status"] == "vervangen").count();
     let points = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).count();
-    api::note("projectlocatie", ctx.site.as_ref().map(|s| json!({"naam": s.label, "crs": s.crs, "x": s.origin_e, "y": s.origin_n, "breedte": s.width, "hoogte": s.height, "absoluut": s.absolute})).unwrap_or(serde_json::Value::Null));
+    api::note_site(ctx.site.as_ref());
     api::note("eenheid_per_m", f);
     api::note("assen", axes.clone());
     api::note("lengteprofielen", frames.clone());

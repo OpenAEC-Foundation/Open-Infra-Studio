@@ -875,14 +875,14 @@ impl Grond {
         if self.used.is_empty() { tr("geen maaiveld", "no ground level").into() } else { self.used.iter().cloned().collect::<Vec<_>>().join(" + ") }
     }
 
-    fn attribution(&self) -> Option<&'static str> {
+    fn attribution(&self) -> Option<String> {
         let b = self.bron.as_ref()?;
-        self.used.contains(&b.label()).then(|| b.attribution())
+        self.used.contains(&b.label()).then(|| b.attribution().to_owned())
     }
 
     pub fn note_source(&self) {
         if let Some(source) = self.attribution() {
-            bridge::note_source(source);
+            bridge::note_source(&source);
         }
     }
 
@@ -3598,7 +3598,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     let several = nets.len() > 1;
     let mut grounds = HashMap::new();
     let mut prepared = Vec::new();
-    let mut sources = BTreeSet::<&str>::new();
+    let mut sources = BTreeSet::<String>::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
     let mut joined_to = 0;
     for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, estimated, earlier, at_earlier, .. } in nets {
@@ -3724,7 +3724,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     bridge::index_set_many("rioolprofiel", &profiles);
     let removed = originals.len();
     for source in sources {
-        bridge::note_source(source);
+        bridge::note_source(&source);
     }
     api::note("elementen", handles_all.len());
     api::note("vervangen", removed);

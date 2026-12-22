@@ -71,9 +71,6 @@ fn matches(e: &EntityType, q: &serde_json::Value) -> bool {
 
 impl PluginRequestSender for Drawing {
     fn request(&self, request: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
-        if let PluginRequest::RemoveEntities { handles } = request {
-            return Ok(PluginResponse::Bools(handles.into_iter().map(|handle| matches!(self.request(PluginRequest::RemoveEntity { handle }), Ok(PluginResponse::Bool(true)))).collect()));
-        }
         Ok(match request {
             PluginRequest::OpenDocumentViewV4 { .. } => PluginResponse::Error("de tekening is te groot voor de gedeelde weergave".into()),
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
@@ -119,6 +116,7 @@ impl PluginRequestSender for Drawing {
             }
             PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::from(0x2000u64)),
             PluginRequest::RemoveEntity { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+            PluginRequest::RemoveEntities { handles } => PluginResponse::Bools(vec![true; handles.len()]),
             PluginRequest::BeginUndoGroup { .. }
             | PluginRequest::EndUndoGroup
             | PluginRequest::WriteRecord { .. }

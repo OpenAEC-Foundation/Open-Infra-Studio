@@ -34,12 +34,16 @@ pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
+pub mod things;
 pub mod xmldoc;
 pub mod ui;
+pub mod sources;
+pub(crate) mod memory;
+mod panel;
 
 use std::sync::OnceLock;
 
-use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, PreviewWire};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, HostNotification, InteractiveCommand, PreviewWire};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
@@ -281,6 +285,9 @@ impl CadModule for GisModule {
                 tools.extend(QUICK.iter().filter(|(c,..)|c.starts_with("GIS_US_")).map(|(c,l,_)|small(c,ql(l),I_MAP)));
                 groups.insert(3,RibbonGroup{title:tr("Verenigde Staten","United States"),tools});
             }
+            if settings::things() {
+                groups.insert(1, RibbonGroup { title: tr("Objecten", "Objects"), tools: vec![tool("GIS_SOURCE", tr("Objecten", "Objects"), I_CATALOGUE)] });
+            }
             groups
         })
     }
@@ -304,7 +311,9 @@ impl InteractiveCommand for AreaCmd {
         let b = [pt[0], pt[1]];
         let pa = self.site.from_drawing(a, self.unit_factor);
         let pb = self.site.from_drawing(b, self.unit_factor);
-        let (w, h) = ((pa[0] - pb[0]).abs(), (pa[1] - pb[1]).abs());
+        let unit = self.site.crs_unit_in_metres();
+        let w = (pa[0] - pb[0]).abs() * unit;
+        let h = (pa[1] - pb[1]).abs() * unit;
         if w < 1.0 || h < 1.0 {
             return CommandStep::Cancel;
         }
@@ -313,11 +322,11 @@ impl InteractiveCommand for AreaCmd {
             bridge::error(&format!("Gebied niet opgeslagen: {e}"));
             return CommandStep::Cancel;
         }
-        site.width = (w * 10.0).round() / 10.0;
-        site.height = (h * 10.0).round() / 10.0;
+        let (w, h) = ((w * 10.0).round() / 10.0, (h * 10.0).round() / 10.0);
+        site.set_size_in_metres(w, h);
         bridge::spawn_command(move || match bridge::save_site(&site) {
             Ok(()) => {
-                bridge::info(&format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", site.width, site.height, site.origin_e, site.origin_n, site.crs));
+                bridge::info(&format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
             }
             Err(e) => bridge::error(&format!("Gebied niet opgeslagen: {e}")),
@@ -360,13 +369,9 @@ impl InteractiveCommand for PointCmd {
                 }
             }
             let _ = unit;
-            let rd = if site == "EPSG:28992" { Ok(p) } else { gis::crs::transform(&site, "EPSG:28992", p) };
-            if let Ok(rd) = rd {
-                if (0.0..300_000.0).contains(&rd[0]) && (290_000.0..630_000.0).contains(&rd[1]) {
-                    let (dtm, dsm) = hoogte::heights_at(rd);
-                    let show = |z: Option<f64>| z.map(|z| format!("{} m NAP", hoogte::nap(z, 2))).unwrap_or_else(|| "—".into());
-                    lines.push(format!("AHN4 maaiveld {} · oppervlak {}", show(dtm), show(dsm)));
-                }
+            if let Some(spot) = gis::crs::transform(&site, "EPSG:4326", p).ok().and_then(|ll| gis::terrain::heights_at(ll[0], ll[1])) {
+                let show = |z: Option<f64>| z.map(|z| format!("{} m {}", if spot.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, spot.datum)).unwrap_or_else(|| "—".into());
+                lines.push(format!("{} {} {} · {} {}", spot.source, lang::tr("maaiveld", "ground"), show(spot.ground), lang::tr("oppervlak", "surface"), show(spot.surface)));
             }
             bridge::info(&lines.join("  |  "));
             ui::send(ui::UiMsg::Picked { point: p, source_crs: site });
@@ -923,13 +928,14 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         bridge::reply(false, &msg);
         return;
     }
+    let [old_width, old_height] = site.size_in_metres();
+    let width = num(at + 2);
+    let height = num(at + 3).or(width).unwrap_or(old_height);
     if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
         site.crs = code.to_ascii_uppercase();
     } else if rd {
         site.crs = "EPSG:28992".into();
     }
-    site.width = num(at + 2).unwrap_or(site.width);
-    site.height = num(at + 3).unwrap_or(site.width);
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
     if keyword("RELATIEF") {
         site.absolute = false;
@@ -960,6 +966,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
         }
+        site.set_size_in_metres(width.unwrap_or(old_width), height);
         save_site_reply(site)
     });
 }
@@ -967,8 +974,9 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
         Ok(()) => {
-            civiel::api::note("projectlocatie", serde_json::json!({"naam": site.label, "crs": site.crs, "x": site.origin_e, "y": site.origin_n, "breedte": site.width, "hoogte": site.height, "absoluut": site.absolute}));
-            bridge::info(&format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, site.width, site.height));
+            civiel::api::note_site(Some(&site));
+            let [width, height] = site.rounded_size_in_metres();
+            bridge::info(&format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),
@@ -1025,7 +1033,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     TRIED.lock().unwrap().push(tab);
     let Some(target) = bridge::target() else { return };
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
-        let Ok((doc, false)) = bridge::snapshot_with_partial() else { return };
+        let Some(doc) = bridge::small_drawing() else { return };
         let found = doc.objects.values().find_map(|o| match o {
             ObjectType::GeoData(g) => Some(gis::geodata::GeoLocation {
                 coordinate_type: g.coordinate_type,
@@ -1363,10 +1371,27 @@ impl BuiltinPlugin for OpenInfra {
         if let Err(e) = agent::Mode::from_env() {
             host.push_error(&format!("[Open Infra] {e}"));
         }
+        bridge::listen(notice);
+        panel::load(host);
     }
 
-    fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
-        bridge::handle_document_notification(notification);
+    fn on_notification(&mut self, _command_id: Option<u64>, notification: HostNotification) {
+        notice(&notification);
+    }
+
+    fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: HostNotification) {
+        let elsewhere = |tab: &u64| bridge::target().is_none_or(|t| t.tab_id != *tab);
+        match &notification {
+            HostNotification::TabActivated { .. } => bridge::front(host),
+            HostNotification::DocumentChangedDelta { tab_id, .. } if elsewhere(tab_id) => bridge::front(host),
+            _ => {}
+        }
+        notice(&notification);
+        if matches!(notification, HostNotification::DocumentOpened { .. }) {
+            bridge::front(host);
+        }
+        panel::notify(host, &notification);
+        answer_held(host);
     }
 
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {
@@ -1384,8 +1409,26 @@ impl BuiltinPlugin for OpenInfra {
     }
 }
 
+fn notice(notification: &HostNotification) {
+    things::notice(notification);
+    bridge::handle_document_notification(notification);
+}
+
+fn answer_held(host: &mut dyn HostApi) {
+    while let Some(notification) = bridge::held() {
+        panel::notify(host, &notification);
+    }
+}
+
 impl OpenInfra {
     fn dispatch_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
+        let handled = self.run_line(host, cmd, call);
+        answer_held(host);
+        memory::give_back_when_quiet();
+        handled
+    }
+
+    fn run_line(&self, host: &mut dyn HostApi, cmd: &str, call: Option<&agent::Call>) -> bool {
         let cmd = commands::normalise(cmd);
         let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
         if !verb.starts_with("GIS_") {
@@ -1410,6 +1453,9 @@ impl OpenInfra {
         match verb.as_str() {
             "GIS_INFRA_LIBRARY" => { open(host, ui::Tab::Library); ui::send(ui::UiMsg::InfraLibrary); bridge::reply(true, "Infra-bibliotheek geopend"); }
             "GIS_INFRA_CATALOG" | "GIS_INFRA_PLACE" | "GIS_INFRA_INSPECT" | "GIS_INFRA_UPDATE" => library::infra::commands::dispatch(host, cmd),
+            "GIS_SOURCE" if settings::things() && cmd.split_whitespace().nth(1).is_none() => panel::show(host),
+            v if v.starts_with("GIS_FORM_") && settings::things() => sources::forms::command(host, cmd),
+            v if things::handles(v) => things::dispatch(host, cmd),
             "GIS_LOCATION" => open(host, ui::Tab::Location),
             "GIS_WMS" => open(host, ui::Tab::Raster),
             "GIS_WFS" => open(host, ui::Tab::Wfs),
@@ -1654,7 +1700,14 @@ mod gis_worker_tests;
 #[cfg(test)]
 #[test]
 fn released_host_wire_schema() {
-    assert_eq!(ocs_plugin_api::version_info::wire_schema(), "a7aaeb1c3d6954d0");
+    for manifest in [include_str!("../plugin.toml"), include_str!("../civiel/plugin.toml")] {
+        let declared = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("wire_schema = \""))
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or_default();
+        assert_eq!(ocs_plugin_api::version_info::wire_schema(), declared);
+    }
 }
 
 #[cfg(test)]

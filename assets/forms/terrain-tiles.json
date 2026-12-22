@@ -1,0 +1,92 @@
+{
+  "form": 1,
+  "id": "terrain-tiles",
+  "revision": 1,
+  "name": {
+    "en": "Terrain Tiles (SRTM/NASA, USGS 3DEP and others)",
+    "nl": "Terrain Tiles (SRTM/NASA, USGS 3DEP en andere)"
+  },
+  "provider": "Mapzen / AWS Open Data",
+  "subject": "height",
+  "attribution": "Terrain Tiles (AWS Open Data: SRTM, GMTED, ETOPO1, USGS 3DEP and others)",
+  "technique": "height_tiles",
+  "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+  "layers": [
+    {
+      "name": "tiles",
+      "meaning": {
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m"
+          }
+        },
+        "evidence": {
+          "properties.height": {
+            "says": "Terrarium format PNG tiles contain raw elevation data in meters, in Mercator projection",
+            "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md"
+          },
+          "properties.height.unit": {
+            "says": "raw elevation data in meters",
+            "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md"
+          }
+        }
+      }
+    }
+  ],
+  "tiles": {
+    "min_zoom": 1,
+    "max_zoom": 15,
+    "size": 256,
+    "scheme": "xyz"
+  },
+  "encoding": {
+    "rgb24": {
+      "signed": false,
+      "scale": 0.00390625,
+      "offset": -32768.0
+    }
+  },
+  "cell": 5.0,
+  "delivery": "heights",
+  "filled_by": "filler",
+  "terms": {
+    "read": [
+      "https://s3.amazonaws.com/elevation-tiles-prod/"
+    ],
+    "commercial": "unclear",
+    "automated": "unclear",
+    "copies": "unclear",
+    "public_sample": "unclear",
+    "applies": []
+  },
+  "check": {
+    "sample": {
+      "area": [
+        -105.275,
+        40.003,
+        -105.26,
+        40.018
+      ],
+      "crs": "EPSG:4326"
+    },
+    "expect": {
+      "values": [
+        {
+          "layer": "tiles",
+          "id": "-105.266778 40.006417",
+          "property": "height",
+          "equals": 1643.171,
+          "tolerance": 10.0
+        },
+        {
+          "layer": "tiles",
+          "id": "-105.266944 40.014417",
+          "property": "height",
+          "equals": 1618.678,
+          "tolerance": 10.0
+        }
+      ]
+    }
+  }
+}

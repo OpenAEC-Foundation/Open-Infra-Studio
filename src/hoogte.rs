@@ -7,11 +7,10 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 use crate::basisdata::{rd_bbox, NlcsOptions};
 use crate::bridge;
 use crate::emit;
-use crate::gis::ahn::{self, Model, Station};
 use crate::gis::crs::{self, XY};
 use crate::gis::pointcloud;
 use crate::gis::site::Site;
-use crate::gis::terrain::Source;
+use crate::gis::terrain::{self, Model, Source, Station};
 use crate::gis::vector;
 use crate::lang::{self, tr};
 use crate::nlcs::{self, Element, LayerSpec};
@@ -35,7 +34,7 @@ impl Default for AhnOptions {
     fn default() -> Self {
         Self {
             nlcs: NlcsOptions::default(),
-            model: Model::Dtm,
+            model: Model::Ground,
             spot_spacing: 10.0,
             interval: 0.25,
             major_every: 4,
@@ -149,7 +148,7 @@ fn drawing_to_grid(site: &Site, grid_crs: &str, f: f64, p: XY) -> Result<XY, Str
 }
 
 fn height_text(z: f64, decimals: usize, src: &Source) -> String {
-    if src.is_ahn() || lang::current() == lang::Lang::Nl {
+    if src.in_nap() || lang::current() == lang::Lang::Nl {
         nap(z, decimals)
     } else {
         format!("{:+.*}", decimals, z)
@@ -162,7 +161,7 @@ fn target_factor() -> Result<f64, String> {
 
 pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
-    let src = Source::for_site(site, opt.model);
+    let src = Source::for_site(site, opt.model)?;
     let b = src.bbox(site)?;
     let grid = src.fetch(b, src.native_cell(), progress)?;
     let to = grid_to_drawing(site, &src.crs, f)?;
@@ -179,10 +178,10 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         while x <= b[2] {
             if let (Some(z), Some(p)) = (grid.sample(x, y), to([x, y])) {
                 if vector::inside(p, rect) {
-                    let d = if src.is_ahn() {
+                    let d = if src.on_rd() {
                         record(&[("bron", src.label()), ("hoogte_nap", format!("{z:.3}")), ("x_rd", format!("{x:.2}")), ("y_rd", format!("{y:.2}"))])
                     } else {
-                        record(&[("source", src.label()), ("height_m", format!("{z:.3}")), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", src.crs.clone())])
+                        record(&[("source", src.label()), ("height_m", format!("{z:.3}")), ("datum", src.datum()), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", src.crs.clone())])
                     };
                     let zz = z * f;
                     let arm = 0.8 * k;
@@ -219,7 +218,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
-    let src = Source::for_site(site, Model::Dtm);
+    let src = Source::for_site(site, Model::Ground)?;
     let b = src.bbox(site)?;
     let mut grid = src.fetch(b, opt.contour_cell, progress)?;
     if opt.smooth {
@@ -227,10 +226,10 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     }
     let range = grid.range().ok_or_else(|| format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")))?;
     progress(tr("Hoogtelijnen berekenen…", "Tracing contour lines…").into());
-    let interval = if src.is_ahn() { opt.interval.max(0.05) } else { opt.interval.max(1.0) };
-    let levels = ahn::levels(range, interval);
+    let interval = if src.fine() { opt.interval.max(0.05) } else { opt.interval.max(1.0) };
+    let levels = terrain::levels(range, interval);
     let min_length = (8.0 * grid.cell).max(10.0);
-    let lines = ahn::contours(&grid, &levels, min_length);
+    let lines = terrain::contours(&grid, &levels, min_length);
     let to = grid_to_drawing(site, &src.crs, f)?;
     let o = &opt.nlcs;
     let k = o.scale / 1000.0 * f;
@@ -245,10 +244,10 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     for (level, polys) in &lines {
         let big = is_major(*level);
         let spec = if big { &major } else { &minor };
-        let d = if src.is_ahn() {
-            record(&[("bron", "AHN4 dtm_05m".into()), ("hoogte_nap", format!("{level:.3}")), ("interval", format!("{interval}"))])
+        let d = if src.in_nap() {
+            record(&[("bron", src.label()), ("hoogte_nap", format!("{level:.3}")), ("interval", format!("{interval}"))])
         } else {
-            record(&[("source", src.label()), ("height_m", format!("{level:.3}")), ("interval", format!("{interval}"))])
+            record(&[("source", src.label()), ("height_m", format!("{level:.3}")), ("datum", src.datum()), ("interval", format!("{interval}"))])
         };
         for (pts, closed) in polys {
             let dpts: Vec<XY> = pts.iter().filter_map(|p| to(*p)).collect();
@@ -318,10 +317,11 @@ fn letter(n: usize) -> String {
 
 pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let f = target_factor()?;
-    let src = Source::for_site(site, Model::Dtm);
+    let src = Source::for_site(site, Model::Ground)?;
     let pts: Vec<XY> = route.iter().map(|p| drawing_to_grid(site, &src.crs, f, *p)).collect::<Result<_, _>>()?;
-    let with_surface = opt.surface && src.is_ahn();
-    let stations = src.profile(&pts, opt.step, with_surface, progress)?;
+    let top_source = if opt.surface { Source::surface_for(site, &src) } else { None };
+    let with_surface = top_source.is_some();
+    let stations = src.profile(&pts, opt.step, top_source.as_ref(), progress)?;
     progress(tr("Profiel tekenen…", "Drawing the profile…").into());
     let o = &opt.nlcs;
     let k = o.scale / 1000.0 * f;
@@ -367,10 +367,10 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         out.put(&frame, pl(vec![[x0, y], [x1, y]], false, &frame));
     }
     out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], false, &frame));
-    let ground_row = if src.is_ahn() { "Maaiveld AHN4 (m NAP)".to_string() } else { format!("{} (m {})", tr("Maaiveld", "Ground level"), src.datum()) };
+    let ground_row = format!("{} {} (m {})", tr("Maaiveld", "Ground level"), src.short(), src.datum());
     let mut rows = vec![tr("Afstand (m)", "Distance (m)").to_string(), ground_row];
-    if with_surface {
-        rows.push("Oppervlak AHN4 (m NAP)".into());
+    if let Some(top) = &top_source {
+        rows.push(format!("{} {} (m {})", tr("Oppervlak", "Surface"), top.short(), top.datum()));
     }
     for (r, title) in rows.iter().enumerate() {
         let y = y0 + band - (r as f64 + 0.5) * row;
@@ -397,7 +397,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     }
     if base < 0.0 && top > 0.0 {
         out.put(&nap_l, pl(vec![[at[0], gy(0.0)], [x1, gy(0.0)]], false, &nap_l));
-        let t = txt([x1 - 2.0 * k, gy(0.0) + 1.5 * k], src.datum(), 1.8, 0.0, &frame_t, false);
+        let t = txt([x1 - 2.0 * k, gy(0.0) + 1.5 * k], &src.datum(), 1.8, 0.0, &frame_t, false);
         out.put(&frame_t, vec![t]);
     }
     let label_step = nice_step(20.0 * o.scale / 1000.0).max(opt.step);
@@ -419,7 +419,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         }
         let rot = std::f64::consts::FRAC_PI_2;
         let whole = (ch - ch.round()).abs() < 1e-6;
-        let comma = src.is_ahn() || lang::current() == lang::Lang::Nl;
+        let comma = src.in_nap() || lang::current() == lang::Lang::Nl;
         let distance = if whole { format!("{ch:.0}") } else if comma { format!("{ch:.1}").replace('.', ",") } else { format!("{ch:.1}") };
         let mut values = vec![(distance, 0)];
         if let Some(z) = height_at(*ch, |s| s.ground) {
@@ -457,30 +457,22 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     }
     let title = format!("{} {name} – {name}'", tr("Lengteprofiel", "Longitudinal profile"));
     out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, true)]);
-    let sub = if src.is_ahn() {
-        format!(
-            "AHN4 maaiveld (DTM 0,5 m){} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m",
-            if with_surface { " en oppervlak (DSM)" } else { "" },
-            o.scale,
-            (o.scale / v).round(),
-            v,
-            length
-        )
-        .replace('.', ",")
-    } else {
-        format!(
-            "{} · {} 1:{} · {} 1:{} ({} {}×) · {} {:.1} m",
-            src.label(),
-            tr("horizontaal", "horizontal"),
-            o.scale,
-            tr("verticaal", "vertical"),
-            (o.scale / v).round(),
-            tr("overhoging", "exaggeration"),
-            v,
-            tr("lengte", "length"),
-            length
-        )
-    };
+    let sub = format!(
+        "{} ({} {} m){} · {} 1:{} · {} 1:{} ({} {}×) · {} {:.1} m",
+        src.model_label(),
+        tr("cel", "cell"),
+        src.native_cell(),
+        top_source.as_ref().map(|t| format!(" {} {}", tr("en", "and"), t.model_label())).unwrap_or_default(),
+        tr("horizontaal", "horizontal"),
+        o.scale,
+        tr("verticaal", "vertical"),
+        (o.scale / v).round(),
+        tr("overhoging", "exaggeration"),
+        v,
+        tr("lengte", "length"),
+        length
+    );
+    let sub = if src.in_nap() || lang::current() == lang::Lang::Nl { sub.replace('.', ",") } else { sub };
     out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, true)]);
 
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
@@ -590,12 +582,6 @@ pub fn decimal(v: f64) -> String {
 
 pub fn millions(n: u64) -> String {
     decimal((n as f64 / 1e5).round() / 10.0)
-}
-
-pub fn heights_at(p: XY) -> (Option<f64>, Option<f64>) {
-    let b = [p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0];
-    let get = |m: Model| ahn::fetch(b, m, ahn::NATIVE_CELL, &|_| {}).ok().and_then(|g| g.sample(p[0], p[1]));
-    (get(Model::Dtm), get(Model::Dsm))
 }
 
 #[cfg(test)]

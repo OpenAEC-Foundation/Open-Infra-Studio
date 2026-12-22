@@ -121,8 +121,8 @@ class ValidateTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.out = Path(self.tmp.name)
-        (self.out / 'files/src').mkdir(parents=True)
-        (self.out / 'files/src/lib.rs').write_text('fn main() {}\n')
+        (self.out / 'files').mkdir(parents=True)
+        (self.out / 'files/plugin.toml').write_text('[plugin]\n')
         self.result = {'release': 'v2099.1', 'api': 99, 'version': '2099.2.0', 'body': 'b', 'build': True,
                        'tests': True, 'schema': 'The wire schema of this build is 0123456789abcdef', 'failure': ''}
         self.write()
@@ -132,7 +132,7 @@ class ValidateTest(unittest.TestCase):
 
     def test_valid(self):
         result, files = pin.validate(self.out)
-        self.assertEqual(files, {'src/lib.rs': 'fn main() {}\n'})
+        self.assertEqual(files, {'plugin.toml': '[plugin]\n'})
         self.assertEqual(result, self.result)
 
     def test_rejects_other_paths(self):

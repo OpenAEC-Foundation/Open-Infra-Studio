@@ -1,0 +1,16 @@
+{
+  "kind": "furniture",
+  "revision": 1,
+  "name": {"en": "Street furniture", "nl": "Straatmeubilair", "fr": "Mobilier urbain", "de": "Stadtmobiliar", "es": "Mobiliario urbano"},
+  "shape": "point",
+  "subject": "roads",
+  "properties": {
+    "furniture_type": {"type": "term", "terms": ["bench", "bin", "bollard", "bicycle_rack", "planter", "shelter", "fountain", "picnic_table", "play_equipment", "post_box", "drinking_water", "toilet", "kiosk", "barrier", "cabinet"], "names": {"en": {"bench": "bench", "bin": "bin", "bollard": "bollard", "bicycle_rack": "bicycle rack", "planter": "planter", "shelter": "shelter", "fountain": "fountain", "picnic_table": "picnic table", "play_equipment": "play equipment", "post_box": "post box", "drinking_water": "drinking water", "toilet": "toilet", "kiosk": "kiosk", "barrier": "barrier", "cabinet": "cabinet"}, "nl": {"bench": "bank", "bin": "afvalbak", "bollard": "paal", "bicycle_rack": "fietsenrek", "planter": "plantenbak", "shelter": "abri", "fountain": "fontein", "picnic_table": "picknickset", "play_equipment": "speeltoestel", "post_box": "brievenbus", "drinking_water": "watertappunt", "toilet": "toilet", "kiosk": "kiosk", "barrier": "slagboom", "cabinet": "kast"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "fonction", "function", "functie", "funktion", "usage", "use", "asset", "item", "object", "furniture", "mobilier"]]},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]},
+    "installed": {"type": "text", "name": {"en": "Installed", "nl": "Geplaatst"}, "words": [["installed", "install", "installation", "aanleg", "aangelegd", "construction", "constructed", "built", "pose", "jaar", "year", "annee", "jahr", "ano", "anno", "date"]], "against": ["type", "material"]}
+  },
+  "plan": [{"recipe": "label", "text": "{furniture_type}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["furniture_type", "status"]}],
+  "ifc": {"class": "IfcFurniture", "predefined": "NOTDEFINED", "body": "mark"}
+}

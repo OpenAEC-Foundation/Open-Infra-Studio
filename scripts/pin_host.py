@@ -8,7 +8,9 @@ unreviewed host, so it gets no write token; it only hands over a directory:
   pin_host.py pin OUT                pin manifests, Cargo.lock, rust-toolchain.toml and README to the latest release,
                                      set the next version, add release notes; write OUT/result.json
                                      with the PR body (no-op when already pinned)
-  pin_host.py schema                 put the wire-schema hash this build reports into src/lib.rs
+  pin_host.py ahead                  move only ocs_plugin_api and the codec packages to the head of the host's
+                                     default branch, for host-ahead.yml; prints revision=
+  pin_host.py schema                 put the wire-schema hash this build reports into both plugin.toml files
   pin_host.py package OUT LOG BUILD TESTS
                                      copy the changed files (only those in ALLOWED) to OUT/files and
                                      record the outcomes of the build and test steps
@@ -43,7 +45,7 @@ REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio
 PATCH_BUDGET = 50000
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
 ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
-           'README.md', 'RELEASE_NOTES.md', 'src/lib.rs', 'mcp/open_infra_mcp.py')
+           'README.md', 'RELEASE_NOTES.md', 'mcp/open_infra_mcp.py')
 MAX_FILE = 1_000_000
 FIELDS = {
     'release': lambda v: isinstance(v, str) and re.fullmatch(r'v\d{4}\.\d{1,2}(\.\d{1,3})?', v),
@@ -111,7 +113,7 @@ def set_notes(text, entry, release, api):
 
 
 def set_schema(text, digest):
-    return sub1(r'(wire_schema\(\), ")[0-9a-f]+("\);)', rf'\g<1>{digest}\g<2>', text, 'src/lib.rs schema')
+    return sub1(r'^(wire_schema = ")[0-9a-f]+"$', rf'\g<1>{digest}"', text, 'plugin.toml schema')
 
 
 def reported_schema(output):
@@ -264,7 +266,7 @@ def pin(out):
         '- `Cargo.lock`: `cargo update -p ocs_plugin_api`, with the codec packages that feed the wire schema moved to the host\'s lockfile:',
         *[f'  {l}' for l in lock_lines],
         f'- `rust-toolchain.toml` → the compiler that built the host, `{rustc}`: the host loads no plugin built with another.',
-        '- `src/lib.rs`: the wire-schema hash this build reports (see Checked).',
+        '- `wire_schema` in both `plugin.toml` files: the hash this build reports (see Checked), which the host reads before it offers or loads a plugin.',
         f'- Version {version} (`scripts/version.sh`), a release-notes entry, the README badges, pin sentence and download table.',
         '',
         api_changes(old, revision, old_api, api),
@@ -275,18 +277,31 @@ def pin(out):
     print(f'release={release}\napi={api}\nversion={version}')
 
 
+def ahead():
+    host = gate.host_at('HEAD')
+    print(f"revision={host['revision']}\napi={host['api_version']}", flush=True)
+    for name in ('Cargo.toml', 'civiel/Cargo.toml'):
+        p = ROOT / name
+        p.write_text(sub1(r'^(ocs_plugin_api = \{.*\brev = ")[0-9a-f]{40}"', rf'\g<1>{host["revision"]}"', p.read_text(), name))
+    run('cargo', 'update', '-p', 'ocs_plugin_api')
+    ours = tomllib.loads((ROOT / 'Cargo.lock').read_text())['package']
+    for args in codec_updates(ours, host['host_lock']['package']):
+        run('cargo', 'update', *args)
+
+
 def schema():
-    lib = ROOT / 'src/lib.rs'
     proc = subprocess.run(['cargo', 'test', '--lib', '--locked', '-p', 'open-infra', 'released_host_wire_schema'],
                           cwd=ROOT, capture_output=True, text=True)
     if proc.returncode == 0:
-        print('The wire-schema hash in src/lib.rs already matches this build')
+        print('The wire-schema hash in plugin.toml already matches this build')
         return
     digest = reported_schema(proc.stdout + proc.stderr)
     if not digest:
         sys.stderr.write(proc.stdout[-4000:] + proc.stderr[-8000:])
         sys.exit('The wire-schema test did not report a hash (build failure?)')
-    lib.write_text(set_schema(lib.read_text(), digest))
+    for name in ('plugin.toml', 'civiel/plugin.toml'):
+        p = ROOT / name
+        p.write_text(set_schema(p.read_text(), digest))
     print(f'The wire schema of this build is {digest}')
 
 
@@ -368,6 +383,8 @@ def main():
         status()
     elif cmd == 'pin' and len(args) == 1:
         pin(args[0])
+    elif cmd == 'ahead':
+        ahead()
     elif cmd == 'schema':
         schema()
     elif cmd == 'package' and len(args) == 4:

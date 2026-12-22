@@ -1,0 +1,425 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": 66030,
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      172.6388883993853,
+      -43.52896563456036
+     ],
+     [
+      172.63888840183805,
+      -43.52896833494125
+     ],
+     [
+      172.63888841784802,
+      -43.52899199544704
+     ],
+     [
+      172.63888844271148,
+      -43.52902371387973
+     ],
+     [
+      172.63888848417486,
+      -43.52908003106189
+     ],
+     [
+      172.63888850385737,
+      -43.52910680974888
+     ],
+     [
+      172.63888854408313,
+      -43.529158148479276
+     ],
+     [
+      172.63888855595363,
+      -43.529174412884416
+     ],
+     [
+      172.6388885955371,
+      -43.52922668895406
+     ],
+     [
+      172.63888862470841,
+      -43.52926328589889
+     ],
+     [
+      172.63888864604303,
+      -43.52928958016187
+     ],
+     [
+      172.6388886701434,
+      -43.529323708126384
+     ],
+     [
+      172.63888868500734,
+      -43.529344656548616
+     ],
+     [
+      172.63888873196674,
+      -43.52940586034848
+     ],
+     [
+      172.63888874514163,
+      -43.52942128376059
+     ],
+     [
+      172.63888877510766,
+      -43.529461688601685
+     ],
+     [
+      172.6388887937636,
+      -43.52948532030021
+     ],
+     [
+      172.63888880513605,
+      -43.52950187553996
+     ],
+     [
+      172.63888883344836,
+      -43.529538201452546
+     ],
+     [
+      172.6388888617907,
+      -43.529575974347075
+     ],
+     [
+      172.63888889528255,
+      -43.52961827729288
+     ],
+     [
+      172.63888890428717,
+      -43.52962921387637
+     ],
+     [
+      172.63888891136799,
+      -43.52963985061243
+     ],
+     [
+      172.63888891707498,
+      -43.529644702117224
+     ],
+     [
+      172.63888891970268,
+      -43.52964882516896
+     ],
+     [
+      172.63888892059126,
+      -43.529652824857024
+     ],
+     [
+      172.63888894605003,
+      -43.529683406051895
+     ],
+     [
+      172.6388889479346,
+      -43.52968578678
+     ]
+    ]
+   },
+   "properties": {
+    "WwPipeID": 66030,
+    "Type": "Gravity",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Survey Accurate",
+    "InstallationCompany": "City Care Ltd",
+    "Manufacturer": "Iplex Pipelines NZ Ltd",
+    "NominalDiameter": 150,
+    "DiameterDescription": "150mm",
+    "Construction": "UPVC",
+    "PressureClass": "Not Applicable",
+    "StiffnessClass": "SN16",
+    "LoadClass": "Not Applicable",
+    "PipeShape": "Circle",
+    "InstallationMethod": "Trenched",
+    "UpstreamFeature": "WwAccess",
+    "DownstreamFeature": "WwAccess",
+    "Treatment": null,
+    "TreatmentConstruction": null,
+    "TreatmentInstallationCompany": null,
+    "SurveyDate": 1367323200000,
+    "CommissionDate": 1364727600000,
+    "DecommissionDate": null,
+    "InsideDiameter": 148,
+    "NominalHeight": null,
+    "NominalWidth": null,
+    "UpstreamInvert": 3.2579999,
+    "DownstreamInvert": 3.0079999,
+    "Depth": 0.899999976,
+    "Grade": 320,
+    "UpstreamFeatureID": 42456,
+    "DownstreamFeatureID": 42461,
+    "TreatmentDiameter": null,
+    "TreatmentDate": null,
+    "PipeName": null,
+    "PipeLabel": "\u00d8150    UPVC    2013",
+    "drvLength": 80,
+    "Comment": null,
+    "Project": "SCIRT 10936",
+    "ContractorExternalReference": "WWPI-G125279",
+    "SAPInternalReference": "IE000000000011134109",
+    "CreateDate": 1424397024000,
+    "LastEditDate": 1723614586000,
+    "Shape__Length": 79.97995829400583
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 67098,
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      172.63286360885826,
+      -43.5308346274954
+     ],
+     [
+      172.63286726377845,
+      -43.530834159305336
+     ],
+     [
+      172.63290674063623,
+      -43.530829141935406
+     ],
+     [
+      172.63291142979438,
+      -43.53082853119578
+     ]
+    ]
+   },
+   "properties": {
+    "WwPipeID": 67098,
+    "Type": "Overflow",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Survey Accurate",
+    "InstallationCompany": "Fletcher Construction Company Ltd",
+    "Manufacturer": "Maskell Productions Ltd",
+    "NominalDiameter": 800,
+    "DiameterDescription": "800mm",
+    "Construction": "GRP",
+    "PressureClass": "PN10",
+    "StiffnessClass": "Not Applicable",
+    "LoadClass": "Not Applicable",
+    "PipeShape": "Circle",
+    "InstallationMethod": null,
+    "UpstreamFeature": "WwAccess",
+    "DownstreamFeature": "WwAccess",
+    "Treatment": null,
+    "TreatmentConstruction": null,
+    "TreatmentInstallationCompany": null,
+    "SurveyDate": 1369915200000,
+    "CommissionDate": 1403697600000,
+    "DecommissionDate": null,
+    "InsideDiameter": 800,
+    "NominalHeight": null,
+    "NominalWidth": null,
+    "UpstreamInvert": 2.83899999,
+    "DownstreamInvert": 3.17600012,
+    "Depth": 1.39999998,
+    "Grade": -13,
+    "UpstreamFeatureID": 41864,
+    "DownstreamFeatureID": 42911,
+    "TreatmentDiameter": null,
+    "TreatmentDate": null,
+    "PipeName": null,
+    "PipeLabel": "\u00d8800    GRP    2014",
+    "drvLength": 3.9,
+    "Comment": null,
+    "Project": "SCIRT 11098",
+    "ContractorExternalReference": "WWPI-G146755",
+    "SAPInternalReference": "IE000000000011143887",
+    "CreateDate": 1431052117000,
+    "LastEditDate": 1723614594000,
+    "Shape__Length": 3.922995366268808
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 73098,
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      172.63384653012898,
+      -43.53056388752426
+     ],
+     [
+      172.6338446330368,
+      -43.530569803539194
+     ],
+     [
+      172.63384476927936,
+      -43.5305789910041
+     ]
+    ]
+   },
+   "properties": {
+    "WwPipeID": 73098,
+    "Type": "Pressure",
+    "ServiceStatus": "In Service",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Survey Accurate",
+    "InstallationCompany": "McConnell Dowell Constructors Ltd",
+    "Manufacturer": "RX Plastics Ltd",
+    "NominalDiameter": 125,
+    "DiameterDescription": "125mm",
+    "Construction": "PE100",
+    "PressureClass": "PN10",
+    "StiffnessClass": "Not Applicable",
+    "LoadClass": "Not Applicable",
+    "PipeShape": "Circle",
+    "InstallationMethod": "Trenched",
+    "UpstreamFeature": "WwPump",
+    "DownstreamFeature": "WwValve",
+    "Treatment": null,
+    "TreatmentConstruction": null,
+    "TreatmentInstallationCompany": null,
+    "SurveyDate": 1430740800000,
+    "CommissionDate": 1433073600000,
+    "DecommissionDate": null,
+    "InsideDiameter": 110,
+    "NominalHeight": null,
+    "NominalWidth": null,
+    "UpstreamInvert": 2.62100005,
+    "DownstreamInvert": 2.6170001,
+    "Depth": 1,
+    "Grade": 425,
+    "UpstreamFeatureID": 24447,
+    "DownstreamFeatureID": 29555,
+    "TreatmentDiameter": null,
+    "TreatmentDate": null,
+    "PipeName": "PM2612",
+    "PipeLabel": "\u00d8125    PE100    2015",
+    "drvLength": 1.7,
+    "Comment": null,
+    "Project": "SCIRT 11087",
+    "ContractorExternalReference": "WWPI-G236633",
+    "SAPInternalReference": "IE000000000011192597",
+    "CreateDate": 1464568149000,
+    "LastEditDate": 1723614639000,
+    "Shape__Length": 1.695095021417706
+   }
+  },
+  {
+   "type": "Feature",
+   "id": 13605,
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      172.6396419186057,
+      -43.52949904178486
+     ],
+     [
+      172.6396415438354,
+      -43.52939860816041
+     ],
+     [
+      172.63964153506743,
+      -43.52939529997328
+     ],
+     [
+      172.639641508823,
+      -43.529388067681275
+     ],
+     [
+      172.63964142658992,
+      -43.52936675077329
+     ],
+     [
+      172.6396414288789,
+      -43.52936636629926
+     ],
+     [
+      172.6396411695395,
+      -43.52929601621819
+     ],
+     [
+      172.63964090474084,
+      -43.52922575165939
+     ],
+     [
+      172.63964091020554,
+      -43.52922566523586
+     ],
+     [
+      172.63964084874561,
+      -43.5292091737676
+     ],
+     [
+      172.6396405501086,
+      -43.52912817153885
+     ],
+     [
+      172.63964053434296,
+      -43.5291237522057
+     ],
+     [
+      172.63964043361293,
+      -43.52909639609123
+     ]
+    ]
+   },
+   "properties": {
+    "WwPipeID": 13605,
+    "Type": "Gravity",
+    "ServiceStatus": "Removed",
+    "Ownership": "CCC",
+    "Responsibility": "City Water and Waste",
+    "Maintenance": "City Water and Waste",
+    "LocationCertainty": "Non Verified",
+    "InstallationCompany": null,
+    "Manufacturer": null,
+    "NominalDiameter": 225,
+    "DiameterDescription": "225mm",
+    "Construction": "EW",
+    "PressureClass": "Not Applicable",
+    "StiffnessClass": "Not Applicable",
+    "LoadClass": "Not Applicable",
+    "PipeShape": "Circle",
+    "InstallationMethod": null,
+    "UpstreamFeature": "WwAccess",
+    "DownstreamFeature": "WwAccess",
+    "Treatment": null,
+    "TreatmentConstruction": null,
+    "TreatmentInstallationCompany": null,
+    "SurveyDate": null,
+    "CommissionDate": -2777023800000,
+    "DecommissionDate": 1433073600000,
+    "InsideDiameter": 225,
+    "NominalHeight": null,
+    "NominalWidth": null,
+    "UpstreamInvert": null,
+    "DownstreamInvert": null,
+    "Depth": 2.0999999,
+    "Grade": 400,
+    "UpstreamFeatureID": 13378,
+    "DownstreamFeatureID": 13379,
+    "TreatmentDiameter": null,
+    "TreatmentDate": null,
+    "PipeName": null,
+    "PipeLabel": "\u00d8225    EW    1882",
+    "drvLength": 44.7,
+    "Comment": null,
+    "Project": "EP17",
+    "ContractorExternalReference": "WWPI-13605",
+    "SAPInternalReference": "IE000000000010694050",
+    "CreateDate": null,
+    "LastEditDate": 1779777175000,
+    "Shape__Length": 44.71791289781557
+   }
+  }
+ ]
+}
