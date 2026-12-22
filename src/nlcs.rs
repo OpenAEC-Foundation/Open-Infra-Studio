@@ -31,10 +31,10 @@ impl Status {
     pub const ALL: [Status; 4] = [Status::B, Status::N, Status::T, Status::V];
     pub fn label(self) -> &'static str {
         match self {
-            Status::B => "B — bestaand",
-            Status::N => "N — nieuw",
-            Status::T => "T — tijdelijk",
-            Status::V => "V — te verwijderen",
+            Status::B => crate::lang::tr("B — bestaand", "B — existing"),
+            Status::N => crate::lang::tr("N — nieuw", "N — new"),
+            Status::T => crate::lang::tr("T — tijdelijk", "T — temporary"),
+            Status::V => crate::lang::tr("V — te verwijderen", "V — to be removed"),
         }
     }
 }
@@ -67,15 +67,15 @@ pub struct LayerName {
 pub fn parse_layer(name: &str) -> Result<LayerName, String> {
     let parts: Vec<&str> = name.split('-').collect();
     if parts.len() < 5 {
-        return Err("geen NLCS-laagnaam (STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT)".into());
+        return Err(crate::lang::tr("geen NLCS-laagnaam (STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT)", "not an NLCS layer name (STATUS-DISCIPLINE-MAIN GROUP-OBJECT-ELEMENT)").into());
     }
-    let status = Status::from_code(parts[0]).ok_or_else(|| format!("tekenstatus '{}' bestaat niet (B, N, T of V)", parts[0]))?;
+    let status = Status::from_code(parts[0]).ok_or_else(|| crate::lang::tr_format!("tekenstatus '{}' bestaat niet (B, N, T of V)", "drawing status '{}' does not exist (B, N, T or V)", parts[0]))?;
     let (discipline, group) = (parts[1], parts[2]);
     if !disciplines().iter().any(|(c, _)| *c == discipline) {
-        return Err(format!("discipline '{discipline}' bestaat niet"));
+        return Err(crate::lang::tr_format!("discipline '{discipline}' bestaat niet", "discipline '{discipline}' does not exist"));
     }
     if group_name(group).is_empty() {
-        return Err(format!("hoofdgroep '{group}' bestaat niet"));
+        return Err(crate::lang::tr_format!("hoofdgroep '{group}' bestaat niet", "main group '{group}' does not exist"));
     }
     let element = parts[parts.len() - 1].to_string();
     let object = parts[3..parts.len() - 1].join("-");

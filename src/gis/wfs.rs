@@ -62,10 +62,10 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         if start > 0 {
             params.push(("STARTINDEX", start.to_string()));
         }
-        progress(format!("Objecten ophalen… ({})", features.len()));
+        progress(crate::lang::tr_format!("Objecten ophalen… ({})", "Fetching objects… ({})", features.len()));
         let body = http::get_text(&http::with_params(&caps.get_feature_url, &params))?;
         let json: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|_| http::service_error(&body).unwrap_or_else(|| "server gaf geen GeoJSON terug".into()))?;
+            .map_err(|_| http::service_error(&body).unwrap_or_else(|| crate::lang::tr("server gaf geen GeoJSON terug", "the server returned no GeoJSON").into()))?;
         let got = parse_geojson(&json);
         let n = got.len();
         features.extend(got);

@@ -556,13 +556,13 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let spans = divide(&al, &frame);
     let n = spans.len();
     if n > 99 {
-        return Err(t2(format!("{n} bladen is te veel: kies een kleinere schaal of een groter formaat"), format!("{n} sheets is too many: choose a smaller scale or a larger paper size")));
+        return Err(t2(crate::lang::tr_format!("{n} bladen is te veel: kies een kleinere schaal of een groter formaat", "{n} sheets is too many: choose a smaller scale or a larger paper size"), format!("{n} sheets is too many: choose a smaller scale or a larger paper size")));
     }
     progress(t2(format!("{name}: {n} bladen {} 1:{}; hoogtes langs de as …", req.paper.name, req.scale), format!("{name}: {n} sheets {} 1:{}; heights along the alignment …", req.paper.name, req.scale)));
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let samples = sample(&al, &mut ground, opt.step.max(0.25) * f, f);
     if samples.z.iter().all(Option::is_none) {
-        return Err(ground.error().unwrap_or_else(|| t2(format!("geen hoogtes langs de as ({})", ground.label()), format!("no heights along the alignment ({})", ground.label()))));
+        return Err(ground.error().unwrap_or_else(|| t2(crate::lang::tr_format!("geen hoogtes langs de as ({})", "no heights along the axis ({})", ground.label()), format!("no heights along the alignment ({})", ground.label()))));
     }
     ground.confirm()?;
     let heights: Vec<Option<(f64, f64)>> = spans.iter().map(|sp| height_range(&samples, design.as_deref(), sp.s0, sp.s1, f)).collect();
@@ -585,11 +585,11 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let match_g = ctx.layer("AL", "BLADVERWIJZING_AS", Element::G)?;
     let match_t = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     for (i, sp) in spans.iter().enumerate() {
-        let d = record(&[("bladen", set.clone()), ("as", al.name.clone()), ("blad", format!("{} van {n}", i + 1)), ("van", st(&al, sp.s0, f)), ("tot", st(&al, sp.s1, f))]);
+        let d = record(&[("bladen", set.clone()), ("as", al.name.clone()), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("van", st(&al, sp.s0, f)), ("tot", st(&al, sp.s1, f))]);
         let (hw, hh) = (frame.w / 2.0, frame.h / 2.0);
         out.put(&grens, crate::emit::polylines(&[(plan_window(sp, &frame).to_vec(), true)], &grens.name, k, Some(&d)));
         let at = add(sp.centre, rotate([-hw + 4.0 * k, hh - 5.0 * k], sp.angle));
-        let t = ctx.text(at, &t2(format!("BLAD {} VAN {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 3.5, sp.angle, &grens_t, None);
+        let t = ctx.text(at, &t2(crate::lang::tr_format!("BLAD {} VAN {n}", "SHEET {} OF {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 3.5, sp.angle, &grens_t, None);
         out.put(&grens_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let mut matches = Vec::new();
@@ -627,7 +627,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         y -= sizes[i][1] + gap;
         let view = View { s0: sp.s0, s1: sp.s1, base: *base, top: *top, org: [spot[0], y], size: [sizes[i][0], sizes[i][1] - 16.0 * k] };
         let (a, b) = (st(&al, sp.s0, f), st(&al, sp.s1, f));
-        let title = t2(format!("Lengteprofiel {name} — blad {} van {n} ({a} – {b})", i + 1), format!("Profile {name} — sheet {} of {n} ({a} – {b})", i + 1));
+        let title = t2(crate::lang::tr_format!("Lengteprofiel {name} — blad {} van {n} ({a} – {b})", "Long profile {name} — sheet {} of {n} ({a} – {b})", i + 1), format!("Profile {name} — sheet {} of {n} ({a} – {b})", i + 1));
         draw_profile(&ctx, &al, &samples, design.as_deref(), &view, &rows, &vert, &title, &mut out)?;
         views.push(view);
     }
@@ -707,19 +707,19 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = t2(
-        format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", req.scale),
+        crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale),
         format!("{name}: {n} sheet(s) {paper_name} 1:{} (profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale),
     );
     if vert.v < req.exaggeration - 1e-9 {
         let (a, b) = (req.exaggeration, vert.v);
-        msg.push_str(&t2(format!(" Overhoging {a}× verlaagd naar {b}× zodat het profiel op het blad past."), format!(" Vertical exaggeration {a}× lowered to {b}× so the profile fits the sheet.")));
+        msg.push_str(&t2(crate::lang::tr_format!(" Overhoging {a}× verlaagd naar {b}× zodat het profiel op het blad past.", " Exaggeration {a}× lowered to {b}× so that the profile fits the sheet."), format!(" Vertical exaggeration {a}× lowered to {b}× so the profile fits the sheet.")));
     }
     if !vert.fits {
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
     }
     if let Some((shown, total)) = overflow {
         msg.push_str(&t2(
-            format!(" De legenda toont {shown} van {total} lagen: de rest past niet in de kolom."),
+            crate::lang::tr_format!(" De legenda toont {shown} van {total} lagen: de rest past niet in de kolom.", " The legend shows {shown} of {total} layers: the rest does not fit the column."),
             format!(" The legend shows {shown} of {total} layers: the rest does not fit in the column."),
         ));
     }
@@ -1000,7 +1000,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
     let cxm = (col.x0 + col.x1) / 2.0;
-    parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 15.0, &t2(format!("BLAD {} VAN {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 5.0, false);
+    parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 15.0, &t2(crate::lang::tr_format!("BLAD {} VAN {n}", "SHEET {} OF {n}", i + 1), format!("SHEET {} OF {n}", i + 1)), 5.0, false);
     parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 6.5, &format!("{} — {}", st(al, sp.s0, f), st(al, sp.s1, f)), 2.5, false);
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb + 24.0), (col.x1, tb + 24.0)]);
     let ysc = tb + 34.0;
@@ -1040,11 +1040,11 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
     }
     let vpl = ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
+    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("aanzicht", "situatie".into())]);
     out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, &vpl.name, &d)]);
     let w_model = [pr.w() * k, pr.h() * k];
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
+    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
     out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
@@ -1073,7 +1073,7 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
     let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
     if sheets.is_empty() {
         return Err(match axis {
-            Some(a) => t2(format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS"), format!("no sheets of {a}: make them first with CIV_SHEETS")),
+            Some(a) => t2(crate::lang::tr_format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS", "no sheets of {a}: make them with CIV_SHEETS first"), format!("no sheets of {a}: make them first with CIV_SHEETS")),
             None => tr("geen bladen in deze tekening: maak ze eerst met CIV_SHEETS", "no sheets in this drawing: make them first with CIV_SHEETS").into(),
         });
     }
@@ -1084,7 +1084,7 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
     }
     if spaced(&dir) {
         let d = dir.display();
-        return Err(t2(format!("de map {d} bevat een spatie; geef MAP=<map zonder spaties>"), format!("the folder {d} holds a space; give MAP=<folder without spaces>")));
+        return Err(t2(crate::lang::tr_format!("de map {d} bevat een spatie; geef MAP=<map zonder spaties>", "the folder {d} contains a space; give MAP=<folder without spaces>"), format!("the folder {d} holds a space; give MAP=<folder without spaces>")));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut done = Vec::new();
@@ -1104,7 +1104,7 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
             last = size;
             if t0.elapsed() > std::time::Duration::from_secs(90) {
                 let p = path.display();
-                return Err(t2(format!("{layout}: Open CAD Studio schreef geen PDF ({p})"), format!("{layout}: Open CAD Studio wrote no PDF ({p})")));
+                return Err(t2(crate::lang::tr_format!("{layout}: Open CAD Studio schreef geen PDF ({p})", "{layout}: Open CAD Studio wrote no PDF ({p})"), format!("{layout}: Open CAD Studio wrote no PDF ({p})")));
             }
             std::thread::sleep(std::time::Duration::from_millis(400));
         }

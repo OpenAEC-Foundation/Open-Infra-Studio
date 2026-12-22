@@ -633,7 +633,7 @@ fn entities_at(
     metres_per_unit: f64,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
     if !u.is_finite() || u <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
     let built = geometry::build_at(item, p, metres_per_unit)?;
     let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
@@ -650,7 +650,7 @@ fn entities_at(
             _ => return Err("elementtype".into()),
         };
         if !nlcs::element_allowed(obj, element.code()) {
-            return Err("element niet toegestaan".into());
+            return Err(crate::lang::tr("element niet toegestaan", "element not allowed").into());
         }
         let spec = nlcs::layer(obj, status, &p.discipline, element);
         let mut e = drawing_entity(part.geometry, u, metres_per_unit, &obj.group, &spec.name);
@@ -687,7 +687,7 @@ fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     bridge::request(req)
 }
 pub fn place(p: Placement) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
@@ -851,7 +851,7 @@ pub fn inspect(
     units: f64,
 ) -> Result<Vec<serde_json::Value>, String> {
     if !units.is_finite() || units <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
     let mut objects = Vec::new();
     let check = connection_check(doc, units);
@@ -935,15 +935,15 @@ pub fn update(
     values: BTreeMap<String, f64>,
     path: Option<Vec<[f64; 2]>>,
 ) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let Network { mut placements, earlier } = network(&doc, t.unit_factor)?;
     let target = placements
         .iter_mut()
         .find(|v| v.instance == instance)
-        .ok_or("instantie niet gevonden")?;
+        .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
     if values.is_empty() && path.is_none() && !earlier.contains(instance) {
-        return Err("geen gewijzigde parameters of pad".into());
+        return Err(crate::lang::tr("geen gewijzigde parameters of pad", "no changed parameters or path").into());
     }
     target.values.extend(values);
     if let Some(path) = path {
@@ -952,7 +952,7 @@ pub fn update(
             .as_ref()
             .is_some_and(|l| l.port.starts_with("edge-"))
         {
-            return Err("wijzig het bovenliggende vlak; de band volgt de rand".into());
+            return Err(crate::lang::tr("wijzig het bovenliggende vlak; de band volgt de rand", "change the parent area; the kerb follows the edge").into());
         }
         target.path = target.local_path(path);
     }
@@ -1008,7 +1008,7 @@ pub fn update(
         entities: replacements,
     })? {
         PluginResponse::EntityTransactionResult(Ok(())) => {}
-        r => return Err(format!("update niet bevestigd: {r:?}")),
+        r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
     }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(

@@ -168,7 +168,7 @@ pub fn search(q: &str) -> Result<Vec<Hit>, String> {
         (a.join().unwrap_or_else(|_| Err("PDOK".into())), b.join().unwrap_or_else(|_| Err("Nominatim".into())))
     });
     if let (Err(a), Err(b)) = (&nl, &world) {
-        return Err(format!("zoekdiensten niet bereikbaar ({a}; {b})"));
+        return Err(crate::lang::tr_format!("zoekdiensten niet bereikbaar ({a}; {b})", "search services cannot be reached ({a}; {b})"));
     }
     let nl = nl.unwrap_or_default();
     let world = world.unwrap_or_default();

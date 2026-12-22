@@ -534,7 +534,7 @@ fn nice(v: f64) -> f64 {
 }
 
 pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (paper, pw, ph) = paper_for(site, opt.scale);
     let k = opt.scale / 1000.0 * f;
@@ -568,9 +568,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         bridge::append_entities(label, Some("Tekenblad"), entities, &[]).map(|handles| handles.len())
     })?;
     let mut msg = if shown < total {
-        format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} layers (the rest does not fit the column).", opt.scale)
     } else {
-        format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');

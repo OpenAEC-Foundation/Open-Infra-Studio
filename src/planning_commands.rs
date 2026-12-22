@@ -8,7 +8,7 @@ pub fn dispatch(cmd: &str) {
     let verb = verb.to_ascii_uppercase();
     let args = api::Args::parse(rest);
     let Some(target) = bridge::target() else {
-        bridge::error("Geen tekening actief");
+        bridge::error(crate::lang::tr("Geen tekening actief", "No active drawing"));
         return;
     };
     let site = bridge::site();
@@ -18,9 +18,9 @@ pub fn dispatch(cmd: &str) {
         bridge::with_command_context(target, site.clone(), reply, || {
             let result = (|| -> Result<String, String> {
                 if verb == "GIS_PLAN_GML" {
-                    let site = site.as_ref().ok_or("Stel eerst GIS_SITE in")?;
+                    let site = site.as_ref().ok_or(crate::lang::tr("Stel eerst GIS_SITE in", "Set GIS_SITE first"))?;
                     if path.is_empty() {
-                        return Err("GIS_PLAN_GML <volledig pad naar GML>".into());
+                        return Err(crate::lang::tr("GIS_PLAN_GML <volledig pad naar GML>", "GIS_PLAN_GML <full path to the GML>").into());
                     }
                     return crate::plannen::import_path(site, std::path::Path::new(&path), &|_| {});
                 }
@@ -45,9 +45,9 @@ pub fn dispatch(cmd: &str) {
                         "plans",
                         serde_json::to_value(plans).map_err(|e| e.to_string())?,
                     );
-                    Ok(format!("{count} IMRO-plannen gevonden"))
+                    Ok(crate::lang::tr_format!("{count} IMRO-plannen gevonden", "{count} IMRO plans found"))
                 } else {
-                    let site = site.as_ref().ok_or("Stel eerst GIS_SITE in")?;
+                    let site = site.as_ref().ok_or(crate::lang::tr("Stel eerst GIS_SITE in", "Set GIS_SITE first"))?;
                     let id = args.str("PLAN").ok_or("GIS_PLAN_IMPORT PLAN=<plan-ID>")?;
                     let data = client.download(id)?;
                     crate::plannen::place(

@@ -19,7 +19,7 @@ pub fn grid(caller: &Caller, url: &str) -> Result<TileGrid, Error> {
 
 pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, String> {
     let t = &service["tileInfo"];
-    let wkid = t["spatialReference"]["latestWkid"].as_u64().or_else(|| t["spatialReference"]["wkid"].as_u64()).ok_or("ArcGIS: geen tegelcache (tileInfo ontbreekt)")?;
+    let wkid = t["spatialReference"]["latestWkid"].as_u64().or_else(|| t["spatialReference"]["wkid"].as_u64()).ok_or(crate::lang::tr("ArcGIS: geen tegelcache (tileInfo ontbreekt)", "ArcGIS: no tile cache (tileInfo is missing)"))?;
     let origin = [t["origin"]["x"].as_f64().unwrap_or(0.0), t["origin"]["y"].as_f64().unwrap_or(0.0)];
     let tile = [t["cols"].as_u64().unwrap_or(256) as u32, t["rows"].as_u64().unwrap_or(256) as u32];
     let levels: Vec<Level> = t["lods"].as_array().into_iter().flatten()

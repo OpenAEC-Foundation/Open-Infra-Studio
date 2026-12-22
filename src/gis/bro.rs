@@ -165,7 +165,7 @@ pub fn search(kind: Kind, lonlat: [f64; 4]) -> Result<SearchResult, String> {
 fn search_box(kind: Kind, b: [f64; 4], depth: u32) -> Result<SearchResult, String> {
     let body = serde_json::json!({"area": {"boundingBox": {"lowerCorner": {"lat": b[1], "lon": b[0]}, "upperCorner": {"lat": b[3], "lon": b[2]}}}});
     let url = format!("{}/characteristics/searches", kind.api());
-    let r = super::http::post_json(&url, &body, 120).map_err(String::from).and_then(|f| String::from_utf8(f.body).map_err(|_| "BRO: geen UTF-8".to_string())).and_then(|t| parse_characteristics(&t));
+    let r = super::http::post_json(&url, &body, 120).map_err(String::from).and_then(|f| String::from_utf8(f.body).map_err(|_| crate::lang::tr("BRO: geen UTF-8", "BRO: not UTF-8").to_string())).and_then(|t| parse_characteristics(&t));
     match r {
         Err(e) if e.contains(&SEARCH_LIMIT.to_string()) && depth < 4 => {
             let (mx, my) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
@@ -234,7 +234,7 @@ pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
         return Err(format!("BRO: {r}"));
     }
     let root = doc.root_element();
-    let invalid = "BRO: geen sondering (CPT_O) in het antwoord";
+    let invalid = crate::lang::tr("BRO: geen sondering (CPT_O) in het antwoord", "BRO: no CPT (CPT_O) in the answer");
     validate_numbers(root).map_err(|_| invalid.to_string())?;
     let obj = first(root, "CPT_O").ok_or(invalid)?;
     let point = point_of(obj, true);
@@ -387,7 +387,7 @@ pub fn cpt_intervals(samples: &[Sample], min: f64) -> Vec<Interval> {
         let run = &samples[start..end];
         let top = run[0].depth;
         if top - last_bottom > 0.05 {
-            out.push(Interval { top: last_bottom, bottom: top, soil: Grond::Onbekend, name: "geen meting".into(), qc: None, rf: None });
+            out.push(Interval { top: last_bottom, bottom: top, soil: Grond::Onbekend, name: crate::lang::tr("geen meting", "no measurement").into(), qc: None, rf: None });
         }
         let bottom = run[run.len() - 1].depth;
         out.extend(run_intervals(run, min));
@@ -414,7 +414,7 @@ fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
         let bottom = if i + 1 == n { s.depth } else { (s.depth + run[i + 1].depth) / 2.0 };
         let (soil, name) = match s.rf {
             Some(rf) => classify(s.qc, rf),
-            None => (Grond::Onbekend, "geen kleefmeting"),
+            None => (Grond::Onbekend, crate::lang::tr("geen kleefmeting", "no sleeve friction measured")),
         };
         let h = bottom - top;
         let (rh, rw) = s.rf.map(|r| (r * h, h)).unwrap_or((0.0, 0.0));
@@ -523,10 +523,10 @@ fn layer_of(l: Node) -> Option<Interval> {
         Some(n) => (soil_of_name(&n), humanize(&n)),
         None => match text_of(l, "specialMaterial") {
             Some(m) => (Grond::Antropogeen, humanize(&m)),
-            None => (Grond::Onbekend, "niet beschreven".into()),
+            None => (Grond::Onbekend, crate::lang::tr("niet beschreven", "not described").into()),
         },
     };
-    let name = if text_of(l, "anthropogenic").as_deref() == Some("ja") && soil != Grond::Antropogeen { format!("{name} (opgebracht)") } else { name };
+    let name = if text_of(l, "anthropogenic").as_deref() == Some("ja") && soil != Grond::Antropogeen { format!("{name} ({})", crate::lang::tr("opgebracht", "made ground")) } else { name };
     (bottom > top).then_some(Interval { top, bottom, soil, name, qc: None, rf: None })
 }
 
@@ -535,7 +535,7 @@ pub fn parse_bhr(xml: &str) -> Result<Bhr, String> {
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
-    let invalid = "BRO: geen boring (BHR_GT_O) in het antwoord";
+    let invalid = crate::lang::tr("BRO: geen boring (BHR_GT_O) in het antwoord", "BRO: no borehole (BHR_GT_O) in the answer");
     validate_numbers(doc.root_element()).map_err(|_| invalid.to_string())?;
     let obj = first(doc.root_element(), "BHR_GT_O").ok_or(invalid)?;
     let point = point_of(obj, false);
@@ -555,12 +555,12 @@ pub fn fetch_bhr(id: &str) -> Result<Bhr, String> {
 }
 
 pub fn fetch_many<T: Send>(ids: &[String], f: fn(&str) -> Result<T, String>, progress: &dyn Fn(String)) -> Vec<Result<T, String>> {
-    let mut found: Vec<Result<T, String>> = ids.iter().map(|_| Err("niet opgehaald".into())).collect();
+    let mut found: Vec<Result<T, String>> = ids.iter().map(|_| Err(crate::lang::tr("niet opgehaald", "not fetched").into())).collect();
     let mut done = 0;
     let _ = side_by_side(CONNECTIONS, (0..ids.len()).collect(), |&i| f(&ids[i]), |i, answer| {
         found[i] = answer;
         done += 1;
-        progress(format!("BRO: {done}/{} objecten…", ids.len()));
+        progress(crate::lang::tr_format!("BRO: {done}/{} objecten…", "BRO: {done}/{} objects…", ids.len()));
         Ok::<_, std::convert::Infallible>(Vec::new())
     });
     found

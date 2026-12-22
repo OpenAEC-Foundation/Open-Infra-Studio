@@ -219,7 +219,7 @@ fn mesh(verts: Vec<[f64; 3]>, faces: impl IntoIterator<Item = Vec<usize>>) -> Re
 
 fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str> {
     if v.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let pts: Vec<[f64; 3]> = v.iter().map(|(p, _)| *p).collect();
     let n = if closed { v.len() } else { v.len() - 1 };
@@ -238,7 +238,7 @@ fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str>
 
 fn polyline(pts: Vec<[f64; 3]>, closed: bool) -> Result<Geo, &'static str> {
     if pts.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let n = if closed { pts.len() } else { pts.len() - 1 };
     Ok(Geo::Curve { pts, mids: vec![None; n], closed })
@@ -2274,7 +2274,7 @@ pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
 }
 
 pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &dyn Fn(String)) -> Result<String, String> {
-    let t = crate::bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
+    let t = crate::bridge::target().ok_or(crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio"))?;
     progress(crate::lang::tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = crate::bridge::snapshot()?;
     let only = if selection {

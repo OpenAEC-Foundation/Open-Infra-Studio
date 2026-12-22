@@ -9,7 +9,7 @@ use super::terrein::Tin;
 use super::{api, nice_step, record, station, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
-use crate::lang::tr;
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{Element, LayerSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -447,8 +447,8 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     if let Some(first) = handles.first() {
         bridge::index_add("grondbalans", &al.name, &[*first], false);
     }
-    let dcm = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
-    let mut text = String::from("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n");
+    let dcm = |v: f64, d: usize| format!("{v:.d$}").with_decimal_mark();
+    let mut text = String::from(crate::lang::tr("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n", "Station;Distance (m);Cut (m3);Fill (m3);Reuse (m3);Haul away (m3);Mass (m3)\n"));
     for (i, r) in rows.iter().enumerate() {
         text.push_str(&format!("{};{};{};{};{};{};{}\n", station(al.start + r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
     }

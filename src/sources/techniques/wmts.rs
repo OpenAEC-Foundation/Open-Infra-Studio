@@ -78,7 +78,7 @@ fn text(n: roxmltree::Node, tag: &'static str) -> String {
 
 pub fn parse(xml: &str) -> Result<Caps, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
-    let contents = doc.descendants().find(|n| n.tag_name().name() == "Contents").ok_or("WMTS: Contents ontbreekt")?;
+    let contents = doc.descendants().find(|n| n.tag_name().name() == "Contents").ok_or(crate::lang::tr("WMTS: Contents ontbreekt", "WMTS: Contents is missing"))?;
     let sets = named(contents, "TileMatrixSet")
         .filter_map(|set| {
             let crs = crs_of(&text(set, "SupportedCRS"))?;

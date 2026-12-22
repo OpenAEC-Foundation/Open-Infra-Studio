@@ -147,7 +147,7 @@ fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
         };
     }
     if cfg!(target_os = "macos") {
-        return Err(("het venster is op macOS niet beschikbaar; gebruik de opdrachten".into(), message.fallback.take()));
+        return Err((crate::lang::tr("het venster is op macOS niet beschikbaar; gebruik de opdrachten", "the panel is not available on macOS; use the commands").into(), message.fallback.take()));
     }
     let (tx, rx) = channel();
     allow_debugger();
@@ -260,7 +260,7 @@ fn run_workbench(rx: Receiver<Message>) {
             app.reset_window();
         }
         if let Err(e) = result {
-            crate::bridge::error(&format!("GIS-venster kon niet starten: {e}"));
+            crate::bridge::error(&crate::lang::tr_format!("GIS-venster kon niet starten: {e}", "the GIS panel could not start: {e}"));
         }
         if let Some(fallback) = question.and_then(|q| q.fallback) {
             fallback();

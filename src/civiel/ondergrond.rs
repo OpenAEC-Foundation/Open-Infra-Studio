@@ -42,7 +42,7 @@ fn layer(ctx: &Ctx, kind: Kind, el: Element) -> Result<LayerSpec, String> {
 }
 
 fn find(ctx: &Ctx, kind: Kind, max: usize, progress: &dyn Fn(String)) -> Result<(Vec<(Point, XY)>, usize), String> {
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let rd = crate::basisdata::rd_bbox(&site)?;
     let ll = crate::gis::site::envelope(rd, &crate::gis::crs::Transformer::new("EPSG:28992", "EPSG:4326")?)?;
     progress(format!("BRO: {}en zoeken…", kind.label()));
@@ -125,11 +125,11 @@ pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) 
         counts.push(format!("{} {}en", pts.len(), kind.label()));
     }
     if ids.is_empty() {
-        return Err("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)".into());
+        return Err(crate::lang::tr("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)", "no CPTs or boreholes in the BRO for the project area (the Netherlands only)").into());
     }
     let n = out.write_credited("BRO sonderingen en boringen", "BRO", [BRO_CREDIT.to_owned()])?.len();
     super::api::note("objecten", ids);
-    Ok(format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", counts.join(", ")))
+    Ok(crate::lang::tr_format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", "BRO: {} — {n} entities on MO-ONDERZOEK_SONDERING and _BORING.", counts.join(", ")))
 }
 
 pub fn prism(mb: &mut MeshBuilder, c: XY, r: f64, sides: usize, z_top: f64, z_bottom: f64) {
@@ -254,7 +254,7 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
                 }
             };
             if layers.is_empty() {
-                failed.push(format!("{}: geen lagen", head.id));
+                failed.push(crate::lang::tr_format!("{}: geen lagen", "{}: no layers", head.id));
                 continue;
             }
             let z0 = match full.surface.or(head.surface) {
@@ -288,8 +288,8 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
     }
     if made == 0 {
         return Err(match failed.first() {
-            Some(e) => format!("geen kolommen getekend ({e})"),
-            None => "geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)".into(),
+            Some(e) => crate::lang::tr_format!("geen kolommen getekend ({e})", "no columns drawn ({e})"),
+            None => crate::lang::tr("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)", "no CPTs or boreholes in the BRO for the project area (the Netherlands only)").into(),
         });
     }
     progress("Sonderingen in 3D tekenen…".into());
@@ -301,12 +301,12 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
     super::api::note("lagen", segs);
     super::api::note("overgeslagen", failed.clone());
     super::api::note("afgekapt", cut_total);
-    Ok(format!(
-        "Sonderingen 3D: {} met {segs} lagen ({}){}{} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.",
+    Ok(crate::lang::tr_format!(
+        "Sonderingen 3D: {} met {segs} lagen ({}){}{} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", "CPTs 3D: {} with {segs} layers ({}){}{} — {n} entities on MO-ONDERZOEK_SONDERING and _BORING.",
         counts.join(", "),
         mix.join(", "),
         if failed.is_empty() { String::new() } else { format!(", {} overgeslagen", failed.len()) },
-        if cut_total > 0 { format!(", {cut_total} verder weg niet getekend (verhoog MAX=)") } else { String::new() },
+        if cut_total > 0 { crate::lang::tr_format!(", {cut_total} verder weg niet getekend (verhoog MAX=)", ", {cut_total} farther away not drawn (raise MAX=)") } else { String::new() },
     ))
 }
 

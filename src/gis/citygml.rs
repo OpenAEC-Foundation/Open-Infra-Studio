@@ -104,8 +104,8 @@ fn dimension(node: Node, fallback: usize) -> Result<usize, String> {
 
 fn coordinate_number(token: &str, decimal: &str) -> Result<f64, String> {
     let normalized = if decimal == "." { token.trim().to_string() } else { token.trim().replace(decimal, ".") };
-    let value = normalized.parse::<f64>().map_err(|_| format!("CityGML: ongeldig coördinaatgetal '{token}'"))?;
-    if !value.is_finite() { return Err(format!("CityGML: niet-eindig coördinaatgetal '{token}'")); }
+    let value = normalized.parse::<f64>().map_err(|_| crate::lang::tr_format!("CityGML: ongeldig coördinaatgetal '{token}'", "CityGML: invalid coordinate number '{token}'"))?;
+    if !value.is_finite() { return Err(crate::lang::tr_format!("CityGML: niet-eindig coördinaatgetal '{token}'", "CityGML: coordinate number '{token}' is not finite")); }
     Ok(value)
 }
 
@@ -265,7 +265,7 @@ fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
     let mut member: Option<(usize, usize)> = None;
     let mut attrs = "";
     loop {
-        match reader.read_event().map_err(|e| format!("CityGML: ongeldige XML: {e}"))? {
+        match reader.read_event().map_err(|e| crate::lang::tr_format!("CityGML: ongeldige XML: {e}", "CityGML: invalid XML: {e}"))? {
             Event::Start(tag) => {
                 let end = reader.buffer_position() as usize;
                 let start = end - tag.len() - 2;
@@ -293,20 +293,20 @@ fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
                 }
                 depth = depth.checked_sub(1).ok_or("CityGML: onverwachte XML-eindtag")?;
             }
-            Event::Text(text) if depth == 0 && !text.iter().all(u8::is_ascii_whitespace) => return Err("CityGML: tekst buiten XML-hoofdelement".into()),
-            Event::CData(_) | Event::GeneralRef(_) if depth == 0 => return Err("CityGML: inhoud buiten XML-hoofdelement".into()),
+            Event::Text(text) if depth == 0 && !text.iter().all(u8::is_ascii_whitespace) => return Err(crate::lang::tr("CityGML: tekst buiten XML-hoofdelement", "CityGML: text outside the XML root element").into()),
+            Event::CData(_) | Event::GeneralRef(_) if depth == 0 => return Err(crate::lang::tr("CityGML: inhoud buiten XML-hoofdelement", "CityGML: content outside the XML root element").into()),
             Event::Eof => break,
             _ => {}
         }
     }
-    if !root_seen || depth != 0 { return Err("CityGML: leeg of afgebroken XML-document".into()); }
+    if !root_seen || depth != 0 { return Err(crate::lang::tr("CityGML: leeg of afgebroken XML-document", "CityGML: empty or cut-off XML document").into()); }
     Ok((out, attrs, deepest))
 }
 
 fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     let parse = || Document::parse_with_options(xml, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| e.to_string());
     if depth <= 64 { return parse(); }
-    let stack = depth.checked_mul(32 * 1024).and_then(|s| s.checked_add(2 * 1024 * 1024)).ok_or("XML stackgrootte niet beschikbaar")?;
+    let stack = depth.checked_mul(32 * 1024).and_then(|s| s.checked_add(2 * 1024 * 1024)).ok_or(crate::lang::tr("XML stackgrootte niet beschikbaar", "XML stack size not available"))?;
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, parse).map_err(|e| e.to_string())?;
         handle.join().map_err(|_| "XML-parser gestopt".to_string())?
@@ -314,10 +314,10 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
 }
 
 pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or("CityGML: geen XML")?;
-    xml[root_start..].find('>').ok_or("CityGML: geen XML")?;
+    let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
+    xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     let mut model = CityModel { crs: crs_of(xml), ..Default::default() };
-    let unavailable = || "CityGML: geen stadsobjecten met geometrie gevonden".to_string();
+    let unavailable = || crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
     let mut envelope = String::new();
     let mut previous = 0;
@@ -330,7 +330,7 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
     let mut seen = 0usize;
     for (k, (s, e)) in list.iter().enumerate() {
         if k % 2000 == 0 && k > 0 {
-            progress(format!("CityGML: {k} van {} objecten gelezen…", list.len()));
+            progress(crate::lang::tr_format!("CityGML: {k} van {} objecten gelezen…", "CityGML: {k} of {} objects read…", list.len()));
         }
         let chunk = format!("<wrap {attrs}>{}</wrap>", &xml[*s..*e]);
         let doc = match document(&chunk, depth) {
@@ -346,7 +346,7 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
                     }
                     result => {
                         let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value()).unwrap_or("zonder id");
-                        let error = result.err().unwrap_or_else(|| "geen leesbare geometrie".into());
+                        let error = result.err().unwrap_or_else(|| crate::lang::tr("geen leesbare geometrie", "no readable geometry").into());
                         model.warnings.push(format!("CityGML: object {id} overgeslagen: {error}"));
                     }
                 }

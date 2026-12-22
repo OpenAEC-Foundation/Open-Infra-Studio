@@ -49,8 +49,8 @@ fn children<'a, 'i>(n: roxmltree::Node<'a, 'i>, name: &'static str) -> impl Iter
 
 fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
     s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| {
-        let value = t.parse::<f64>().map_err(|_| format!("LandXML: ongeldig getal '{t}'"))? * unit;
-        if !value.is_finite() { return Err(format!("LandXML: niet-eindig getal '{t}' na eenhedenconversie")); }
+        let value = t.parse::<f64>().map_err(|_| crate::lang::tr_format!("LandXML: ongeldig getal '{t}'", "LandXML: invalid number '{t}'"))? * unit;
+        if !value.is_finite() { return Err(crate::lang::tr_format!("LandXML: niet-eindig getal '{t}' na eenhedenconversie", "LandXML: number '{t}' is not finite after unit conversion")); }
         Ok(value)
     }).collect()
 }
@@ -58,10 +58,10 @@ fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
 fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>, depth: usize) -> Result<Vec<f64>, String> {
     let text = n.text().unwrap_or("");
     if !text.trim().is_empty() { return numbers(text, unit); }
-    if depth > 64 { return Err("LandXML: puntverwijzing te diep of cyclisch".into()); }
+    if depth > 64 { return Err(crate::lang::tr("LandXML: puntverwijzing te diep of cyclisch", "LandXML: point reference too deep or cyclic").into()); }
     if let Some(reference) = n.attribute("pntRef") {
         let reference = reference.trim();
-        let target = points.get(reference).ok_or_else(|| format!("LandXML: onbekende puntverwijzing '{reference}'"))?;
+        let target = points.get(reference).ok_or_else(|| crate::lang::tr_format!("LandXML: onbekende puntverwijzing '{reference}'", "LandXML: unknown point reference '{reference}'"))?;
         return point_values(*target, unit, points, depth + 1);
     }
     numbers(text, unit)
@@ -76,8 +76,8 @@ fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &HashMap<St
 
 fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>, String> {
     n.attribute(name).map(|text| {
-        let value = text.trim().parse::<f64>().map_err(|_| format!("LandXML: ongeldig {name}: '{text}'"))? * unit;
-        if !value.is_finite() { return Err(format!("LandXML: niet-eindig {name}")); }
+        let value = text.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("LandXML: ongeldig {name}: '{text}'", "LandXML: invalid {name}: '{text}'"))? * unit;
+        if !value.is_finite() { return Err(crate::lang::tr_format!("LandXML: niet-eindig {name}", "LandXML: {name} is not finite")); }
         Ok(value)
     }).transpose()
 }
@@ -105,10 +105,10 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
-    let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("geen geldige XML: {e}"))?;
+    let doc = crate::xmldoc::parse(text, false).map_err(|e| crate::lang::tr_format!("geen geldige XML: {e}", "not valid XML: {e}"))?;
     let root = doc.root_element();
     if local(&root) != "LandXML" {
-        return Err("geen LandXML-bestand".into());
+        return Err(crate::lang::tr("geen LandXML-bestand", "not a LandXML file").into());
     }
     let mut out = LandXml { unit: 1.0, dates: file_dates(root), ..Default::default() };
     if let Some(units) = child(root, "Units") {
@@ -198,7 +198,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 ("Curve", Some(a), Some(b)) => {
                     let c = en(child(g, "Center"), unit, &points)?.ok_or("LandXML: Curve zonder Center")?;
                     let r = (a[0] - c[0]).hypot(a[1] - c[1]);
-                    if !r.is_finite() || r <= 0.0 { return Err("LandXML: ongeldige boogstraal".into()); }
+                    if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige boogstraal", "LandXML: invalid curve radius").into()); }
                     let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
                     let a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
                     let ccw = g.attribute("rot") != Some("cw");
@@ -212,7 +212,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 }
                 ("Spiral", Some(a), Some(b)) => {
                     let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
-                    if !len.is_finite() || len <= 0.0 { return Err("LandXML: ongeldige spiraallengte".into()); }
+                    if !len.is_finite() || len <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige spiraallengte", "LandXML: invalid spiral length").into()); }
                     let left = if g.attribute("rot") == Some("cw") { -1.0 } else { 1.0 };
                     let k = |attr: &str| -> Result<f64, String> {
                         match g.attribute(attr).map(str::trim) {
@@ -223,7 +223,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                     };
                     let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
                     let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
-                    if turn > 2.0 * PI { return Err("LandXML: overgangsboog draait meer dan een volle slag".into()); }
+                    if turn > 2.0 * PI { return Err(crate::lang::tr("LandXML: overgangsboog draait meer dan een volle slag", "LandXML: spiral turns more than a full circle").into()); }
                     let dir = match en(child(g, "PI"), unit, &points)? {
                         Some(pi) if (pi[0] - a[0]).hypot(pi[1] - a[1]) > 1e-9 => (pi[1] - a[1]).atan2(pi[0] - a[0]),
                         _ => {
@@ -231,7 +231,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                             (b[1] - a[1]).atan2(b[0] - a[0]) - l[1].atan2(l[0])
                         }
                     };
-                    if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err("LandXML: niet-eindige spiraalgegevens".into()); }
+                    if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("LandXML: niet-eindige spiraalgegevens", "LandXML: spiral data is not finite").into()); }
                     segs.push(Seg::Spiral { a, dir, len, k0, k1 });
                     spirals += 1;
                 }
@@ -251,7 +251,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if let Err(error) = parsed { out.warnings.push(format!("LandXML: Alignment {} overgeslagen: {error}", al.attribute("name").unwrap_or("zonder naam"))); }
     }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
-        return Err("geen punten, oppervlakken of assen in dit LandXML-bestand".into());
+        return Err(crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into());
     }
     if !out.points.is_empty() || !out.surfaces.is_empty() {
         if let Some(crs) = child(root, "CoordinateSystem") {
@@ -461,7 +461,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     super::api::note("herzien", revised.iter().map(|((h, _), _, _, _, _)| super::api::handle_text(*h)).collect::<Vec<_>>());
     super::api::note("verouderd", stale.clone());
-    let hint = if x.alignments.is_empty() { "" } else { " Selecteer een as en klik op As voor de stationering." };
+    let hint = if x.alignments.is_empty() { "" } else { crate::lang::tr(" Selecteer een as en klik op As voor de stationering.", " Select an axis and click Axis for the stationing.") };
     let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
     let mut after = placement.report(replaced, &new_ground);
     if !own.is_empty() {
@@ -472,7 +472,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
     }
-    Ok(format!("{file}: {} — {n} elementen.{hint}{after}", parts.join(", ")))
+    Ok(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", ")))
 }
 
 #[derive(Clone, Debug, PartialEq)]

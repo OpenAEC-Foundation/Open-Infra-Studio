@@ -72,7 +72,7 @@ fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> R
     let top = geoms.iter().map(|g| lod_rank(g)).fold(f64::MIN, f64::max);
     let Some(&g) = geoms.iter().find(|g| lod_rank(g) == top) else { return Ok(None) };
     let sem: Vec<Part> = g["semantics"]["surfaces"].as_array().into_iter().flatten().map(|s| part_of(s["type"].as_str().unwrap_or(""))).collect();
-    let invalid = || format!("CityJSON: object {id}: ongeldige geometrie of vertexindex");
+    let invalid = || crate::lang::tr_format!("CityJSON: object {id}: ongeldige geometrie of vertexindex", "CityJSON: object {id}: invalid geometry or vertex index");
     fn array(v: &Value) -> Result<&Vec<Value>, String> {
         v.as_array().ok_or_else(|| "CityJSON: geometrie-array verwacht".into())
     }
@@ -153,7 +153,7 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
 fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) {
     let at = line.map(|n| format!("regel {n}: ")).unwrap_or_default();
     for (n, (id, raw)) in doc.objects.iter().enumerate() {
-        if n % 5000 == 0 && n > 0 { progress(format!("CityJSON: {n} van {} objecten…", doc.objects.len())); }
+        if n % 5000 == 0 && n > 0 { progress(crate::lang::tr_format!("CityJSON: {n} van {} objecten…", "CityJSON: {n} of {} objects…", doc.objects.len())); }
         let parsed = (|| -> Result<Option<CityObject>, String> {
             let o: Value = serde_json::from_str(raw.get()).map_err(|e| format!("onleesbaar object: {e}"))?;
             if o["children"].as_array().is_some_and(|c| !c.is_empty()) { return Ok(None); }
@@ -174,7 +174,7 @@ fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dy
 pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let mut model = CityModel { crs: crs_of(text), ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
-    let (header_line, first) = lines.next().ok_or("CityJSON: leeg bestand")?;
+    let (header_line, first) = lines.next().ok_or(crate::lang::tr("CityJSON: leeg bestand", "CityJSON: empty file"))?;
     let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
     if seq {
         let header: Value = serde_json::from_str(first).map_err(|e| format!("CityJSON: {e}"))?;
@@ -182,7 +182,7 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
         for (n, (line_index, line)) in lines.enumerate() {
             let line_number = line_index + 1;
             if n % 5000 == 0 && n > 0 {
-                progress(format!("CityJSON: {n} objecten gelezen…"));
+                progress(crate::lang::tr_format!("CityJSON: {n} objecten gelezen…", "CityJSON: {n} objects read…"));
             }
             let mut f: Doc = match serde_json::from_str(line) {
                 Ok(doc) => doc,
@@ -210,7 +210,7 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
         read_objects(&doc, &mut model, None, keep, progress);
     }
     if model.seen == 0 {
-        let mut e = "CityJSON: geen stadsobjecten met geometrie gevonden".to_string();
+        let mut e = crate::lang::tr("CityJSON: geen stadsobjecten met geometrie gevonden", "CityJSON: no city objects with geometry found").to_string();
         for w in &model.warnings {
             e.push(' ');
             e.push_str(w);

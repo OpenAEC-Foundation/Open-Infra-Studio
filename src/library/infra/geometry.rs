@@ -121,18 +121,18 @@ pub fn polygon_area(points: &[[f64; 2]]) -> Result<f64, String> {
     }
     let n = pts.len();
     if !(3..=4096).contains(&n) {
-        return Err("vlak: 3 t/m 4096 hoekpunten vereist".into());
+        return Err(crate::lang::tr("vlak: 3 t/m 4096 hoekpunten vereist", "area: 3 to 4096 vertices required").into());
     }
     for i in 0..n {
         if dist(pts[i], pts[(i + 1) % n]) < 1e-8 {
-            return Err("vlak bevat dubbele hoekpunten".into());
+            return Err(crate::lang::tr("vlak bevat dubbele hoekpunten", "area contains duplicate vertices").into());
         }
         for j in i + 1..n {
             if j == i + 1 || (i == 0 && j == n - 1) {
                 continue;
             }
             if intersect(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]) {
-                return Err("vlak snijdt zichzelf".into());
+                return Err(crate::lang::tr("vlak snijdt zichzelf", "area crosses itself").into());
             }
         }
     }
@@ -142,7 +142,7 @@ pub fn polygon_area(points: &[[f64; 2]]) -> Result<f64, String> {
         .abs()
         / 2.;
     if area < 1e-8 {
-        Err("vlak heeft geen oppervlakte".into())
+        Err(crate::lang::tr("vlak heeft geen oppervlakte", "area has no surface").into())
     } else {
         Ok(area)
     }
@@ -192,7 +192,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
     };
     if !p.elevation_known {
         out.warnings.push(
-            "Hoogte niet vastgesteld: Z is schematisch, geen vastgesteld NAP- of BOB-peil.".into(),
+            crate::lang::tr("Hoogte niet vastgesteld: Z is schematisch, geen vastgesteld NAP- of BOB-peil.", "Height not established: Z is schematic, not an established ground or invert level.").into(),
         );
     }
     let mut local: Vec<(u32, String, Primitive)> = vec![];
@@ -224,7 +224,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
     }
     if item.kind == "line" {
         if path.len() < 2 || path.windows(2).any(|v| dist(v[0], v[1]) < 1e-8) {
-            return Err("lijn: verschillende opeenvolgende punten vereist".into());
+            return Err(crate::lang::tr("lijn: verschillende opeenvolgende punten vereist", "line: consecutive points must differ").into());
         }
         out.quantity = path_length(&path);
         poly(path.clone(), false);
@@ -329,9 +329,9 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
         let mut depth = 0.;
         for (k, component) in item.components.iter().enumerate() {
             let thickness = item.value(p, &format!("layer_{}", k + 1));
-            let obj = crate::nlcs::object(component.object_id).ok_or("onbekend componentobject")?;
+            let obj = crate::nlcs::object(component.object_id).ok_or(crate::lang::tr("onbekend componentobject", "unknown component object"))?;
             if !crate::nlcs::element_allowed(obj, "G") {
-                return Err("profielcomponent heeft geen geometrie".into());
+                return Err(crate::lang::tr("profielcomponent heeft geen geometrie", "profile component has no geometry").into());
             }
             let pts = rect(0., -depth - thickness, l, thickness)
                 .into_iter()
@@ -358,7 +358,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
             depth += thickness;
         }
         out.warnings.push(
-            "Schematisch profiel; niveaus, laagdikten en engineering projectspecifiek controleren."
+            crate::lang::tr("Schematisch profiel; niveaus, laagdikten en engineering projectspecifiek controleren.", "Schematic profile; check levels, layer thicknesses and engineering for the project.")
                 .into(),
         );
     } else if item.kind == "annotation" {
@@ -608,7 +608,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
     }
     out.boundary = out.boundary.into_iter().map(transform).collect();
     if out.parts.is_empty() {
-        return Err("geen geldige geometrie".into());
+        return Err(crate::lang::tr("geen geldige geometrie", "no valid geometry").into());
     }
     Ok(out)
 }

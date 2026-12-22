@@ -135,7 +135,7 @@ impl Data {
             }
             let geometry = properties
                 .remove("__imro_geometry")
-                .ok_or("IMRO-geometrie ontbreekt")?;
+                .ok_or(crate::lang::tr("IMRO-geometrie ontbreekt", "IMRO geometry is missing"))?;
             objects.push(Object {
                 id: get("id"),
                 kind: get("featuretype"),

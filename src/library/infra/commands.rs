@@ -22,7 +22,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
     let item = super::find(
         a.str("ITEM")
             .or_else(|| a.words.first().map(String::as_str))
-            .ok_or("ITEM ontbreekt")?,
+            .ok_or(crate::lang::tr("ITEM ontbreekt", "ITEM is missing"))?,
     )?;
     let mut p = Placement {
         item: item.id.clone(),
@@ -65,7 +65,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
         ]
         .contains(&key)
         {
-            return Err(format!("onbekend argument {key}"));
+            return Err(crate::lang::tr_format!("onbekend argument {key}", "unknown argument {key}"));
         }
     }
     if let Some(path) = a.points("PATH")? {
@@ -84,7 +84,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
 fn worker(f: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static) {
     static MUTATIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let Some(target) = bridge::target() else {
-        bridge::error("geen tekening actief");
+        bridge::error(crate::lang::tr("geen tekening actief", "no active drawing"));
         return;
     };
     let site = bridge::site();
@@ -113,7 +113,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
                 Ok(items) => {
                     api::note("items", serde_json::to_value(items).unwrap_or_default());
                     bridge::reply(true, "Infra-catalogus");
-                    host_api.push_info("[Open Infra] Infra-catalogus beschikbaar; GIS_INFRA_LIBRARY opent het venster.");
+                    host_api.push_info(crate::lang::tr("[Open Infra] Infra-catalogus beschikbaar; GIS_INFRA_LIBRARY opent het venster.", "[Open Infra] Infra catalogue available; GIS_INFRA_LIBRARY opens the panel."));
                 }
                 Err(e) => {
                     host_api.push_error(&e);
@@ -123,19 +123,19 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
         }
         "GIS_INFRA_INSPECT" => worker(move || {
             let doc = bridge::snapshot()?;
-            let units = bridge::target().ok_or("geen tekening actief")?.unit_factor;
+            let units = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
             let objects = host::inspect(&doc, a.str("INSTANCE"), units)?;
             Ok(serde_json::json!({"objects":objects}))
         }),
         "GIS_INFRA_UPDATE" => {
             worker(move || {
-                let instance = a.str("INSTANCE").ok_or("INSTANCE ontbreekt")?;
+                let instance = a.str("INSTANCE").ok_or(crate::lang::tr("INSTANCE ontbreekt", "INSTANCE is missing"))?;
                 let doc = bridge::snapshot()?;
                 let scene = host::scene(&doc)?;
                 let p = scene
                     .iter()
                     .find(|p| p.instance == instance)
-                    .ok_or("instantie niet gevonden")?;
+                    .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
                 let item = super::find(&p.item)?;
                 let mut values = BTreeMap::new();
                 for key in a.keys() {
@@ -146,7 +146,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
                         .parameters
                         .iter()
                         .find(|p| p.key.to_uppercase() == key)
-                        .ok_or_else(|| format!("onbekende parameter {key}"))?;
+                        .ok_or_else(|| crate::lang::tr_format!("onbekende parameter {key}", "unknown parameter {key}"))?;
                     values.insert(param.key.clone(), a.f64(key)?.ok_or("waarde")?);
                 }
                 host::update(instance, values, a.points("PATH")?)
@@ -156,7 +156,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
             Ok(p) => {
                 let item = super::find(&p.item).expect("validated item");
                 if !item.conflicts.is_empty() && !a.str("CONFIRM").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "ja" | "yes" | "1")) {
-                    let e=format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters",item.name());
+                    let e=crate::lang::tr_format!("{}: bronconflict; controleer catalogus en geef CONFIRM=true met expliciete parameters", "{}: sources contradict each other; check the catalogue and give CONFIRM=true with explicit parameters",item.name());
                     host_api.push_error(&e);
                     bridge::reply(false, &e);
                     return;
@@ -165,7 +165,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
                     && item.parameters.iter().any(|v| v.key == "slope")
                     && a.str("SLOPE").is_none()
                 {
-                    let e="bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot";
+                    let e=crate::lang::tr("bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot", "sources contradict each other: give SLOPE explicitly; the catalogue value zero is no design fall");
                     host_api.push_error(e);
                     bridge::reply(false, e);
                     return;
@@ -209,7 +209,7 @@ impl Insert {
         }
         if matches!(item.kind.as_str(), "line" | "area") {
             if self.points.len() < if item.kind == "area" { 3 } else { 2 } {
-                bridge::error("onvoldoende punten");
+                bridge::error(crate::lang::tr("onvoldoende punten", "not enough points"));
                 return CommandStep::Cancel;
             }
             p.at[0] = self.points[0][0];

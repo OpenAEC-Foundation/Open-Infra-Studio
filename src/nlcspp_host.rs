@@ -106,8 +106,8 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
         v.sort_by(|a, b| b.1.cmp(a.1));
         v.iter().take(5).map(|(k, n)| format!("{n} {k}")).collect()
     };
-    let mut msg = format!(
-        "NLCS++ {} (V{}{}): {drawn} {} → {n} elementen op {layers} lagen ({}).",
+    let mut msg = crate::lang::tr_format!(
+        "NLCS++ {} (V{}{}): {drawn} {} → {n} elementen op {layers} lagen ({}).", "NLCS++ {} (V{}{}): {drawn} {} → {n} entities on {layers} layers ({}).",
         path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
         d.version.as_deref().unwrap_or("?"),
         op.as_deref().map(|o| format!(", {o}")).unwrap_or_default(),
@@ -199,10 +199,10 @@ fn with_ids(drawn: Vec<Object>, kept: Vec<(String, Object)>) -> (Vec<Object>, Ve
     let label = |o: &Object| format!("{} {}", o.kind, o.get("Handle").or(o.get("ID")).unwrap_or(""));
     let mut findings = Vec::new();
     for d in &dangling {
-        findings.push(Finding { level: nlcspp::Level::Waarschuwing, object: label(&delivered[d.object]), field: d.field.clone(), message: format!("verwijst naar ID {}, dat niet in de tekening staat; de verwijzing wordt niet geleverd", d.id) });
+        findings.push(Finding { level: nlcspp::Level::Waarschuwing, object: label(&delivered[d.object]), field: d.field.clone(), message: crate::lang::tr_format!("verwijst naar ID {}, dat niet in de tekening staat; de verwijzing wordt niet geleverd", "refers to ID {}, which is not in the drawing; the reference is not delivered", d.id) });
     }
     for (o, _) in objs.iter().zip(&gone).filter(|(_, g)| **g) {
-        findings.push(Finding { level: nlcspp::Level::Waarschuwing, object: label(o), field: String::new(), message: "object zonder geometrie uit een import; de objecten waar het naar verwijst worden niet geleverd, dus dit object ook niet".into() });
+        findings.push(Finding { level: nlcspp::Level::Waarschuwing, object: label(o), field: String::new(), message: crate::lang::tr("object zonder geometrie uit een import; de objecten waar het naar verwijst worden niet geleverd, dus dit object ook niet", "object without geometry from an import; the objects it refers to are not delivered, so neither is this one").into() });
     }
     (delivered, findings)
 }

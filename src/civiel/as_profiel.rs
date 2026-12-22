@@ -511,7 +511,7 @@ impl Alignment {
             if arc_sweep < -1e-9 {
                 let (turn, deflection) = ((2.0 * tau).to_degrees(), delta.abs().to_degrees());
                 return Err(if nl() {
-                    format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°")
+                    crate::lang::tr_format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°", "curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) together turn {turn:.1}°, more than the angle of {deflection:.1}°")
                 } else {
                     format!("curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) turn {turn:.1}° together, more than the deflection of {deflection:.1}°")
                 });

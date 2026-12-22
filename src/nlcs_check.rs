@@ -57,18 +57,18 @@ impl Rule {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Rule::LayerName => "Laagnaam niet volgens NLCS",
-            Rule::LayerObject => "Object bestaat niet in de hoofdgroep",
-            Rule::LayerElement => "Elementtype niet toegestaan voor het object",
-            Rule::LayerColor => "Laagkleur wijkt af van NLCS",
-            Rule::LayerLineweight => "Laaglijndikte wijkt af van NLCS",
-            Rule::LayerLinetype => "Laaglijntype wijkt af van NLCS",
-            Rule::EntityColor => "Kleur van elementen niet DuLaag (ByLayer)",
-            Rule::EntityLineweight => "Lijndikte van elementen niet DuLaag (ByLayer)",
-            Rule::EntityLinetype => "Lijntype van elementen niet DuLaag (ByLayer)",
-            Rule::LayerZero => "Elementen op laag 0",
-            Rule::TextHeight => "Teksthoogte geen NLCS-tekstklasse",
-            Rule::EmptyLayer => "Lege NLCS-laag",
+            Rule::LayerName => crate::lang::tr("Laagnaam niet volgens NLCS", "Layer name not according to NLCS"),
+            Rule::LayerObject => crate::lang::tr("Object bestaat niet in de hoofdgroep", "Object does not exist in the main group"),
+            Rule::LayerElement => crate::lang::tr("Elementtype niet toegestaan voor het object", "Element type not allowed for the object"),
+            Rule::LayerColor => crate::lang::tr("Laagkleur wijkt af van NLCS", "Layer colour differs from NLCS"),
+            Rule::LayerLineweight => crate::lang::tr("Laaglijndikte wijkt af van NLCS", "Layer line weight differs from NLCS"),
+            Rule::LayerLinetype => crate::lang::tr("Laaglijntype wijkt af van NLCS", "Layer line type differs from NLCS"),
+            Rule::EntityColor => crate::lang::tr("Kleur van elementen niet DuLaag (ByLayer)", "Colour of elements not ByLayer"),
+            Rule::EntityLineweight => crate::lang::tr("Lijndikte van elementen niet DuLaag (ByLayer)", "Line weight of elements not ByLayer"),
+            Rule::EntityLinetype => crate::lang::tr("Lijntype van elementen niet DuLaag (ByLayer)", "Line type of elements not ByLayer"),
+            Rule::LayerZero => crate::lang::tr("Elementen op laag 0", "Elements on layer 0"),
+            Rule::TextHeight => crate::lang::tr("Teksthoogte geen NLCS-tekstklasse", "Text height is no NLCS text class"),
+            Rule::EmptyLayer => crate::lang::tr("Lege NLCS-laag", "Empty NLCS layer"),
         }
     }
     pub fn severity(self) -> Severity {
@@ -210,7 +210,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         let handles = || elements.iter().map(|e| e.common().handle).collect::<Vec<_>>();
         if name == "0" {
             if !elements.is_empty() {
-                report.findings.push(Finding { rule: Rule::LayerZero, layer: name, message: format!("{} element(en) op laag 0", elements.len()), handles: handles(), repair: None });
+                report.findings.push(Finding { rule: Rule::LayerZero, layer: name, message: crate::lang::tr_format!("{} element(en) op laag 0", "{} element(s) on layer 0", elements.len()), handles: handles(), repair: None });
             }
             continue;
         }
@@ -234,7 +234,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerObject,
                 layer: name,
-                message: format!("object '{}' staat niet in hoofdgroep {} ({})", parsed.object, parsed.group, nlcs::group_name(&parsed.group)),
+                message: crate::lang::tr_format!("object '{}' staat niet in hoofdgroep {} ({})", "object '{}' is not in main group {} ({})", parsed.object, parsed.group, nlcs::group_name(&parsed.group)),
                 handles: handles(),
                 repair: None,
             });
@@ -247,7 +247,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerElement,
                 layer: name.clone(),
-                message: format!("element '{}' niet toegestaan; {} kent {} (en T, M, L)", parsed.element, obj.name, if obj.element.is_empty() { "G" } else { obj.element.as_str() }),
+                message: crate::lang::tr_format!("element '{}' niet toegestaan; {} kent {} (en T, M, L)", "element '{}' not allowed; {} has {} (and T, M, L)", parsed.element, obj.name, if obj.element.is_empty() { "G" } else { obj.element.as_str() }),
                 handles: handles(),
                 repair: None,
             });
@@ -333,7 +333,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 report.findings.push(Finding {
                     rule,
                     layer: name.clone(),
-                    message: format!("{} van {} element(en)", list.len(), elements.len()),
+                    message: crate::lang::tr_format!("{} van {} element(en)", "{} of {} element(s)", list.len(), elements.len()),
                     handles: list.clone(),
                     repair: Some(Repair::ByLayer(list.clone())),
                 });
@@ -346,13 +346,13 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::TextHeight,
                 layer: name.clone(),
-                message: format!("{} tekst(en) van {} mm op papier bij 1:{} (klassen 1,8 · 2,5 · 3,5 · 5 · 7 mm)", heights.len(), sizes.join(" / "), opt.scale),
+                message: crate::lang::tr_format!("{} tekst(en) van {} mm op papier bij 1:{} (klassen 1,8 · 2,5 · 3,5 · 5 · 7 mm)", "{} text(s) of {} mm on paper at 1:{} (classes 1.8 · 2.5 · 3.5 · 5 · 7 mm)", heights.len(), sizes.join(" / "), opt.scale),
                 handles: heights.iter().map(|(h, _)| *h).collect(),
                 repair: None,
             });
         }
         if elements.is_empty() && opt.empty_layers {
-            report.findings.push(Finding { rule: Rule::EmptyLayer, layer: name.clone(), message: "geen elementen".into(), handles: Vec::new(), repair: None });
+            report.findings.push(Finding { rule: Rule::EmptyLayer, layer: name.clone(), message: crate::lang::tr("geen elementen", "no elements").into(), handles: Vec::new(), repair: None });
         }
         if layer_ok {
             report.conform_entities += elements.len() - entity_bad;
@@ -404,8 +404,8 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
             changed.push(e);
         }
     }
-    let n = crate::bridge::update_entities("NLCS: elementen DuLaag", changed)?;
-    Ok(format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag."))
+    let n = crate::bridge::update_entities(crate::lang::tr("NLCS: elementen DuLaag", "NLCS: elements ByLayer"), changed)?;
+    Ok(crate::lang::tr_format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag.", "NLCS repaired: {layers} layer(s) got the NLCS colour, line weight and line type; {n} element(s) are ByLayer now."))
 }
 
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {

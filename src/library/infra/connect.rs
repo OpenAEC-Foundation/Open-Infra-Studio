@@ -12,12 +12,12 @@ pub fn attach(
 ) -> Result<Placement, String> {
     if let Some(edge) = target_port.strip_prefix("edge-") {
         if item.system != "curb" || own != "in" {
-            return Err("vlakrand kan alleen met de in-poort van een band worden verbonden".into());
+            return Err(crate::lang::tr("vlakrand kan alleen met de in-poort van een band worden verbonden", "an area edge can only be connected to the in port of a kerb").into());
         }
-        let k: usize = edge.parse().map_err(|_| "ongeldige randindex")?;
+        let k: usize = edge.parse().map_err(|_| crate::lang::tr("ongeldige randindex", "invalid edge index"))?;
         let n = target.boundary.len();
         if n < 3 || k >= n {
-            return Err("vlakrand bestaat niet".into());
+            return Err(crate::lang::tr("vlakrand bestaat niet", "area edge does not exist").into());
         }
         let a = target.boundary[k];
         let b = target.boundary[(k + 1) % n];
@@ -48,7 +48,7 @@ pub fn attach(
         .ports
         .iter()
         .find(|v| v.id == target_port)
-        .ok_or("doelaansluitpunt bestaat niet")?;
+        .ok_or(crate::lang::tr("doelaansluitpunt bestaat niet", "target connection point does not exist"))?;
     let local = geometry::build(
         item,
         &Placement {
@@ -61,9 +61,9 @@ pub fn attach(
         .ports
         .iter()
         .find(|v| v.id == own)
-        .ok_or("eigen aansluitpunt bestaat niet")?;
+        .ok_or(crate::lang::tr("eigen aansluitpunt bestaat niet", "own connection point does not exist"))?;
     if (a.id == "in" && b.id == "in") || (a.id == "out" && b.id == "out") {
-        return Err("aansluitrichtingen botsen: gebruik een ingaande en uitgaande poort".into());
+        return Err(crate::lang::tr("aansluitrichtingen botsen: gebruik een ingaande en uitgaande poort", "connection directions clash: use an incoming and an outgoing port").into());
     }
     if a.system.is_empty() || a.system != b.system {
         return Err(format!(
@@ -72,8 +72,8 @@ pub fn attach(
         ));
     }
     if (a.diameter - b.diameter).abs() > 0.001 {
-        return Err(format!(
-            "diameter {} / {} mm: kies een passende reducer",
+        return Err(crate::lang::tr_format!(
+            "diameter {} / {} mm: kies een passende reducer", "diameter {} / {} mm: choose a fitting reducer",
             a.diameter, b.diameter
         ));
     }
@@ -128,7 +128,7 @@ fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
     let mut ids = std::collections::HashSet::new();
     for p in &pending {
         if p.instance.is_empty() || !ids.insert(p.instance.clone()) {
-            return Err("dubbel of leeg instantie-ID".into());
+            return Err(crate::lang::tr("dubbel of leeg instantie-ID", "duplicate or empty instance ID").into());
         }
     }
     while !pending.is_empty() {
@@ -138,7 +138,7 @@ fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
             if let Some(link) = p.link.clone() {
                 if let Some(parent) = ready.iter().find(|v| v.instance == link.instance) {
                     if parent.status != p.status {
-                        return Err("verbinding tussen verschillende tekenstatussen".into());
+                        return Err(crate::lang::tr("verbinding tussen verschillende tekenstatussen", "connection between different drawing statuses").into());
                     }
                     let target = geometry::build(super::find(&parent.item)?, parent)?;
                     p = attach(

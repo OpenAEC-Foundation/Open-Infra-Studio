@@ -166,7 +166,7 @@ impl Ctx {
     }
 
     pub fn layer_in(&self, status: nlcs::Status, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
-        let obj = nlcs::object_by_name(group, name).ok_or_else(|| format!("NLCS-object {group} {name} ontbreekt"))?;
+        let obj = nlcs::object_by_name(group, name).ok_or_else(|| crate::lang::tr_format!("NLCS-object {group} {name} ontbreekt", "NLCS object {group} {name} is missing"))?;
         Ok(nlcs::layer(obj, status, &self.opt.nlcs.discipline, el))
     }
 

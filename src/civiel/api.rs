@@ -39,15 +39,15 @@ pub fn split(s: &str) -> Vec<String> {
 
 fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
-    t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| format!("geen getal: '{t}'"))
+    t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
 }
 
 fn point(t: &str) -> Result<Vec<f64>, String> {
     let parts: Vec<&str> = t.split(',').collect();
     if parts.len() < 2 || parts.len() > 3 {
-        return Err(format!("geen punt x,y of x,y,z: '{t}'"));
+        return Err(crate::lang::tr_format!("geen punt x,y of x,y,z: '{t}'", "not a point x,y or x,y,z: '{t}'"));
     }
-    parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| format!("geen punt x,y: '{t}'"))).collect()
+    parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("geen punt x,y: '{t}'", "not a point x,y: '{t}'"))).collect()
 }
 
 pub const SETTINGS: &[(&str, &str)] = &[
@@ -114,10 +114,10 @@ impl Args {
             return Ok(self.str(key).map(str::to_owned));
         };
         if self.str(key).is_some() {
-            return Err(format!("{key} en {key}_HEX zijn beide opgegeven"));
+            return Err(crate::lang::tr_format!("{key} en {key}_HEX zijn beide opgegeven", "{key} and {key}_HEX are both given"));
         }
         let name = hex::decode(encoded).ok().and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(|| format!("{key}_HEX: ongeldige UTF-8"))?;
+            .ok_or_else(|| crate::lang::tr_format!("{key}_HEX: ongeldige UTF-8", "{key}_HEX: invalid UTF-8"))?;
         Ok(Some(name))
     }
 
@@ -142,7 +142,7 @@ impl Args {
                 v.split(';')
                     .filter(|t| !t.trim().is_empty())
                     .map(|t| {
-                        let (a, b) = t.split_once(':').ok_or_else(|| format!("verwacht station:hoogte, kreeg '{t}'"))?;
+                        let (a, b) = t.split_once(':').ok_or_else(|| crate::lang::tr_format!("verwacht station:hoogte, kreeg '{t}'", "expected station:height, got '{t}'"))?;
                         Ok((num(a)?, num(b)?))
                     })
                     .collect()
@@ -208,7 +208,7 @@ impl Args {
                     let mut known: Vec<&str> = own.to_vec();
                     known.extend(SETTINGS.iter().map(|(k, _)| *k));
                     known.push("ID");
-                    return Err(format!("onbekend argument {k}=; bekend: {}", known.join(", ")));
+                    return Err(crate::lang::tr_format!("onbekend argument {k}=; bekend: {}", "unknown argument {k}=; known: {}", known.join(", ")));
                 }
             }
         }
@@ -217,7 +217,7 @@ impl Args {
 }
 
 pub fn parse_handle(v: &str) -> Result<Handle, String> {
-    u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).map(Handle::from).map_err(|_| format!("geen handle: '{v}'"))
+    u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).map(Handle::from).map_err(|_| crate::lang::tr_format!("geen handle: '{v}'", "not a handle: '{v}'"))
 }
 
 pub fn handle_text(h: Handle) -> String {

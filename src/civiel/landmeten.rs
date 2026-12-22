@@ -334,7 +334,7 @@ pub fn import_referenced(
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = Out::default();
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
-    let label = format!("Punten {name}");
+    let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
         let points = index_points(&handles, n);
@@ -392,7 +392,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     let path = crate::output::write(&path, write(&points, format))?;
     super::api::note("punten", points.len());
     super::api::note("bestand", path.to_string_lossy().into_owned());
-    Ok(format!("{} punten ({}) opgeslagen in {}.", points.len(), format.short(), path.display()))
+    Ok(crate::lang::tr_format!("{} punten ({}) opgeslagen in {}.", "{} points ({}) saved in {}.", points.len(), format.short(), path.display()))
 }
 
 pub fn next_number(doc: &CadDocument) -> usize {

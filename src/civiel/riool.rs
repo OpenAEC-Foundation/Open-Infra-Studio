@@ -2609,14 +2609,14 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut csv = String::from(tr("Riool;Soort;Ernst;Object;X;Y;Bevinding\n", "Sewer;Kind;Severity;Object;X;Y;Finding\n"));
     for (net, b) in &findings {
         let [x, y] = ctx.coordinates(b.xy);
-        csv.push_str(&format!("{net};{};{};{};{};{};{}\n", b.soort, b.ernst, b.object, dec(x, 3), dec(y, 3), b.tekst.replace(';', ",")));
+        csv.push_str(&format!("{net};{};{};{};{};{};{}\n", finding_word(b.soort), finding_word(b.ernst), b.object, dec(x, 3), dec(y, 3), b.tekst.replace(';', ",")));
     }
     let slug = checked.join("_").replace(' ', "_").to_lowercase();
     let csv_path = bridge::beside_drawing(&format!("riooltoets_{slug}.csv"));
     let csv_path = crate::output::write(&csv_path, csv).unwrap_or(csv_path);
     let errors = findings.iter().filter(|(_, b)| b.ernst == "fout").count();
     let warnings = findings.len() - errors;
-    let mut by_kind: Vec<(&str, usize)> = Vec::new();
+    let mut by_kind: Vec<(&'static str, usize)> = Vec::new();
     for (_, b) in &findings {
         match by_kind.iter_mut().find(|(k, _)| *k == b.soort) {
             Some(e) => e.1 += 1,
@@ -2636,7 +2636,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     api::note("debiet", flow.as_ref().map(|f| json!({"q": f.0, "uitleg": f.1})).unwrap_or(Value::Null));
     api::note("csv", csv_path.to_string_lossy().into_owned());
     api::note("markeringen", handles.len());
-    let kinds = by_kind.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ");
+    let kinds = by_kind.iter().map(|(k, n)| format!("{} {n}", finding_word(k))).collect::<Vec<_>>().join(", ");
     Ok(t!(
         "Riooltoets {}: {} fout(en), {} waarschuwing(en){}; {} kruising(en) ({} KLIC-objecten in de tekening){}. Rapport: {}",
         "Sewer check {}: {} error(s), {} warning(s){}; {} crossing(s) ({} KLIC objects in the drawing){}. Report: {}",
@@ -2780,6 +2780,24 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
         }
     }
     Ok(o)
+}
+
+fn finding_word(word: &'static str) -> &'static str {
+    let english = match word {
+        "fout" => "error",
+        "waarschuwing" => "warning",
+        "capaciteit" => "capacity",
+        "dekking" => "cover",
+        "gewijzigd" => "changed",
+        "klic" => "KLIC",
+        "kruising" => "crossing",
+        "maaiveld" => "ground",
+        "putafstand" => "manhole spacing",
+        "snelheid" => "velocity",
+        "verhang" => "slope",
+        other => other,
+    };
+    tr(word, english)
 }
 
 fn csv_field(s: &str) -> String {

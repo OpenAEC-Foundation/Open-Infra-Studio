@@ -274,8 +274,8 @@ fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: 
                 break;
             }
             if pass.read.is_multiple_of(250_000) {
-                progress(format!(
-                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                progress(crate::lang::tr_format!(
+                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…", "{} tile {}/{}: {} points, {:.1} MB fetched…",
                     edition.short(),
                     at.0 + 1,
                     at.1,
@@ -457,7 +457,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) ->
         cloud.rgb = Some(rgb);
     }
     if cloud.xyz.is_empty() {
-        return Err(format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", opt.edition.short()));
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }
@@ -624,7 +624,7 @@ const HEADER: usize = 0x200;
 
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
-        return Err("geen punten".into());
+        return Err(crate::lang::tr("geen punten", "no points").into());
     }
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];

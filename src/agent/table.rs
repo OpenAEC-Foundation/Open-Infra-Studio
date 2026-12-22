@@ -220,7 +220,7 @@ impl Ty {
             Ty::Assembly => {
                 let a = check_text(v.as_str().ok_or_else(|| format!("{v}: an assembly name is text"))?)?;
                 if mode.managed() && (a.contains(['/', '\\']) || a.trim().to_lowercase().ends_with(".json")) {
-                    return Err(format!("profieltype '{a}': in beheerde modus alleen op naam (CIV_ASSEMBLIES geeft de namen)"));
+                    return Err(crate::lang::tr_format!("profieltype '{a}': in beheerde modus alleen op naam (CIV_ASSEMBLIES geeft de namen)", "assembly '{a}': by name only in managed mode (CIV_ASSEMBLIES lists the names)"));
                 }
                 one(a)
             }
