@@ -952,7 +952,6 @@ pub fn lees(doc: &CadDocument, ctx: &Ctx) -> Vec<Gelezen> {
 fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let handles: Vec<Handle> = es.iter().map(|e| e.common().handle).collect();
     let mut net = Net { naam, ..Net::default() };
-    let mut numbers: HashMap<String, usize> = HashMap::new();
     let mut put_handles = Vec::new();
     let mut recorded: Vec<Option<Metric>> = Vec::new();
     let mut moved: Vec<bool> = Vec::new();
@@ -962,7 +961,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     for e in es.iter().filter(|e| rol(e) == "put") {
         let Some(c) = centre(e) else { continue };
         let Some(name) = data_value(e, "put") else { continue };
-        if numbers.contains_key(&name) {
+        if net.putten.iter().any(|p| p.naam == name) {
             continue;
         }
         let cur = ctx.metric_at(c);
@@ -987,7 +986,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         if is_moved {
             changes.push(t!("put {} verplaatst ({} m)", "manhole {} moved ({} m)", p.naam, dec(shift, 2)));
         }
-        numbers.insert(p.naam.clone(), net.putten.len());
         net.putten.push(p);
         put_handles.push(Some(e.common().handle));
         recorded.push(rec);
@@ -995,6 +993,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     }
     let mut leiding_handles = Vec::new();
     let mut verhang_auto = Vec::new();
+    let index = |net: &Net, n: &str| net.putten.iter().position(|p| p.naam == n);
     let mut missing: Vec<String> = Vec::new();
     type RawPipe = (String, String, Leiding, Option<(Metric, Metric)>, Handle, bool);
     let mut raw: Vec<RawPipe> = Vec::new();
@@ -1017,7 +1016,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
         for n in [&van, &naar] {
-            if !numbers.contains_key(n) && !missing.contains(n) {
+            if index(&net, n).is_none() && !missing.contains(n) {
                 missing.push(n.clone());
             }
         }
@@ -1045,7 +1044,6 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             let at = raw.iter().find_map(|r| if &r.0 == name { r.3.map(|e| e.0) } else if &r.1 == name { r.3.map(|e| e.1) } else { None });
             if let Some(at) = at {
                 let st = raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel).unwrap_or(Stelsel::Dwa);
-                numbers.insert(name.clone(), net.putten.len());
                 net.putten.push(Put::new(name.clone(), at, st, [1000.0, 0.0]));
                 put_handles.push(None);
                 recorded.push(Some(at));
@@ -1055,7 +1053,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         }
     }
     for (van, naar, mut l, ends, h, auto) in raw {
-        let (Some(a), Some(b)) = (numbers.get(&van).copied(), numbers.get(&naar).copied()) else { continue };
+        let (Some(a), Some(b)) = (index(&net, &van), index(&net, &naar)) else { continue };
         l.van = a;
         l.naar = b;
         if let Some((e0, e1)) = ends {

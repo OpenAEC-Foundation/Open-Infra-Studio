@@ -157,26 +157,8 @@ fn near_point(a: XY, b: XY, p: XY, near: f64) -> Option<f64> {
     ((0.0..=1.0).contains(&t) && off <= near).then_some(t)
 }
 
-type Extent = [f64; 4];
-
-fn extent(pts: &[XY], margin: f64) -> Extent {
-    let b = pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let size = b.iter().fold(1.0, |m: f64, v| m.max(v.abs()));
-    let margin = margin + size * 1e-9;
-    [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
-}
-
-fn apart(a: &Extent, b: &Extent) -> bool {
-    a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1]
-}
-
-fn line_extents(lines: impl Iterator<Item = (XY, XY)>, near: f64) -> Vec<Extent> {
-    lines.map(|(a, b)| extent(&[a, b], near.abs())).collect()
-}
-
-fn cut_by(c: &Cuttable, lines: &[(XY, XY)], extents: &[Extent], near: f64) -> bool {
-    let own = extent(&c.pts, 0.0);
-    lines.iter().zip(extents).filter(|(_, e)| !apart(&own, e)).any(|(&(a, b), _)| match c.kind {
+pub fn cut_by(c: &Cuttable, lines: &[(XY, XY)], near: f64) -> bool {
+    lines.iter().any(|&(a, b)| match c.kind {
         Kind::Surface => !inside_intervals(a, b, &c.pts).is_empty(),
         Kind::Utility(_) => !crossings(a, b, &c.pts).is_empty(),
         Kind::Survey(_) => near_point(a, b, c.pts[0], near).is_some(),
@@ -195,8 +177,7 @@ fn object_fingerprint(c: &Cuttable) -> String {
 
 pub fn cut_fingerprints<'a>(things: impl IntoIterator<Item = &'a Cuttable>, lines: &[(XY, XY)], near: f64) -> Vec<(String, String)> {
     let mut per: [Vec<String>; 3] = Default::default();
-    let extents = line_extents(lines.iter().copied(), near);
-    for c in things.into_iter().filter(|c| cut_by(c, lines, &extents, near)) {
+    for c in things.into_iter().filter(|c| cut_by(c, lines, near)) {
         let i = match c.kind {
             Kind::Surface => 0,
             Kind::Utility(_) => 1,
@@ -232,15 +213,13 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
     let mut outlines = Vec::with_capacity(views.len());
     let mut labels = Vec::with_capacity(views.len());
     let mut counts: Counts = (0, 0, 0);
-    let own: Vec<Extent> = things.iter().map(|c| extent(&c.pts, 0.0)).collect();
-    let extents = line_extents(views.iter().map(|v| v.plan), near);
-    for (v, reach) in views.iter().zip(&extents) {
+    for v in views {
         let (a, b) = v.plan;
         let d_of = |t: f64| -left + t * (left + right);
         let mut lines = Vec::new();
         let mut texts = Vec::new();
         let mut found = Vec::new();
-        for (c, _) in things.iter().zip(&own).filter(|(_, own)| !apart(own, reach)) {
+        for c in things {
             match c.kind {
                 Kind::Surface => {
                     for (t0, t1) in inside_intervals(a, b, &c.pts) {

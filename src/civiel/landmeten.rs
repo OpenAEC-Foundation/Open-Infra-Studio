@@ -1113,30 +1113,14 @@ fn apply_codes_from(
         } else {
             Vec::new()
         };
-        let leaving = crate::identity::Retiring::of(&crate::bridge::entities_together(&old).unwrap_or_default().into_iter().flatten().collect::<Vec<_>>());
-        leaving.announce_same_only();
-        let written = if out.is_empty() { Ok(Vec::new()) } else { out.write_from(&label, "Landmeten") };
-        let mut index = match written {
-            Ok(written) => written,
-            Err(e) => {
-                leaving.done(None);
-                return Err(e);
-            }
-        };
+        let mut index = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
         let replaced = match replace {
             Some(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
             None => Ok(crate::bridge::Replaced::default()),
         };
         match &replaced {
-            Ok(replaced) => {
-                let stays: HashSet<Handle> = replaced.kept.iter().chain(&replaced.unsure).chain(&replaced.changed).copied().collect();
-                leaving.done(old.iter().copied().filter(|h| !stays.contains(h)));
-                index.extend(replaced.kept.iter().chain(&replaced.unsure));
-            }
-            Err(_) => {
-                leaving.done(None);
-                index.extend(&old);
-            }
+            Ok(replaced) => index.extend(replaced.kept.iter().chain(&replaced.unsure)),
+            Err(_) => index.extend(&old),
         }
         crate::bridge::index_add("codes", "", &index, replace.is_some());
         replaced.map(|replaced| (n, replaced))
