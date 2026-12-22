@@ -255,6 +255,7 @@ struct Level {
     lattice: Lattice,
     tile: (u32, u32),
     across: u32,
+    samples: usize,
 }
 
 pub struct Cog {
@@ -285,13 +286,15 @@ impl Cog {
                     ChunkType::Tile => (across, down),
                     ChunkType::Strip => (across, down.min(h)),
                 };
-                let samples = decoder.find_tag_unsigned::<u32>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1);
-                let unpacked = u64::from(tile.0) * u64::from(tile.1) * u64::from(samples) * 4;
+                let bands_apart = decoder.find_tag_unsigned::<u32>(Tag::PlanarConfiguration).ok().flatten() == Some(SEPARATE_BANDS);
+                let samples = if bands_apart { 1 } else { usize::from(georef.bands.max(1)) };
+                let bits = decoder.get_tag_u64_vec(Tag::BitsPerSample).ok().and_then(|b| b.first().copied()).unwrap_or(1);
+                let unpacked = u64::from(tile.0) * u64::from(tile.1) * samples as u64 * bits / 8;
                 if decoder.get_chunk_type() == ChunkType::Strip && unpacked > LARGEST_STRIP {
                     return Err(format!("{url} · {}: {} MB. {}", tr("één strook van dit bestand is te groot om te lezen", "one strip of this file is too large to read"), unpacked >> 20, tr("Sla het bestand op in tegels.", "Save the file in tiles.")).into());
                 }
                 let lattice = Lattice { x0: full.x0, y1: full.y1, dx: full.dx * full.w as f64 / w as f64, dy: full.dy * full.h as f64 / h as f64, w: w as usize, h: h as usize };
-                levels.push(Level { image, lattice, tile, across: w.div_ceil(tile.0) });
+                levels.push(Level { image, lattice, tile, across: w.div_ceil(tile.0), samples });
             }
             if !decoder.more_images() {
                 break;
@@ -426,16 +429,15 @@ impl Cog {
             self.current = level.image;
         }
         let (tw, th) = (level.tile.0 as usize, level.tile.1 as usize);
-        let across = level.across as usize;
+        let (across, samples_in_chunk) = (level.across as usize, level.samples);
         let mut georef = self.georef.clone();
         let mut band = band;
         let mut first = 0;
-        if georef.bands > 1 && self.unsigned(Tag::PlanarConfiguration) == Some(SEPARATE_BANDS) {
+        if usize::from(georef.bands) > samples_in_chunk {
             georef.band(band)?;
             first = (band.max(1) as usize - 1) * across * l.h.div_ceil(th);
             (georef.bands, band) = (1, 1);
         }
-        let samples_in_chunk = usize::from(georef.bands.max(1));
         let places = self.places()?;
         let place = |index: usize| places.get(index).copied().ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel of strook", "no place for tile or strip")));
         let needed = (r0 / th..=r1 / th).flat_map(|ty| (c0 / tw..=c1 / tw).map(move |tx| first + ty * across + tx)).map(place).collect::<Result<Vec<_>, _>>()?;
