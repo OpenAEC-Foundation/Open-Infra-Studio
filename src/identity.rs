@@ -91,6 +91,21 @@ pub fn thing_part(object: Uuid, part: u32, ring: Option<crate::things::shape::Ri
     r
 }
 
+pub(crate) fn join_ring(e: &mut EntityType, of: Option<(Uuid, u32)>, nth: u32) -> (Uuid, u32) {
+    const ADDED_HOLES: u32 = 1000;
+    let (object, part) = stored(e).unwrap_or_else(|| match of {
+        Some((object, outer)) => (object, (outer + 1) * ADDED_HOLES + nth),
+        None => (Uuid::new_v4(), 0),
+    });
+    if ring_of(e).is_none() {
+        let mut r = e.common().extended_data.get_record(APP).cloned().unwrap_or_else(|| Identity { object, part, state: State::Stored }.record());
+        let ring = of.map_or_else(|| format!("{RING}=outer"), |(_, outer)| format!("{RING}=hole:{outer}"));
+        r.add_value(XDataValue::String(ring));
+        e.common_mut().extended_data.upsert_record(r);
+    }
+    (object, part)
+}
+
 pub fn thing_view(object: Uuid, tag: &str, record: Uuid) -> ExtendedDataRecord {
     let mut r = ExtendedDataRecord::new(VIEW_APP);
     r.add_value(XDataValue::String(format!("{ID}={object}")));
