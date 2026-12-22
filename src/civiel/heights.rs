@@ -14,6 +14,8 @@ const INPUT_DATUM: &str = "oi.height.v1.input.datum";
 const INPUT_SYSTEM: &str = "oi.height.v1.input.system";
 const FIXED_DATUM: &str = "oi.height.v1.fixed.datum";
 const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
+const FOLLOWS: &str = "oi.height.v1.follows";
+const FOLLOWS_GROUND: &str = "ground";
 pub(super) const OBSERVATIONS: &str = "punt_handles";
 
 pub(super) fn observation_key(h: Handle) -> String {
@@ -25,6 +27,7 @@ pub struct HeightReference {
     pub datum: String,
     pub system: String,
     pub(super) partial: bool,
+    as_ground: bool,
 }
 
 impl HeightReference {
@@ -41,11 +44,15 @@ impl HeightReference {
                 return Err(tr("hoogtereferentie past niet in de objectgegevens", "height reference cannot be stored in the object data").into());
             }
         }
-        Ok(Self { datum: datum.trim().into(), system: system.trim().into(), partial: false })
+        Ok(Self { datum: datum.trim().into(), system: system.trim().into(), ..Self::default() })
     }
 
     pub(crate) fn nap() -> Self {
-        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), partial: false }
+        Self { datum: "NAP".into(), system: "NAP height (EPSG:5709)".into(), ..Self::default() }
+    }
+
+    pub(crate) fn as_ground() -> Self {
+        Self { as_ground: true, ..Self::default() }
     }
 
     pub fn known(&self) -> bool {
@@ -69,7 +76,7 @@ impl HeightReference {
         let data = &mut e.common_mut().extended_data;
         let mut record = data.get_record(bridge::XDATA_APP).cloned().unwrap_or_else(|| super::record(&[]));
         record.values.retain(|v| !matches!(v, XDataValue::String(s)
-            if matches!(s.split_once('='), Some((DATUM | SYSTEM | INPUT_DATUM | INPUT_SYSTEM, _)))));
+            if matches!(s.split_once('='), Some((DATUM | SYSTEM | INPUT_DATUM | INPUT_SYSTEM | FOLLOWS, _)))));
         record.values.extend(super::record(&pairs).values);
         data.upsert_record(record);
         true
@@ -77,7 +84,7 @@ impl HeightReference {
 
     fn read(e: &EntityType, datum: &str, system: &str) -> Self {
         let read = |key| crate::object_data::value(e, key).unwrap_or_default().trim().to_owned();
-        Self { datum: read(datum), system: read(system), partial: false }
+        Self { datum: read(datum), system: read(system), ..Self::default() }
     }
 
     pub(crate) fn from_object(e: &EntityType) -> Self {
@@ -86,6 +93,9 @@ impl HeightReference {
             r = Self::read(e, INPUT_DATUM, INPUT_SYSTEM);
             r.partial = r.known();
         }
+        r.as_ground = !r.known()
+            && (crate::object_data::value(e, FOLLOWS) == Some(FOLLOWS_GROUND)
+                || ["corridor", "zijweg", "rotonde"].iter().any(|k| crate::object_data::value(e, k).is_some()));
         r
     }
 
@@ -103,7 +113,9 @@ impl HeightReference {
     }
 
     pub(super) fn write(&self, pairs: &mut Vec<(&'static str, String)>) {
-        if self.partial {
+        if self.as_ground {
+            pairs.push((FOLLOWS, FOLLOWS_GROUND.into()));
+        } else if self.partial {
             self.write_as(pairs, INPUT_DATUM, INPUT_SYSTEM);
         } else {
             self.write_as(pairs, DATUM, SYSTEM);
@@ -319,7 +331,8 @@ impl HeightReferences {
     fn resolve(&self) -> Result<HeightReference, String> {
         let known = self.0.iter().filter(|r| r.known());
         let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
-            return Ok(HeightReference::default());
+            let only_designs = !self.0.is_empty() && self.0.iter().all(|r| r.as_ground);
+            return Ok(if only_designs { HeightReference::as_ground() } else { HeightReference::default() });
         };
         let mut result = first.clone();
         for r in known {
@@ -332,7 +345,7 @@ impl HeightReferences {
                 result.system.clear();
             }
         }
-        result.partial = self.0.iter().any(|r| !r.known() || r.partial);
+        result.partial = self.0.iter().any(|r| (!r.known() && !r.as_ground) || r.partial);
         Ok(result)
     }
 
