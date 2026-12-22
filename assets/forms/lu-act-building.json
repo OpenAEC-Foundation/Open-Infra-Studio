@@ -1,0 +1,124 @@
+{
+  "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-second",
+    "checked": "2026-12-22T19:20:58.122567300+01:00",
+    "digest": "8758486d2614ef32",
+    "expect": {
+      "values": [
+        {
+          "equals": "77111.49708 75143.594143",
+          "id": "ACT_039588a1-77e9-43c3-ad0f-45f0aae0c571",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "77336.179511 75207.578029",
+          "id": "ACT_04026c75-fc42-4c26-b8c5-d053fe48d676",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "261 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        77100,
+        75100,
+        77400,
+        75400
+      ],
+      "crs": "EPSG:2169"
+    }
+  },
+  "countries": [
+    "LU"
+  ],
+  "coverage": {
+    "box": [
+      5.7,
+      49.4,
+      6.6,
+      50.2
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "lu-act-building",
+  "label": {
+    "nl": "Gebouwen, dakomtrekken 2023 (Luxemburg)"
+  },
+  "layers": [
+    {
+      "name": "ACT2023v2_Buildings3d_Footprints.gpkg/ACT2023v2_Buildings3d_Footprints"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field buildingid",
+        "says": "buildingid"
+      },
+      "kind": {
+        "at": "page https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
+        "says": "Les bâtiments 2D sont constitués des emprises au sol des bâtiments 3D, donc de l’étendu de leurs toitures."
+      },
+      "status": {
+        "at": "page https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
+        "says": "contient les bâtiments en 3D et 2D sur le territoire national du Grand-Duché de Luxembourg en 2023"
+      }
+    },
+    "identifier": [
+      "buildingid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings, roof outlines 2023 (Luxembourg)",
+    "fr": "Bâtiments 2D 2023, emprises des toitures (Luxembourg)"
+  },
+  "provider": "Administration du cadastre et de la topographie, Luxembourg",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
+        "says": "cc-zero"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "even for commercial purposes, all without asking permission"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "You can copy, modify, distribute and perform the work"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "You can copy, modify, distribute and perform the work"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
+      "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+    ]
+  },
+  "url": "https://download.data.public.lu/resources/base-de-donnees-nationale-des-batiments-3d-2023/20260317-160936/act2023v2-buildings3d-footprints.gpkg.zip"
+}

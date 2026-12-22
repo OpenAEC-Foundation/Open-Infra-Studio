@@ -1,0 +1,96 @@
+{
+  "attribution": "GKÚ Bratislava, NLC, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-sk",
+    "checked": "2026-12-22T18:57:35.868091394+01:00",
+    "digest": "fb99ef1b30a4bcca",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://inspirews.skgeodesy.sk/geoserver/oi/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=OI.OrthoimageCoverage&STYLES=&CRS=EPSG:3046&BBOX=5341200,212000,5341456,212256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "212000 5341200 212256 5341456",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        212000,
+        5341200,
+        212256,
+        5341456
+      ],
+      "crs": "EPSG:3046"
+    }
+  },
+  "countries": [
+    "SK"
+  ],
+  "coverage": {
+    "box": [
+      16.8,
+      47.7,
+      22.6,
+      49.7
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "sk-ugkk-orthophoto",
+  "label": {
+    "nl": "Luchtfoto (Slowakije)"
+  },
+  "layers": [
+    {
+      "name": "OI.OrthoimageCoverage"
+    }
+  ],
+  "limits": {},
+  "meaning": null,
+  "name": {
+    "en": "Orthophoto mosaic (Slovakia)",
+    "sk": "Ortofotomozaika SR (INSPIRE)"
+  },
+  "provider": "Úrad geodézie, kartografie a katastra SR (ÚGKK SR)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://inspirews.skgeodesy.sk/geoserver/oi/ows?service=WMS&version=1.3.0&request=GetCapabilities",
+        "says": "CC BY Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://inspirews.skgeodesy.sk/geoserver/oi/ows?service=WMS&version=1.3.0&request=GetCapabilities",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://inspirews.skgeodesy.sk/geoserver/oi/ows"
+}

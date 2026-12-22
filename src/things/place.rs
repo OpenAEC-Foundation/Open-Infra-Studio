@@ -359,6 +359,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(nowhere) = delivery.without_position() {
             report["without_position"] = json!(nowhere);
         }
+        if let Some(assumed) = delivery.code_page_assumed() {
+            report["code_page_assumed"] = json!(assumed);
+        }
         if let Some(missing) = delivery.companions_refused() {
             report["companions_refused"] = json!(missing);
         }
@@ -826,7 +829,7 @@ pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    distinct(["companions_refused", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
+    distinct(["companions_refused", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
 pub fn says(report: &Json) -> String {

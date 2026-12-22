@@ -7,6 +7,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
 use crate::gis::http;
+use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
@@ -399,7 +400,7 @@ fn bounds(geometry: &Json) -> Option<[f64; 4]> {
 
 enum Source {
     Package { path: PathBuf, table: String, geometry: String },
-    Shapes { path: PathBuf },
+    Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
     Whole { features: Vec<Json>, unread: u64 },
 }
@@ -430,7 +431,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
         }
         ("shp", _) => {
             let crs = std::fs::read_to_string(layer.path.with_extension("prj")).ok().as_deref().and_then(files::crs_from_wkt);
-            plain(Source::Shapes { path: layer.path.clone() }, crs)
+            plain(Source::Shapes { path: layer.path.clone(), text: Text::of(&layer.path) }, crs)
         }
         ("geojson" | "json", _) => {
             let mut crs = None;
@@ -627,12 +628,12 @@ fn clockwise(ring: &[Json]) -> bool {
     }).sum::<f64>() > 0.0
 }
 
-fn shapes(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
     use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile: {e}"))?;
+    let mut reader = shapefile_text::open(path).map_err(|e| format!("Shapefile: {e}"))?;
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
-        let properties: Map<String, Json> = record.into_iter().map(|(k, v)| (k, files::dbf_value(&v))).collect();
+        let properties = text.properties(record);
         let xy = |x: f64, y: f64| position(&[x, y]);
         let xyz = |x: f64, y: f64, z: f64| position(&[x, y, z]);
         let polygons = |rings: Vec<Vec<Json>>| {
@@ -679,7 +680,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> b
             package(path, table, geometry, area, &mut within)?;
             Ok(unread)
         }),
-        Source::Shapes { path } => shapes(path, &mut within).map(|()| 0),
+        Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
         Source::Stream { path } => stream(path, &mut within).map(|()| 0),
         Source::Whole { features, unread } => {
             for feature in features {
@@ -866,8 +867,11 @@ impl Session for Download<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        let mut notes = self.opening.copy.notes();
-        notes.extend((self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere }));
-        notes
+        let assumed = match &self.opening.opened.source {
+            Source::Shapes { text, .. } => text.assumed.clone(),
+            _ => None,
+        };
+        let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
+        self.opening.copy.notes().into_iter().chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

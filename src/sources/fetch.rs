@@ -136,6 +136,7 @@ pub enum Note {
     EnclosingAreaUnseen,
     CompanionsRefused { files: Vec<String> },
     WithoutPosition { rows: u64 },
+    CodePageAssumed { says: String },
 }
 
 impl Delivery {
@@ -163,6 +164,13 @@ impl Delivery {
         self.notes.iter().find_map(|note| match note {
             Note::WithoutPosition { rows: 1 } => Some(tr("1 rij in het bestand heeft geen leesbare positie en is niet geplaatst: nergens staat waar die ligt.", "1 row in the file has no readable position and was not placed: nothing says where it lies.").to_owned()),
             Note::WithoutPosition { rows } => Some(format!("{rows} {}", tr("rijen in het bestand hebben geen leesbare positie en zijn niet geplaatst: nergens staat waar ze liggen.", "rows in the file have no readable position and were not placed: nothing says where they lie."))),
+            _ => None,
+        })
+    }
+
+    pub fn code_page_assumed(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::CodePageAssumed { says } => Some(says.clone()),
             _ => None,
         })
     }

@@ -1,0 +1,162 @@
+{
+  "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-pipes7",
+    "checked": "2026-12-22T18:59:47.561175977+01:00",
+    "digest": "b71f00c4043213ba",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5778",
+          "equals": 236.68,
+          "id": "470389",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "major",
+          "id": "470389",
+          "property": "interval",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "57 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        -1000,
+        345000,
+        -700,
+        345300
+      ],
+      "crs": "EPSG:31256"
+    }
+  },
+  "countries": [
+    "AT"
+  ],
+  "coverage": {
+    "box": [
+      16.17,
+      48.11,
+      16.65,
+      48.34
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-pipes",
+  "form": 1,
+  "id": "at-vienna-contour",
+  "label": {
+    "de": "Höhenlinien Wien",
+    "en": "Contour lines, 1 m",
+    "nl": "Hoogtelijnen per meter (Wenen)"
+  },
+  "layers": [
+    {
+      "name": "ogdwien:HOEHENLINIEOGD"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Höhenlinien"
+      },
+      "properties.elevation": {
+        "at": "field HOEHE_ADRIA",
+        "says": "HOEHE_ADRIA"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/e45374c0-3e40-434c-92dc-203492ccee49",
+        "says": "HOEHE_ADRIA: Höhenangabe  in Meter bezogen auf Adria"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/e45374c0-3e40-434c-92dc-203492ccee49",
+        "says": "HOEHE_ADRIA: Höhenangabe  in Meter bezogen auf Adria"
+      },
+      "properties.interval": {
+        "at": "field LAYER",
+        "says": "ISO_5"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Höhenlinien"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "contour",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:5778",
+        "from": "HOEHE_ADRIA",
+        "range": [
+          140,
+          600
+        ],
+        "unit": "m"
+      },
+      "interval": {
+        "from": "LAYER",
+        "map": {
+          "ISO_1": "minor",
+          "ISO_100": "major",
+          "ISO_20": "major",
+          "ISO_5": "major"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Contour lines per metre, Vienna"
+  },
+  "provider": "Stadt Wien, MA 41 - Stadtvermessung",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/e45374c0-3e40-434c-92dc-203492ccee49",
+        "says": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.gv.at/api/hub/search/datasets/e45374c0-3e40-434c-92dc-203492ccee49",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.wien.gv.at/daten/geo"
+}

@@ -1,0 +1,228 @@
+{
+  "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord4",
+    "checked": "2026-12-22T18:47:42.873296759+01:00",
+    "digest": "07634a3938cdebc9",
+    "expect": {
+      "values": [
+        {
+          "equals": "21000151514",
+          "id": "21000151514",
+          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "21000151512",
+          "id": "21000151512",
+          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "21000151511",
+          "id": "21000151511",
+          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "705820.623 266041.502",
+          "id": "21000151514",
+          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "705791.709 266082.724",
+          "id": "21000151512",
+          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "81 objects, 110 pieces of evidence found",
+    "sample": {
+      "area": [
+        705595,
+        265837,
+        705895,
+        266137
+      ],
+      "crs": "EPSG:10306"
+    }
+  },
+  "countries": [
+    "LV"
+  ],
+  "coverage": {
+    "box": [
+      27.29,
+      56.47,
+      27.46,
+      56.55
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lv-rezekne-parcel",
+  "label": {
+    "en": "Parcels (Rēzekne)",
+    "nl": "Percelen (Rēzekne)"
+  },
+  "layers": [
+    {
+      "name": "ExportCadGroup_2100001/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100002/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100003/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100004/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100005/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100006/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100007/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100008/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100009/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100010/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100011/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100012/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100013/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100014/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100015/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100016/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100017/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100018/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100019/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100021/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_2100023/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_7856001/KKParcel.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "zemes vienības un zemes vienības daļas robežas"
+      },
+      "identifier": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "kadastra objekta kadastra apzīmējumu"
+      },
+      "kind": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "zemes vienības un zemes vienības daļas robežas"
+      },
+      "properties.number": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "kadastra objekta kadastra apzīmējumu"
+      },
+      "status": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "publicēti aktuālie dati par kadastra objektiem"
+      }
+    },
+    "identifier": [
+      "CODE"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "CODE"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Parcels of Rēzekne (cadastral map)",
+    "lv": "Zemes vienības Rēzeknē (Kadastra karte)"
+  },
+  "provider": "Valsts zemes dienests",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://data.gov.lv/dati/dataset/b28f0eed-73b0-4e44-94e7-b04b11bf0b69/resource/4e05412d-57d8-48cc-a79a-a9cab548c06e/download/0006000_kk_shp.zip"
+}

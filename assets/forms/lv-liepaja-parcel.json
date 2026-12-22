@@ -1,0 +1,258 @@
+{
+  "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord4",
+    "checked": "2026-12-22T18:47:51.105623093+01:00",
+    "digest": "eb77c656f860c71a",
+    "expect": {
+      "values": [
+        {
+          "equals": "17000420304",
+          "id": "17000420304",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "17000420812",
+          "id": "17000420812",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "17000420585",
+          "id": "17000420585",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "316292.061 264793.867",
+          "id": "17000420304",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "316260.585 264960.570",
+          "id": "17000420812",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "121 objects, 160 pieces of evidence found",
+    "sample": {
+      "area": [
+        316232,
+        264732,
+        316532,
+        265032
+      ],
+      "crs": "EPSG:10306"
+    }
+  },
+  "countries": [
+    "LV"
+  ],
+  "coverage": {
+    "box": [
+      20.93,
+      56.45,
+      21.11,
+      56.62
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lv-liepaja-parcel",
+  "label": {
+    "en": "Parcels (Liepāja)",
+    "nl": "Percelen (Liepāja)"
+  },
+  "layers": [
+    {
+      "name": "ExportCadGroup_1700001/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700002/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700003/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700004/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700005/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700010/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700011/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700012/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700013/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700014/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700015/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700016/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700020/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700021/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700022/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700023/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700025/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700026/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700030/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700031/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700032/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700033/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700034/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700035/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700036/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700037/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700040/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700041/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700042/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700043/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700044/KKParcel.shp"
+    },
+    {
+      "name": "ExportCadGroup_1740001/KKParcel.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "zemes vienības un zemes vienības daļas robežas"
+      },
+      "identifier": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "kadastra objekta kadastra apzīmējumu"
+      },
+      "kind": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "zemes vienības un zemes vienības daļas robežas"
+      },
+      "properties.number": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "kadastra objekta kadastra apzīmējumu"
+      },
+      "status": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "publicēti aktuālie dati par kadastra objektiem"
+      }
+    },
+    "identifier": [
+      "CODE"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "CODE"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Parcels of Liepāja (cadastral map)",
+    "lv": "Zemes vienības Liepājā (Kadastra karte)"
+  },
+  "provider": "Valsts zemes dienests",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://data.gov.lv/dati/dataset/b28f0eed-73b0-4e44-94e7-b04b11bf0b69/resource/4dda3e6e-41c7-4e72-a485-80701a153e0d/download/0005000_kk_shp.zip"
+}
