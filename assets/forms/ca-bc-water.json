@@ -1,0 +1,199 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – British Columbia",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na4",
+    "checked": "2026-12-22T19:54:56.277268699+01:00",
+    "digest": "04ef1cd720e6c4d0",
+    "expect": {
+      "count": [
+        8,
+        8
+      ],
+      "values": [
+        {
+          "equals": "lake",
+          "id": "700112000",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_LAKES_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "lake",
+          "id": "700111947",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_LAKES_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Burnaby Lake",
+          "id": "700111218",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_LAKES_POLY",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "lake",
+          "id": "700111218",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_LAKES_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraser River",
+          "id": "700111133",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "river",
+          "id": "700111133",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "river",
+          "id": "700111137",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Annacis Channel",
+          "id": "700111156",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "river",
+          "id": "700111156",
+          "layer": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY",
+          "property": "water_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "8 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        -122.945,
+        49.195,
+        -122.905,
+        49.245
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -139.1,
+      48.2,
+      -114.0,
+      60.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-bc-water",
+  "label": {
+    "en": "Water bodies (British Columbia)",
+    "nl": "Wateroppervlakken (British Columbia)"
+  },
+  "layers": [
+    {
+      "name": "pub:WHSE_BASEMAPPING.FWA_LAKES_POLY"
+    },
+    {
+      "name": "pub:WHSE_BASEMAPPING.FWA_RIVERS_POLY"
+    },
+    {
+      "name": "pub:WHSE_BASEMAPPING.FWA_MANMADE_WATERBODIES_POLY"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field WATERBODY_POLY_ID",
+        "says": "WATERBODY_POLY_ID"
+      },
+      "kind": {
+        "at": "page https://catalogue.data.gov.bc.ca/api/3/action/package_show?id=freshwater-atlas-lakes",
+        "says": "All lake polygons for the province"
+      },
+      "properties.name": {
+        "at": "field GNIS_NAME_1",
+        "says": "GNIS_NAME_1"
+      },
+      "properties.water_type": {
+        "at": "page https://www2.gov.bc.ca/assets/gov/data/geographic/topography/fwa/fwa_user_guide.pdf",
+        "says": "WATERBODY_TYPE"
+      }
+    },
+    "identifier": [
+      "WATERBODY_POLY_ID"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "GNIS_NAME_1"
+      },
+      "water_type": {
+        "from": "WATERBODY_TYPE",
+        "map": {
+          "L": "lake",
+          "R": "river"
+        }
+      }
+    }
+  },
+  "name": {
+    "en": "Lakes, rivers and man-made water bodies 1:20 000, British Columbia (Freshwater Atlas)"
+  },
+  "provider": "Province of British Columbia",
+  "request_crs": "EPSG:3005",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://catalogue.data.gov.bc.ca/api/3/action/package_show?id=freshwater-atlas-lakes",
+        "says": "Open Government Licence - British Columbia"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61",
+        "says": "including for commercial purposes"
+      },
+      "copies": {
+        "at": "page https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      },
+      "public_sample": {
+        "at": "page https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://catalogue.data.gov.bc.ca/api/3/action/package_show?id=freshwater-atlas-lakes",
+      "https://www2.gov.bc.ca/gov/content?id=A519A56BC2BF44E4A008B33FCF527F61"
+    ]
+  },
+  "url": "https://openmaps.gov.bc.ca/geo/pub/wfs"
+}

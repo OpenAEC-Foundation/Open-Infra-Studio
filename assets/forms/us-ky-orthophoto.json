@@ -1,0 +1,96 @@
+{
+  "attribution": "KyFromAbove",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na5",
+    "checked": "2026-12-22T19:57:13.934887421+01:00",
+    "digest": "dc2a5429c4b0b8d2",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://kyraster.ky.gov/arcgis/rest/services/ImageServices/Ky_KYAPED_Phase3_3IN_WGS84WM/ImageServer/exportImage?bbox=-9448364%2C4605816%2C-9448236%2C4605944&bboxSR=3857&imageSR=3857&size=512%2C512&format=png&f=image",
+          "id": "-9448364 4605816 -9448236 4605944",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -9448364,
+        4605816,
+        -9448236,
+        4605944
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -89.75,
+      36.45,
+      -81.95,
+      39.2
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-ky-orthophoto",
+  "label": {
+    "en": "Aerial photo (Kentucky)",
+    "nl": "Luchtfoto (Kentucky)"
+  },
+  "layers": [
+    {
+      "name": "Ky_KYAPED_Phase3_3IN_WGS84WM"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial images 3 inch, 2022 to 2024, Kentucky"
+  },
+  "provider": "Kentucky Division of Geographic Information",
+  "request_crs": "EPSG:3857",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/bafbfee24cf740b4a735fbd498469fe4?f=json",
+        "says": "KyFromAbove Phase3 leaf-off imagery acquired during 2022-2024 at a 3\" resolution"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      },
+      "copies": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      },
+      "public_sample": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/bafbfee24cf740b4a735fbd498469fe4?f=json",
+      "https://registry.opendata.aws/kyfromabove/"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://kyraster.ky.gov/arcgis/services/ImageServices/Ky_KYAPED_Phase3_3IN_WGS84WM/ImageServer/WMSServer"
+}

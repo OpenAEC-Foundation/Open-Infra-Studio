@@ -1,0 +1,161 @@
+{
+  "attribution": "Métropole de Lyon, data.grandlyon.com",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west31",
+    "checked": "2026-12-22T20:27:07.443829218+01:00",
+    "digest": "ea5ca44a6e79130c",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5720",
+          "equals": 172,
+          "id": "5526",
+          "property": "elevation",
+          "tolerance": 0
+        },
+        {
+          "equals": "major",
+          "id": "12464",
+          "property": "interval",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "34 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        1845000,
+        5172000,
+        1846000,
+        5173000
+      ],
+      "crs": "EPSG:3946"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      4.66,
+      45.55,
+      5.1,
+      45.94
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-lyon-contour",
+  "label": {
+    "en": "Contour lines (Lyon)",
+    "nl": "Hoogtelijnen (Lyon)"
+  },
+  "layers": [
+    {
+      "name": "metropole-de-lyon:fpc_fond_plan_communaut.fpccourbeniveau"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Les courbes de niveau représentent des lignes de même altitude"
+      },
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Les courbes de niveau représentent des lignes de même altitude"
+      },
+      "properties.elevation": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Les courbes de niveau représentent des lignes de même altitude"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "(IGN 69)"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Intervalle de validité : de 150 à 616 m"
+      },
+      "properties.interval": {
+        "at": "field genre",
+        "says": "MAITRESSE"
+      },
+      "status": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Les courbes de niveau représentent des lignes de même altitude"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "contour",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:5720",
+        "from": "altitude",
+        "unit": "m"
+      },
+      "interval": {
+        "from": "genre",
+        "map": {
+          "MAITRESSE": "major",
+          "NORMALE": "minor"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Contour lines every 2 m, Lyon",
+    "fr": "Courbes de niveau 3D de la Métropole de Lyon"
+  },
+  "provider": "Métropole de Lyon",
+  "request_crs": "EPSG:3946",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+        "says": "Licence Ouverte"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.grandlyon.com/geoserver/metropole-de-lyon/ows?service=WFS"
+}

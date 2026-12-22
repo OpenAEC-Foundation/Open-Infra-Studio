@@ -1,0 +1,146 @@
+{
+  "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:38:04.205215697+01:00",
+    "digest": "575d7291eeaf9a25",
+    "expect": {
+      "count": [
+        76,
+        117
+      ],
+      "values": [
+        {
+          "equals": "002.017.0022",
+          "id": "2749428",
+          "property": "number",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "002.017.0047",
+          "id": "2831585",
+          "property": "number",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "87 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        334000.0,
+        7395700.0,
+        334300.0,
+        7396000.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -46.8269,
+      -24.0086,
+      -46.3626,
+      -23.3564
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-saopaulo-parcel",
+  "label": {
+    "en": "Parcels (São Paulo)",
+    "nl": "Percelen (São Paulo)"
+  },
+  "layers": [
+    {
+      "name": "geoportal:lote_cidadao"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cd_identificador",
+        "says": "cd_identificador"
+      },
+      "kind": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=62c1113c-36a4-43d1-b763-81ec63b58116&elementSetName=full",
+        "says": "A camada é a representação cartográfica oficial do Cadastro Imobiliário Fiscal da Secretaria Municipal da Fazenda (SF)."
+      },
+      "properties.number": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=62c1113c-36a4-43d1-b763-81ec63b58116&elementSetName=full",
+        "says": "Os lotes são numerados sequencialmente dentro de cada quadra"
+      },
+      "status.tx_situ_lote": {
+        "at": "field tx_situ_lote",
+        "says": "ATIVO"
+      }
+    },
+    "identifier": [
+      "cd_identificador"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "template": "{cd_setor_fiscal}.{cd_quadra_fiscal}.{cd_lote}"
+      }
+    },
+    "status": [
+      {
+        "field": "tx_situ_lote",
+        "map": {
+          "ATIVO": "existing",
+          "CANCELADO": "removed"
+        },
+        "optional": true
+      }
+    ]
+  },
+  "name": {
+    "en": "Parcels of the city's tax cadastre, São Paulo",
+    "pt": "Lotes do cadastro fiscal, São Paulo"
+  },
+  "provider": "Prefeitura do Município de São Paulo, GeoSampa",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      },
+      "public_sample": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=62c1113c-36a4-43d1-b763-81ec63b58116&elementSetName=full",
+      "https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+      "https://creativecommons.org/licenses/by-sa/4.0/"
+    ]
+  },
+  "url": "http://wms.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wfs?SERVICE=WFS"
+}

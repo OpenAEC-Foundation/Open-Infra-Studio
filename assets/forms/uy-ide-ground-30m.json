@@ -1,0 +1,136 @@
+{
+  "attribution": "IDEuy, Modelo digital de terreno, cobertura nacional. Licencia de Datos Abiertos - Uruguay",
+  "axis_order": "auto",
+  "cell": 0.0002942436845474556,
+  "check": {
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:25.522070115+01:00",
+    "digest": "eec6497871e1c105",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:3855",
+          "equals": 29.054,
+          "id": "-55.255985 -34.840285",
+          "layer": "raster__mdt_pais_30m_4326",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "2898 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -55.266,
+        -34.846,
+        -55.246,
+        -34.834
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -58.5,
+      -35.1,
+      -53.0,
+      -30.0
+    ]
+  },
+  "crs": "EPSG:4326",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -32767.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "uy-ide-ground-30m",
+  "label": {
+    "en": "Ground heights 30 m (Uruguay)",
+    "nl": "Grondhoogtes 30 m (Uruguay)"
+  },
+  "layers": [
+    {
+      "name": "raster__mdt_pais_30m_4326"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://visualizador.ide.uy/geonetwork/srv/api/records/022ac9cc-e865-4082-b0fe-5cb881b8396b/formatters/xml",
+        "says": "Modelo Digital de Terreno"
+      },
+      "properties.height": {
+        "at": "page https://visualizador.ide.uy/geonetwork/srv/api/records/022ac9cc-e865-4082-b0fe-5cb881b8396b/formatters/xml",
+        "says": "Modelo Digital de Terreno"
+      },
+      "properties.height.datum": {
+        "at": "page https://visualizador.ide.uy/geonetwork/srv/api/records/022ac9cc-e865-4082-b0fe-5cb881b8396b/formatters/xml",
+        "says": "Para el cálculo de las cotas ortométricas se utilizó el modelo geoidal EGM2008 EPSG 3855."
+      },
+      "properties.height.unit": {
+        "at": "page https://visualizador.ide.uy/geonetwork/srv/api/records/022ac9cc-e865-4082-b0fe-5cb881b8396b/formatters/xml",
+        "says": "Exactitud absoluta vertical: 1.5 metros al 95% de confianza"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:3855",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "en": "Ground heights 30 m, Uruguay",
+    "es": "Modelo digital de terreno 30 m, Uruguay"
+  },
+  "provider": "Infraestructura de Datos Espaciales de Uruguay (IDEuy)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-ortoimagen-mdt-de-cobertura-nacional",
+        "says": "Licencia de DAG de Uruguay"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "comercial y no comercial podrán ser"
+      },
+      "copies": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      },
+      "public_sample": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-ortoimagen-mdt-de-cobertura-nacional",
+      "https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf"
+    ]
+  },
+  "url": "https://mapas.ide.uy/geoserver-raster/ows"
+}

@@ -1,0 +1,1292 @@
+{
+  "attribution": "Gobierno de la Ciudad de Buenos Aires (CC BY 2.5 AR)",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:08:18.095060904+01:00",
+    "digest": "bc3a7e1b0d154fa7",
+    "expect": {
+      "count": [
+        164,
+        247
+      ],
+      "values": [
+        {
+          "equals": "Platanus x Acerifolia",
+          "id": "129468",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "24507.977 72801.931",
+          "id": "129468",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Fraxinus Pennsylvanica",
+          "id": "351216",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "24317.248 72544.886",
+          "id": "351216",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": 19,
+          "id": "116566",
+          "property": "height",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.83,
+          "id": "116566",
+          "property": "trunk_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 9,
+          "id": "116567",
+          "property": "height",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.79,
+          "id": "116567",
+          "property": "trunk_diameter",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "205 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        24281.0,
+        72542.0,
+        24581.0,
+        72842.0
+      ],
+      "crs": "EPSG:9498"
+    }
+  },
+  "countries": [
+    "AR"
+  ],
+  "coverage": {
+    "box": [
+      -58.54,
+      -34.71,
+      -58.33,
+      -34.52
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "ar-caba-tree",
+  "label": {
+    "en": "Trees (City of Buenos Aires)",
+    "nl": "Bomen (Buenos Aires, stad)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "vta",
+          "op": "!=",
+          "value": "Tocón"
+        },
+        {
+          "field": "vta",
+          "op": "!=",
+          "value": "Cepa"
+        }
+      ],
+      "name": "catalogo_og_130:arbolado_publico"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "field gna",
+        "says": "Árbol"
+      },
+      "properties.height": {
+        "at": "field alt",
+        "says": "alt"
+      },
+      "properties.height.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://cdn.buenosaires.gob.ar/datosabiertos/datasets/atencion-ciudadana/arbolado-publico-lineal/arbolado-publico-lineal-2017-2018.csv",
+              "said": {
+                "at": "page https://data.buenosaires.gob.ar/api/3/action/package_show?id=arbolado-publico-lineal",
+                "says": "Altura del árbol en metros."
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam2",
+            "expect": [
+              -3.0,
+              3.0
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "alt against the same tree (same species, within 1.5 m) in the city's own file of 2017-2018, whose dictionary names the unit: the difference lies within -3.0 to 3.0 m for 33 of 36 trees.",
+            "rows": [
+              {
+                "id": "116632",
+                "reference": 22.0,
+                "value": 25
+              },
+              {
+                "id": "116642",
+                "reference": 19.0,
+                "value": 19
+              },
+              {
+                "id": "124710",
+                "reference": 35.0,
+                "value": 35
+              },
+              {
+                "id": "124753",
+                "reference": 14.0,
+                "value": 14
+              },
+              {
+                "id": "124771",
+                "reference": 32.0,
+                "value": 10
+              },
+              {
+                "id": "131468",
+                "reference": 24.0,
+                "value": 24
+              },
+              {
+                "id": "135106",
+                "reference": 10.0,
+                "value": 10
+              },
+              {
+                "id": "138200",
+                "reference": 19.0,
+                "value": 19
+              },
+              {
+                "id": "157145",
+                "reference": 14.0,
+                "value": 10
+              },
+              {
+                "id": "159579",
+                "reference": 20.0,
+                "value": 22
+              },
+              {
+                "id": "165434",
+                "reference": 17.0,
+                "value": 17
+              },
+              {
+                "id": "176109",
+                "reference": 15.0,
+                "value": 15
+              },
+              {
+                "id": "176144",
+                "reference": 13.0,
+                "value": 13
+              },
+              {
+                "id": "181019",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "199437",
+                "reference": 13.0,
+                "value": 7
+              },
+              {
+                "id": "200346",
+                "reference": 13.0,
+                "value": 13
+              },
+              {
+                "id": "200365",
+                "reference": 14.0,
+                "value": 14
+              },
+              {
+                "id": "200440",
+                "reference": 12.0,
+                "value": 12
+              },
+              {
+                "id": "204391",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "246719",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "249963",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "250853",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "274840",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "285549",
+                "reference": 9.0,
+                "value": 9
+              },
+              {
+                "id": "285553",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "285559",
+                "reference": 14.0,
+                "value": 14
+              },
+              {
+                "id": "285563",
+                "reference": 13.0,
+                "value": 13
+              },
+              {
+                "id": "285570",
+                "reference": 12.0,
+                "value": 12
+              },
+              {
+                "id": "285574",
+                "reference": 13.0,
+                "value": 13
+              },
+              {
+                "id": "288393",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "288396",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "288399",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "291995",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "292006",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "331129",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "333718",
+                "reference": 8.0,
+                "value": 8
+              }
+            ],
+            "sample": {
+              "area": [
+                23931.0,
+                72192.0,
+                24931.0,
+                73192.0
+              ],
+              "crs": "EPSG:9498"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://cdn.buenosaires.gob.ar/datosabiertos/datasets/atencion-ciudadana/arbolado-publico-lineal/arbolado-publico-lineal-2017-2018.csv",
+              "said": {
+                "at": "page https://data.buenosaires.gob.ar/api/3/action/package_show?id=arbolado-publico-lineal",
+                "says": "Altura del árbol en metros."
+              },
+              "unit": "m"
+            },
+            "by": "checker-latam2-second",
+            "expect": [
+              -1.0,
+              1.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "Comuna 8, away from the first area: trees paired by the same street address and species where that pair occurs once in the service and once in the city's own file of 2017-2018. alt equals altura_arbol exactly for 757 of 757 trees; the 60 rows are drawn at random from them, the reference written in metres.",
+            "rows": [
+              {
+                "id": "304489",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "63585",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "78372",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "53237",
+                "reference": 5.0,
+                "value": 5
+              },
+              {
+                "id": "320947",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "213464",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "55556",
+                "reference": 10.0,
+                "value": 10
+              },
+              {
+                "id": "14565",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "168599",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "109174",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "306556",
+                "reference": 9.0,
+                "value": 9
+              },
+              {
+                "id": "140839",
+                "reference": 17.0,
+                "value": 17
+              },
+              {
+                "id": "149791",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "8994",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "9691",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "59385",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "304443",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "13370",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "78431",
+                "reference": 5.0,
+                "value": 5
+              },
+              {
+                "id": "109171",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "59057",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "166882",
+                "reference": 10.0,
+                "value": 10
+              },
+              {
+                "id": "173128",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "191052",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "109179",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "82526",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "109148",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "95123",
+                "reference": 12.0,
+                "value": 12
+              },
+              {
+                "id": "353759",
+                "reference": 10.0,
+                "value": 10
+              },
+              {
+                "id": "221706",
+                "reference": 5.0,
+                "value": 5
+              },
+              {
+                "id": "155801",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "214579",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "35807",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "5120",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "384229",
+                "reference": 9.0,
+                "value": 9
+              },
+              {
+                "id": "207436",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "2788",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "17138",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "329599",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "76592",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "329596",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "267440",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "28754",
+                "reference": 9.0,
+                "value": 9
+              },
+              {
+                "id": "76895",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "358357",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "140835",
+                "reference": 17.0,
+                "value": 17
+              },
+              {
+                "id": "152371",
+                "reference": 7.0,
+                "value": 7
+              },
+              {
+                "id": "93670",
+                "reference": 11.0,
+                "value": 11
+              },
+              {
+                "id": "63590",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "155804",
+                "reference": 10.0,
+                "value": 10
+              },
+              {
+                "id": "227620",
+                "reference": 8.0,
+                "value": 8
+              },
+              {
+                "id": "320889",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "2717",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "140840",
+                "reference": 21.0,
+                "value": 21
+              },
+              {
+                "id": "339229",
+                "reference": 6.0,
+                "value": 6
+              },
+              {
+                "id": "358618",
+                "reference": 2.0,
+                "value": 2
+              },
+              {
+                "id": "162103",
+                "reference": 9.0,
+                "value": 9
+              },
+              {
+                "id": "78768",
+                "reference": 3.0,
+                "value": 3
+              },
+              {
+                "id": "169735",
+                "reference": 4.0,
+                "value": 4
+              },
+              {
+                "id": "76479",
+                "reference": 4.0,
+                "value": 4
+              }
+            ],
+            "sample": {
+              "area": [
+                18000.0,
+                64000.0,
+                20000.0,
+                65000.0
+              ],
+              "crs": "EPSG:9498"
+            }
+          }
+        }
+      },
+      "properties.species": {
+        "at": "field nam",
+        "says": "Fraxinus Pennsylvanica"
+      },
+      "properties.species.missing": {
+        "at": "field nam",
+        "says": "No Identificado"
+      },
+      "properties.trunk_diameter": {
+        "at": "field dmt",
+        "says": "dmt"
+      },
+      "properties.trunk_diameter.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://cdn.buenosaires.gob.ar/datosabiertos/datasets/atencion-ciudadana/arbolado-publico-lineal/arbolado-publico-lineal-2017-2018.csv",
+              "said": {
+                "at": "page https://data.buenosaires.gob.ar/api/3/action/package_show?id=arbolado-publico-lineal",
+                "says": "Diámetro del árbol a la altura del pecho, en centímetros."
+              },
+              "unit": "cm"
+            },
+            "by": "agent-latam2",
+            "expect": [
+              -0.05,
+              0.05
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "dmt against the same tree (same species, within 1.5 m) in the city's own file of 2017-2018, whose dictionary names the unit: the difference lies within -5.0 to 5.0 cm for 31 of 36 trees.",
+            "rows": [
+              {
+                "id": "116632",
+                "reference": 0.5,
+                "value": 71
+              },
+              {
+                "id": "116642",
+                "reference": 0.67,
+                "value": 67
+              },
+              {
+                "id": "124710",
+                "reference": 0.61,
+                "value": 61
+              },
+              {
+                "id": "124753",
+                "reference": 0.27,
+                "value": 27
+              },
+              {
+                "id": "124771",
+                "reference": 0.57,
+                "value": 35
+              },
+              {
+                "id": "131468",
+                "reference": 0.72,
+                "value": 72
+              },
+              {
+                "id": "135106",
+                "reference": 0.2,
+                "value": 20
+              },
+              {
+                "id": "138200",
+                "reference": 0.73,
+                "value": 61
+              },
+              {
+                "id": "157145",
+                "reference": 0.41,
+                "value": 40
+              },
+              {
+                "id": "159579",
+                "reference": 0.4,
+                "value": 50
+              },
+              {
+                "id": "165434",
+                "reference": 0.64,
+                "value": 64
+              },
+              {
+                "id": "176109",
+                "reference": 0.29,
+                "value": 29
+              },
+              {
+                "id": "176144",
+                "reference": 0.37,
+                "value": 37
+              },
+              {
+                "id": "181019",
+                "reference": 0.03,
+                "value": 3
+              },
+              {
+                "id": "199437",
+                "reference": 0.34,
+                "value": 27
+              },
+              {
+                "id": "200346",
+                "reference": 0.29,
+                "value": 33
+              },
+              {
+                "id": "200365",
+                "reference": 0.29,
+                "value": 29
+              },
+              {
+                "id": "200440",
+                "reference": 0.38,
+                "value": 38
+              },
+              {
+                "id": "204391",
+                "reference": 0.15,
+                "value": 15
+              },
+              {
+                "id": "249963",
+                "reference": 0.12,
+                "value": 12
+              },
+              {
+                "id": "250853",
+                "reference": 0.06,
+                "value": 6
+              },
+              {
+                "id": "274840",
+                "reference": 0.11,
+                "value": 11
+              },
+              {
+                "id": "285549",
+                "reference": 0.28,
+                "value": 28
+              },
+              {
+                "id": "285553",
+                "reference": 0.25,
+                "value": 25
+              },
+              {
+                "id": "285559",
+                "reference": 0.39,
+                "value": 39
+              },
+              {
+                "id": "285563",
+                "reference": 0.26,
+                "value": 26
+              },
+              {
+                "id": "285570",
+                "reference": 0.36,
+                "value": 36
+              },
+              {
+                "id": "285574",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "288393",
+                "reference": 0.2,
+                "value": 20
+              },
+              {
+                "id": "288396",
+                "reference": 0.25,
+                "value": 25
+              },
+              {
+                "id": "288399",
+                "reference": 0.28,
+                "value": 28
+              },
+              {
+                "id": "291995",
+                "reference": 0.05,
+                "value": 5
+              },
+              {
+                "id": "292006",
+                "reference": 0.38,
+                "value": 38
+              },
+              {
+                "id": "331129",
+                "reference": 0.22,
+                "value": 22
+              },
+              {
+                "id": "333718",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "12253",
+                "reference": 0.04,
+                "value": 4
+              }
+            ],
+            "sample": {
+              "area": [
+                23931.0,
+                72192.0,
+                24931.0,
+                73192.0
+              ],
+              "crs": "EPSG:9498"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://cdn.buenosaires.gob.ar/datosabiertos/datasets/atencion-ciudadana/arbolado-publico-lineal/arbolado-publico-lineal-2017-2018.csv",
+              "said": {
+                "at": "page https://data.buenosaires.gob.ar/api/3/action/package_show?id=arbolado-publico-lineal",
+                "says": "Diámetro del árbol a la altura del pecho, en centímetros."
+              },
+              "unit": "cm"
+            },
+            "by": "checker-latam2-second",
+            "expect": [
+              -0.01,
+              0.01
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "Comuna 8, away from the first area: trees paired by the same street address and species where that pair occurs once in the service and once in the city's own file of 2017-2018. dmt equals diametro_altura_pecho exactly for 751 of 752 trees; the 60 rows are drawn at random from them, the reference written in metres.",
+            "rows": [
+              {
+                "id": "304489",
+                "reference": 0.62,
+                "value": 62
+              },
+              {
+                "id": "63585",
+                "reference": 0.67,
+                "value": 67
+              },
+              {
+                "id": "78372",
+                "reference": 0.14,
+                "value": 14
+              },
+              {
+                "id": "53237",
+                "reference": 0.17,
+                "value": 17
+              },
+              {
+                "id": "320947",
+                "reference": 0.32,
+                "value": 32
+              },
+              {
+                "id": "213464",
+                "reference": 0.28,
+                "value": 28
+              },
+              {
+                "id": "55556",
+                "reference": 0.57,
+                "value": 57
+              },
+              {
+                "id": "14565",
+                "reference": 0.13,
+                "value": 13
+              },
+              {
+                "id": "168599",
+                "reference": 0.02,
+                "value": 2
+              },
+              {
+                "id": "109174",
+                "reference": 0.43,
+                "value": 43
+              },
+              {
+                "id": "306556",
+                "reference": 0.39,
+                "value": 39
+              },
+              {
+                "id": "140839",
+                "reference": 0.73,
+                "value": 73
+              },
+              {
+                "id": "149791",
+                "reference": 0.17,
+                "value": 17
+              },
+              {
+                "id": "8994",
+                "reference": 0.26,
+                "value": 26
+              },
+              {
+                "id": "9691",
+                "reference": 0.12,
+                "value": 12
+              },
+              {
+                "id": "59385",
+                "reference": 0.31,
+                "value": 31
+              },
+              {
+                "id": "304443",
+                "reference": 0.28,
+                "value": 28
+              },
+              {
+                "id": "13370",
+                "reference": 0.2,
+                "value": 20
+              },
+              {
+                "id": "78431",
+                "reference": 0.22,
+                "value": 22
+              },
+              {
+                "id": "109171",
+                "reference": 0.46,
+                "value": 46
+              },
+              {
+                "id": "59057",
+                "reference": 0.05,
+                "value": 5
+              },
+              {
+                "id": "166882",
+                "reference": 0.63,
+                "value": 63
+              },
+              {
+                "id": "173128",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "191052",
+                "reference": 0.02,
+                "value": 2
+              },
+              {
+                "id": "109179",
+                "reference": 0.15,
+                "value": 15
+              },
+              {
+                "id": "82526",
+                "reference": 0.12,
+                "value": 12
+              },
+              {
+                "id": "109148",
+                "reference": 0.3,
+                "value": 30
+              },
+              {
+                "id": "95123",
+                "reference": 0.53,
+                "value": 53
+              },
+              {
+                "id": "353759",
+                "reference": 0.29,
+                "value": 29
+              },
+              {
+                "id": "221706",
+                "reference": 0.11,
+                "value": 11
+              },
+              {
+                "id": "155801",
+                "reference": 0.62,
+                "value": 62
+              },
+              {
+                "id": "214579",
+                "reference": 0.32,
+                "value": 32
+              },
+              {
+                "id": "35807",
+                "reference": 0.26,
+                "value": 26
+              },
+              {
+                "id": "5120",
+                "reference": 0.17,
+                "value": 17
+              },
+              {
+                "id": "384229",
+                "reference": 0.38,
+                "value": 38
+              },
+              {
+                "id": "207436",
+                "reference": 0.15,
+                "value": 15
+              },
+              {
+                "id": "2788",
+                "reference": 0.17,
+                "value": 17
+              },
+              {
+                "id": "17138",
+                "reference": 0.04,
+                "value": 4
+              },
+              {
+                "id": "329599",
+                "reference": 0.52,
+                "value": 52
+              },
+              {
+                "id": "76592",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "329596",
+                "reference": 0.43,
+                "value": 43
+              },
+              {
+                "id": "267440",
+                "reference": 0.18,
+                "value": 18
+              },
+              {
+                "id": "28754",
+                "reference": 0.42,
+                "value": 42
+              },
+              {
+                "id": "76895",
+                "reference": 0.25,
+                "value": 25
+              },
+              {
+                "id": "358357",
+                "reference": 0.75,
+                "value": 75
+              },
+              {
+                "id": "140835",
+                "reference": 0.62,
+                "value": 62
+              },
+              {
+                "id": "152371",
+                "reference": 0.38,
+                "value": 38
+              },
+              {
+                "id": "93670",
+                "reference": 0.43,
+                "value": 43
+              },
+              {
+                "id": "63590",
+                "reference": 0.33,
+                "value": 33
+              },
+              {
+                "id": "155804",
+                "reference": 0.69,
+                "value": 69
+              },
+              {
+                "id": "227620",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "320889",
+                "reference": 0.04,
+                "value": 4
+              },
+              {
+                "id": "2717",
+                "reference": 0.63,
+                "value": 63
+              },
+              {
+                "id": "140840",
+                "reference": 0.7,
+                "value": 70
+              },
+              {
+                "id": "339229",
+                "reference": 0.3,
+                "value": 30
+              },
+              {
+                "id": "358618",
+                "reference": 0.25,
+                "value": 25
+              },
+              {
+                "id": "162103",
+                "reference": 0.51,
+                "value": 51
+              },
+              {
+                "id": "78768",
+                "reference": 0.11,
+                "value": 11
+              },
+              {
+                "id": "169735",
+                "reference": 0.24,
+                "value": 24
+              },
+              {
+                "id": "76479",
+                "reference": 0.17,
+                "value": 17
+              }
+            ],
+            "sample": {
+              "area": [
+                18000.0,
+                64000.0,
+                20000.0,
+                65000.0
+              ],
+              "crs": "EPSG:9498"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "field vta",
+        "says": "Vital"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "height": {
+        "from": "alt",
+        "unit": "m"
+      },
+      "species": {
+        "from": "nam",
+        "missing": [
+          "No Identificado"
+        ]
+      },
+      "trunk_diameter": {
+        "from": "dmt",
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Public trees, City of Buenos Aires",
+    "es": "Arbolado público, Ciudad de Buenos Aires"
+  },
+  "provider": "Gobierno de la Ciudad de Buenos Aires",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.buenosaires.gob.ar/dataset/arbolado-publico-lineal",
+        "says": "Commons Reconocimiento 2.5 Argentina License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://data.buenosaires.gob.ar/dataset/arbolado-publico-lineal",
+        "says": "Commons Reconocimiento 2.5 Argentina License"
+      },
+      "copies": {
+        "at": "page https://data.buenosaires.gob.ar/dataset/arbolado-publico-lineal",
+        "says": "Commons Reconocimiento 2.5 Argentina License"
+      },
+      "public_sample": {
+        "at": "page https://data.buenosaires.gob.ar/dataset/arbolado-publico-lineal",
+        "says": "Commons Reconocimiento 2.5 Argentina License"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.buenosaires.gob.ar/dataset/arbolado-publico-lineal"
+    ]
+  },
+  "url": "https://geoserver.buenosaires.gob.ar/geoserver/ows?service=WFS"
+}
