@@ -39,8 +39,8 @@ pub fn tools(prefix: &str) -> Vec<PluginTool> {
             name: "run".into(),
             description: format!(
                 "Run one {prefix} command of Open Infra in the active drawing. args: the command's arguments by the names \
-                 the commands tool gives (the command-line key works too). Coordinates are project coordinates in metres \
-                 (RD in the Netherlands). Answers at once with a job; most commands keep working on a worker. Read the \
+                 the commands tool gives (the command-line key works too). Coordinates are project coordinates in the unit of \
+                 the project's coordinate system (metres in RD); sizes and heights are in metres. Answers at once with a job; most commands keep working on a worker. Read the \
                  outcome with the status tool. Each change the command makes is its own undo step."
             ),
             input_schema: json!({

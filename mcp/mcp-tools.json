@@ -16,7 +16,7 @@
   "name": "infra_catalog"
  },
  {
-  "description": "Place a parametric infrastructure object or attach it to an existing instance. Coordinates in project metres; rotation in degrees. Conflict items require confirm=true and explicit design parameters. Returns instance, handles, ports and warnings.",
+  "description": "Place a parametric infrastructure object or attach it to an existing instance. Coordinates in the unit of the project's coordinate system (metres in RD), sizes and heights in metres; rotation in degrees. Conflict items require confirm=true and explicit design parameters. Returns instance, handles, ports and warnings.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -30,7 +30,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "path": {
      "type": "array",
@@ -41,7 +41,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "rotation": {
@@ -126,7 +126,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     }
    },
@@ -495,7 +495,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "number": {
@@ -714,7 +714,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "radii": {
@@ -777,7 +777,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     }
    },
@@ -803,7 +803,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "step": {
      "type": "number"
@@ -862,7 +862,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "every": {
      "type": "number"
@@ -948,7 +948,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     }
    },
    "required": []
@@ -973,7 +973,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "heights": {
@@ -1038,7 +1038,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "z": {
      "type": "number"
@@ -1080,7 +1080,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "level": {
@@ -1099,7 +1099,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "cut_slope": {
      "type": "number"
@@ -1139,7 +1139,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "side": {
@@ -1258,7 +1258,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     }
    },
    "required": []
@@ -1283,7 +1283,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     }
    },
    "required": []
@@ -1388,7 +1388,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "kind": {
      "type": "string",
@@ -1681,7 +1681,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     }
    },
    "required": []
@@ -1763,7 +1763,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "layers": {
      "type": "array",
@@ -1831,7 +1831,7 @@
       },
       "minItems": 2,
       "maxItems": 3,
-      "description": "[x, y] or [x, y, z], project coordinates (m)"
+      "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
      }
     },
     "height": {
@@ -1856,7 +1856,7 @@
      },
      "minItems": 2,
      "maxItems": 3,
-     "description": "[x, y] or [x, y, z], project coordinates (m)"
+     "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"
     },
     "method": {
      "type": "string",
