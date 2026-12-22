@@ -216,14 +216,16 @@ pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Opt
     })
 }
 
-pub fn term(value: &str, property: &Property) -> Option<String> {
+pub fn words_naming(value: &str, property: &Property, term: &str) -> Option<usize> {
     let parts = tokens(value);
     let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (w.len() >= 4 && p.starts_with(w.as_str()))));
-    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| {
-        let named = property.names.values().filter_map(|n| n.get(t)).map(|n| tokens(n));
-        let spelled = std::iter::once(t.split('_').map(str::to_owned).collect::<Vec<_>>());
-        spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max().map(|n| (n, t))
-    }).collect();
+    let named = property.names.values().filter_map(|n| n.get(term)).map(|n| tokens(n));
+    let spelled = std::iter::once(term.split('_').map(str::to_owned).collect::<Vec<_>>());
+    spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max()
+}
+
+pub fn term(value: &str, property: &Property) -> Option<String> {
+    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| words_naming(value, property, t).map(|n| (n, t))).collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0));
     match ranked.as_slice() {
         [(n, _), (m, _), ..] if n == m => None,

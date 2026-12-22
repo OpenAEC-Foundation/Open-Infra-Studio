@@ -406,7 +406,7 @@ impl Look<'_> {
                 let Some(becomes) = &code.becomes else { continue };
                 let words = code.label.as_ref().unwrap_or(&code.value);
                 let reads = match property {
-                    Some(property) => propose::term(words, property),
+                    Some(property) => propose::term(words, property).filter(|_| propose::words_naming(words, property, becomes).is_none()),
                     None if status => propose::status(words).and_then(|s| meaning::text(&serde_json::to_value(s).ok()?)),
                     None => None,
                 };
@@ -488,8 +488,8 @@ impl Look<'_> {
                 Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => return Some(Err(fault.says())),
                 Ok(None) => return Some(Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into())),
             };
-            for row in some {
-                let Some(feature) = read.iter().find(|f| meaning::text(&f["properties"][identifier.as_str()]).as_deref() == Some(row.id.trim())) else {
+            for (row, id) in some.iter().zip(&ids) {
+                let Some(feature) = read.iter().find(|f| meaning::same(id, &f["properties"][identifier.as_str()])) else {
                     again.gone += 1;
                     continue;
                 };
