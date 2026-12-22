@@ -77,8 +77,8 @@ impl LibraryPage {
         ui.label(RichText::new(tr("Voertuigbibliotheek", "Vehicle library")).size(18.0).strong());
         ui.label(
             RichText::new(tr(
-                "Ontwerpvoertuigen uit AASHTO, FGSV, Austroads en de EU-maximummaten, plus gangbare voertuigen. Elk voertuig wordt een DWG-blok in boven- of zijaanzicht.",
-                "Design vehicles from AASHTO, FGSV, Austroads and the EU maximum dimensions, plus common vehicles. Each vehicle becomes a DWG block in plan or side view.",
+                "Ontwerpvoertuigen uit AASHTO, FGSV, Austroads en de EU-maximummaten, plus gangbare voertuigen. Elk voertuig wordt een blok in boven- of zijaanzicht.",
+                "Design vehicles from AASHTO, FGSV, Austroads and the EU maximum dimensions, plus common vehicles. Each vehicle becomes a block in plan or side view.",
             ))
             .weak(),
         );

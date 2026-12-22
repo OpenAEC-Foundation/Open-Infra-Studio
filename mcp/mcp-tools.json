@@ -2005,7 +2005,7 @@
   "name": "infra_oi_save"
  },
  {
-  "description": "Open a drawing (DWG/DXF) or start a new one from a template.",
+  "description": "Open a drawing file or start a new one from a template.",
   "inputSchema": {
    "type": "object",
    "properties": {
