@@ -35,6 +35,7 @@ pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
+mod parallel;
 pub mod xmldoc;
 pub mod ui;
 pub mod sources;

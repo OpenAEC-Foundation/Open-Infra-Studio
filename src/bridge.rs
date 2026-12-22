@@ -1092,7 +1092,8 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    Some((printed(&p.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>()).into_iter().map(|(e, _)| e).collect(), layers, size))
+    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
+    Some((entities, layers, size))
 }
 
 fn print(bytes: &[u8]) -> u64 {
@@ -1103,18 +1104,8 @@ pub(crate) fn print_of(e: &EntityType) -> u64 {
     print(&bincode::serialize(e).unwrap_or_default())
 }
 
-fn printed(all: &[&[u8]]) -> Vec<(EntityType, u64)> {
-    printed_where(all, |_| true)
-}
-
 fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let part = all.len().div_ceil(threads).max(4096);
-    let wanted = &wanted;
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = all.chunks(part).map(|chunk| scope.spawn(move || chunk.iter().filter(|b| wanted(b)).filter_map(|b| bincode::deserialize::<EntityType>(b).ok().map(|e| (e, print(b)))).collect::<Vec<_>>())).collect();
-        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
-    })
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1131,7 +1122,7 @@ pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_p
 
 pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: EntityType) {
     let owner = std::mem::replace(&mut e.common_mut().owner_handle, Handle::NULL);
-    if !doc.layers.iter().any(|l| l.name == e.common().layer) {
+    if !doc.layers.contains(&e.common().layer) {
         let _ = doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(e.common().layer.as_str()));
     }
     if let Ok(handle) = doc.add_entity(e) {
@@ -3164,13 +3155,11 @@ impl StepImports {
 
 fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
     let read = entities_bounded(drawn).unwrap_or_default();
-    drawn.iter().enumerate().map(|(i, (handle, _))| {
-        let print = read.get(i).cloned().flatten().map(|entity| {
-            let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
-            (geometry_print(&entity), size)
-        });
-        (*handle, print)
-    }).collect()
+    let prints = crate::parallel::map(&read, |entity| {
+        let entity = entity.as_ref()?;
+        Some((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)))
+    });
+    drawn.iter().zip(prints.into_iter().chain(std::iter::repeat(None))).map(|((handle, _), print)| (*handle, print)).collect()
 }
 
 const GROUP_NAME_LEN: usize = 60;
