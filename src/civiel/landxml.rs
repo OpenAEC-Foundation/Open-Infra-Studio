@@ -433,14 +433,14 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             }
             let fresh = axis_handles.iter().filter(|h| h.is_none()).count();
             let mut new_axes = handles[handles.len().saturating_sub(fresh)..].iter();
-            for (a, h) in x.alignments.iter().zip(axis_handles.iter_mut()) {
-                if h.is_none() {
-                    *h = new_axes.next().copied();
-                    if let Some(h) = h {
-                        crate::bridge::index_add("as", &a.name, &[*h], false);
-                    }
+            let mut indexed: Vec<(&str, &[Handle])> = Vec::new();
+            for (a, h) in x.alignments.iter().zip(axis_handles.iter_mut()).filter(|(_, h)| h.is_none()) {
+                if let Some(new) = new_axes.next() {
+                    *h = Some(*new);
+                    indexed.push((&a.name, std::slice::from_ref(new)));
                 }
             }
+            crate::bridge::index_add_each("as", &indexed, false);
             Ok(handles)
         });
         if written.is_err() {

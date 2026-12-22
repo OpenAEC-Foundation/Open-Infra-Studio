@@ -1596,11 +1596,28 @@ pub fn index_read() -> Vec<(String, String, Vec<Handle>)> {
 }
 
 pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
-    if handles.is_empty() {
+    index_add_each(kind, &[(key, handles)], replace);
+}
+
+pub(crate) fn index_add_each(kind: &str, keys: &[(&str, &[Handle])], replace: bool) {
+    if keys.iter().all(|(_, handles)| handles.is_empty()) {
         return;
     }
     let _ = in_step(|| {
-        index_add_held(kind, key, handles, replace);
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        for (key, handles) in keys.iter().filter(|(_, handles)| !handles.is_empty()) {
+            match all.iter_mut().find(|(k, n, _)| k == kind && n == key) {
+                Some((_, _, v)) => {
+                    if replace {
+                        v.clear();
+                    }
+                    v.extend_from_slice(handles);
+                }
+                None => all.push((kind.to_string(), key.to_string(), handles.to_vec())),
+            }
+        }
+        index_store(&all);
         Ok(())
     });
 }
@@ -1612,33 +1629,6 @@ fn in_step<R>(write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
         with_import_undo(crate::lang::tr(INDEX_STEP.0, INDEX_STEP.1), write)
     } else {
         write()
-    }
-}
-
-fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
-    let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = index_read();
-    match all.iter_mut().find(|(k, n, _)| k == kind && n == key) {
-        Some((_, _, v)) => {
-            if replace {
-                v.clear();
-            }
-            v.extend_from_slice(handles);
-        }
-        None => all.push((kind.to_string(), key.to_string(), handles.to_vec())),
-    }
-    let mut entries = Vec::new();
-    for (k, n, hs) in &all {
-        let mut seen = HashSet::new();
-        let list: Vec<String> = hs.iter().filter(|h| seen.insert(**h)).map(|h| format!("{:X}", u64::from(*h))).collect();
-        for chunk in list.chunks(200) {
-            entries.push(XRecordEntry::string(1, format!("{k}\t{n}\t{}", chunk.join(" "))));
-        }
-    }
-    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: INDEX_RECORD.into(), entries: entries.clone() };
-    if !matches!(request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: INDEX_RECORD.into(), entries });
     }
 }
 
