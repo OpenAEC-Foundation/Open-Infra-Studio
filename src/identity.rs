@@ -258,10 +258,14 @@ impl Identities {
             members.sort_by_key(|m| m.0.value());
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
             let mut runs: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
+            let mut parts = std::collections::HashSet::new();
             for m in members {
                 match runs.last_mut() {
-                    Some(run) if !run.iter().any(|c| c.1 == m.1) => run.push(m),
-                    _ => runs.push(vec![m]),
+                    Some(run) if parts.insert(m.1) => run.push(m),
+                    _ => {
+                        parts = std::collections::HashSet::from([m.1]);
+                        runs.push(vec![m]);
+                    }
                 }
             }
             let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
