@@ -346,6 +346,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let short: Vec<String> = delivery.short.iter().map(fetch::Short::says).collect();
         let mut report = json!({
             "layer": layer,
+            "called": request.form.layer(layer).and_then(|l| l.label.get(language).or_else(|| l.label.get("en"))),
             "delivered": delivery.features.len(),
             "count": delivery.count,
             "all_fetched": delivery.complete,

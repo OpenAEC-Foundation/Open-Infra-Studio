@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::XY;
 use crate::gis::{http, vector};
 use crate::lang::tr;
-use crate::sources::fetch::{date, passes, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{date, passes, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique};
 use crate::sources::form::{Filter, Layer, Op};
 use crate::sources::meaning;
 use crate::things::kinds::Shape;
@@ -166,6 +166,7 @@ struct Extract<'a> {
     statements: BTreeSet<String>,
     chosen: Chosen<'a>,
     updated: Option<String>,
+    nothing_found: bool,
 }
 
 fn seconds_to_wait(status: &str) -> Option<u64> {
@@ -243,6 +244,7 @@ impl Technique for Reader {
             statements: server.layers_together().into_iter().flat_map(|layer| statements(&of(layer))).collect(),
             chosen: Chosen { filters, fields, shape: server.shape() },
             updated: None,
+            nothing_found: false,
         }))
     }
 }
@@ -273,9 +275,15 @@ impl Session for Extract<'_> {
         self.updated = date(&answer["osm3s"]["timestamp_osm_base"]);
         let mut features: Vec<Json> = answer["elements"].as_array().into_iter().flatten().filter_map(|element| self.chosen.feature(element)).collect();
         let matched = features.len() as u64;
+        self.nothing_found = matched == 0;
         features.truncate(usize::try_from(room).unwrap_or(usize::MAX));
         let end = if matched > room { End::Capped } else { End::All };
         Part { features, matched: Some(matched), end }
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        let areas = matches!(self.chosen.shape, Some(Shape::Area | Shape::Surface));
+        (areas && self.nothing_found).then_some(Note::EnclosingAreaUnseen).into_iter().collect()
     }
 
     fn updated(&self) -> Option<String> {

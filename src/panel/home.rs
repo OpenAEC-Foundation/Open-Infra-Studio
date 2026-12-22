@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -111,7 +111,8 @@ fn left_out(form: &Form) -> Vec<String> {
 
 fn words(form: &Form) -> Words {
     let language = draft::language();
-    let kind = form.layers.iter().find_map(|l| form.meaning(&l.name)).and_then(|m| m.kind.clone()).and_then(|k| kinds().get(&k).cloned());
+    let named: BTreeSet<&String> = form.layers.iter().filter_map(|l| form.meaning(&l.name)).filter_map(|m| m.kind.as_ref()).collect();
+    let kind = named.first().filter(|_| named.len() == 1).and_then(|k| kinds().get(k).cloned());
     Words { name: form.called(language).to_owned(), kind, left_out: left_out(form) }
 }
 
@@ -477,6 +478,10 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     if noted("taken-as-one") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("taken-as-one"), tr("objecten zijn op hun nummer na gelijk aan een ander en staan er één keer in.", "objects equal another one in all but their number and are placed once."))));
+    }
+    let unseen: Vec<&str> = layers.iter().filter(|l| l["notes"].as_array().into_iter().flatten().any(|n| n["note"] == "enclosing-area-unseen")).filter_map(|l| l["called"].as_str().or(l["layer"].as_str())).collect();
+    if !unseen.is_empty() {
+        lines.push((TextStyle::Muted, format!("{} {}. {}", tr("Niets gevonden voor", "Nothing found for"), unseen.join(", "), tr("Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake."))));
     }
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));

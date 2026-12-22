@@ -104,6 +104,7 @@ pub enum Note {
     PageFailed { error: Fault },
     Copy { from: String, at: String, size: u64, fresh: bool },
     UpdatedUnread { error: Fault },
+    EnclosingAreaUnseen,
 }
 
 #[derive(Debug, Serialize)]
