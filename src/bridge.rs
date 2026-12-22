@@ -2045,6 +2045,14 @@ pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
     let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
 
+pub(crate) fn register_each(records: Vec<(Handle, ExtendedDataRecord)>) {
+    if records.is_empty() {
+        return;
+    }
+    let last_for_each: HashMap<Handle, ExtendedDataRecord> = records.into_iter().collect();
+    let _ = in_step(|| requests_together(last_for_each.into_iter().map(|(handle, record)| PluginRequest::WriteRecord { handle, record })));
+}
+
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
 pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {

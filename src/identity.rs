@@ -775,9 +775,7 @@ impl Retiring {
             drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
             drop_at(&mut l.fresh, pairs.iter().map(|p| p.0));
         });
-        for (handle, record) in rewrites {
-            crate::bridge::register_object_data(handle, record);
-        }
+        crate::bridge::register_each(rewrites);
     }
 }
 
