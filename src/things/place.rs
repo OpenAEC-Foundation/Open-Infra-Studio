@@ -435,6 +435,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             }
         }
         drop(features);
+        let mut routes_without_grid = Vec::new();
         if let Some(shortfall) = placement.shortfall(&setting.site.crs) {
             if !request.incomplete {
                 report["placed"] = json!(0);
@@ -445,6 +446,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 continue;
             }
             report["without_grid"] = json!(shortfall);
+            routes_without_grid.extend(placement.routes());
         }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
         for (what, n) in reached {
@@ -506,6 +508,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             crs: delivery.crs.clone(),
             quality: request.form.meaning(layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
             position,
+            routes_without_grid,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
