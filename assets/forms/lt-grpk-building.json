@@ -1,0 +1,150 @@
+{
+  "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord5",
+    "checked": "2026-12-22T18:58:58.298619233+01:00",
+    "digest": "0180cb237e1e429a",
+    "expect": {
+      "count": [
+        40,
+        46
+      ],
+      "values": [
+        {
+          "equals": "582612.879 6061589.216",
+          "id": "9D3636DF-4E59-48C0-A4BD-5C069358D186",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "582554.691 6061649.269",
+          "id": "8507AD31-B429-47BD-88DD-76B532B66889",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "582609.454 6061607.563",
+          "id": "8BC3FAF9-11B8-44F8-B339-E17D2868A53B",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "43 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        582500,
+        6061500,
+        582700,
+        6061700
+      ],
+      "crs": "EPSG:3346"
+    }
+  },
+  "countries": [
+    "LT"
+  ],
+  "coverage": {
+    "box": [
+      20.9,
+      53.85,
+      26.9,
+      56.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lt-grpk-building",
+  "label": {
+    "en": "Buildings, garages and greenhouses",
+    "nl": "Gebouwen, garages en kassen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "GKODAS",
+          "op": "in",
+          "value": [
+            "pa0",
+            "pa23",
+            "pa58"
+          ]
+        }
+      ],
+      "name": "22"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Objekto identifikavimo kodas"
+      },
+      "kind": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Pastatai – apdengti stogu statiniai, kurių"
+      },
+      "status": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Tvarkomi duomenys apie aiškiai atpažįstamų pastatų ir statinių"
+      }
+    },
+    "identifier": [
+      "TOP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings of Lithuania (reference base cadastre GRPK)",
+    "lt": "Pastatai (GRPK)"
+  },
+  "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.lt/geoportal/web/en/open-data",
+        "says": "License: CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.lt/geoportal/web/en/open-data",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoportal.lt/mapproxy/gisc_grpk/MapServer"
+}

@@ -1,0 +1,99 @@
+{
+  "attribution": "Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east1",
+    "checked": "2026-12-22T19:35:49.155122665+01:00",
+    "digest": "2e4261d26de16334",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=by_dop20c&STYLES=&CRS=EPSG:25832&BBOX=691000,5334000,691256,5334256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "691000 5334000 691256 5334256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        691000,
+        5334000,
+        691256,
+        5334256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      8.87,
+      46.96,
+      14.21,
+      50.74
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-by-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Beieren, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "by_dop20c"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Bayern)",
+    "en": "Aerial photo 20 cm (Bavaria, DOP20)"
+  },
+  "provider": "Landesamt für Digitalisierung, Breitband und Vermessung (Bayern)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "CC BY 4.0 vgl. https://creativecommons.org/licenses/by/4.0/deed.de"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://geoservices.bayern.de/od/wms/dop/v1/dop20"
+}

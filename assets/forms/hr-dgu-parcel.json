@@ -1,0 +1,165 @@
+{
+  "attribution": "Državna geodetska uprava. Sadrži informacije tijela javne vlasti u skladu s Otvorenom dozvolom, https://data.gov.hr/otvorena-dozvola",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-bghr",
+    "checked": "2026-12-22T19:01:13.948500431+01:00",
+    "digest": "d37ecad19249f252",
+    "expect": {
+      "values": [
+        {
+          "equals": "339164-2660",
+          "id": "CP.41083819",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "339164-2946/1",
+          "id": "CP.41083829",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 541,
+          "id": "CP.41083819",
+          "property": "official_area",
+          "tolerance": 0
+        },
+        {
+          "equals": 21,
+          "id": "CP.41083829",
+          "property": "official_area",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "49 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        459000,
+        5074000,
+        459200,
+        5074200
+      ],
+      "crs": "EPSG:3765"
+    }
+  },
+  "countries": [
+    "HR"
+  ],
+  "coverage": {
+    "box": [
+      13.41,
+      42.33,
+      19.5,
+      46.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "hr-dgu-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Kroatië)"
+  },
+  "layers": [
+    {
+      "name": "cp:CadastralParcel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
+        "says": "određen brojem katastarske čestice i njezinim granicama"
+      },
+      "identifier": {
+        "at": "field inspireId.localId",
+        "says": "localId"
+      },
+      "kind": {
+        "at": "page https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
+        "says": "Osnovna prostorna jedinica katastra nekretnina je katastarska čestica."
+      },
+      "properties.number": {
+        "at": "field nationalCadastralReference",
+        "says": "nationalCadastralReference"
+      },
+      "properties.official_area": {
+        "at": "field areaValue.value",
+        "says": "areaValue"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://api.uredjenazemlja.hr/services/inspire/cp/wfs?service=WFS&version=2.0.0&request=GetFeature&typeNames=cp:CadastralParcel&count=3&bbox=459000,5074000,459200,5074200&outputFormat=application/json",
+        "says": "@uom m2"
+      },
+      "status": {
+        "at": "page https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
+        "says": "Osnovna prostorna jedinica katastra nekretnina je katastarska čestica."
+      }
+    },
+    "identifier": [
+      "inspireId.localId"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "number": {
+        "from": "nationalCadastralReference"
+      },
+      "official_area": {
+        "from": "areaValue.value",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral parcels (Croatia)",
+    "hr": "Katastarske čestice (Hrvatska)"
+  },
+  "provider": "Državna geodetska uprava",
+  "request_crs": "EPSG:3765",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
+        "says": "Otvorena dozvola"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "may be exploited both commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "reproduced, distributed and made available to third persons"
+      },
+      "public_sample": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "reproduced, distributed and made available to third persons"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
+      "https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf"
+    ]
+  },
+  "url": "https://api.uredjenazemlja.hr/services/inspire/cp/wfs"
+}

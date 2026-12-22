@@ -1,0 +1,186 @@
+{
+  "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord5",
+    "checked": "2026-12-22T18:59:06.966039379+01:00",
+    "digest": "c36ae1b1daa182d8",
+    "expect": {
+      "count": [
+        58,
+        64
+      ],
+      "values": [
+        {
+          "equals": "pond",
+          "id": "B0A195A9-2E50-43FB-A97B-9533BAD7D33A",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "pond",
+          "id": "D0DDE89E-C2BF-4B1D-9B64-29C1FE8AA122",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "lake",
+          "id": "1EE729D9-401E-4DD6-9A98-8D8C3CA0BF70",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "lake",
+          "id": "09D7781C-85DC-4F8A-96AE-9237D97D2272",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ež. Baluosys",
+          "id": "1EE729D9-401E-4DD6-9A98-8D8C3CA0BF70",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "ež. Širmukas",
+          "id": "09D7781C-85DC-4F8A-96AE-9237D97D2272",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "ež. Gilušis",
+          "id": "E13216BE-EC32-440D-B7DC-1F3EA6928F80",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "61 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        560000,
+        6050000,
+        566000,
+        6056000
+      ],
+      "crs": "EPSG:3346"
+    }
+  },
+  "countries": [
+    "LT"
+  ],
+  "coverage": {
+    "box": [
+      20.9,
+      53.85,
+      26.9,
+      56.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lt-grpk-water-body",
+  "label": {
+    "en": "Lakes, ponds, reservoirs and wide rivers",
+    "nl": "Meren, vijvers, stuwmeren en brede rivieren"
+  },
+  "layers": [
+    {
+      "name": "19"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Objekto identifikavimo kodas"
+      },
+      "kind": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "matomo vandens paviršiaus teritorija"
+      },
+      "properties.name": {
+        "at": "field VARDAS",
+        "says": "VARDAS"
+      },
+      "properties.water_type": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Ežerai – natūralaus vandens telkinio"
+      },
+      "status": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
+      }
+    },
+    "identifier": [
+      "TOP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "VARDAS"
+      },
+      "water_type": {
+        "from": "GKODAS",
+        "map": {
+          "hd1": "river",
+          "hd3": "lake",
+          "hd4": "pond",
+          "hd5": "sea",
+          "hd9": "reservoir"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Water bodies of Lithuania (reference base cadastre GRPK)",
+    "lt": "Vandens telkiniai (GRPK)"
+  },
+  "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.lt/geoportal/web/en/open-data",
+        "says": "License: CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.lt/geoportal/web/en/open-data",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoportal.lt/mapproxy/gisc_grpk/MapServer"
+}
