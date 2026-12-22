@@ -694,6 +694,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let mut kinds_left_out = BTreeMap::new();
     let mut unmarked = Vec::new();
     let mut rings = Vec::new();
+    let mut extras = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
         if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) || crate::compare::is_overlay(e) {
@@ -793,23 +794,41 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         if !apart.is_empty() {
             extra.insert("attributen".into(), serde_json::Value::Object(apart));
         }
-        let mut feature = GeoFeature { geom, props };
-        let (rebuilt, mut extra) = geoimport::rebuilt_in_place(&feature, serde_json::Value::Object(extra), site, f);
-        let anchor = match feature.geom {
-            Geom::Point2D([x, y]) => Some([x, y, 0.0]),
-            Geom::Point(p) => Some(p),
-            _ => None,
-        };
-        if let Some(rest) = georest::left_by(rebuilt.as_ref(), e, anchor, f) {
-            extra[REST] = rest;
-        }
-        if extra.as_object().is_some_and(|x| !x.is_empty()) {
-            feature.props.insert(CAD_EXTRA.into(), extra.to_string());
-        }
+        extras.push((e, extra));
         rings.push((c.handle, identity::ring_of(e)));
-        out.push(feature);
+        out.push(GeoFeature { geom, props });
+    }
+    if opt.round_trip {
+        keep_the_rest(&mut out, extras, site, f);
     }
     Report { features: with_holes(doc, out, &rings, opt.round_trip), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
+}
+
+fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json::Map<String, serde_json::Value>)>, site: &Site, f: f64) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let part = feats.len().div_ceil(threads).max(256);
+    let mut extras = extras.into_iter();
+    std::thread::scope(|scope| {
+        for feats in feats.chunks_mut(part) {
+            let extras: Vec<_> = extras.by_ref().take(feats.len()).collect();
+            scope.spawn(move || {
+                for (feat, (e, extra)) in feats.iter_mut().zip(extras) {
+                    let (rebuilt, mut extra) = geoimport::rebuilt_in_place(feat, serde_json::Value::Object(extra), site, f);
+                    let anchor = match feat.geom {
+                        Geom::Point2D([x, y]) => Some([x, y, 0.0]),
+                        Geom::Point(p) => Some(p),
+                        _ => None,
+                    };
+                    if let Some(rest) = georest::left_by(rebuilt.as_ref(), e, anchor, f) {
+                        extra[REST] = rest;
+                    }
+                    if extra.as_object().is_some_and(|x| !x.is_empty()) {
+                        feat.props.insert(CAD_EXTRA.into(), extra.to_string());
+                    }
+                }
+            });
+        }
+    });
 }
 
 fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<Ring>)], keep_own_data: bool) -> Vec<GeoFeature> {
