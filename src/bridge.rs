@@ -1175,8 +1175,8 @@ fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api:
         Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(crate::lang::tr(
-            "Open CAD Studio stuurde de tekening niet: ze is waarschijnlijk te groot voor één bericht (64 MB)",
-            "Open CAD Studio did not send the drawing: it is probably too large for one message (64 MB)",
+            "Open CAD Studio stuurde de tekening niet binnen een minuut. Er is niets gewijzigd; probeer het opnieuw.",
+            "Open CAD Studio did not send the drawing within a minute. Nothing was changed; try again.",
         )
         .into()),
     }
@@ -1192,22 +1192,11 @@ pub fn style_tables() -> Option<(
     ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>,
     ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::LineType>,
 )> {
-    small_drawing().map(|doc| (doc.layers, doc.line_types))
+    snapshot().ok().map(|doc| (doc.layers, doc.line_types))
 }
 
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    snapshot_with_partial().map(|(doc, _)| doc)
-}
-
-pub fn snapshot_with_partial() -> Result<(ocs_plugin_api::host::codec::CadDocument, bool), String> {
-    match view_entities(|size| size >= SNAPSHOT_SAFE) {
-        Some((_, _, size)) if size < SNAPSHOT_SAFE => full_snapshot().map(|doc| ((*doc).into(), false)),
-        Some((entities, layers, _)) => Ok((document_of(entities, &layers), true)),
-        None => Err(crate::lang::tr(
-            "De gedeelde weergave van de tekening is niet beschikbaar. Probeer het opnieuw.",
-            "The shared drawing view is unavailable. Try again.",
-        ).into()),
-    }
+    full_snapshot().map(|doc| (*doc).into())
 }
 
 pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
@@ -3174,6 +3163,8 @@ fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)
 }
 
 const GROUP_NAME_LEN: usize = 60;
+
+pub(crate) const CODE_LEN: usize = "-FFFFFF".len();
 
 pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
