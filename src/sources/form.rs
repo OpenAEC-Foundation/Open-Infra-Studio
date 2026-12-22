@@ -1182,6 +1182,29 @@ impl Form {
         }
     }
 
+    fn position_measured_within(&self, layer: &str) -> Option<f64> {
+        let meaning = self.meaning(layer).filter(|m| m.position.is_some())?;
+        meaning.evidence.get("position")?.measured.as_ref()?.accuracy
+    }
+
+    pub fn position_doubt(&self, layer: &str) -> Option<String> {
+        self.position_measured_within(layer).map(|metres| format!("{} {metres} m; {}", tr("de positie bij de leverancier zelf is gemeten tot op", "the supplier's own position was measured to within"), tr("dat komt bij de omzetting", "that comes on top of the conversion")))
+    }
+
+    pub fn with_position_doubt(&self, layer: &str, converted: String) -> String {
+        match self.position_doubt(layer) {
+            Some(doubt) => format!("{}; {doubt}.", converted.trim_end_matches('.')),
+            None => converted,
+        }
+    }
+
+    pub fn accuracy(&self, layer: &str, converted: crs::Accuracy) -> crs::Accuracy {
+        match (self.position_measured_within(layer), converted) {
+            (None, _) | (_, crs::Accuracy::Unknown) => converted,
+            (Some(within), _) => crs::Accuracy::Within(converted.metres() + within),
+        }
+    }
+
     pub fn images_placed(&self, placement: &crs::Placement, site_crs: &str) -> Result<crs::Placement, String> {
         let positions: Vec<&Position> = self.layers.iter().filter_map(|l| self.meaning(&l.name)?.position.as_ref()).collect();
         match positions.split_first() {

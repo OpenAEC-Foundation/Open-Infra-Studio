@@ -479,12 +479,13 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
             report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
         }
-        let accuracy = transform.accuracy();
-        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if accuracy.metres() == 0.0 {
+        let accuracy = request.form.accuracy(layer, transform.accuracy());
+        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
-            accuracy.describe()
+            transform.accuracy().describe()
         });
+        let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
             "metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
             "says": position,
