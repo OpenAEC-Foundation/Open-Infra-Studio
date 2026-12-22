@@ -155,7 +155,14 @@ fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
         Box::new(move |panel: &mut Panel| match seen {
             Ok(Some(detail)) => {
                 panel.detail = Some(detail);
-                panel.counted = Some((TextStyle::Normal, format!("{} {}, {} {}.", tr("De bron is op zijn fijnst", "The source is at its finest"), metres(detail.finest), tr("dit gebied komt op", "this area comes at"), metres(detail.used))));
+                let gone = panel.resolution.is_some_and(|chosen| !resolutions(panel).contains(&chosen));
+                let then = if gone {
+                    panel.resolution = None;
+                    tr("je keuze bestaat hier niet en staat weer op passend", "your choice does not exist here and is back to what suits").to_owned()
+                } else {
+                    format!("{} {}", tr("dit gebied komt op", "this area comes at"), metres(detail.used))
+                };
+                panel.counted = Some((TextStyle::Normal, format!("{} {}, {then}.", tr("De bron is op zijn fijnst", "The source is at its finest"), metres(detail.finest))));
             }
             Ok(None) => panel.counted = Some((TextStyle::Muted, tr("Hoe fijn het beeld is, zegt deze bron niet.", "This source does not say how fine the image is.").into())),
             Err(e) => panel.counted = Some((TextStyle::Warning, e)),
