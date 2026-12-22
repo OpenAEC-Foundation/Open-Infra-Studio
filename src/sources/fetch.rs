@@ -940,7 +940,7 @@ impl Run<'_> {
             self.duplicates += 1;
             return id;
         }
-        let piece = format!("{id}\u{1e}{}", feature["geometry"]);
+        let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
         if self.pieces.contains(&piece) {
             self.duplicates += 1;
             return piece;
