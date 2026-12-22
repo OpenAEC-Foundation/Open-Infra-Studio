@@ -144,7 +144,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     records.push(journal::head(2));
     journal::put_in(doc, journal::PATH, records).unwrap();
     let rows: Vec<(Option<String>, String)> = things.iter().map(|t| (t.record.origin.as_ref().unwrap().source.clone(), format!("{{\"identifiant\":{},\"essence\":\"Pirus calleryana\",\"hauteurtotale_m\":6,\"dateplantation\":\"9999-12-31\",\"naturerevetement\":null}}", serde_json::to_string(&t.record.origin.as_ref().unwrap().source).unwrap()))).collect();
-    let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), routes_without_grid: vec!["EPSG:4326 EPSG:2154 2 ".into()], updated: "2022-08-24".into(), said: vec![
+    let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), routes_without_grid: vec!["EPSG:4326 EPSG:2154 2".into()], updated: "2022-08-24".into(), said: vec![
         originals::Said { property: "planted".into(), field: "dateplantation".into(), unit: String::new() },
         originals::Said { property: "roots".into(), field: "hauteurtotale_m".into(), unit: "m".into() },
         originals::Said { property: "guard".into(), field: "naturerevetement".into(), unit: String::new() },
@@ -192,6 +192,7 @@ fn check(back: &CadDocument, drawn: &Drawn, version: DxfVersion) {
     let header = rows.iter().find(|(n, _)| n == "HEADER").and_then(|(_, e)| originals::read_header(e)).unwrap();
     assert_eq!((header.count, header.complete, header.attribution.as_str(), header.position.as_str()), (drawn.rows.len() as u32, true, "Métropole de Lyon", "Converted EPSG:4326 → EPSG:2154: within about 2 m"), "{version:?}");
     assert_eq!(header.quality, ["Les positions sont relevées au GPS"], "{version:?}: the supplier's quality statement is lost");
+    assert_eq!(header.routes_without_grid, ["EPSG:4326 EPSG:2154 2"], "{version:?}: the conversion used without its grid is lost");
     assert!(header.credit().ends_with(" 2022-08-24"), "{version:?}: the licence asks for the date of the data's last update: {}", header.credit());
     let said = originals::Sayings::new(open_infra::things::store::of(back)).of(&drawn.things[0].record);
     assert_eq!(said, BTreeMap::from([("planted".to_string(), "9999-12-31".to_string()), ("roots".to_string(), "6 m".to_string())]), "{version:?}: what the supplier wrote beside an unknown value is lost");

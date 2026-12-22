@@ -1469,7 +1469,7 @@ impl Placement {
     pub fn routes(&self) -> BTreeSet<String> {
         let tallies = self.0.tallies.lock().unwrap();
         tallies.iter()
-            .flat_map(|t| t.routes.iter().zip(&t.points).filter(|(_, n)| n.load(Ordering::Relaxed) > 0).map(|(route, _)| format!("{} {} {} {}", t.from, t.to, route.accuracy.metres(), route.grids.join(" "))))
+            .flat_map(|t| t.routes.iter().zip(&t.points).filter(|(_, n)| n.load(Ordering::Relaxed) > 0).map(|(route, _)| [t.from.clone(), t.to.clone(), route.accuracy.metres().to_string()].into_iter().chain(route.grids.iter().map(|grid| grid.to_string())).collect::<Vec<_>>().join(" ")))
             .collect()
     }
 
