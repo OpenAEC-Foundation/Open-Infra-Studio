@@ -86,6 +86,14 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
     }
     let text=serde_json::to_string(&json!({"id":object.id,"kind":object.kind,"group":object.group,"name":object.name,"properties":object.properties,"source":source})).map_err(|e|e.to_string())?;
     let mut record = bridge::object_data(pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    record.values.extend(in_parts(&text));
+    Ok(record)
+}
+
+pub(crate) const PART: &str = "imro_json_";
+
+fn in_parts(text: &str) -> Vec<XDataValue> {
+    let mut parts = Vec::new();
     let mut start = 0;
     let mut index = 0;
     while start < text.len() {
@@ -93,14 +101,27 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        record.values.push(XDataValue::String(format!(
-            "imro_json_{index:05}={}",
+        parts.push(XDataValue::String(format!(
+            "{PART}{index:05}={}",
             &text[start..end]
         )));
         start = end;
         index += 1;
     }
-    Ok(record)
+    parts
+}
+
+pub(crate) fn rename_source(values: &mut Vec<XDataValue>, rename: fn(&str) -> &str) {
+    let part = |value: &XDataValue| match value {
+        XDataValue::String(pair) => pair.strip_prefix(PART).and_then(|rest| rest.split_once('=')).map(|(_, text)| text.to_owned()),
+        _ => None,
+    };
+    let text: String = values.iter().filter_map(part).collect();
+    let Ok(mut object) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+    let Some(named) = object["source"].as_str().map(|source| rename(source).to_owned()) else { return };
+    object["source"] = named.into();
+    values.retain(|value| part(value).is_none());
+    values.extend(in_parts(&object.to_string()));
 }
 
 fn styled(

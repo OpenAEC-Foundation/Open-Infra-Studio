@@ -2845,6 +2845,29 @@ impl ImportRecord {
         entities_bounded(&elements).is_ok_and(|found| found.iter().flatten().any(shows_a_folder))
     }
 
+    fn name_by_file(mut self, label: &str) -> Result<(), String> {
+        let mut elements = self.elements();
+        let sizes: Vec<(Handle, usize)> = elements.iter().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
+        let mut renamed = Vec::new();
+        for ((_, print), entity) in elements.iter_mut().zip(entities_bounded(&sizes)?) {
+            let Some(old) = entity.filter(shows_a_folder) else { continue };
+            let new = named_by_file(&old);
+            if print.is_some_and(|(print, _)| print == geometry_print(&old)) {
+                *print = Some((geometry_print(&new), estimated_size(&new)));
+            }
+            renamed.push(new);
+        }
+        if !renamed.is_empty() {
+            with_layer_writes(label, false, Locks::Open, None, |layers| {
+                layers.unlock(renamed.iter().map(|entity| entity.common().layer.clone()))?;
+                update_in_place(label, renamed)
+            })?;
+        }
+        self.drop_folders();
+        self.set_elements(&elements);
+        self.write()
+    }
+
     fn drop_folders(&mut self) {
         self.label = self.name();
         self.credits.iter_mut().for_each(|credit| *credit = without_folder(credit).to_owned());
@@ -2909,11 +2932,21 @@ pub(crate) struct Removal {
 pub(crate) fn folders_still_inside() -> Option<String> {
     let old: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(ImportRecord::holds_a_folder).collect();
     let named = old.iter().map(|import| format!("{} ({})", import.name(), import.id)).collect::<Vec<_>>().join(", ");
-    let commands = old.iter().map(|import| format!("GIS_IMPORT_REMOVE {}", import.id)).collect::<Vec<_>>().join(", ");
     (!old.is_empty()).then(|| crate::lang::tr_format!(
-        "In deze tekening staat nog in welke map op de pc een bestand stond: {named}. Zo haalt u dat eruit: {commands}. Importeer het bestand daarna opnieuw en plaats een nieuw tekenblad.",
-        "This drawing still says in which folder on the PC a file was: {named}. To take that out: {commands}. Then import the file again and place a new sheet.",
+        "In deze tekening staat nog in welke map op de pc een bestand stond: {named}. GIS_IMPORT_REMOVE MAPPEN haalt alleen die mapnamen weg; de rest van de tekening blijft zoals hij is.",
+        "This drawing still says in which folder on the PC a file was: {named}. GIS_IMPORT_REMOVE FOLDERS takes out only those folder names; the rest of the drawing stays as it is.",
     ))
+}
+
+pub(crate) fn take_folders_out() -> Result<usize, String> {
+    let label = crate::lang::tr("Mapnamen weghalen", "Take out folder names");
+    with_import_undo(label, || {
+        let old: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(ImportRecord::holds_a_folder).collect();
+        for import in &old {
+            import.clone().name_by_file(label)?;
+        }
+        Ok(old.len())
+    })
 }
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
@@ -3418,16 +3451,39 @@ fn names_a_folder(source: &str) -> bool {
     without_folder(source) != source
 }
 
+fn whole_value(pair: &str) -> Option<(&str, &str)> {
+    pair.split_once('=').filter(|(key, _)| !key.starts_with(crate::plannen::PART))
+}
+
 fn shows_a_folder(entity: &EntityType) -> bool {
     let written = match entity {
         EntityType::Text(text) => text.value.split(" · ").any(names_a_folder),
         _ => false,
     };
     let held = entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| record.values.iter().any(|value| match value {
-        XDataValue::String(pair) => pair.split_once('=').is_some_and(|(_, held)| names_a_folder(held)),
+        XDataValue::String(pair) => whole_value(pair).is_some_and(|(_, held)| names_a_folder(held)),
         _ => false,
     }));
     written || held
+}
+
+fn named_by_file(entity: &EntityType) -> EntityType {
+    let mut named = entity.clone();
+    if let EntityType::Text(text) = &mut named {
+        text.value = text.value.split(" · ").map(without_folder).collect::<Vec<_>>().join(" · ");
+    }
+    if let Some(mut record) = entity.common().extended_data.get_record(XDATA_APP).cloned() {
+        crate::plannen::rename_source(&mut record.values, without_folder);
+        for value in &mut record.values {
+            if let XDataValue::String(pair) = value {
+                if let Some((key, held)) = whole_value(pair) {
+                    *pair = format!("{key}={}", without_folder(held));
+                }
+            }
+        }
+        named.common_mut().extended_data.upsert_record(record);
+    }
+    named
 }
 
 fn without_folder(source: &str) -> &str {

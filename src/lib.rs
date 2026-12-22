@@ -1244,6 +1244,14 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
     match cmd.split_whitespace().nth(1).map(str::to_owned) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
         Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        Some(word) if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
+            Ok(0) => bridge::info(lang::tr("In deze tekening staan geen mapnamen van een pc.", "This drawing holds no folder names of a PC.")),
+            Ok(n) => bridge::info(&lang::tr_format!(
+                "De mapnamen zijn weggehaald (imports en tekenbladen: {n}); de bestandsnamen staan er nog. Sla de tekening op.",
+                "The folder names were taken out (imports and sheets: {n}); the file names are still there. Save the drawing.",
+            )),
+            Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
+        }),
         Some(id) => bridge::spawn_command(move || {
             let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
             match import {
@@ -1660,7 +1668,7 @@ impl OpenInfra {
                  GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                  bestanden / files: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=description], \
                  GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
-                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
+                 import verwijderen / remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende / only what that import drew); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias / older Dutch command names still work as aliases.",
             ),
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),
