@@ -868,12 +868,28 @@ pub struct ViewWrites {
     reports: Vec<Json>,
 }
 
-pub fn plan_redraw(kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType]) -> Result<Option<Planned>, String> {
+pub fn plan_redraw(kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType], gone: &[Handle]) -> Result<Option<Planned>, String> {
     let tab = here()?;
     if setup(tab)?.views.is_empty() {
         return Ok(None);
     }
-    Ok(Some(Planned { tab, redraw: redraw_now(tab, kinds, due, fresh)? }))
+    let redraw = redraw_now(tab, kinds, due, fresh, gone).inspect_err(|_| unsure(tab))?;
+    Ok(Some(Planned { tab, redraw }))
+}
+
+fn forget(tab: u64, gone: &[Handle]) {
+    if let Some(index) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.index.as_mut()) {
+        for h in gone {
+            index.forget(*h);
+        }
+    }
+}
+
+fn unsure(tab: u64) {
+    stale(tab);
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.count = None;
+    }
 }
 
 impl Planned {
@@ -884,10 +900,13 @@ impl Planned {
     }
 }
 
-impl ViewWrites {
-    pub fn failed(&self) {
-        stale(self.tab);
+pub fn unsure_here() {
+    if let Some(target) = bridge::target() {
+        unsure(target.tab_id);
     }
+}
+
+impl ViewWrites {
 
     pub fn written(mut self, added: &[Handle]) -> Vec<Json> {
         views_done(self.tab, self.made, &self.update, &self.remove, &mut self.add, added);
@@ -918,16 +937,17 @@ pub fn redraw_written(label: &str, kinds: Option<&BTreeSet<String>>, due: &BTree
     if setup(tab)?.views.is_empty() {
         return Ok(Vec::new());
     }
-    let redraw = redraw_now(tab, kinds, due, &fresh()?)?;
+    let redraw = redraw_now(tab, kinds, due, &fresh()?, &[])?;
     write_views(tab, Some(label), redraw.layers, redraw.update, redraw.add, &redraw.remove)?;
     Ok(redraw.reports)
 }
 
-fn redraw_now(tab: u64, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType]) -> Result<views::Redraw, String> {
+fn redraw_now(tab: u64, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, fresh: &[EntityType], gone: &[Handle]) -> Result<views::Redraw, String> {
     let setup = setup(tab)?;
     for _ in 0..2 {
         absorb(tab)?;
         reindex(fresh);
+        forget(tab, gone);
         if let Some(done) = redraw(tab, &setup, kinds, due, &mut HashMap::new(), fresh, Redraw::Command)? {
             return Ok(done);
         }
