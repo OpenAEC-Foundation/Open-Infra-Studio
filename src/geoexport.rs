@@ -1108,7 +1108,7 @@ pub fn geopackage(feats: &[GeoFeature], things: &[Feature], site: &Site, path: &
     let epsg: i32 = site.crs.trim_start_matches("EPSG:").parse().map_err(|_| format!("{} {}", tr("geen EPSG-code:", "not an EPSG code:"), site.crs))?;
     let tmp = path.with_extension("gpkg.tmp");
     let _ = std::fs::remove_file(&tmp);
-    {
+    let fill = || -> Result<(), String> {
         let mut file = rusqlite::Connection::open(&tmp).map_err(err)?;
         let db = file.transaction().map_err(err)?;
         db.execute_batch(
@@ -1193,9 +1193,13 @@ pub fn geopackage(feats: &[GeoFeature], things: &[Feature], site: &Site, path: &
         )
         .map_err(err)?;
         db.execute("INSERT INTO gpkg_metadata_reference (reference_scope, md_file_id) VALUES ('geopackage', 1)", []).map_err(err)?;
-        db.commit().map_err(err)?;
+        db.commit().map_err(err)
+    };
+    let written = fill().and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    written
 }
 
 pub fn counts(feats: &[GeoFeature], things: &[Feature]) -> (usize, usize, usize) {
