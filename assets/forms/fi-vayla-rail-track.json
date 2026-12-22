@@ -1,0 +1,170 @@
+{
+  "attribution": "Lähde: Väylävirasto, lisenssi CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east24",
+    "checked": "2026-12-22T21:08:50.109920346+01:00",
+    "digest": "ac99b328d8eca271",
+    "expect": {
+      "values": [
+        {
+          "equals": "Helsinki raide: 254 V184 - V194",
+          "id": "1.2.246.578.3.10002.189444",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "train",
+          "id": "1.2.246.578.3.10002.189444",
+          "property": "rail_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Helsinki raide: 418 V243 - V458",
+          "id": "1.2.246.578.3.10002.189494",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "train",
+          "id": "1.2.246.578.3.10002.189494",
+          "property": "rail_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "385377.178 6674738.316",
+          "id": "1.2.246.578.3.10002.189444",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "95 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        384100,
+        6672700,
+        387100,
+        6675700
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      19.0,
+      59.7,
+      31.6,
+      70.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-vayla-rail-track",
+  "label": {
+    "nl": "Spoor in gebruik (Finland, staatsnet)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tila",
+          "op": "=",
+          "value": "käytössä"
+        }
+      ],
+      "name": "ratatiedot:sijaintiraiteet"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field sijaintiraide_oid",
+        "says": "sijaintiraide_oid"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Aineisto kattaa Väyläviraston hallinnassa olevan valtion rataverkon."
+      },
+      "properties.name": {
+        "at": "field kuvaus",
+        "says": "kuvaus"
+      },
+      "properties.rail_type": {
+        "at": "layer",
+        "says": "Väyläviraston hallinnoimasta liikennöidystä rataverkosta"
+      },
+      "status": {
+        "at": "field tila",
+        "says": "käytössä"
+      }
+    },
+    "identifier": [
+      "sijaintiraide_oid"
+    ],
+    "identity": "unknown",
+    "kind": "rail_track",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "kuvaus"
+      },
+      "rail_type": {
+        "value": "train"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "State railway tracks in use (Finland)",
+    "fi": "Sijaintiraiteet, käytössä (Väylävirasto)"
+  },
+  "provider": "Väylävirasto",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "rail",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://vayla.fi/vaylista/aineistot/avoindata/kayttoehdot",
+        "says": "Väyläviraston avoimen datan aineistoja koskee Creative Commons 4.0 Nimeä -käyttölupa."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://vayla.fi/vaylista/aineistot/avoindata/kayttoehdot",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://avoinapi.vaylapilvi.fi/vaylatiedot/ows"
+}
