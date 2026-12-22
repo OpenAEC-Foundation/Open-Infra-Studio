@@ -716,7 +716,8 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let PreparedDataset::Map { images, summary, destination, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
+        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true));
+        let PreparedDataset::Map { images, summary, destination, .. } = prepared else {
             panic!("an aerial import must prepare a map");
         };
         assert_eq!(destination.group, format!("WMS-{}", server.name));
