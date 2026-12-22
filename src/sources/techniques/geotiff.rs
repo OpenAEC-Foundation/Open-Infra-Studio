@@ -4,17 +4,22 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 
+use crate::gis::crs;
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
 
 const GEO_KEYS: u16 = 34735;
+const GEO_TEXTS: u16 = 34737;
 const TRANSFORMATION: u16 = 34264;
 const GDAL_METADATA: u16 = 42112;
 const RASTER_TYPE: u64 = 1025;
 const PIXEL_IS_POINT: u64 = 2;
 const GEOGRAPHIC: u64 = 2048;
 const PROJECTED: u64 = 3072;
+const PROJECTED_NAME: u64 = 3073;
+const NAMES: u64 = 1026;
+const UNNUMBERED: u64 = 32767;
 const VERTICAL: u64 = 4096;
 const BLOCK: u64 = 64 * 1024;
 const MOST_AT_ONCE: u64 = 64 * 1024 * 1024;
@@ -39,6 +44,17 @@ fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
         let k = keys.get(4 + i * 4..8 + i * 4)?;
         (k[1] == 0).then_some((k[0], k[3]))
     }).collect()
+}
+
+fn system_named(keys: &[u64], texts: &str) -> Option<String> {
+    let text = |key: u64| {
+        let k = keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == u64::from(GEO_TEXTS))?;
+        texts.get(k[3] as usize..(k[3] + k[2]) as usize)
+    };
+    [PROJECTED_NAME, NAMES].into_iter().filter_map(text).find_map(|text| {
+        let first = text.split('|').next()?;
+        crs::code_for_name(first.strip_prefix("PCS Name = ").unwrap_or(first)).filter(|code| !crs::is_geographic(code))
+    })
 }
 
 fn metadata_item(xml: &str, name: &str) -> Option<f64> {
@@ -69,7 +85,8 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
     let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).ok();
     let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).ok();
     let transform = dec.get_tag_f64_vec(Tag::Unknown(TRANSFORMATION)).ok();
-    let keys = dec.get_tag_u64_vec(Tag::Unknown(GEO_KEYS)).map(|k| keys_of(&k)).unwrap_or_default();
+    let written = dec.get_tag_u64_vec(Tag::Unknown(GEO_KEYS)).unwrap_or_default();
+    let keys = keys_of(&written);
     let (mut x0, mut y1, dx, dy) = match (scale, tie, transform) {
         _ if asked.is_some() => asked.map(|a| (a.x0, a.y1, a.dx, a.dy)).unwrap_or_default(),
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
@@ -80,8 +97,11 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
         x0 -= dx / 2.0;
         y1 += dy / 2.0;
     }
-    let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..32767).contains(*c)).map(|c| format!("EPSG:{c}"));
-    let vertical = keys.get(&VERTICAL).filter(|c| (1..32767).contains(*c)).map(|c| *c as u32);
+    let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| format!("EPSG:{c}")).or_else(|| {
+        let texts = dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii)?;
+        system_named(&written, &texts).filter(|_| keys.get(&PROJECTED) == Some(&UNNUMBERED))
+    });
+    let vertical = keys.get(&VERTICAL).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| *c as u32);
     let nodata = dec.find_tag(Tag::GdalNodata).ok().flatten().and_then(ascii).and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let metadata = dec.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();
     let bands = dec.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1);

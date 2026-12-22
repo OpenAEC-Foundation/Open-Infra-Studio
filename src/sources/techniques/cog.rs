@@ -46,11 +46,20 @@ impl Grid {
         Ok(Grid::Cog(Box::new(Cog::on_disk(path)?)))
     }
 
-    fn cell(&self) -> f64 {
+    fn lattice(&self) -> Lattice {
         match self {
-            Grid::Cog(cog) => cog.georef.lattice.dx,
-            Grid::Whole(raw) => raw.at.dx,
+            Grid::Cog(cog) => cog.georef.lattice,
+            Grid::Whole(raw) => raw.at,
         }
+    }
+
+    fn cell(&self) -> f64 {
+        self.lattice().dx
+    }
+
+    fn extent(&self) -> [f64; 4] {
+        let l = self.lattice();
+        [l.x0, l.y1 - l.h as f64 * l.dy, l.x0 + l.w as f64 * l.dx, l.y1]
     }
 
     fn crs(&self) -> Option<&String> {
@@ -281,7 +290,7 @@ struct Files {
     open: HashMap<String, Vec<Grid>>,
     order: Vec<String>,
     absent: BTreeSet<String>,
-    named: HashMap<String, String>,
+    sheets: HashMap<String, sheets::Link>,
     said: String,
 }
 
@@ -291,7 +300,7 @@ impl Files {
             Locator::File(url) => Ok(vec![url.clone()]),
             Locator::Sheets { asked, index } => {
                 let links = index.touching(server, asked, b)?;
-                self.named.extend(links.iter().filter_map(|link| Some((link.url.clone(), link.crs.clone()?))));
+                self.sheets.extend(links.iter().map(|link| (link.url.clone(), link.clone())));
                 Ok(links.into_iter().map(|link| link.url).collect())
             }
             Locator::Pattern { template, span, index } => {
@@ -410,14 +419,16 @@ impl Coverage for Files {
         let mut pieces = Vec::new();
         let mut elsewhere: std::collections::BTreeMap<String, (Turned, Vec<Raw>)> = Default::default();
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
-        let by_sheet = matches!(self.locator, Locator::Sheets { .. });
         for url in self.urls(server, b)? {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let named = self.named.get(&url).cloned();
+            let sheet = self.sheets.get(&url).cloned();
             for grid in self.grids(server, &url)?.into_iter().flatten() {
-                let its = named.as_ref().or(grid.crs()).filter(|_| by_sheet).map(|c| crs::normalize(c)).filter(|c| *c != own);
+                let its = sheet.as_ref().and_then(|sheet| sheet.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
+                if its.is_none() && sheet.as_ref().is_some_and(|sheet| !file::meets(Some(sheet.extent), grid.extent())) {
+                    return Err(Fault::Failed(format!("{url} · {}", tr("dit blad ligt niet waar de index het aanwijst; noem het stelsel van de bladen in sheets.sheet_crs", "this sheet does not lie where the index points; name the system of the sheets in sheets.sheet_crs"))));
+                }
                 let (into, b, cell) = match its {
                     None => (&mut pieces, b, cell),
                     Some(its) => {
@@ -474,7 +485,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let form = server.form;
     let url = form.url.clone();
     let asset = server.layer.asset.clone();
-    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), named: HashMap::new(), said: String::new() };
+    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), sheets: HashMap::new(), said: String::new() };
     if let Some(asked) = form.sheets.clone() {
         if files.crs.is_empty() {
             return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bladen", "the CRS of the sheets"))));

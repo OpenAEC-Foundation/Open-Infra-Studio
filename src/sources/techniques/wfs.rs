@@ -177,9 +177,15 @@ fn parse_caps(text: &str) -> Result<Caps, String> {
 }
 
 fn capabilities(server: &Server) -> Result<Caps, Fault> {
-    let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into()), ("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0".into())]);
-    let fetched = server.get(&url)?;
-    parse_caps(&http::decode_text(fetched.body)).map_err(Fault::Failed)
+    let answered = |version: (&str, &str)| -> Result<Caps, Fault> {
+        let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into()), (version.0, version.1.into())]);
+        parse_caps(&http::decode_text(server.get(&url)?.body)).map_err(Fault::Failed)
+    };
+    let first = answered(("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0"))?;
+    if !first.version.starts_with("1.0") {
+        return Ok(first);
+    }
+    Ok(answered(("VERSION", "1.1.0")).ok().filter(|newer| !newer.version.starts_with("1.0")).unwrap_or(first))
 }
 
 fn kind_of<'c>(caps: &'c Caps, name: &str) -> Result<&'c Type, String> {

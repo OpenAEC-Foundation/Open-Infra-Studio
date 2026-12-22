@@ -12,7 +12,6 @@ const MOST: usize = 400;
 const ROWS: u64 = 5000;
 
 struct Sheet {
-    extent: [f64; 4],
     newest: String,
     link: Link,
 }
@@ -20,6 +19,7 @@ struct Sheet {
 #[derive(Clone, PartialEq)]
 pub struct Link {
     pub url: String,
+    pub extent: [f64; 4],
     pub crs: Option<String>,
 }
 
@@ -91,9 +91,8 @@ fn look_in(server: &Server, asked: &Sheets, form: &Form, layer: &Layer, area: &A
             let Some(extent) = extent(&row["geometry"], session.north_first(), &through) else { continue };
             match address(properties, &asked.link).and_then(|link| http::joined(&form.url, link.trim())) {
                 Some(url) => sheets.push(Sheet {
-                    extent,
                     newest: asked.newest.as_ref().and_then(|field| meaning::text(&properties[field])).unwrap_or_default(),
-                    link: Link { url, crs: asked.sheet_crs.as_ref().map(|by| crs_named(by, properties)).transpose()? },
+                    link: Link { url, extent, crs: asked.sheet_crs.as_ref().map(|by| crs_named(by, properties)).transpose()? },
                 }),
                 None => *unlinked = properties.as_object().map(|p| p.keys().cloned().collect::<Vec<_>>().join(", ")),
             }
@@ -121,17 +120,17 @@ impl Index {
         if !self.looked.iter().any(|looked| holds(*looked, b)) {
             let wide = around(b);
             for sheet in look(server, asked, Area { crs: self.crs.clone(), bbox: wide })? {
-                if !self.sheets.iter().any(|known| known.link == sheet.link && known.extent == sheet.extent) {
+                if !self.sheets.iter().any(|known| known.link == sheet.link) {
                     self.sheets.push(sheet);
                 }
             }
             self.looked.push(wide);
         }
-        let mut found: Vec<&Sheet> = self.sheets.iter().filter(|sheet| meets(Some(sheet.extent), b)).collect();
+        let mut found: Vec<&Sheet> = self.sheets.iter().filter(|sheet| meets(Some(sheet.link.extent), b)).collect();
         found.sort_by(|a, b| b.newest.cmp(&a.newest));
         let mut links: Vec<Link> = Vec::new();
         for sheet in found {
-            if !links.contains(&sheet.link) {
+            if !links.iter().any(|link| link.url == sheet.link.url) {
                 links.push(sheet.link.clone());
             }
         }
