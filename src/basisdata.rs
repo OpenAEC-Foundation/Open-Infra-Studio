@@ -374,27 +374,16 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             pairs.push(("bijlage", p.clone()));
         }
         let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
-        let mut feat = Feature { points: a.points.clone(), ..Default::default() };
-        for p in &a.polygons {
-            feat.push_area(p.iter().cloned());
-        }
-        feat.lines.extend(a.lines.iter().map(|r| (r.clone(), false)));
-        let (lines, points) = vector::feature_to_drawing(site, &feat, to_site, f, o.clip);
         let rect = site.drawing_rect(f);
         let has_area = rect[2] > rect[0] && rect[3] > rect[1];
-        let lines: Vec<(Vec<XY>, bool)> = lines
-            .into_iter()
-            .filter_map(|(r, closed)| {
-                if !(closed && has_area) {
-                    return Some((r, closed));
-                }
-                let mut r = crate::civiel::model3d::clip_ring(&r, rect);
-                if r.len() > 2 && r.first() != r.last() {
-                    r.push(r[0]);
-                }
-                (r.len() >= 3).then_some((r, closed))
-            })
-            .collect();
+        let mut areas = Feature::default();
+        for p in &a.polygons {
+            areas.push_area(p.iter().cloned());
+        }
+        let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
+        let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
+        let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
+        let lines: Vec<(Vec<XY>, bool)> = polygons.iter().flatten().map(|r| (r.clone(), true)).chain(rest_lines).collect();
         let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;
@@ -409,13 +398,15 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         batch.push(&outline, emit::polylines(&lines, &outline.name, o.scale / 1000.0 * f, d.as_ref()));
         if is_ev && !lines.is_empty() {
             let fill = paint(nlcs::layer(obj, o.status, &o.discipline, Element::A));
-            let rings: Vec<Vec<XY>> = lines.iter().map(|(r, _)| r.clone()).collect();
-            let mut h = ocs_plugin_api::host::codec::EntityType::Hatch(Box::new(crate::plannen::hatch(&rings, true, f)));
-            h.common_mut().layer = fill.name.clone();
-            if let Some(d) = &d {
-                h.common_mut().extended_data.add_record(d.clone());
-            }
-            batch.push(&fill, vec![h]);
+            let hatches = polygons.iter().map(|rings| {
+                let mut h = ocs_plugin_api::host::codec::EntityType::Hatch(Box::new(crate::plannen::hatch(rings, true, f)));
+                h.common_mut().layer = fill.name.clone();
+                if let Some(d) = &d {
+                    h.common_mut().extended_data.add_record(d.clone());
+                }
+                h
+            });
+            batch.push(&fill, hatches.collect());
             ev += 1;
         } else {
             details += 1;

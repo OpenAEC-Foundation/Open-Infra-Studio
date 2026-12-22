@@ -33,6 +33,21 @@ fn fingerprint(points: impl IntoIterator<Item = [f64; 2]>, f: f64) -> Vec<(i64, 
     v
 }
 
+fn reaches(e: &EntityType, area: vector::Rect) -> bool {
+    match e {
+        EntityType::LwPolyline(l) => {
+            let pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
+            if l.is_closed { !vector::clip_ring(&pts, area).is_empty() } else { !vector::clip_line(&pts, area).is_empty() }
+        }
+        EntityType::Circle(c) => vector::inside([c.center.x, c.center.y], area),
+        EntityType::Text(t) => {
+            let at = t.alignment_point.unwrap_or(t.insertion_point);
+            vector::inside([at.x, at.y], area)
+        }
+        _ => false,
+    }
+}
+
 fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
     match e {
         EntityType::LwPolyline(l) => l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
@@ -86,7 +101,9 @@ fn update_drawing(
     let fresh = fetch(&cols)?;
     progress(tr("Vergelijken…", "Comparing…").into());
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
+    let area = site.drawing_rect(f);
     let mut seen: HashSet<String> = HashSet::new();
+    let mut left_the_area = 0;
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
     let mut replacements = BTreeMap::new();
     let (mut added, mut same) = (0, 0);
@@ -94,11 +111,16 @@ fn update_drawing(
         let mut todo = Vec::new();
         for feat in features {
             let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) else { continue };
-            seen.insert(id.to_string());
             let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
             if lines.is_empty() && points.is_empty() {
+                if drawn.get(id).is_some_and(|d| d.handles.iter().any(|h| reaches(&entities[h], area))) {
+                    left_the_area += 1;
+                } else {
+                    seen.insert(id.to_string());
+                }
                 continue;
             }
+            seen.insert(id.to_string());
             match drawn.get(id) {
                 None => {
                     added += 1;
@@ -172,6 +194,12 @@ fn update_drawing(
         vanished_layer(),
         tr("ongewijzigd", "unchanged")
     );
+    if left_the_area > 0 {
+        msg.push_str(&format!(" {left_the_area} {}", tr(
+            "van de vervallen objecten bestaan nog in de BGT, maar niet meer binnen het importgebied.",
+            "of the removed objects still exist in the BGT, but no longer inside the import area.",
+        )));
+    }
     if !placed.is_empty() {
         msg.push(' ');
         msg.push_str(&placed);

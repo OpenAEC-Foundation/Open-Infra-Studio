@@ -2411,7 +2411,15 @@ impl App {
                 }
                 ui.end_row();
                 ui.label(tr("Begrenzing", "Bounds"));
-                ui.checkbox(&mut self.wfs.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
+                if ui.checkbox(&mut self.wfs.clip, tr("Bijsnijden op het importgebied", "Clip to the import area")).changed() {
+                    if let Some(result) = &self.wfs.result {
+                        let color = aci_color(self.wfs.aci);
+                        match vector::preview_lines(&site, &result.data_crs, &result.features, self.wfs.clip) {
+                            Ok(lines) => self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect(),
+                            Err(e) => self.message = Some((false, e)),
+                        }
+                    }
+                }
                 ui.end_row();
             });
         });
@@ -2691,10 +2699,10 @@ impl App {
                 }));
             }
             if ui.add_enabled(can, egui::Button::new(tr("Test — ophalen en tonen", "Test — fetch and display"))).clicked() {
-                let (s, c, t, n) = (site.clone(), self.wfs.caps.clone().unwrap(), self.wfs.ft.clone().unwrap(), self.wfs.limit);
+                let (s, c, t, n, clip) = (site.clone(), self.wfs.caps.clone().unwrap(), self.wfs.ft.clone().unwrap(), self.wfs.limit, self.wfs.clip);
                 self.wfs.fetch = Some(Job::spawn(tr("Objecten ophalen…", "Fetching features…"), move |p| {
                     let res = import::wfs_fetch(&s, &c, &t, n, p)?;
-                    let lines = vector::preview_lines(&s, &res.data_crs, &res.features)?;
+                    let lines = vector::preview_lines(&s, &res.data_crs, &res.features, clip)?;
                     Ok((res, lines))
                 }));
             }
@@ -2727,7 +2735,7 @@ impl App {
                     let mut lines = Vec::new();
                     for (id, feats) in ids.iter().zip(&fetched.per_theme) {
                         let color = THEMES.iter().find(|t| t.id == *id).map(|t| aci_color(t.aci)).unwrap_or(Color32::GRAY);
-                        lines.extend(vector::preview_lines(s, "EPSG:4326", feats)?.into_iter().map(|l| (l, color)));
+                        lines.extend(vector::preview_lines(s, "EPSG:4326", feats, *clip)?.into_iter().map(|l| (l, color)));
                     }
                     Ok((key, fetched, lines))
                 }));
