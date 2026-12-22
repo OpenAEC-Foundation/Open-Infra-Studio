@@ -223,17 +223,13 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
     }
     polylines.append(&mut markers);
     polylines.append(&mut labels);
+    let delivery = Delivery { area: Some(site.drawing_rect(t.unit_factor)), clipped: style.clip, labels: style.label_field.is_some(), ..delivery };
     if polylines.is_empty() {
-        return Ok(bridge::Refreshed::default());
+        return bridge::refresh_import(label, group, polylines, &delivery);
     }
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(style.aci));
-        bridge::refresh_import(label, group, polylines, &Delivery {
-            area: Some(site.drawing_rect(t.unit_factor)),
-            clipped: style.clip,
-            labels: style.label_field.is_some(),
-            ..delivery
-        })
+        bridge::refresh_import(label, group, polylines, &delivery)
     })
 }
 
@@ -296,8 +292,8 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let res = wfs_fetch(site, c, t, limit, progress)?;
             let names = vector::property_names(&res.features);
             const HINTS: &[&str] = &["perceelnummer", "flurstueckskennzeichen", "flurstuecksnummer", "nationalCadastralReference", "label", "huisnummer", "naam", "name"];
-            let label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).map(|h| h.to_string());
-            wfs_place(site, t, &res, &VectorStyle { aci: 2, label_field: label, text_m: 1.0, clip: true })
+            let label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).unwrap_or(&HINTS[0]);
+            wfs_place(site, t, &res, &VectorStyle { aci: 2, label_field: Some(label.to_string()), text_m: 1.0, clip: true })
         }
     }
 }

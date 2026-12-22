@@ -186,12 +186,26 @@ fn place(text: &str) -> Result<Option<Insert>, String> {
 
 pub fn place_by_hand(text: &str) -> Result<(), String> {
     let Some(mut insert) = place(text)? else { return Ok(()) };
-    let kind = super::find(&insert.p.item)?.kind.clone();
-    if let Some(points) = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| pointed(&kind, drawn))? {
-        insert.points = points.into_iter().map(|p| insert.project(p)).collect();
-        insert.finish();
+    let item = super::find(&insert.p.item)?;
+    let placement = pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| {
+        insert.drawn(item, drawn).map_err(|error| format!("{error}; {}", tr("de getekende lijn blijft staan", "the drawn line stays")))
+    })?;
+    if let Some(placement) = placement {
+        worker(move || host::place(placement));
     }
     Ok(())
+}
+
+const SAME_POINT: f64 = 1e-6;
+
+fn without_repeats(points: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let mut out: Vec<[f64; 3]> = Vec::with_capacity(points.len());
+    for at in points {
+        if out.last().is_none_or(|last| (last[0] - at[0]).hypot(last[1] - at[1]) > SAME_POINT) {
+            out.push(at);
+        }
+    }
+    out
 }
 
 fn pointed(kind: &str, drawn: &EntityType) -> Result<Vec<[f64; 3]>, String> {
@@ -200,14 +214,14 @@ fn pointed(kind: &str, drawn: &EntityType) -> Result<Vec<[f64; 3]>, String> {
     if !matches!(kind, "line" | "area") {
         return Ok(corners.into_iter().map(|(at, _)| at).collect());
     }
-    let mut points = crate::geoexport::bulged(&corners, line.is_closed);
-    if line.is_closed && kind == "area" {
+    let mut points = without_repeats(crate::geoexport::bulged(&corners, line.is_closed));
+    if kind == "area" && points.len() > 1 && without_repeats(vec![points[0], points[points.len() - 1]]).len() == 1 {
         points.pop();
     }
     if points.len() > super::geometry::MOST_POINTS {
         return Err(tr(
-            "deze lijn heeft te veel punten voor dit object; de getekende lijn blijft staan",
-            "this line has too many points for this object; the drawn line stays",
+            "deze lijn heeft te veel punten voor dit object",
+            "this line has too many points for this object",
         ).into());
     }
     Ok(points)
@@ -228,18 +242,33 @@ impl Insert {
             .unwrap_or([pt[0] / u, pt[1] / u])
     }
     fn finish(&self) -> CommandStep {
-        let mut p = self.p.clone();
-        let item = match super::find(&p.item) {
-            Ok(i) => i,
-            Err(_) => return CommandStep::Cancel,
-        };
         if self.points.is_empty() {
             return CommandStep::Cancel;
         }
+        match super::find(&self.p.item).and_then(|item| self.placement(item)) {
+            Ok(p) => {
+                worker(move || host::place(p));
+                CommandStep::Done
+            }
+            Err(error) => {
+                bridge::error(&error);
+                CommandStep::Cancel
+            }
+        }
+    }
+
+    fn drawn(&mut self, item: &super::Item, line: &EntityType) -> Result<Placement, String> {
+        self.points = pointed(&item.kind, line)?.into_iter().map(|p| self.project(p)).collect();
+        let placement = self.placement(item)?;
+        super::geometry::build(item, &placement)?;
+        Ok(placement)
+    }
+
+    fn placement(&self, item: &super::Item) -> Result<Placement, String> {
+        let mut p = self.p.clone();
         if matches!(item.kind.as_str(), "line" | "area") {
             if self.points.len() < if item.kind == "area" { 3 } else { 2 } {
-                bridge::error("onvoldoende punten");
-                return CommandStep::Cancel;
+                return Err(tr("onvoldoende punten", "too few points").into());
             }
             p.at[0] = self.points[0][0];
             p.at[1] = self.points[0][1];
@@ -251,8 +280,7 @@ impl Insert {
                 p.rotation = (self.points[1][1] - p.at[1]).atan2(self.points[1][0] - p.at[0]);
             }
         }
-        worker(move || host::place(p));
-        CommandStep::Done
+        Ok(p)
     }
 }
 impl InteractiveCommand for Insert {

@@ -62,7 +62,7 @@ impl Batch {
 
     fn refresh(self, label: &str, group: &str, credit: String, delivery: &bridge::Delivery) -> Result<(bridge::Refreshed, usize), String> {
         if self.entities.is_empty() {
-            return Ok((bridge::Refreshed::default(), 0));
+            return Ok((bridge::refresh_import(label, group, self.entities, delivery)?, 0));
         }
         let refreshed = bridge::credited(label, [credit], || bridge::with_import_undo(label, || {
             for spec in self.layers.values() {
@@ -385,6 +385,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         labels: o.labels,
         area: (o.clip || !lev.extras.areas.is_empty()).then(|| site.drawing_rect(f)),
         clipped: o.clip,
+        ..bridge::Delivery::default()
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
     let mut extra = String::new();

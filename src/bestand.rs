@@ -193,6 +193,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             labels: opt.label_field.is_some(),
             area: opt.clip.then(|| site.drawing_rect(f)),
             clipped: opt.clip,
+            ..bridge::Delivery::default()
         })
     })?;
     bridge::zoom_extents();
