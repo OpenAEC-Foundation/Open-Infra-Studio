@@ -476,8 +476,7 @@ pub(crate) fn place_with_text(
     if rendered.entities.is_empty() {
         return Err("Geen tekenbare IMRO-objecten gevonden".into());
     }
-    bridge::note_source(source);
-    let count = bridge::with_import_undo("IMRO-plangegevens", || write_plan(&target, &rendered.layers, rendered.entities, group))?;
+    let count = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group))?;
     bridge::zoom_extents();
     for warning in &data.warnings {
         progress(warning.clone());

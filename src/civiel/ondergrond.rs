@@ -8,6 +8,8 @@ use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{Element, LayerSpec};
 
+pub(super) const BRO_CREDIT: &str = "BRO sonderingen en boringen (TNO / BRO, CC0)";
+
 #[derive(Clone, Debug)]
 pub struct Request {
     pub kinds: Vec<Kind>,
@@ -124,8 +126,7 @@ pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) 
     if ids.is_empty() {
         return Err("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)".into());
     }
-    crate::bridge::note_source("BRO sonderingen en boringen (TNO / BRO, CC0)");
-    let n = out.write_import("BRO sonderingen en boringen", "BRO")?.len();
+    let n = out.write_credited("BRO sonderingen en boringen", "BRO", [BRO_CREDIT.to_owned()])?.len();
     super::api::note("objecten", ids);
     Ok(format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", counts.join(", ")))
 }
@@ -291,11 +292,8 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
         });
     }
     progress("Sonderingen in 3D tekenen…".into());
-    let n = out.write_import("BRO sonderingen 3D", "BRO")?.len();
-    crate::bridge::note_source("BRO sonderingen en boringen (TNO / BRO, CC0)");
-    if let Some(b) = &bron {
-        crate::bridge::note_source(b.attribution());
-    }
+    let credits = std::iter::once(BRO_CREDIT).chain(bron.as_ref().map(|b| b.attribution())).map(str::to_owned);
+    let n = out.write_credited("BRO sonderingen 3D", "BRO", credits)?.len();
     let total: f64 = soils.values().sum();
     let mix: Vec<String> = soils.iter().filter(|(_, h)| **h > 0.0).map(|(s, h)| format!("{s} {:.0} %", h / total.max(1e-9) * 100.0)).collect();
     super::api::note("kolommen", list);

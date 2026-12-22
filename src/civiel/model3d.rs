@@ -387,11 +387,8 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
         }
     }
     progress("3D BAG tekenen…".into());
-    let n = out.write_import(&format!("3D BAG LoD {}", lod.code()), "3D BAG")?.len();
-    crate::bridge::note_source("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)");
-    if photo.is_some() {
-        crate::bridge::note_source("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)");
-    }
+    let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
+    let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
     super::api::note("panden", buildings.len());
     super::api::note("afgekapt", cut);
     super::api::note("vlakken", faces);
@@ -513,9 +510,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_import("Terrein met luchtfoto", "Terrein met luchtfoto")?.len();
-    crate::bridge::note_source(bron.attribution());
-    crate::bridge::note_source(&foto.attribution());
+    let n = out.write_credited("Terrein met luchtfoto", "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);
@@ -879,9 +874,7 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
         }
     }
     progress("BGT in 3D tekenen…".into());
-    let n = out.write_import("BGT in 3D", "BGT")?.len();
-    crate::bridge::note_source("BGT (PDOK, CC0)");
-    crate::bridge::note_source(bron.attribution());
+    let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
     super::api::note("lijnen", lines);
@@ -1255,7 +1248,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         None => None,
     };
-    let (n, placed) = crate::bridge::with_import_undo(kind, || {
+    let (n, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
         let handles = out.write_import(kind, &crate::bridge::file_source(path))?;
         let mut placed = None;
         if let Some((placement, status, id)) = &relief {
@@ -1272,9 +1265,6 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         Ok((handles.len(), placed))
     })?;
-    if let Some(b) = &bron {
-        crate::bridge::note_source(b.attribution());
-    }
     super::api::note("objecten", done);
     super::api::note("buiten_gebied", outside);
     super::api::note("driehoeken", faces);
@@ -1454,9 +1444,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         return Err(format!("KLIC {}: geen kabels of leidingen in het projectgebied", lev.meldnummer));
     }
     progress("KLIC in 3D tekenen…".into());
-    let n = out.write_import(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC")?.len();
-    crate::bridge::note_source(&format!("KLIC-levering {} (Kadaster)", lev.meldnummer));
-    crate::bridge::note_source(bron.attribution());
+    let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());

@@ -390,7 +390,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     crate::civiel::api::note("crs", crs.clone());
     crate::civiel::api::note("rcs", file.to_string_lossy().into_owned());
     let p = file.to_string_lossy().into_owned();
-    bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &bridge::file_source(path))?;
+    bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &bridge::file_source(path), None)?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
     let summary = crate::civiel::puntenwolk::trf!(
         "{}: {} van {} punten ({} uit {}{}) gekoppeld als {}.",

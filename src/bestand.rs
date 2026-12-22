@@ -178,8 +178,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }));
     }
     let label = format!("GIS {source}");
-    bridge::note_source(source);
-    let handles = bridge::with_import_undo(&label, || {
+    let handles = bridge::credited(&label, [source.to_owned()], || {
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
@@ -251,8 +250,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     }
     let label = format!("GIS {source}");
     let n = rebuilt.entities.len();
-    bridge::note_source(source);
-    let (handles, n_layers, notes) = bridge::with_import_undo(&label, || {
+    let (handles, n_layers, notes) = bridge::credited(&label, [source.to_owned()], || {
         let mut notes: Vec<String> = Vec::new();
         let mut made = HashSet::new();
         for b in &to_make {

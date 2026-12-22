@@ -56,22 +56,22 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    pub(crate) fn write(self, label: &str, group: &str) -> Result<(usize, usize), String> {
+    pub(crate) fn write(self, label: &str, group: &str, credit: String) -> Result<(usize, usize), String> {
         if self.entities.is_empty() {
             return Ok((0, 0));
         }
-        self.write_with(label, group, |_| Ok(()))
+        self.write_with(label, group, credit, |_| Ok(()))
     }
 
-    pub(crate) fn write_with(self, label: &str, group: &str, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
-        bridge::with_import_layers(label, Some(group), |layers| {
+    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
+        bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
             let handles = layers.write_entities(self.entities)?;
             finish(layers)?;
             Ok((handles.len(), self.layers.len()))
-        })
+        }))
     }
 }
 
@@ -170,11 +170,10 @@ pub(crate) fn bgt_place_with(
         }
     }
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    bridge::note_source("BGT (PDOK, CC0)");
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
-        batch.write_with("BGT (NLCS)", "BGT", |layers| finish(layers, &prepared))?
+        batch.write_with("BGT (NLCS)", "BGT", "BGT (PDOK, CC0)".into(), |layers| finish(layers, &prepared))?
     };
     let mut msg = format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.");
     if unmapped > 0 {
@@ -242,8 +241,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    bridge::note_source("BRK kadastrale kaart (Kadaster, CC BY 4.0)");
-    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster")?;
+    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into())?;
     Ok(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({n} elementen) op {}.", data.boundaries.len(), data.parcels.len(), line_spec.name))
 }
 
@@ -339,8 +337,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
     drawn += ev + details;
-    bridge::note_source(&format!("KLIC-levering {} (Kadaster)", lev.meldnummer));
-    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC")?;
+    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer))?;
     let mut extra = String::new();
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));

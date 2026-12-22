@@ -99,8 +99,7 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
         *kinds.entry(o.kind.clone()).or_insert(0) += 1;
     }
     let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    crate::bridge::note_source(&format!("NLCS++ {file}"));
-    let (n, layers) = batch.write_with("NLCS++", "NLCS++", |_| keep_relations(&import, &kept))?;
+    let (n, layers) = batch.write_with("NLCS++", "NLCS++", format!("NLCS++ {file}"), |_| keep_relations(&import, &kept))?;
     drawn += kept.len();
     let top: Vec<String> = {
         let mut v: Vec<(&String, &usize)> = kinds.iter().collect();
