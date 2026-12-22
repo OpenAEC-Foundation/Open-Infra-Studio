@@ -4221,6 +4221,11 @@ pub fn beside_drawing(suffix: &str) -> PathBuf {
     file_beside(target.and_then(|t| t.doc_path), tab, suffix)
 }
 
+fn session_started() -> &'static str {
+    static STARTED: OnceLock<String> = OnceLock::new();
+    STARTED.get_or_init(|| chrono::Local::now().format("%Y%m%d-%H%M%S").to_string())
+}
+
 fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
     let suffix: String = suffix.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).collect();
     let suffix = suffix.as_str();
@@ -4229,7 +4234,7 @@ fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
             p.parent().map(|d| d.join(format!("{stem}_{suffix}"))).unwrap_or_else(|| crate::gis::servers::config_dir().join(suffix))
         }
-        None => crate::gis::servers::config_dir().join(format!("{}-{}-{tab}_{suffix}", crate::lang::tr("tekening", "drawing"), chrono::Local::now().format("%Y%m%d"))),
+        None => crate::gis::servers::config_dir().join(format!("{}-{}-{tab}_{suffix}", crate::lang::tr("tekening", "drawing"), session_started())),
     }
 }
 
