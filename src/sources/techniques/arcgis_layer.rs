@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as Json};
@@ -94,7 +95,8 @@ struct Layer<'a> {
     paging: bool,
     ordered: bool,
     z: bool,
-    condition: String,
+    condition: Option<String>,
+    wants_a_condition: Cell<Option<bool>>,
     updated: Option<String>,
 }
 
@@ -293,7 +295,8 @@ impl Technique for Reader {
             paging: abilities["supportsPagination"] == true,
             ordered: abilities["supportsOrderBy"] == true,
             z: layer["hasZ"] == true,
-            condition: condition(&filters).unwrap_or_else(|| "1=1".into()),
+            condition: condition(&filters),
+            wants_a_condition: Cell::new(None),
             updated,
         }))
     }
@@ -371,18 +374,31 @@ fn feature(raw: &Json, oid: &str, domains: &Domains) -> Json {
 
 impl Layer<'_> {
     fn ask(&self, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
-        self.ask_where(&self.condition, bbox, more)
+        if let Some(condition) = &self.condition {
+            return self.ask_where(Some(condition), bbox, more);
+        }
+        let every = Some("1=1");
+        if let Some(wanted) = self.wants_a_condition.get() {
+            return self.ask_where(every.filter(|_| wanted), bbox, more);
+        }
+        let (answer, wanted) = match self.ask_where(None, bbox, more) {
+            Ok(answer) => (answer, false),
+            Err(fault @ (Fault::Refused(_) | Fault::Answered { .. })) => (self.ask_where(every, bbox, more).map_err(|_| fault)?, true),
+            Err(fault) => return Err(fault),
+        };
+        self.wants_a_condition.set(Some(wanted));
+        Ok(answer)
     }
 
-    fn ask_where(&self, condition: &str, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
+    fn ask_where(&self, condition: Option<&str>, bbox: [f64; 4], more: &[(&str, String)]) -> Result<Json, Fault> {
         let mut params = vec![
             ("f", "json".to_owned()),
-            ("where", condition.to_owned()),
             ("geometry", format!("{},{},{},{}", bbox[0], bbox[1], bbox[2], bbox[3])),
             ("geometryType", "esriGeometryEnvelope".into()),
             ("inSR", self.area_wkid.to_string()),
             ("spatialRel", "esriSpatialRelIntersects".into()),
         ];
+        params.extend(condition.map(|c| ("where", c.to_owned())));
         params.extend(more.iter().cloned());
         answer(self.server, &http::with_params(&self.query, &params))
     }
@@ -435,7 +451,7 @@ impl Session for Layer<'_> {
     }
 
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
-        self.ask_where(&condition(filters)?, bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
+        self.ask_where(Some(&condition(filters)?), bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
     }
 
     fn updated(&self) -> Option<String> {
