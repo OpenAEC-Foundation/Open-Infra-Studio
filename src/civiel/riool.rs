@@ -3281,9 +3281,13 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             if name == Some(false) {
                 return 0;
             }
-            let place = Some(dist(m.xy, self.xy) < 1.0);
+            let place = match dist(m.xy, self.xy) {
+                away if away < 0.01 => 2,
+                away if away < 1.0 => 1,
+                _ => -1,
+            };
             let origin = m.origin.same_as(&self.origin).or_else(|| m.pipes.iter().any(|p| p.same_as(&self.origin) == Some(true)).then_some(true));
-            vote(name) + vote(place) + vote(origin)
+            vote(name) + place + vote(origin)
         }
     }
     #[derive(Default)]
