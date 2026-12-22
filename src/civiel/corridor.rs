@@ -492,7 +492,7 @@ struct Neighbours {
 fn neighbours(run: &str, axis: Handle, lo: f64, hi: f64) -> Result<Neighbours, String> {
     let shared = |r: &RunSections| hi.min(r.span().1) - lo.max(r.span().0);
     let overlapping = standing_sections()?.into_iter().filter(|r| r.run != run && super::api::parse_handle(&r.axis).ok() == Some(axis) && shared(r) > 0.001);
-    let (replaced, touching) = overlapping.partition(|r| shared(r) >= 0.5 * (hi - lo).min(r.span().1 - r.span().0));
+    let (replaced, touching) = overlapping.partition(|r| shared(r) >= 0.5 * (r.span().1 - r.span().0));
     Ok(Neighbours { replaced, touching })
 }
 

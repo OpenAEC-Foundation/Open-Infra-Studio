@@ -440,7 +440,12 @@ fn clear_of(mouth: f64, dir: f64) -> f64 {
     (if dir > 0.0 { (hundredths - 1e-4).ceil() } else { (hundredths + 1e-4).floor() }) / 100.0
 }
 
-fn earlier_at(outline: &[XY], same: &dyn Fn(&EntityType) -> bool) -> Result<Vec<Handle>, String> {
+struct Earlier {
+    drawn: Vec<Handle>,
+    origin_unknown: Vec<Handle>,
+}
+
+fn earlier_at(outline: &[XY], same: &dyn Fn(&EntityType) -> bool) -> Result<Earlier, String> {
     let area = outline.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let mut there = Vec::new();
     crate::bridge::visit_query_pages(serde_json::json!({ "bounds": area }), 500, |e| {
@@ -448,9 +453,10 @@ fn earlier_at(outline: &[XY], same: &dyn Fn(&EntityType) -> bool) -> Result<Vec<
         Ok(())
     })?;
     let mine: Vec<&EntityType> = there.iter().filter(|e| same(e)).collect();
-    let returns: Vec<_> = mine.iter().filter_map(|e| crate::hoeveelheden::corner(e)).collect();
-    let loose = there.iter().filter(|e| crate::object_data::data(e).is_empty() && crate::hoeveelheden::runs_along(e, &returns, 1e-3));
-    Ok(mine.iter().copied().chain(loose).map(|e| e.common().handle).collect())
+    let arcs: Vec<&EntityType> = mine.iter().copied().filter(|e| crate::hoeveelheden::corner(e).is_some()).collect();
+    let loose: Vec<&EntityType> = there.iter().filter(|e| crate::object_data::data(e).is_empty()).collect();
+    let lines = crate::hoeveelheden::return_lines(&arcs, &loose, 1e-3);
+    Ok(Earlier { drawn: mine.iter().map(|e| e.common().handle).chain(lines.drawn).collect(), origin_unknown: lines.origin_unknown })
 }
 
 fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<Vec<Handle>, String>) -> Result<(Vec<Handle>, usize), String> {
@@ -468,6 +474,18 @@ fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() 
         draw,
     )?;
     Ok((handles, had - left.len()))
+}
+
+fn left_note(origin_unknown: &[Handle], ours: &[Handle]) -> String {
+    let left = origin_unknown.iter().filter(|h| !ours.contains(h)).count();
+    if left == 0 {
+        return String::new();
+    }
+    trf!(
+        " {} lijn(en) langs de hoeken zijn blijven staan: niet te zeggen is of die van de eerder getekende versie zijn of van jezelf.",
+        " {} line(s) along the corners were left in place: whether they belong to the version drawn earlier or are your own cannot be told.",
+        left
+    )
 }
 
 fn replaced_note(replaced: usize, unsure: bool) -> String {
@@ -656,7 +674,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         let theirs = [theirs[0].as_deref(), theirs[1].as_deref()];
         theirs == names.map(Some) || theirs == [Some(names[1]), Some(names[0])]
     };
-    let earlier = earlier_at(&plan.boundary, &same_roads)?;
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &same_roads)?;
     let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
     let mut axes = [super::api::handle_text(req.main), super::api::handle_text(req.side)];
     axes.sort();
@@ -698,7 +716,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
         "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
@@ -1123,7 +1141,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
             teeth += 1;
         }
     }
-    let earlier = earlier_at(&plan.outline, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
     let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
     let mut axes: Vec<String> = req.axes.iter().map(|h| super::api::handle_text(*h)).collect();
     axes.sort();
@@ -1166,7 +1184,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
         "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",

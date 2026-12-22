@@ -175,7 +175,7 @@ Put a file `<name>.json` in `<config>/OpenCADStudio/open-infra/assemblies/`. On 
 
 ## Junctions (`CIV_JUNCTION`)
 
-Made again on the same axes, a junction or roundabout replaces the earlier one.
+Made again on the same axes, a junction or roundabout replaces the earlier one. A line along a corner on the same layer that may be your own stays, and the message counts it.
 
 Input: a main road and a side road, each an axis with a design profile, and an assembly per road. Without `PROFIELTYPE`, the assembly comes from the road's newest corridor, else `weg`.
 

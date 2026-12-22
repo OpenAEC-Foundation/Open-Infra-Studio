@@ -267,13 +267,16 @@ pub(crate) struct RoadLines {
     kerbs: HashSet<String>,
     corridor: HashSet<Handle>,
     junction_edges: Vec<Corner>,
+    returns: HashSet<Handle>,
     unit: f64,
 }
 
 impl RoadLines {
     pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
         let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
-        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), unit };
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), unit };
+        let mut arcs = Vec::new();
+        let mut loose = Vec::new();
         for e in doc.model_space_entities().filter(|e| counted(e)) {
             let fields = crate::object_data::data(e);
             match road(e, &fields) {
@@ -289,9 +292,15 @@ impl RoadLines {
                 _ => {}
             }
             if fields.contains_key("zijweg") {
-                lines.junction_edges.extend(corner(e));
+                if let Some(c) = corner(e) {
+                    lines.junction_edges.push(c);
+                    arcs.push(e);
+                }
+            } else if fields.is_empty() {
+                loose.push(e);
             }
         }
+        lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
         lines
     }
 
@@ -300,7 +309,7 @@ impl RoadLines {
     }
 
     pub(crate) fn designed(&self, e: &EntityType) -> bool {
-        self.corridor.contains(&e.common().handle) || (crate::object_data::data(e).is_empty() && runs_along(e, &self.junction_edges, 0.001 * self.unit))
+        self.corridor.contains(&e.common().handle) || self.returns.contains(&e.common().handle)
     }
 
     fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
@@ -323,10 +332,35 @@ impl RoadLines {
 
 type Corner = ([f64; 2], [f64; 2], f64);
 
-pub(crate) fn runs_along(e: &EntityType, corners: &[Corner], tolerance: f64) -> bool {
-    let EntityType::Polyline3D(p) = e else { return false };
-    let Some(first) = p.vertices.first().map(|v| v.position) else { return false };
-    corners.iter().any(|(_, start, _)| (start[0] - first.x).hypot(start[1] - first.y) < tolerance)
+pub(crate) struct ReturnLines {
+    pub drawn: HashSet<Handle>,
+    pub origin_unknown: Vec<Handle>,
+}
+
+pub(crate) fn return_lines(arcs: &[&EntityType], loose: &[&EntityType], tolerance: f64) -> ReturnLines {
+    let starts: Vec<(&str, [f64; 2])> = arcs.iter().filter_map(|e| Some((e.common().layer.as_str(), corner(e)?.1))).collect();
+    let mut along: Vec<&EntityType> = loose
+        .iter()
+        .copied()
+        .filter(|e| {
+            let EntityType::Polyline3D(p) = e else { return false };
+            let Some(first) = p.vertices.first().map(|v| v.position) else { return false };
+            starts.iter().any(|(layer, s)| *layer == e.common().layer && (s[0] - first.x).hypot(s[1] - first.y) < tolerance)
+        })
+        .collect();
+    along.sort_by_key(|e| e.common().handle);
+    let mut series: HashMap<u64, &str> = arcs.iter().map(|e| (e.common().handle.value(), e.common().layer.as_str())).collect();
+    let mut found = ReturnLines { drawn: HashSet::new(), origin_unknown: Vec::new() };
+    for e in along {
+        let (handle, layer) = (e.common().handle, e.common().layer.as_str());
+        if series.get(&handle.value().wrapping_sub(1)) == Some(&layer) {
+            series.insert(handle.value(), layer);
+            found.drawn.insert(handle);
+        } else {
+            found.origin_unknown.push(handle);
+        }
+    }
+    found
 }
 
 pub(crate) fn corner(e: &EntityType) -> Option<Corner> {
