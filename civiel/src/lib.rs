@@ -2055,7 +2055,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 if !scripted && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
                     return Ok(());
                 }
-                return Err(tr("geef de andere versie: CIV_COMPARE MET=<tekening.dwg | .dxf | GWSW .ttl>", "give the other version: CIV_COMPARE MET=<drawing.dwg | .dxf | GWSW .ttl>").into());
+                return Err(tr("geef de andere versie: CIV_COMPARE MET=<tekening | GWSW .ttl>", "give the other version: CIV_COMPARE MET=<drawing | GWSW .ttl>").into());
             };
             if id.is_none() && open_infra::ui::open(open_infra::ui::Tab::Compare).is_ok() {
                 open_infra::ui::send(open_infra::ui::UiMsg::Compare { path: std::path::PathBuf::from(&file), draw });

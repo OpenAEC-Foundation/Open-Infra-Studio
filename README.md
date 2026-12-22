@@ -64,7 +64,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 | | |
 |---|---|
 | **Coordinate systems** | every EPSG and ESRI code (about 10,700) with about 2,200 datum transformations, built in, offline |
-| **Service catalogue** | 612 checked public services (430 WMS, 136 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
+| **Service catalogue** | 611 checked public services (430 WMS, 135 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
 | **3D city models** | CityGML 1.0–3.0 and CityJSON 1.x/2.0 import, reprojected and filtered to the project area while reading |
 | **Historical maps** | Topotijdreis (every Dutch topographic map 1815–2014) and HisGIS 1832 cadastral maps, via map tile caches and XYZ tiles |
 | **Map backgrounds** | 5: OpenStreetMap, PDOK BRT (standard and grey), PDOK aerial photo, Sentinel-2 |
@@ -143,7 +143,7 @@ See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](do
 
 The page **Services wereldwijd / Services worldwide** (ribbon button in *Kaarten & data*, command `GIS_SERVICES`) searches one catalogue:
 - the 19 built-in presets;
-- 612 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
+- 611 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
 - your own servers.
 
 What it offers:
@@ -635,9 +635,9 @@ The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, t
 - AHN5 gaps;
 - one IMKL colour.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.52 release tag. `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.52 release tag. `scripts/check_host_api.py` checks that this is a released host and that the rest of the build matches it.
 
-A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
+A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a draft pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. Its text says what to check in the new host before it is marked ready, and shows the failure if the plugins do not build or pass their tests against it. Until it merges, `main` stays on its own host and can still release for it. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 

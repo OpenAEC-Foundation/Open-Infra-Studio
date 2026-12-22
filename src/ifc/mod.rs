@@ -269,7 +269,6 @@ fn plain(s: &str) -> String {
 }
 
 fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
-    use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment as H;
     let p = |v: &ocs_plugin_api::host::codec::Vector3| fr.p(v.x, v.y, v.z);
     let or_line = |g: Result<Geo, &'static str>, verts: Vec<[f64; 3]>| match g {
         Err(_) if verts.len() >= 2 => polyline(verts, false),
@@ -349,15 +348,11 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
             Ok(Geo::Point([x, y], height))
         }
         EntityType::Text(t) => {
-            let at = match (t.horizontal_alignment, t.alignment_point) {
-                (H::Left, _) | (_, None) => t.insertion_point,
-                (_, Some(a)) => a,
-            };
             let value = t.value.trim().to_string();
             if value.is_empty() {
                 return Err("lege tekst");
             }
-            Ok(Geo::Text { at: p(&at), value, rotation: t.rotation })
+            Ok(Geo::Text { at: p(&crate::emit::text_anchor(t)), value, rotation: t.rotation })
         }
         EntityType::MText(t) => {
             let value = plain(&t.value);
