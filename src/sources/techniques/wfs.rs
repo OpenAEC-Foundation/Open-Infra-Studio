@@ -56,6 +56,7 @@ struct Features<'a> {
     server: &'a Server<'a>,
     version: String,
     type_name: String,
+    stored: Option<String>,
     answer: Frame,
     area_north_first: bool,
     format: Option<String>,
@@ -618,6 +619,7 @@ impl Technique for Reader {
             server,
             version: version.clone(),
             type_name: t.name.clone(),
+            stored: t.crs.first().map(|c| crs::normalize(c)),
             answer: Frame { srs, code: code.clone(), north_first: table },
             area_north_first: table,
             format: geojson_format(&formats),
@@ -647,6 +649,10 @@ impl Technique for Reader {
 impl Session for Features<'_> {
     fn crs(&self) -> &str {
         &self.answer.code
+    }
+
+    fn stored(&self) -> Option<&str> {
+        self.stored.as_deref()
     }
 
     fn north_first(&self) -> bool {
