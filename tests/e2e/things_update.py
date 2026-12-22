@@ -561,6 +561,50 @@ def a_property_taken_while_the_shape_stays(root):
         replay.close()
 
 
+def table_count(send):
+    said = localized("things counted from the drawing", "objecten geteld uit de tekening")
+    counts = [int(t.split()[0]) for e in drawn(send, all_handles(send)) if e["layer"] == "QUANTITIES" for t in [str(e.get("text") or e.get("value") or "")] if said in t]
+    assert len(counts) == 1, counts
+    return counts[0]
+
+
+def trees_counted(command, label):
+    return len({s for r in rows_of(command("GIS_THINGS_QUANTITIES", label, part="things"), "tree") for s in r["sources"]})
+
+
+def a_drawn_table_counts_a_tree_gone_at_the_source(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        recorded = json.loads((FORMS / "lyon-trees.json").read_text())
+        served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        form = promised(recorded, identity="stable_across_deliveries", complete="yes")
+        path = replay.form(form, "lyon", Ogc(served, form["request_crs"]), root / "forms")
+        with drawing(root) as (send, command):
+            command(AREAS["lyon-trees"]["site"], "site", part=None)
+            place(command, path)
+            trees = originals_by_source(inspect_things(command, "placed"))
+            gone = sorted(trees)[0]
+            x, y = center(send, trees[gone])
+            command(f"GIS_THINGS_SECTION LINE={xy([x - 12, y])};{xy([x + 12, y])} WIDTH=2", "section", part="things")
+            command(f"GIS_THINGS_QUANTITIES AT={x + 200},{y} SCALE=100", "table", part="things")
+            before = table_count(send)
+            fewer = copy.deepcopy(served)
+            fewer["features"] = [f for f in fewer["features"] if str(f["properties"]["identifiant"]) != gone]
+            replay.sources["lyon"] = Ogc(fewer, form["request_crs"])
+            looked = command("GIS_UPDATE", "look", part="things", wait=120)
+            assert looked["gone"] == 1 and looked["changed"] == 0, looked["says"]
+            command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+            taken = table_count(send)
+            run_on(send, None, "U")
+            undone = table_count(send)
+            run_on(send, None, "REDO")
+            assert (taken, undone, table_count(send)) == (before - 1, before, before - 1) and taken == trees_counted(command, "now"), ("the drawn table counts the tree gone, also after undo and redo", taken, undone, before)
+    finally:
+        replay.close()
+
+
 class ByLayer(Arcgis):
     def __init__(self, layers):
         self.layers = layers
@@ -628,7 +672,8 @@ def pipe_links_updated_from_the_source(root):
 
 
 SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
-             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source)
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
+             a_drawn_table_counts_a_tree_gone_at_the_source)
 
 
 if __name__ == "__main__":

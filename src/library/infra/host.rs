@@ -10,8 +10,7 @@ use crate::{
 };
 use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
 use ocs_plugin_api::host::codec::entities::{
-    BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType, Text,
-    TextHorizontalAlignment, TextVerticalAlignment,
+    BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType,
 };
 use ocs_plugin_api::host::codec::types::Transform;
 use ocs_plugin_api::host::codec::{
@@ -881,12 +880,6 @@ pub fn inspect(
     Ok(objects)
 }
 
-fn anchor(text: &Text) -> Vector3 {
-    let from_the_left_baseline = (text.horizontal_alignment, text.vertical_alignment)
-        == (TextHorizontalAlignment::Left, TextVerticalAlignment::Baseline);
-    text.alignment_point.filter(|_| !from_the_left_baseline).unwrap_or(text.insertion_point)
-}
-
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
     if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
         if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
@@ -897,7 +890,7 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
         (EntityType::Text(a), EntityType::Text(b)) => {
             a.value == b.value
                 && (a.horizontal_alignment, a.vertical_alignment) == (b.horizontal_alignment, b.vertical_alignment)
-                && anchor(a) == anchor(b)
+                && (crate::emit::text_anchor(a) - crate::emit::text_anchor(b)).length() <= units / 1000.
                 && a.rotation == b.rotation
                 && a.height == b.height
         }

@@ -3042,6 +3042,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-infra-gis"
+version = "2026.52.0"
+dependencies = [
+ "open-infra",
+]
+
+[[package]]
 name = "opencaddocument"
 version = "0.1.0"
 source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=d3f38625c2c33f0af751a4c9bf0a58aee2540676#d3f38625c2c33f0af751a4c9bf0a58aee2540676"

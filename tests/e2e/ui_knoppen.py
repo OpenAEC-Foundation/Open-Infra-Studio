@@ -7,7 +7,7 @@ on the accessibility bus (AT-SPI). The script runs Open CAD Studio in its own
 D-Bus session, with its own accessibility bus and its own config folder, so
 your desktop settings and your installed plugins stay as they are:
 
-    CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra --features ui-test
+    CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra-gis --features ui-test
     CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra-civiel --features ui-test
     python3 tests/e2e/ui_knoppen.py [--ocs <AppImage>] [--venster gis|civiel] [--pagina <naam>]
 

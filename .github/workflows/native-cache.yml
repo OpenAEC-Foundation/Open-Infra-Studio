@@ -10,6 +10,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "civiel/Cargo.toml"
+      - "gis/Cargo.toml"
       - ".github/workflows/release.yml"
       - ".github/workflows/native-cache.yml"
 
@@ -41,7 +42,7 @@ jobs:
           cache-bin: false
       - run: cargo test --lib --locked -p open-infra
         if: steps.cache.outputs.cache-hit != 'true'
-      - run: cargo build --release --locked -p open-infra
+      - run: cargo build --release --locked -p open-infra-gis
         if: steps.cache.outputs.cache-hit != 'true'
       - run: cargo build --release --locked -p open-infra-civiel
         if: steps.cache.outputs.cache-hit != 'true'

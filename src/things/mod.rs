@@ -290,7 +290,7 @@ pub(crate) fn write(tab: u64, prepared: place::Prepared) -> Result<Json, String>
     };
     let label = tr("Open Infra: weergave bijwerken", "Open Infra: update view");
     let due = drawn.iter().map(|(id, _)| *id).collect();
-    report["followed"] = json!(bridge::as_one_step(label, || follow::redraw_written(label, None, &due, fresh))?);
+    bridge::as_one_step(label, || follow::redraw_written(label, None, &due, fresh)).note(&mut report);
     let mut index = INDEX.lock().unwrap();
     let index = index.entry(tab).or_default();
     for (id, handles) in drawn {
