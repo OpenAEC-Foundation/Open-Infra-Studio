@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -607,29 +607,29 @@ impl Described {
 }
 
 fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
-    let mut same_record: HashMap<&str, VecDeque<usize>> = HashMap::new();
-    for (o, what) in old.iter().enumerate() {
-        same_record.entry(&what.record).or_default().push_back(o);
-    }
+    let mut old_free = vec![true; old.len()];
+    let mut new_free = vec![true; new.len()];
     let mut out = Vec::new();
-    let mut changed = Vec::new();
-    for (n, what) in new.iter().enumerate() {
-        match same_record.get_mut(what.record.as_str()).and_then(VecDeque::pop_front) {
-            Some(o) => out.push((n, o)),
-            None => changed.push(n),
+    for n in 0..new.len() {
+        if let Some(o) = (0..old.len()).find(|&o| old_free[o] && old[o].record == new[n].record) {
+            old_free[o] = false;
+            new_free[n] = false;
+            out.push((n, o));
         }
     }
-    let mut same_name: HashMap<&str, (Vec<usize>, Vec<usize>)> = HashMap::new();
-    for o in same_record.into_values().flatten() {
-        same_name.entry(&old[o].name).or_default().0.push(o);
+    for n in 0..new.len() {
+        if !new_free[n] {
+            continue;
+        }
+        let name = &new[n].name;
+        let olds: Vec<usize> = (0..old.len()).filter(|&o| old_free[o] && old[o].name == *name).collect();
+        let news = (0..new.len()).filter(|&m| new_free[m] && new[m].name == *name).count();
+        if let ([o], 1) = (olds.as_slice(), news) {
+            old_free[*o] = false;
+            new_free[n] = false;
+            out.push((n, *o));
+        }
     }
-    for &n in &changed {
-        same_name.entry(&new[n].name).or_default().1.push(n);
-    }
-    out.extend(changed.into_iter().filter_map(|n| match &same_name[new[n].name.as_str()] {
-        (olds, news) if olds.len() == 1 && news.len() == 1 => Some((n, olds[0])),
-        _ => None,
-    }));
     out
 }
 
@@ -697,10 +697,9 @@ impl Retiring {
         LINEAGE.with(|l| {
             let mut l = l.borrow_mut();
             let Some(l) = l.as_mut() else { return };
-            let retired: std::collections::HashSet<Uuid> = l.retired.iter().map(|r| r.id).collect();
             let mut objects: BTreeMap<Uuid, (u32, Option<String>, Described)> = BTreeMap::new();
             for (h, id, part, source, what) in self.0 {
-                if removed.contains(&h) && !l.taken.contains(&id) && !retired.contains(&id) {
+                if removed.contains(&h) && !l.taken.contains(&id) && !l.retired.iter().any(|r| r.id == id) {
                     match objects.get(&id) {
                         Some((p, ..)) if *p <= part => {}
                         _ => {
