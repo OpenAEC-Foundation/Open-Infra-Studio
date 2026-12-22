@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import json
 import re
 from pathlib import Path
@@ -10,6 +11,8 @@ import urllib.request
 HOST = 'HakanSeven12/OpenCADStudio'
 CODEC = ('opencaddocument', 'acadrust', 'serde-reflection')
 BINARY = '-windows-x86_64-portable.exe'
+TYPE_NAMES = 'crates/ocs_model/src/entities/names.rs'
+QUERIED = re.compile(r'"type": "([A-Z0-9_]+)"|for \(?kind\b.*')
 VERSION_INFO = re.compile(rb'\{"acadrust_source":"[^"]*"[^{}]{0,800}?"rustc_version":"([^"]+)"[^{}]{0,200}\}')
 
 
@@ -47,6 +50,14 @@ def check(root, revision, host_lock, api_version, rustc):
             raise ValueError(f'Cargo.lock: {name} differs from released host')
 
 
+def check_types(root, host_names):
+    for path in sorted((root / 'src').rglob('*.rs')):
+        for query in QUERIED.finditer(path.read_text()):
+            for name in [query[1]] if query[1] else re.findall(r'"([A-Z0-9_]+)"', query[0]):
+                if name not in host_names:
+                    raise ValueError(f'{path.relative_to(root)}: the host has no entity type {name}')
+
+
 def version_info(chunks):
     tail = b''
     for chunk in chunks:
@@ -63,8 +74,12 @@ def host_rustc(release):
         return version_info(iter(lambda: response.read(1 << 20), b''))['rustc_version']
 
 
+def host_types(ref):
+    source = gh(f'contents/{TYPE_NAMES}?ref={ref}')['content']
+    return set(re.findall(r'=> "([A-Z0-9_]+)"', base64.b64decode(source).decode()))
+
+
 def host_at(ref):
-    import base64
     revision = gh(f'commits/{ref}')['sha']
     content = gh(f'contents/Cargo.lock?ref={revision}')['content']
     host_lock = tomllib.loads(base64.b64decode(content).decode())
@@ -84,6 +99,7 @@ def main():
     host = latest_host()
     rustc = host_rustc(host['release'])
     check(root, host['revision'], host['host_lock'], host['api_version'], rustc)
+    check_types(root, host_types(host['revision']))
     print(f"Both plugins match {host['release']} ({host['revision']}), including locked codec sources and {rustc}")
 
 if __name__ == '__main__':

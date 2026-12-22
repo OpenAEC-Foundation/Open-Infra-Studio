@@ -3758,7 +3758,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
     }
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
-        let before: HashSet<Handle> = point_clouds()?.iter().map(|e| e.common().handle).collect();
+        let before: HashSet<Handle> = point_clouds(layer)?.iter().map(|e| e.common().handle).collect();
         with_import_layers(label, Some(group), |layers| crediting(credit, || {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
@@ -3800,7 +3800,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
                 }
             }
             restore?;
-            let Some(mut cloud) = point_clouds()?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
+            let Some(mut cloud) = point_clouds(layer)?.into_iter().find(|e| !before.contains(&e.common().handle)) else {
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
             if !at_world_origin(&mut cloud) {
@@ -3819,16 +3819,16 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             Ok(())
         }))
         .map_err(|message| {
-            let left_output = point_clouds().map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
+            let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }
         })
     })
 }
 
-fn point_clouds() -> Result<Vec<EntityType>, String> {
+fn point_clouds(layer: &str) -> Result<Vec<EntityType>, String> {
     use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 
-    let found = query(serde_json::json!({"type": "ACDBPOINTCLOUDEX"}))?;
+    let found = query(serde_json::json!({"layer": layer}))?;
     Ok(found
         .into_iter()
         .filter(|e| matches!(e, EntityType::Extended(x) if matches!(x.data, ExtendedEntityData::PointCloudEx(_))))
@@ -4043,7 +4043,7 @@ mod tests {
                     PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
                     PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::new(1))),
                     PluginRequest::QueryEntities { query } => {
-                        assert!(query.contains(r#""type":"ACDBPOINTCLOUDEX""#), "{query}");
+                        assert!(query.contains(r#""layer":"GIS-AHN5 PUNTENWOLK""#), "{query}");
                         let entities = self.clouds.lock().unwrap().clone();
                         PluginResponse::EntityPage(Ok(EntityPage { count: entities.len() as u64, entities, next_offset: None }))
                     }
@@ -4698,7 +4698,6 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     });
                     let entities: Vec<EntityType> = match (query["layer"].as_str(), query["type"].as_str()) {
                         (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
-                        (None, Some("ACDBPOINTCLOUDEX")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Extended(_))).cloned().collect(),
                         (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
                         (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
