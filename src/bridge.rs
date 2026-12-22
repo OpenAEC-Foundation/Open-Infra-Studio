@@ -54,7 +54,11 @@ fn leaves_drawing_alone(req: &PluginRequest) -> bool {
             | Q::GetSelection | Q::SetSelection { .. } | Q::ReadXRecord { .. } | Q::ListXRecords { .. } | Q::GetEntitiesBatch { .. }
             | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
             | Q::TogglePanel { .. } | Q::PanelSnapshot { .. } | Q::SetStatusText { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
-    )
+    ) || matches!(req, Q::UpdateEntitiesTransaction { entities, .. } if never_written(entities))
+}
+
+fn never_written(entities: &[EntityType]) -> bool {
+    entities.last().is_some_and(|e| e.common().handle.is_null())
 }
 
 impl PluginRequestSender for DrawingSender {
@@ -347,6 +351,21 @@ fn into_model_space(t: &Target) -> Result<Option<String>, String> {
         }
         None => sheet,
     }))
+}
+
+pub(crate) fn learn_model_space() {
+    let Some(t) = target() else { return };
+    forget_the_sheet_after_a_pause();
+    if SHEET.with(|s| s.borrow().as_ref().is_none_or(|s| s.chosen || s.in_model_space)) {
+        return;
+    }
+    if sheet_in_paper_space(&t).is_none() {
+        SHEET.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
+                state.in_model_space = true;
+            }
+        });
+    }
 }
 
 pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
@@ -2153,6 +2172,10 @@ thread_local! {
     static STEP_LOCK: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(crate) fn open_step(label: &str) -> Result<(), String> {
+    with_import_undo(label, || Ok(()))
+}
+
 pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
     if COMMAND_STEP.with(|s| s.borrow().is_some()) || IMPORT_UNDO_OPEN.get() {
         return f();
@@ -2294,6 +2317,70 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
         }
         update(label, entities)
     })
+}
+
+enum Probe {
+    Locked,
+    Open,
+    Unsure,
+}
+
+fn probe(witnesses: &[EntityType]) -> Result<Probe, String> {
+    let Some(mut nowhere) = witnesses.first().cloned() else { return Ok(Probe::Open) };
+    nowhere.common_mut().handle = Handle::NULL;
+    let asked = witnesses.iter().cloned().chain([nowhere]).collect();
+    match request(PluginRequest::UpdateEntitiesTransaction { label: "Open Infra".into(), entities: asked })? {
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.ends_with("is on a locked layer") => Ok(Probe::Locked),
+        PluginResponse::EntityTransactionResult(Err(refused)) if refused.starts_with("null or duplicate entity handle") => Ok(Probe::Open),
+        PluginResponse::EntityTransactionResult(_) => Ok(Probe::Unsure),
+        other => Err(format!("UpdateEntitiesTransaction: {other:?}")),
+    }
+}
+
+pub(crate) fn witness_of(layer: &str) -> Result<Option<EntityType>, String> {
+    if !layer_exists(layer) {
+        return Ok(None);
+    }
+    Ok(query_page(&serde_json::json!({"layer": layer, "limit": 1}))?.entities.into_iter().find(|e| !matches!(e, EntityType::AttributeEntity(_))))
+}
+
+#[derive(Default)]
+pub(crate) struct Probed {
+    pub(crate) locked: Vec<EntityType>,
+    pub(crate) unsure: Vec<String>,
+}
+
+pub(crate) fn hand_locked<'a>(there: impl IntoIterator<Item = &'a EntityType>) -> Result<Probed, String> {
+    let mut on: BTreeMap<String, EntityType> = BTreeMap::new();
+    for e in there.into_iter().filter(|e| !e.common().handle.is_null() && !matches!(e, EntityType::AttributeEntity(_))) {
+        on.entry(normalize_name(&e.common().layer)).or_insert_with(|| e.clone());
+    }
+    let witnesses: Vec<EntityType> = on.into_values().collect();
+    let mut probed = Probed::default();
+    if matches!(probe(&witnesses)?, Probe::Open) {
+        return Ok(probed);
+    }
+    let ours = locked_by_imports();
+    for e in witnesses.into_iter().filter(|e| !ours.contains(&normalize_name(&e.common().layer))) {
+        match probe(std::slice::from_ref(&e))? {
+            Probe::Locked => probed.locked.push(e),
+            Probe::Unsure => probed.unsure.push(e.common().layer.clone()),
+            Probe::Open => {}
+        }
+    }
+    Ok(probed)
+}
+
+pub(crate) fn layer_names(witnesses: &[EntityType]) -> String {
+    witnesses.iter().map(|e| e.common().layer.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn unlock_and_repeat(names: &str) -> String {
+    crate::lang::tr_format!(
+        "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
+        "Layer {} is locked: unlock it and give the command again.",
+        names
+    )
 }
 
 pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
@@ -2563,11 +2650,7 @@ impl ImportLayers {
 
     fn locked_by_hand(&self) -> String {
         let names: Vec<&str> = self.kept_locked.values().map(String::as_str).collect();
-        crate::lang::tr_format!(
-            "Laag {} is vergrendeld: ontgrendel hem en geef het commando opnieuw.",
-            "Layer {} is locked: unlock it and give the command again.",
-            names.join(", ")
-        )
+        unlock_and_repeat(&names.join(", "))
     }
 }
 

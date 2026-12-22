@@ -394,6 +394,9 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
+    if let Some(late) = report["views_follow"].as_str() {
+        lines.push((TextStyle::Warning, format!("{late}.")));
+    }
     if let Some(says) = report["levels_conflict"]["says"].as_str().filter(|s| !s.is_empty()) {
         lines.push((TextStyle::Warning, format!("{says}.")));
     }
