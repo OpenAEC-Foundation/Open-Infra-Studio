@@ -64,7 +64,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 | | |
 |---|---|
 | **Coordinate systems** | every EPSG and ESRI code (about 10,700) with about 2,200 datum transformations, built in, offline |
-| **Service catalogue** | 612 checked public services (430 WMS, 136 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
+| **Service catalogue** | 611 checked public services (430 WMS, 135 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
 | **3D city models** | CityGML 1.0–3.0 and CityJSON 1.x/2.0 import, reprojected and filtered to the project area while reading |
 | **Historical maps** | Topotijdreis (every Dutch topographic map 1815–2014) and HisGIS 1832 cadastral maps, via map tile caches and XYZ tiles |
 | **Map backgrounds** | 5: OpenStreetMap, PDOK BRT (standard and grey), PDOK aerial photo, Sentinel-2 |
@@ -143,7 +143,7 @@ See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](do
 
 The page **Services wereldwijd / Services worldwide** (ribbon button in *Kaarten & data*, command `GIS_SERVICES`) searches one catalogue:
 - the 19 built-in presets;
-- 612 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
+- 611 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
 - your own servers.
 
 What it offers:
