@@ -1715,7 +1715,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 None => open_infra::gis::bag3d::Lod::L22,
             };
             let max = args.f64("MAX")?.map(|m| m as usize).unwrap_or(25_000);
-            job(host, "3D BAG", id, move |p| civiel::model3d::bag3d(&o, lod, max, real, windows, p));
+            let wanted = civiel::model3d::Buildings { lod, max, style: real, with_windows: windows };
+            job(host, "3D BAG", id, move |p| civiel::model3d::bag3d(&o, wanted, p));
         }
         "CIV_SEE_THROUGH" => {
             let off = args.words.iter().any(|w| w.eq_ignore_ascii_case("UIT") || w.eq_ignore_ascii_case("OFF"));
@@ -1759,7 +1760,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 None => civiel::model3d::default_groups().into_iter().map(str::to_string).collect(),
             };
             let panden = !matches!(args.str("PANDEN").map(|s| s.to_ascii_lowercase()).as_deref(), Some("nee" | "no" | "0" | "false"));
-            job(host, "BGT naar 3D", id, move |p| civiel::model3d::bgt3d(&o, &groups, panden, real, p));
+            job(host, "BGT naar 3D", id, move |p| civiel::model3d::bgt3d(&o, &civiel::model3d::Bgt3d::of(&groups, panden, real)?, p));
         }
         "CIV_3DMODEL" => {
             let o = opt(&["LOD", "MAX", "KLEUR", "STIJL", "RAMEN"])?;
@@ -1771,12 +1772,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             };
             let max = args.f64("MAX")?.map(|m| m as usize).unwrap_or(25_000);
             let cell = args.f64("CEL")?;
+            let buildings = civiel::model3d::Buildings { lod, max, style: real, with_windows: windows };
             job(host, "3D-model", id, move |p| {
-                let mut parts = vec![civiel::model3d::photo_terrain(&o, cell, None, p)?];
                 let groups: Vec<String> = civiel::model3d::default_groups().into_iter().map(str::to_string).collect();
-                parts.push(civiel::model3d::bgt3d(&o, &groups, false, real != civiel::model3d::BagStyle::Nlcs, p)?);
-                parts.push(civiel::model3d::bag3d(&o, lod, max, real, windows, p)?);
-                Ok(parts.join(" | "))
+                let bgt = civiel::model3d::Bgt3d::of(&groups, false, real != civiel::model3d::BagStyle::Nlcs)?;
+                civiel::model3d::everything(&o, cell, bgt, buildings, p)
             });
         }
         "CIV_CODES_APPLY" => {

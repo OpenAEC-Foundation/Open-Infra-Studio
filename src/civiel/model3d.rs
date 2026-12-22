@@ -109,6 +109,11 @@ impl MeshBuilder {
     }
 }
 
+fn ahead<T: Send + 'static>(fetch: impl FnOnce() -> Result<T, String> + Send + 'static) -> impl FnOnce() -> Result<T, String> {
+    let running = std::thread::spawn(crate::bridge::carried(fetch));
+    move || running.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 fn rd_to_drawing(ctx: &Ctx) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let to = crate::gis::vector::data_to_site(&site, "EPSG:28992", &[])?;
@@ -269,19 +274,40 @@ fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut M
     made
 }
 
-pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, with_windows: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+#[derive(Clone, Copy)]
+pub struct Buildings {
+    pub lod: Lod,
+    pub max: usize,
+    pub style: BagStyle,
+    pub with_windows: bool,
+}
+
+type FoundBuildings = (Vec<bag3d::Building>, bool);
+type RoofPhoto = Option<(image::RgbaImage, f64)>;
+
+fn roof_photo(bbox: [f64; 4], style: BagStyle) -> Result<RoofPhoto, String> {
+    (style == BagStyle::Mooi).then(|| crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, &|_| {})).transpose()
+}
+
+pub fn bag3d(opt: &super::CivielOptions, wanted: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bbox = project_rd_bbox(&ctx)?;
-    let (buildings, cut) = bag3d::fetch(bbox, lod, max, progress)?;
+    let photo = ahead(move || roof_photo(bbox, wanted.style));
+    let found = bag3d::fetch(bbox, wanted.lod, wanted.max, progress)?;
+    draw_bag3d(&ctx, bbox, wanted, found, photo, progress)
+}
+
+fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): FoundBuildings, photo: impl FnOnce() -> Result<RoofPhoto, String>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
         return Err("3D BAG: geen panden in het projectgebied (alleen Nederland)".into());
     }
-    let photo = if style == BagStyle::Mooi { Some(crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, progress)?) } else { None };
+    let photo = photo()?;
     progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
-    let to = rd_to_drawing(&ctx)?;
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
-    let roofs = spec(&ctx, "OG", "BEBOUWING")?;
-    let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
+    let roofs = spec(ctx, "OG", "BEBOUWING")?;
+    let walls = spec(ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let mut out = Out::default();
     let (mut faces, mut panes) = (0, 0);
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
@@ -450,14 +476,21 @@ fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
     (q(rgb[0], 8), q(rgb[1], 8), q(rgb[2], 6))
 }
 
-pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+struct PhotoGround {
+    bron: super::Hoogtebron,
+    foto: crate::gis::foto::Photo,
+    grid: crate::gis::terrain::Grid,
+    photo: image::RgbaImage,
+    px: f64,
+}
+
+fn photo_ground(ctx: &Ctx, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<PhotoGround, String> {
     use crate::gis::foto::Photo;
     use crate::lang::tr;
-    let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.as_ref().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let foto = Photo::choose(photo, site.lon, site.lat)?;
-    let bron = super::hoogtebron(&ctx)?;
-    let b = bron.src.bbox(&site)?;
+    let bron = super::hoogtebron(ctx)?;
+    let b = bron.src.bbox(site)?;
     let cell = cell.unwrap_or(if bron.src.fine() { 2.0 } else { 10.0 }).max(bron.src.native_cell());
     let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
     if cells > 400_000.0 {
@@ -468,6 +501,19 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
     fill_gaps(&mut grid.z, grid.w, grid.h);
     let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
+    Ok(PhotoGround { bron, foto, grid, photo, px })
+}
+
+pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let ground = photo_ground(&ctx, cell, photo, progress)?;
+    draw_photo_terrain(&ctx, ground, progress)
+}
+
+fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String)) -> Result<String, String> {
+    use crate::lang::tr;
+    let PhotoGround { bron, foto, grid, photo, px } = ground;
+    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
     let to_site = crate::gis::vector::data_to_site(&site, &bron.src.crs, &[])?;
     let f = ctx.f;
@@ -501,7 +547,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
             buckets.entry(quantize(rgb)).or_default().quad(a, bq, cq, d);
         }
     }
-    let layer = spec(&ctx, "OG", "DTM")?;
+    let layer = spec(ctx, "OG", "DTM")?;
     let d = record(&[("bron", format!("{} + {}", bron.label(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
     let mut out = Out::default();
     let mut quads = 0;
@@ -828,24 +874,78 @@ pub fn default_groups() -> Vec<&'static str> {
     crate::gis::bgt::GROUPS.iter().filter(|g| g.id != "labels" && g.id != "kruinlijnen").map(|g| g.id).collect()
 }
 
-pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool, realistic: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+pub struct Bgt3d {
+    collections: Vec<&'static str>,
+    with_buildings: bool,
+    realistic: bool,
+}
+
+type Collections = Vec<(String, Vec<Feature>)>;
+
+impl Bgt3d {
+    pub fn of(groups: &[String], with_buildings: bool, realistic: bool) -> Result<Bgt3d, String> {
+        let collections: Vec<&'static str> = crate::gis::bgt::GROUPS
+            .iter()
+            .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
+            .flat_map(|g| g.collections.iter().copied())
+            .filter(|c| !crate::gis::bgt::is_label(c))
+            .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
+            .collect();
+        if collections.is_empty() {
+            return Err(format!("geen BGT-groepen gekozen; kies uit {}", default_groups().join(", ")));
+        }
+        Ok(Bgt3d { collections, with_buildings, realistic })
+    }
+
+    fn stands_out(&self) -> bool {
+        self.collections.iter().any(|c| matches!(shape_of(c), Shape::Deck | Shape::Extruded))
+    }
+}
+
+fn heights_of_project(opt: &super::CivielOptions, with_surface: bool) -> Result<super::Hoogtebron, String> {
+    let mut bron = super::hoogtebron(&Ctx::new(opt)?)?;
+    bron.load_project(with_surface);
+    Ok(bron)
+}
+
+pub fn bgt3d(opt: &super::CivielOptions, wanted: &Bgt3d, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in")?;
-    let collections: Vec<&str> = crate::gis::bgt::GROUPS
-        .iter()
-        .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
-        .flat_map(|g| g.collections.iter().copied())
-        .filter(|c| !crate::gis::bgt::is_label(c))
-        .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
-        .collect();
-    if collections.is_empty() {
-        return Err(format!("geen BGT-groepen gekozen; kies uit {}", default_groups().join(", ")));
-    }
-    let data = crate::gis::bgt::fetch(&site, &collections, progress)?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), wanted.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let data = crate::gis::bgt::fetch(&site, &wanted.collections, progress)?;
+    draw_bgt3d(&ctx, wanted, data, heights()?, progress)
+}
+
+pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, buildings: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let bbox = project_rd_bbox(&ctx)?;
+    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in")?;
+    let collections = bgt.collections.clone();
+    let objects = ahead(move || crate::gis::bgt::fetch(&site, &collections, &|_| {}));
+    let found = ahead(move || bag3d::fetch(bbox, buildings.lod, buildings.max, &|_| {}));
+    let ground = photo_ground(&ctx, cell, None, progress)?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), bgt.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let mut parts = vec![draw_photo_terrain(&ctx, ground, progress)?];
+    let (objects, heights) = (objects()?, heights()?);
+    let photo = ahead(move || roof_photo(bbox, buildings.style));
+    parts.push(draw_bgt3d(&ctx, &bgt, objects, heights, progress)?);
+    parts.push(draw_bag3d(&ctx, bbox, buildings, found()?, photo, progress)?);
+    Ok(parts.join(" | "))
+}
+
+fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoogtebron, progress: &dyn Fn(String)) -> Result<String, String> {
+    let &Bgt3d { with_buildings, realistic, .. } = wanted;
+    let site = ctx.site.as_ref().ok_or("stel eerst de projectlocatie in")?;
+    let opt = &ctx.opt;
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
     progress(format!("BGT in 3D: {total} objecten…"));
-    let mut bron = super::hoogtebron(&ctx)?;
-    let to = rd_to_drawing(&ctx)?;
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
     let k = ctx.k;
     let area = site.drawing_rect(f);

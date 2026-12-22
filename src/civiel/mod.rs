@@ -464,6 +464,31 @@ impl Hoogtebron {
         }
     }
 
+    pub(crate) fn load_project(&mut self, with_surface: bool) {
+        const APART: f64 = 200.0;
+        let [west, south, east, north] = self.site.bbox();
+        let apart = APART / self.site.drawing_metres_per_unit();
+        let along = |from: f64, to: f64| {
+            let steps = ((to - from) / apart).ceil().max(1.0) as usize;
+            (0..=steps).map(move |i| from + (to - from) * i as f64 / steps as f64)
+        };
+        let spots: Vec<XY> = along(south, north)
+            .flat_map(|y| along(west, east).map(move |x| [x, y]))
+            .filter_map(|p| self.in_src(self.site.to_drawing(p, self.f)))
+            .collect();
+        let load = &|heights: &mut crate::gis::terrain::Sampler| {
+            for [x, y] in &spots {
+                heights.height(*x, *y);
+            }
+        };
+        std::thread::scope(|threads| {
+            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
+                threads.spawn(move || load(surface));
+            }
+            load(&mut self.ground);
+        });
+    }
+
     pub fn grid(&self, bbox_rd: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<crate::gis::terrain::Grid, String> {
         self.src.fetch_in("EPSG:28992", bbox_rd, cell, progress)
     }
