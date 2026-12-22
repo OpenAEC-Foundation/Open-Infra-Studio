@@ -175,35 +175,42 @@ pub fn inside(p: XY, r: Rect) -> bool {
     p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
 }
 
+pub(crate) fn span_inside(a: XY, b: XY, r: Rect) -> Option<(f64, f64)> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, a[0] - r[0]), (dx, r[2] - a[0]), (-dy, a[1] - r[1]), (dy, r[3] - a[1])] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = q / p;
+        if p < 0.0 {
+            if t > t1 {
+                return None;
+            }
+            t0 = t0.max(t);
+        } else {
+            if t < t0 {
+                return None;
+            }
+            t1 = t1.min(t);
+        }
+    }
+    Some((t0, t1))
+}
+
 pub fn clip_line(pts: &[XY], r: Rect) -> Vec<Vec<XY>> {
     let mut out = Vec::new();
     let mut cur: Vec<XY> = Vec::new();
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        let mut visible = true;
-        for (p, q) in [(-dx, a[0] - r[0]), (dx, r[2] - a[0]), (-dy, a[1] - r[1]), (dy, r[3] - a[1])] {
-            if p == 0.0 {
-                if q < 0.0 {
-                    visible = false;
-                    break;
-                }
-                continue;
-            }
-            let t = q / p;
-            if p < 0.0 {
-                if t > t1 { visible = false; break; }
-                t0 = t0.max(t);
-            } else {
-                if t < t0 { visible = false; break; }
-                t1 = t1.min(t);
-            }
-        }
-        if !visible {
+        let Some((t0, t1)) = span_inside(a, b, r) else {
             if cur.len() > 1 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
             continue;
-        }
+        };
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let s = [a[0] + t0 * dx, a[1] + t0 * dy];
         let e = [a[0] + t1 * dx, a[1] + t1 * dy];
         if cur.is_empty() {
@@ -253,7 +260,7 @@ pub fn clip_ring(pts: &[XY], r: Rect) -> Vec<XY> {
     ring
 }
 
-fn signed_area(r: &[XY]) -> f64 {
+pub(crate) fn signed_area(r: &[XY]) -> f64 {
     let o = r[0];
     (0..r.len())
         .map(|i| {

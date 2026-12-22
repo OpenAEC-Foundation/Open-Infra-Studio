@@ -3826,7 +3826,7 @@ impl App {
                             if !(url.contains("{z}") && url.contains("{x}") && url.contains("{y}")) {
                                 return Err(tr("tegel-URL moet {z}, {x} en {y} bevatten", "tile URL must contain {z}, {x} and {y}").into());
                             }
-                            crate::gis::http::get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| "Tegelserver".to_string())
+                            crate::gis::http::Caller::ANONYMOUS.get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| "Tegelserver".to_string()).map_err(String::from)
                         }
                     }));
                 }

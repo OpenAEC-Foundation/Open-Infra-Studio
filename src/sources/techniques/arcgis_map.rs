@@ -4,10 +4,11 @@ use serde_json::Value as Json;
 use crate::gis::crs::Placement;
 use crate::gis::raster::{self, Options, PlacedImage};
 use crate::gis::site::Site;
-use crate::gis::{arcgis, http};
+use crate::gis::http::{self, Caller};
+use crate::gis::arcgis;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::image::{Asked, Pictured, Pictures};
+use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 
 pub struct Reader;
 
@@ -46,9 +47,9 @@ fn epsg(code: &str) -> Result<String, String> {
     if digits.is_empty() { Err(format!("{code} · {}", tr("geen EPSG-code", "no EPSG code"))) } else { Ok(digits) }
 }
 
-pub(crate) fn place(placement: &Placement, site: &Site, base: &str, json: &Json, layers: &[String], opt: &Options, out_dir: &std::path::Path, progress: &dyn Fn(String)) -> Result<Vec<PlacedImage>, String> {
+pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &str, json: &Json, layers: &[String], opt: &Options, out_dir: &std::path::Path, progress: &dyn Fn(String)) -> Result<Pictured, Fault> {
     if layers.iter().all(|l| l == WHOLE) && cached(json) {
-        return raster::import_tiles(placement, site, arcgis::grid_of(base, json)?, opt, base, out_dir, progress);
+        return Ok(raster::import_tiles(caller, placement, site, arcgis::grid_of(base, json)?, opt, base, out_dir, progress)?.into());
     }
     let wkid = epsg(&site.crs)?;
     let res = opt.resolution;
@@ -82,10 +83,10 @@ pub(crate) fn place(placement: &Placement, site: &Site, base: &str, json: &Json,
             if !shown.is_empty() {
                 params.push(("layers", format!("show:{shown}")));
             }
-            let bytes = http::get_image(&http::with_params(&format!("{base}/export"), &params))?;
+            let bytes = caller.get_image(&http::with_params(&format!("{base}/export"), &params))?;
             let img = image::load_from_memory(&bytes).map_err(|e| format!("ArcGIS export: {e}"))?.to_rgba8();
             if img.dimensions() != (w, h) {
-                return Err(format!("ArcGIS export {}×{} · {} {w}×{h}", img.width(), img.height(), tr("gevraagd was", "asked was")));
+                return Err(format!("ArcGIS export {}×{} · {} {w}×{h}", img.width(), img.height(), tr("gevraagd was", "asked was")).into());
             }
             image::imageops::overlay(&mut canvas, &img, i64::from(x0), i64::from(y0));
         }
@@ -93,7 +94,11 @@ pub(crate) fn place(placement: &Placement, site: &Site, base: &str, json: &Json,
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     let path = raster::save(&canvas, &out_dir.join(format!("arcgis_export_{stamp:x}.png")), false)?;
-    Ok(vec![PlacedImage { path, bbox: placed, px }])
+    let extent = ["xmin", "ymin", "xmax", "ymax"].map(|side| json["fullExtent"][side].as_f64().unwrap_or(f64::NAN));
+    let reference = &json["fullExtent"]["spatialReference"];
+    let wkid = reference["latestWkid"].as_u64().or_else(|| reference["wkid"].as_u64());
+    let notes = wkid.filter(|w| beyond(extent, &arcgis::wkid_crs(*w), site)).map(|_| Note::Partial).into_iter().collect();
+    Ok(Pictured { images: vec![PlacedImage { path, bbox: placed, px }], legends: Vec::new(), notes })
 }
 
 const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
@@ -111,14 +116,13 @@ impl Pictures for Reader {
         };
         let resolution = asked.resolution.unwrap_or_else(|| raster::map_resolution([asked.site.width, asked.site.height], finest));
         let opt = Options { resolution, format: String::new(), confirmed_large: false };
-        let images = place(asked.placement, asked.site, &base, &json, &layers, &opt, asked.out_dir, asked.progress).map_err(Fault::Failed)?;
-        Ok(Pictured { images, legends: Vec::new() })
+        place(server.caller(), asked.placement, asked.site, &base, &json, &layers, &opt, asked.out_dir, asked.progress)
     }
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("arcgis_map · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("arcgis_map · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")).into())
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -134,11 +138,11 @@ impl Technique for Reader {
         Ok(std::iter::once(whole).chain(layers).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let (_, json) = service(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let (_, json) = service(server)?;
         let layer = json["layers"].as_array().into_iter().flatten().find(|l| l["id"].as_u64().map(|i| i.to_string()).as_deref() == Some(server.layer.name.as_str()));
         if server.layer.name != WHOLE && layer.is_none() {
-            return Err(format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")));
+            return Err(format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")).into());
         }
         let title = layer.and_then(|l| l["name"].as_str()).or(json["mapName"].as_str()).unwrap_or_default().to_owned();
         Ok(Offered {

@@ -205,12 +205,12 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let (first, said) = first_file(server, here)?;
-        let offered = file::offered(server, &first.url, file::pattern).map_err(Fault::Failed)?;
+        let offered = file::offered(server, &first.url, file::pattern)?;
         Ok(offered.into_iter().map(|o| Offered { said: format!("{said}\n{}\n{}", first.said, o.said), ..o }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let (first, said) = first_file(server, server.area.as_ref()).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let (first, said) = first_file(server, server.area.as_ref())?;
         let described = file::described(server, &first.url)?;
         Ok(Offered {
             name: file::pattern(&described.name),
@@ -222,23 +222,23 @@ impl Technique for Reader {
         })
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let area = server.area.as_ref().ok_or_else(|| tr("Een Atom-feed levert per gebied; geef een gebied.", "An Atom feed delivers per area; give an area."))?;
         let around = lonlat(area).ok_or_else(|| format!("{} · {}", area.crs, tr("het gebied is niet in lengte en breedte om te zetten", "the area cannot be turned into longitude and latitude")))?;
         let (mut found, mut said) = (Vec::new(), Vec::new());
-        walk(server, &server.form.url, Some(around), 0, false, &mut found, &mut said).map_err(Fault::message)?;
+        walk(server, &server.form.url, Some(around), 0, false, &mut found, &mut said)?;
         let found = chosen(server, found);
         if found.is_empty() {
             return Err(tr("Deze feed noemt geen bestand dat dit gebied raakt.", "This feed names no file that touches this area.").into());
         }
         if found.len() > MOST_FILES {
-            return Err(format!("{} {} {MOST_FILES}.", found.len(), tr("bestanden van deze feed raken het gebied; maak het gebied kleiner, tot hoogstens", "files of this feed touch the area; make the area smaller, to at most")));
+            return Err(format!("{} {} {MOST_FILES}.", found.len(), tr("bestanden van deze feed raken het gebied; maak het gebied kleiner, tot hoogstens", "files of this feed touch the area; make the area smaller, to at most")).into());
         }
         let parts = found.iter().map(|f| file::downloaded(server, &f.url)).collect::<Result<Vec<_>, _>>()?;
         let crs = parts[0].crs().to_owned();
         if let Some(other) = parts.iter().map(|p| p.crs()).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
-            return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")));
+            return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
         }
         Ok(Box::new(Files { parts, crs }))
     }

@@ -141,7 +141,7 @@ pub fn count_now(host: &mut dyn HostApi) {
         (chosen(&panel), panel.area)
     };
     let Some(kept) = kept.filter(|k| k.finished) else { return redraw(Some(host)) };
-    if kept.key.is_some() && store::key(&kept.id).is_none() {
+    if kept.key.is_some() && store::own_key(&kept.id).released().is_none() {
         return redraw(Some(host));
     }
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else {
@@ -155,7 +155,7 @@ pub fn count_now(host: &mut dyn HostApi) {
             return redraw(Some(host));
         }
     };
-    let key = store::key(&kept.id);
+    let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
             let mut total = Some(0u64);
@@ -163,7 +163,7 @@ pub fn count_now(host: &mut dyn HostApi) {
             for layer in layers_of(&form) {
                 match fetch::fetch(Request { form: &form, layer: &layer, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
                     Ok(d) => total = total.zip(d.count).map(|(a, b)| a + b),
-                    Err(e) => failed = Some(e),
+                    Err(e) => failed = Some(e.message()),
                 }
             }
             (total, failed, !left_out(&form).is_empty())
@@ -241,7 +241,8 @@ pub fn place_now(host: &mut dyn HostApi) {
         }
         let layers = layers_of(&form);
         let words = words(&form);
-        let request = place::Request { form, kinds: copies::kinds()?, layers, area, key: store::key(&kept.id), incomplete: true, again: false };
+        let key = store::key_for(&form).released();
+        let request = place::Request { form, kinds: copies::kinds()?, layers, area, key, incomplete: true, again: false };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {

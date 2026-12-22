@@ -155,8 +155,8 @@ impl Grids for Reader {
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("wcs · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("wcs · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -188,8 +188,8 @@ impl Technique for Reader {
         }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let d = describe(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let d = describe(server)?;
         Ok(Offered { name: d.id.clone(), title: d.id, crs: vec![d.crs.clone()], storage: Some(d.crs), extent: d.extent, said: d.said, ..Offered::default() })
     }
 

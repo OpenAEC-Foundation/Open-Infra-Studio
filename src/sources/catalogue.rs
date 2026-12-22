@@ -1,7 +1,7 @@
 use roxmltree::{Document, Node};
 use serde_json::{json, Value as Json};
 
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
 use crate::sources::forms::readable;
 use crate::sources::recognise;
 
@@ -44,7 +44,7 @@ pub fn directory(address: &str, words: &[String]) -> Result<Listing, String> {
     let lower = base.to_ascii_lowercase();
     let root_end = lower.find("/rest/services").map(|i| i + "/rest/services".len()).ok_or_else(|| base.to_owned())?;
     let root = &base[..root_end];
-    let json = http::get_json(&format!("{base}?f=json"))?;
+    let json = Caller::ANONYMOUS.get_json(&format!("{base}?f=json"))?;
     let mut entries: Vec<Json> = Vec::new();
     for folder in json["folders"].as_array().into_iter().flatten().filter_map(Json::as_str) {
         entries.push(json!({"folder": folder, "url": format!("{root}/{folder}")}));
@@ -66,7 +66,7 @@ fn asked(words: &[String], name: &str) -> String {
 
 fn hub(origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/search/v1/collections/all/items?limit={SHOWN}{}", asked(words, "q"));
-    let json = http::get_json(&url).ok()?;
+    let json = Caller::ANONYMOUS.get_json(&url).ok()?;
     let features = json["features"].as_array()?;
     let entries = features.iter().map(|f| {
         let p = &f["properties"];
@@ -85,7 +85,7 @@ fn hub(origin: &str, words: &[String]) -> Option<Listing> {
 
 fn ckan(origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/3/action/package_search?rows={SHOWN}{}", asked(words, "q"));
-    let json = http::get_json(&url).ok()?;
+    let json = Caller::ANONYMOUS.get_json(&url).ok()?;
     let result = json.get("result")?;
     let entries = result["results"].as_array()?.iter().map(|p| {
         let resources: Vec<Json> = p["resources"].as_array().into_iter().flatten().map(|r| {
@@ -160,7 +160,7 @@ fn ckan_dataset(address: &str, json: Option<&Json>) -> Option<Listing> {
     }
     bases.into_iter().find_map(|base| {
         let asked = format!("{base}/api/3/action/package_show?id={}", http::encode(&recognise::decoded(name)));
-        let json = http::get_json(&asked).ok()?;
+        let json = Caller::ANONYMOUS.get_json(&asked).ok()?;
         (json["success"].as_bool() == Some(true)).then(|| ckan_listing(&json["result"], &asked, address.to_owned()))
     })
 }
@@ -175,7 +175,7 @@ fn hub_dataset(address: &str) -> Option<Listing> {
         (false, _) => format!("filter%5Bslug%5D={}", http::encode(&named)),
     };
     let asked = format!("{origin}/api/v3/datasets?{filter}");
-    let json = http::get_json(&asked).ok()?;
+    let json = Caller::ANONYMOUS.get_json(&asked).ok()?;
     let attributes = &json["data"].as_array()?.first()?["attributes"];
     let entries = attributes["url"].as_str().map(|url| vec![offered(url, attributes["type"].as_str().unwrap_or_default())]).unwrap_or_default();
     let about = json!({

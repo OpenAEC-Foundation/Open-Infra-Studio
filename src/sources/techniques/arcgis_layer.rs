@@ -194,9 +194,9 @@ impl Technique for Reader {
         Ok(offered)
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
-        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())])).map_err(Fault::message)?;
+        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())]))?;
         let storage = wkid_of(&layer).map(|w| format!("EPSG:{w}"));
         let mut fields: Vec<Field> = layer["fields"].as_array().into_iter().flatten()
             .filter(|f| f["type"] != "esriFieldTypeGeometry")
@@ -231,13 +231,13 @@ impl Technique for Reader {
         Some(form::Key { name: "token".into(), place: form::KeyIn::Query, origins: Vec::new() })
     }
 
-    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
+    fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
-        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())])).map_err(Fault::message)?;
+        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())]))?;
         let formats: Vec<&str> = layer["supportedQueryFormats"].as_str().unwrap_or_default().split(',').map(str::trim).collect();
         if !formats.iter().any(|f| f.eq_ignore_ascii_case("json")) {
-            return Err(format!("{} · {} {}", server.layer.name, tr("geeft geen JSON; de laag geeft", "gives no JSON; the layer gives"), formats.join(", ")));
+            return Err(format!("{} · {} {}", server.layer.name, tr("geeft geen JSON; de laag geeft", "gives no JSON; the layer gives"), formats.join(", ")).into());
         }
         let fields: Vec<&Json> = layer["fields"].as_array().into_iter().flatten().collect();
         let oid = layer["objectIdField"].as_str()
@@ -247,14 +247,14 @@ impl Technique for Reader {
         let names: Vec<&str> = fields.iter().filter_map(|f| f["name"].as_str()).collect();
         let filters = server.filters();
         if let Some(unknown) = filters.iter().find(|f| !names.contains(&f.field.as_str())) {
-            return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")));
+            return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")).into());
         }
         let reference = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
             .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
         let area_wkid = match reference {
             Some(102100 | 102113) => 3857,
             Some(wkid) => u32::try_from(wkid).map_err(|e| e.to_string())?,
-            None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system"))),
+            None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")).into()),
         };
         let wkid = match &server.form.request_crs {
             Some(want) => form::epsg(want).ok_or_else(|| format!("{want} · EPSG:nnnn"))?,
@@ -390,7 +390,7 @@ impl Layer<'_> {
             if features.len() < chunk.len() {
                 let said = format!("{} {} {} {}", tr("de server gaf", "the server gave"), features.len(), tr("van de gevraagde objectnummers:", "of the object ids asked:"), chunk.len());
                 part.features.extend(features);
-                return Some(Part { end: End::Failed(said), ..part });
+                return Some(Part { end: End::Failed(said.into()), ..part });
             }
             part.features.extend(features);
         }

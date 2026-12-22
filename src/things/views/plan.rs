@@ -245,13 +245,10 @@ fn same_label(a: &EntityType, b: &EntityType) -> bool {
 
 pub(super) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
     let mut n = made.clone();
-    let ids = n.common().extended_data.get_record(crate::identity::APP).cloned();
     let layer = n.common().layer.clone();
     *n.common_mut() = old.common().clone();
     n.common_mut().layer = layer;
-    if let Some(ids) = ids {
-        n.common_mut().extended_data.upsert_record(ids);
-    }
+    crate::identity::dress_as_view(&mut n, made);
     n
 }
 

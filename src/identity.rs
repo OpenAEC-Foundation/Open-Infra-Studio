@@ -5,6 +5,7 @@ use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use uuid::Uuid;
 
 pub const APP: &str = "OPENINFRA_ID";
+pub const VIEW_APP: &str = "OPENINFRA_VIEW";
 pub const DRAWING_RECORD: &str = "DRAWING";
 
 const ID: &str = "oi.id";
@@ -91,7 +92,7 @@ pub fn thing_part(object: Uuid, part: u32, ring: Option<crate::things::shape::Ri
 }
 
 pub fn thing_view(object: Uuid, tag: &str, record: Uuid) -> ExtendedDataRecord {
-    let mut r = ExtendedDataRecord::new(APP);
+    let mut r = ExtendedDataRecord::new(VIEW_APP);
     r.add_value(XDataValue::String(format!("{ID}={object}")));
     r.add_value(XDataValue::String(format!("{VIEW}={tag}")));
     r.add_value(XDataValue::String(format!("{VIEW_RECORD}={record}")));
@@ -114,8 +115,19 @@ pub fn label_view(object: Uuid, record: Uuid, marks: &Marks) -> ExtendedDataReco
     r
 }
 
+fn view_tie(e: &EntityType) -> Option<&ExtendedDataRecord> {
+    let data = &e.common().extended_data;
+    data.get_record(VIEW_APP).or_else(|| data.get_record(APP).filter(|r| field(r, VIEW).is_some()))
+}
+
+pub fn dress_as_view(e: &mut EntityType, made: &EntityType) {
+    if let Some(tie) = view_tie(made) {
+        e.common_mut().extended_data.upsert_record(tie.clone());
+    }
+}
+
 pub fn marks_of(e: &EntityType) -> Option<Marks> {
-    let r = e.common().extended_data.get_record(APP)?;
+    let r = view_tie(e)?;
     let point = |key: &str| -> Option<[f64; 2]> {
         let (x, y) = field(r, key)?.split_once(',')?;
         Some([x.parse().ok()?, y.parse().ok()?])
@@ -124,16 +136,18 @@ pub fn marks_of(e: &EntityType) -> Option<Marks> {
 }
 
 pub fn renamed(e: &mut EntityType, object: Uuid) {
-    let Some(r) = e.common().extended_data.get_record(APP) else { return };
-    let mut n = ExtendedDataRecord::new(APP);
-    for v in &r.values {
-        match v {
-            XDataValue::String(s) if s.starts_with(&format!("{FROM}=")) => {}
-            XDataValue::String(s) if s.starts_with(&format!("{ID}=")) => n.add_value(XDataValue::String(format!("{ID}={object}"))),
-            v => n.add_value(v.clone()),
+    for app in [APP, VIEW_APP] {
+        let Some(r) = e.common().extended_data.get_record(app) else { continue };
+        let mut n = ExtendedDataRecord::new(app);
+        for v in &r.values {
+            match v {
+                XDataValue::String(s) if s.starts_with(&format!("{FROM}=")) => {}
+                XDataValue::String(s) if s.starts_with(&format!("{ID}=")) => n.add_value(XDataValue::String(format!("{ID}={object}"))),
+                v => n.add_value(v.clone()),
+            }
         }
+        e.common_mut().extended_data.upsert_record(n);
     }
-    e.common_mut().extended_data.upsert_record(n);
 }
 
 pub fn copied_from(e: &EntityType) -> Option<Uuid> {
@@ -141,7 +155,7 @@ pub fn copied_from(e: &EntityType) -> Option<Uuid> {
 }
 
 pub fn print(e: &EntityType) -> u64 {
-    let text = e.common().extended_data.get_record(APP).map(|r| format!("{:?}", r.values)).unwrap_or_default();
+    let text = view_tie(e).or_else(|| e.common().extended_data.get_record(APP)).map(|r| format!("{:?}", r.values)).unwrap_or_default();
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -153,7 +167,7 @@ pub fn mark_copied(e: &mut EntityType, from: Uuid) {
 }
 
 pub fn view_record_of(e: &EntityType) -> Option<Uuid> {
-    Uuid::parse_str(field(e.common().extended_data.get_record(APP)?, VIEW_RECORD)?).ok()
+    Uuid::parse_str(field(view_tie(e)?, VIEW_RECORD)?).ok()
 }
 
 fn field<'a>(r: &'a ExtendedDataRecord, key: &str) -> Option<&'a str> {
@@ -173,7 +187,7 @@ pub fn ring_of(e: &EntityType) -> Option<crate::things::shape::Ring> {
 }
 
 pub fn view_of(e: &EntityType) -> Option<(Uuid, String)> {
-    let r = e.common().extended_data.get_record(APP)?;
+    let r = view_tie(e)?;
     let tag = field(r, VIEW)?;
     Some((Uuid::parse_str(field(r, ID)?).ok()?, tag.to_string()))
 }
@@ -388,6 +402,9 @@ pub(crate) fn stored_id(e: &EntityType) -> Option<Uuid> {
 }
 
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
+    if view_tie(e).is_some() {
+        return None;
+    }
     stored_in(e.common().extended_data.get_record(APP)?)
 }
 

@@ -4,7 +4,7 @@ use serde_json::Value as Json;
 
 use super::geotiff::Cog;
 use crate::gis::crs::{self, Transformer};
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
@@ -45,7 +45,7 @@ fn when(item: &Json) -> String {
     p["datetime"].as_str().or(p["end_datetime"].as_str()).unwrap_or_default().to_owned()
 }
 
-fn catalogued(collection: &Json, url: &str, asset: &std::collections::BTreeMap<String, Json>) -> Result<Vec<Item>, String> {
+fn catalogued(caller: &Caller, collection: &Json, url: &str, asset: &std::collections::BTreeMap<String, Json>) -> Result<Vec<Item>, Fault> {
     let links: Vec<String> = collection["links"].as_array().into_iter().flatten().filter(|l| l["rel"] == "item").filter_map(|l| l["href"].as_str()).filter_map(|h| http::joined(url, h)).collect();
     let store = crate::gis::servers::config_dir().join("catalogues");
     let stamp = format!("{}|{}|{}|{}", url, collection["updated"].as_str().unwrap_or_default(), links.len(), serde_json::to_string(asset).unwrap_or_default());
@@ -66,16 +66,16 @@ fn catalogued(collection: &Json, url: &str, asset: &std::collections::BTreeMap<S
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(link) = links.get(i) else { break };
-                match http::get_json(link) {
+                match caller.get_json(link) {
                     Ok(item) => {
                         let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>()).filter(|b| b.len() >= 4);
-                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset).and_then(|h| http::joined(link, h))) {
+                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset).and_then(|h| http::joined(link, h)).map(|h| caller.without_key(&h))) {
                             let (west, south, east, north) = if b.len() >= 6 { (b[0], b[1], b[3], b[4]) } else { (b[0], b[1], b[2], b[3]) };
                             found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Item { bbox: [west, south, east, north], when: when(&item), href });
                         }
                     }
                     Err(e) => {
-                        failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(format!("{link} · {e}"));
+                        failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(e.told(|says| format!("{link} · {says}")));
                         break;
                     }
                 }
@@ -83,7 +83,7 @@ fn catalogued(collection: &Json, url: &str, asset: &std::collections::BTreeMap<S
         }
     });
     if let Some(e) = failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        return Err(e);
+        return Err(e.into());
     }
     let mut items = found.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     items.sort_by(|a, b| a.href.cmp(&b.href));
@@ -194,7 +194,7 @@ impl Files {
             Locator::Catalogue { collection, items } => {
                 if items.is_none() {
                     let answer = server.json(collection)?;
-                    *items = Some(catalogued(&answer, collection, &self.asset).map_err(Fault::Failed)?);
+                    *items = Some(catalogued(server.caller(), &answer, collection, &self.asset)?);
                 }
                 crs::ensure(&self.crs).map_err(Fault::Failed)?;
                 let to_ll = Transformer::new(&self.crs, "EPSG:4326").map_err(Fault::Failed)?;
@@ -236,12 +236,12 @@ impl Files {
         }
     }
 
-    fn cog(&mut self, url: &str) -> Result<Option<&mut Cog>, Fault> {
+    fn cog(&mut self, server: &Server, url: &str) -> Result<Option<&mut Cog>, Fault> {
         if self.absent.contains(url) {
             return Ok(None);
         }
         if !self.open.contains_key(url) {
-            match Cog::open(url) {
+            match Cog::open(server.caller(), url) {
                 Ok(cog) => {
                     if self.order.len() >= OPEN {
                         let old = self.order.remove(0);
@@ -250,11 +250,11 @@ impl Files {
                     self.order.push(url.to_owned());
                     self.open.insert(url.to_owned(), cog);
                 }
-                Err(e) if http::is_missing(&e) => {
+                Err(e) if e.is_missing() => {
                     self.absent.insert(url.to_owned());
                     return Ok(None);
                 }
-                Err(e) => return Err(Fault::Failed(e)),
+                Err(e) => return Err(e.into()),
             }
         }
         Ok(self.open.get_mut(url))
@@ -270,6 +270,10 @@ impl Coverage for Files {
         self.cell
     }
 
+    fn missing(&self) -> usize {
+        self.absent.len()
+    }
+
     fn said(&self) -> String {
         self.said.clone()
     }
@@ -281,7 +285,7 @@ impl Coverage for Files {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let Some(cog) = self.cog(&url)? else { continue };
+            let Some(cog) = self.cog(server, &url)? else { continue };
             let raw = cog.read(b, cell, band, nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
             if raw.at.w > 0 {
                 pieces.push(raw);
@@ -329,7 +333,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
     }
     if files.crs.is_empty() || files.cell.is_none() {
         if let Locator::File(url) = &files.locator {
-            let cog = Cog::open(url).map_err(Fault::Failed)?;
+            let cog = Cog::open(server.caller(), url)?;
             if files.crs.is_empty() {
                 files.crs = cog.georef.crs.clone().unwrap_or_default();
             }
@@ -351,8 +355,8 @@ impl Grids for Reader {
 }
 
 impl Technique for Reader {
-    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, String> {
-        Err(format!("cog · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")))
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("cog · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -380,15 +384,15 @@ impl Technique for Reader {
             Some(Offered {
                 name,
                 title: c["title"].as_str().unwrap_or_default().to_owned(),
-                description: c["description"].as_str().unwrap_or_default().chars().take(400).collect(),
+                description: server.clean(c["description"].as_str().unwrap_or_default()).chars().take(400).collect(),
                 extent: b.filter(|b| b.len() >= 4).map(|b| [b[0], b[1], b[2], b[3]]),
                 ..Offered::default()
             })
         }).collect())
     }
 
-    fn describe(&self, server: &Server) -> Result<Offered, String> {
-        let files = files(server).map_err(Fault::message)?;
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let files = files(server)?;
         Ok(Offered { name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
     }
 

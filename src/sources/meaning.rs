@@ -60,7 +60,39 @@ pub struct Outcome {
     pub unmapped: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
+    pub no_start: BTreeMap<usize, NoStart>,
     pub repeated: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NoStart {
+    Apart,
+    DrawnBothWays,
+}
+
+impl NoStart {
+    pub const ALL: [NoStart; 2] = [NoStart::Apart, NoStart::DrawnBothWays];
+
+    pub fn field(self) -> &'static str {
+        match self {
+            NoStart::Apart => "unjoined",
+            NoStart::DrawnBothWays => "drawn_both_ways",
+        }
+    }
+
+    pub fn says(self, count: usize) -> String {
+        let what = match self {
+            NoStart::Apart => tr("objecten komen in losse stukken die niet tot één lijn aansluiten", "objects come in separate parts that do not join into one line"),
+            NoStart::DrawnBothWays => tr("objecten komen in stukken die wel tot één lijn aansluiten, maar niet allemaal in dezelfde richting getekend zijn; elk is als één lijn gelezen", "objects come in parts that do join into one line but are not all drawn in the same direction; each is read as one line"),
+        };
+        format!("{count} {what}; {}", tr("welk eind het begin is blijft onbekend, en daarmee wat de bron per eind opgeeft, zoals hoogtes", "which end is the start stays unknown, and with it what the source gives per end, such as levels"))
+    }
+}
+
+impl Outcome {
+    pub fn without_start(&self) -> Vec<(NoStart, usize)> {
+        NoStart::ALL.into_iter().map(|why| (why, self.no_start.values().filter(|w| **w == why).count())).filter(|(_, n)| *n > 0).collect()
+    }
 }
 
 pub fn text(raw: &Json) -> Option<String> {
@@ -345,6 +377,55 @@ fn start_at_last_vertex(parts: &mut [Part]) {
     }
 }
 
+const JOINED_EXACTLY: f64 = 1e-9;
+const JOINED_NEARLY: f64 = 1e-3;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Step {
+    part: usize,
+    backwards: bool,
+}
+
+fn one_run(lines: &[&Vec<Vertex>], touch: &dyn Fn(&Vertex, &Vertex) -> bool) -> Option<Vec<Step>> {
+    let entries: Vec<Step> = (0..lines.len()).flat_map(|part| [false, true].map(|backwards| Step { part, backwards })).collect();
+    let vertex = |s: Step| if s.backwards { &lines[s.part][lines[s.part].len() - 1] } else { &lines[s.part][0] };
+    let mut met: Vec<Option<Step>> = Vec::with_capacity(entries.len());
+    for &entry in &entries {
+        let others: Vec<Step> = entries.iter().copied().filter(|e| *e != entry && touch(vertex(entry), vertex(*e))).collect();
+        match others.as_slice() {
+            [] => met.push(None),
+            [other] if other.part != entry.part => met.push(Some(*other)),
+            _ => return None,
+        }
+    }
+    let free: Vec<Step> = entries.iter().zip(&met).filter(|(_, m)| m.is_none()).map(|(e, _)| *e).collect();
+    let [head, _] = free.as_slice() else { return None };
+    let across = |s: Step| met[s.part * 2 + usize::from(!s.backwards)];
+    let run: Vec<Step> = std::iter::successors(Some(*head), |s| across(*s)).collect();
+    (run.len() == lines.len()).then_some(run)
+}
+
+fn joined(parts: &[Part]) -> Result<(Vec<Part>, Option<NoStart>), NoStart> {
+    let lines: Vec<&Vec<Vertex>> = parts.iter().filter_map(|p| if let Geometry::Line(v) = &p.geometry { Some(v) } else { None }).collect();
+    if lines.len() < 2 {
+        return Ok((parts.to_vec(), None));
+    }
+    let apart = |a: &Vertex, b: &Vertex| (a.x - b.x).hypot(a.y - b.y);
+    let length: f64 = lines.iter().flat_map(|l| l.windows(2)).map(|w| apart(&w[0], &w[1])).sum();
+    let run = [JOINED_EXACTLY, JOINED_NEARLY].iter().find_map(|share| one_run(&lines, &|a, b| apart(a, b) <= share * length)).ok_or(NoStart::Apart)?;
+    let backwards = run.iter().filter(|s| s.backwards).count();
+    let steps = if backwards == run.len() { run.iter().rev().map(|s| Step { backwards: false, ..*s }).collect() } else { run };
+    let doubt = (backwards > 0 && backwards < steps.len()).then_some(NoStart::DrawnBothWays);
+    let line = |s: Step| {
+        let mut line = lines[s.part].clone();
+        if s.backwards {
+            line.reverse();
+        }
+        Part { geometry: Geometry::Line(line), hole_of: None }
+    };
+    Ok((steps.into_iter().map(line).collect(), doubt))
+}
+
 fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, unmapped: &mut BTreeMap<String, BTreeMap<String, usize>>, on_layer: impl FnOnce() -> bool) -> Option<Status> {
     let status = meaning.status.as_ref()?;
     if let StatusSource::All { all } = status {
@@ -394,7 +475,7 @@ fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMu
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
-    let Outcome { absent_fields: absent, unmapped, .. } = outcome;
+    let Outcome { absent_fields: absent, unmapped, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
     let reference = match (&meaning.kind, &meaning.kind_from) {
@@ -410,7 +491,22 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
         return Err(tr("object zonder geometrie", "object without geometry").into());
     }
     let mut parts = shape(kind, &feature["geometry"])?;
-    let start = if kind.has_ends() { line_start(meaning, unproven, &mut reader, unmapped) } else { Some(StartAt::FirstVertex) };
+    let mut start = if kind.has_ends() { line_start(meaning, unproven, &mut reader, unmapped) } else { Some(StartAt::FirstVertex) };
+    if kind.has_ends() && parts.len() > 1 && start.is_some() {
+        let doubt = match joined(&parts) {
+            Ok((run, doubt)) => {
+                parts = run;
+                doubt
+            }
+            Err(apart) => Some(apart),
+        };
+        if let Some(why) = doubt {
+            start = None;
+            if ends_mapped(meaning, kind) {
+                no_start.insert(row, why);
+            }
+        }
+    }
     if start == Some(StartAt::LastVertex) {
         start_at_last_vertex(&mut parts);
     }
@@ -473,6 +569,10 @@ fn sameness(thing: &Thing) -> String {
     format!("{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}", thing.identifier, thing.kind, thing.status, thing.quality, thing.properties, thing.relations, thing.parts)
 }
 
+fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
+    meaning.properties.keys().any(|p| kind.end_of(p).is_some()) || meaning.relations.keys().any(|r| kind.role_end(r).is_some())
+}
+
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
     form.validate(kinds)?;
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
@@ -488,6 +588,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
             Ok(thing) => {
                 if !alike.insert(sameness(&thing)) {
                     outcome.copies += 1;
+                    outcome.no_start.remove(&row);
                     continue;
                 }
                 if let Some(id) = &thing.identifier {
@@ -501,9 +602,8 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
         }
     }
     let possible = meaning.kind.iter().chain(meaning.kind_from.iter().flat_map(|f| f.map.values())).filter_map(|k| kinds.get(k));
-    let ends_mapped = |k: &Kind| meaning.properties.keys().any(|p| k.end_of(p).is_some()) || meaning.relations.keys().any(|r| k.role_end(r).is_some());
     let possible: Vec<&Kind> = possible.collect();
-    if (meaning.start.is_none() || unproven.contains("start")) && possible.iter().any(|k| ends_mapped(k)) && !outcome.unproven.iter().any(|u| u == "start") {
+    if (meaning.start.is_none() || unproven.contains("start")) && possible.iter().any(|k| ends_mapped(meaning, k)) && !outcome.unproven.iter().any(|u| u == "start") {
         outcome.unproven.push("start".into());
     }
     for kind in &possible {

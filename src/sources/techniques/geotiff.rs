@@ -4,7 +4,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
 
@@ -153,6 +153,7 @@ pub fn is_tiff(bytes: &[u8]) -> bool {
 }
 
 struct Remote {
+    caller: Caller,
     url: String,
     length: u64,
     at: u64,
@@ -160,14 +161,14 @@ struct Remote {
 }
 
 impl Remote {
-    fn open(url: &str) -> Result<Remote, String> {
-        let head = http::get_range(url, 0, BLOCK - 1)?;
-        let length = match http::content_length(url) {
+    fn open(caller: &Caller, url: &str) -> Result<Remote, http::Error> {
+        let head = caller.get_range(url, 0, BLOCK - 1)?;
+        let length = match caller.content_length(url) {
             Ok(n) => n,
             Err(_) if (head.len() as u64) < BLOCK => head.len() as u64,
             Err(e) => return Err(e),
         };
-        let mut remote = Remote { url: url.to_owned(), length, at: 0, blocks: BTreeMap::new() };
+        let mut remote = Remote { caller: caller.clone(), url: url.to_owned(), length, at: 0, blocks: BTreeMap::new() };
         remote.blocks.insert(0, head);
         Ok(remote)
     }
@@ -176,7 +177,7 @@ impl Remote {
         let missing: Vec<u64> = (from / BLOCK..=to / BLOCK).filter(|b| !self.blocks.contains_key(b)).collect();
         let Some((&first, &last)) = missing.first().zip(missing.last()) else { return Ok(()) };
         let end = ((last + 1) * BLOCK).min(self.length) - 1;
-        let bytes = http::get_range(&self.url, first * BLOCK, end).map_err(std::io::Error::other)?;
+        let bytes = self.caller.get_range(&self.url, first * BLOCK, end).map_err(std::io::Error::other)?;
         for (i, chunk) in bytes.chunks(BLOCK as usize).enumerate() {
             self.blocks.entry(first + i as u64).or_insert_with(|| chunk.to_vec());
         }
@@ -234,11 +235,11 @@ pub struct Cog {
 }
 
 impl Cog {
-    pub fn open(url: &str) -> Result<Cog, String> {
+    pub fn open(caller: &Caller, url: &str) -> Result<Cog, http::Error> {
         let fault = |e: tiff::TiffError| format!("{url} · GeoTIFF: {e}");
-        let remote = Remote::open(url)?;
+        let remote = Remote::open(caller, url)?;
         if !remote.blocks.get(&0).is_some_and(|b| is_tiff(b)) {
-            return Err(format!("{url} · {}", tr("geen GeoTIFF", "not a GeoTIFF")));
+            return Err(format!("{url} · {}", tr("geen GeoTIFF", "not a GeoTIFF")).into());
         }
         let mut decoder = Decoder::new(remote).map_err(fault)?.with_limits(Limits::unlimited());
         let georef = georef(&mut decoder, None)?;
@@ -249,7 +250,7 @@ impl Cog {
             let subfile = decoder.find_tag_unsigned::<u32>(Tag::NewSubfileType).ok().flatten().unwrap_or(0);
             if subfile & 4 == 0 {
                 if decoder.get_chunk_type() != ChunkType::Tile {
-                    return Err(format!("{url} · {}", tr("geen cloud-optimised GeoTIFF: het beeld is niet in tegels opgeslagen", "not a cloud-optimised GeoTIFF: the image is not stored in tiles")));
+                    return Err(format!("{url} · {}", tr("geen cloud-optimised GeoTIFF: het beeld is niet in tegels opgeslagen", "not a cloud-optimised GeoTIFF: the image is not stored in tiles")).into());
                 }
                 let (w, h) = decoder.dimensions().map_err(fault)?;
                 let tile = decoder.chunk_dimensions();
