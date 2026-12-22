@@ -1,0 +1,153 @@
+{
+  "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west20",
+    "checked": "2026-12-22T19:10:57.630837816+01:00",
+    "digest": "38355230814b093b",
+    "expect": {
+      "values": [
+        {
+          "equals": "466",
+          "id": "201030466",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "3",
+          "id": "201031147",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "8 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        609000,
+        4740000,
+        609200,
+        4740200
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -2.5,
+      41.91,
+      -0.73,
+      43.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-catastro-urban-parcel",
+  "label": {
+    "en": "Cadastral parcels, urban (Navarre)",
+    "nl": "Kadastrale percelen, stedelijk (Navarra)"
+  },
+  "layers": [
+    {
+      "name": "IDENA:CATAST_Pol_ParcelaUrba"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
+        "says": "Delimitación de las parcelas urbanas de Navarra en catastro."
+      },
+      "identifier": {
+        "at": "field IDCATASTRO",
+        "says": "IDCATASTRO"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
+        "says": "Delimitación de las parcelas urbanas de Navarra en catastro."
+      },
+      "properties.district": {
+        "at": "field POLIGONO",
+        "says": "POLIGONO"
+      },
+      "properties.number": {
+        "at": "field PARCELA",
+        "says": "PARCELA"
+      },
+      "status": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
+        "says": "Delimitación de las parcelas urbanas de Navarra en catastro."
+      }
+    },
+    "identifier": [
+      "IDCATASTRO"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "POLIGONO"
+      },
+      "number": {
+        "from": "PARCELA"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral parcels of Navarre, urban",
+    "es": "Parcelas catastrales de Navarra, urbana"
+  },
+  "provider": "Gobierno de Navarra (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

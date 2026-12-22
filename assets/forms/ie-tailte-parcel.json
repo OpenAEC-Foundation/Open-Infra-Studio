@@ -1,0 +1,123 @@
+{
+  "attribution": "© Tailte Éireann, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-second",
+    "checked": "2026-12-22T19:16:17.003787938+01:00",
+    "digest": "b5d63a96f7b519e8",
+    "expect": {
+      "values": [
+        {
+          "equals": "715962.375 734199.955",
+          "id": "3069353",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "715901.023 734002.950999999",
+          "id": "5261911",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "10 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        715800,
+        734000,
+        716000,
+        734200
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "countries": [
+    "IE"
+  ],
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ie-tailte-parcel",
+  "label": {
+    "nl": "Eigendomspercelen, freehold (Ierland)"
+  },
+  "layers": [
+    {
+      "name": "12"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field SP_ID",
+        "says": "SP_ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "The dataset contains the boundaries of each individual title to land."
+      },
+      "status": {
+        "at": "layer",
+        "says": "The dataset contains the boundaries of each individual title to land."
+      }
+    },
+    "identifier": [
+      "SP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Freehold land titles (Ireland)"
+  },
+  "provider": "Tailte Éireann",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/4ed4c7d8775a4c80a3d4d5c73c9a1185?f=json",
+        "says": "Tailte Éireann content published as open data is licenced under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/4ed4c7d8775a4c80a3d4d5c73c9a1185?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer"
+}

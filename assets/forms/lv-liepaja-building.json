@@ -1,0 +1,225 @@
+{
+  "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord4",
+    "checked": "2026-12-22T18:48:20.821411941+01:00",
+    "digest": "fc363e979d1cc69c",
+    "expect": {
+      "values": [
+        {
+          "equals": "316272.361 264983.418",
+          "id": "17000420812001",
+          "layer": "ExportCadGroup_1700042/KKBuilding.shp",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "316319.273 264957.801",
+          "id": "17000420557001",
+          "layer": "ExportCadGroup_1700042/KKBuilding.shp",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "316275.927 265025.749",
+          "id": "17000420281005",
+          "layer": "ExportCadGroup_1700042/KKBuilding.shp",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "253 objects, 90 pieces of evidence found",
+    "sample": {
+      "area": [
+        316232,
+        264732,
+        316532,
+        265032
+      ],
+      "crs": "EPSG:10306"
+    }
+  },
+  "countries": [
+    "LV"
+  ],
+  "coverage": {
+    "box": [
+      20.93,
+      56.45,
+      21.11,
+      56.62
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lv-liepaja-building",
+  "label": {
+    "en": "Buildings (Liepāja)",
+    "nl": "Gebouwen (Liepāja)"
+  },
+  "layers": [
+    {
+      "name": "ExportCadGroup_1700001/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700002/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700003/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700004/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700010/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700011/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700012/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700013/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700014/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700015/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700016/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700020/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700021/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700022/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700023/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700025/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700026/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700030/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700031/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700032/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700033/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700034/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700035/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700036/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700037/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700040/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700041/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700042/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700043/KKBuilding.shp"
+    },
+    {
+      "name": "ExportCadGroup_1700044/KKBuilding.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "kadastra objekta kadastra apzīmējumu"
+      },
+      "kind": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "būves ārējo kontūru un izvietojumu zemes vienībā"
+      },
+      "status": {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "publicēti aktuālie dati par kadastra objektiem"
+      }
+    },
+    "identifier": [
+      "CODE"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings of Liepāja (cadastral map)",
+    "lv": "Būves Liepājā (Kadastra karte)"
+  },
+  "provider": "Valsts zemes dienests",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://data.gov.lv/dati/dataset/b28f0eed-73b0-4e44-94e7-b04b11bf0b69/resource/4dda3e6e-41c7-4e72-a485-80701a153e0d/download/0005000_kk_shp.zip"
+}

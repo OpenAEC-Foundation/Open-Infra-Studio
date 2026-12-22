@@ -1,0 +1,145 @@
+{
+  "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west19",
+    "checked": "2026-12-22T18:52:07.739529171+01:00",
+    "digest": "7bbf0ceccb8e9af9",
+    "expect": {
+      "values": [
+        {
+          "equals": "44806F0611/00X000",
+          "id": "5132359",
+          "layer": "GRB:ADP",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "44806F0622/00H009",
+          "id": "1563248",
+          "layer": "GRB:ADP",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "112 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        104000,
+        193000,
+        104200,
+        193200
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      2.53,
+      50.67,
+      5.92,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-vlaanderen-grb-parcel",
+  "label": {
+    "en": "Parcels GRB, supposed (Flanders)",
+    "nl": "Percelen GRB, vermoedelijk (Vlaanderen)"
+  },
+  "layers": [
+    {
+      "name": "GRB:ADP"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "layer",
+        "says": "waarbij de perceelsgrenzen werden geïnterpreteerd rekening houdend met de terreinsituatie"
+      },
+      "identifier": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "een unieke objectID"
+      },
+      "identity": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "De waarde voor deze ID blijft steeds dezelfde tussen verschillende productversies."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "is een grafische voorstelling van de vermoedelijke ligging van het kadastraal perceel"
+      },
+      "properties.number": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "sleutel van het kadastrale perceel waartoe het exemplaar behoort"
+      },
+      "status": {
+        "at": "layer",
+        "says": "is een grafische voorstelling van de vermoedelijke ligging van het kadastraal perceel"
+      }
+    },
+    "identifier": [
+      "OIDN"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "CAPAKEY"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "GRB administrative parcels, supposed position of the cadastral parcels (Flanders)",
+    "nl": "GRB administratieve percelen, vermoedelijke ligging van de kadastrale percelen (Vlaanderen)"
+  },
+  "provider": "Digitaal Vlaanderen",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+        "says": "Modellicentie voor gratis hergebruik"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "public_sample": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
+    ]
+  },
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?service=WFS"
+}

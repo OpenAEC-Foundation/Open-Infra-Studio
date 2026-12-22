@@ -457,7 +457,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         }
     }
     lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
-    lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).map(|why| (TextStyle::Warning, why)));
+    lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).chain(crate::things::place::code_page_assumed(report)).map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }
