@@ -30,6 +30,9 @@ const UNANSWERED: usize = 2;
 const WORLD: [f64; 4] = [-180.0, -85.0, 180.0, 85.0];
 const NEARBY_SIDES: f64 = 5.0;
 const NEARBY_OBJECTS: u64 = 2000;
+const WIDER_SIDES: [f64; 3] = [5.0, 25.0, 125.0];
+const WIDER_OBJECTS: u64 = 60_000;
+const LONGEST_WIDER: Duration = Duration::from_secs(120);
 const LONGEST: Duration = Duration::from_secs(180);
 const SLOW_ANSWER: Duration = Duration::from_secs(30);
 
@@ -598,7 +601,32 @@ impl Look<'_> {
     }
 
     pub fn copies(&self, meaning: &Meaning) -> Option<Copies> {
-        let rows: Vec<&Json> = self.all_read.iter().filter(|row| fetch::kept(self.form, self.layer, row)).collect();
+        let mut found = self.copies_among(self.all_read, meaning)?;
+        let started = Instant::now();
+        for sides in WIDER_SIDES {
+            if !found.are_too_many() {
+                break;
+            }
+            let Some(rows) = self.all_within(sides, started) else { break };
+            found = self.copies_among(&rows, meaning).unwrap_or(found);
+        }
+        Some(found)
+    }
+
+    fn all_within(&self, sides: f64, started: Instant) -> Option<Vec<Json>> {
+        let cancelled = || (self.cancelled)() || started.elapsed() > LONGEST_WIDER;
+        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &cancelled }).ok()?;
+        read.complete.then_some(read.features)
+    }
+
+    fn widened(&self, sides: f64) -> Area {
+        let [w, s, e, n] = self.area.bbox;
+        let (x, y) = ((e - w) * (sides - 1.0) / 2.0, (n - s) * (sides - 1.0) / 2.0);
+        Area { crs: self.area.crs.clone(), bbox: [w - x, s - y, e + x, n + y] }
+    }
+
+    fn copies_among(&self, read: &[Json], meaning: &Meaning) -> Option<Copies> {
+        let rows: Vec<&Json> = read.iter().filter(|row| fetch::kept(self.form, self.layer, row)).collect();
         let fields: BTreeSet<&String> = rows.iter().filter_map(|row| row["properties"].as_object()).flat_map(|p| p.keys()).collect();
         let numbers_each_row = |field: &str| {
             let values: BTreeSet<String> = rows.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect();
@@ -643,10 +671,7 @@ impl Look<'_> {
         let mut form = self.form.clone();
         form.filter.clear();
         form.layers.iter_mut().for_each(|l| l.filter.clear());
-        let [w, s, e, n] = self.area.bbox;
-        let (x, y) = ((e - w) * (NEARBY_SIDES - 1.0) / 2.0, (n - s) * (NEARBY_SIDES - 1.0) / 2.0);
-        let area = Area { crs: self.area.crs.clone(), bbox: [w - x, s - y, e + x, n + y] };
-        fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area, key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.cancelled }).map(|d| self.with_empty_filter_fields(d.features)).map_err(String::from)
+        fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.cancelled }).map(|d| self.with_empty_filter_fields(d.features)).map_err(String::from)
     }
 
     fn with_empty_filter_fields(&self, mut rows: Vec<Json>) -> Vec<Json> {
