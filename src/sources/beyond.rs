@@ -358,7 +358,12 @@ impl Look<'_> {
             return Ok(None);
         }
         let Some(bbox) = self.whole_box(session.area_crs()) else { return Ok(None) };
+        let filtered_there = session.filtered_there().len();
         let part = session.fetch_where(bbox, ROOM, &server.filters());
+        let filter_was_refused = session.filtered_there().len() < filtered_there;
+        if filter_was_refused {
+            return Ok(None);
+        }
         match part.end {
             End::Failed(fault) if part.features.is_empty() => Err(fault.told(|says| server.clean(says))),
             End::Cancelled => Err(Fault::Cancelled),
@@ -535,12 +540,20 @@ impl Look<'_> {
         })
     }
 
+    fn shares_its_meaning(&self) -> bool {
+        let without_their_own = self.form.layers.iter().filter(|l| l.meaning.is_none());
+        self.form.layer(self.layer).is_some_and(|l| l.meaning.is_none()) && without_their_own.count() > 1
+    }
+
     pub fn read_again(&self, meaning: &Meaning, claim: &str, measured: &Measurement) -> Option<Result<ReadAgain, String>> {
         let property = claim.strip_prefix("properties.")?.split('.').next()?;
         let field = meaning.properties.get(property)?.from.as_deref()?;
         let [identifier] = meaning.identifier.as_slice() else { return None };
         if measured.rows.is_empty() || identifier.starts_with('@') {
             return None;
+        }
+        if self.shares_its_meaning() {
+            return Some(Err(tr("de rijen zeggen niet uit welke laag ze komen", "the rows do not say which layer they come from").into()));
         }
         let step = measured.rows.len().div_ceil(ROWS_READ_AGAIN);
         let rows: Vec<_> = measured.rows.iter().step_by(step).collect();
