@@ -1786,7 +1786,7 @@ impl App {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
                 Ok(info) => {
-                    if let Err(e) = crs::Placement::for_interactive_step(|| self.draft.use_crs(&info.code)) {
+                    if let Err(e) = self.draft.use_crs(&info.code) {
                         self.err(e);
                     }
                 }
@@ -1904,7 +1904,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        if let Err(e) = crs::Placement::for_interactive_step(|| self.draft.use_crs(&c)) {
+                        if let Err(e) = self.draft.use_crs(&c) {
                             self.err(e);
                         }
                     }
@@ -2091,7 +2091,7 @@ impl App {
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, ..self.draft.clone() };
+        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
         match next.use_crs(&code) {
             Ok(()) => self.draft = next,
             Err(e) => self.err(e),
@@ -2499,7 +2499,7 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
-                Ok(info) if crs::is_geographic(&self.coords.crs) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
+                Ok(info) if crs::is_geographic(&self.coords.crs) && self.coords.xy.iter().all(|v| v.is_finite()) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
                     self.ok(tr_format!("De getallen zijn geen lengte- en breedtegraad in {}. Ze blijven staan en gelden nu in {}.", "The numbers are not a longitude and latitude in {}. They stay as typed and now count in {}.", self.coords.crs, info.code));
                     self.coords.crs = info.code;
                 }
