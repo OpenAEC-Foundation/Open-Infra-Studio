@@ -550,6 +550,10 @@ pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType
     e
 }
 
+fn facts(told: impl IntoIterator<Item = String>) -> u64 {
+    told.into_iter().fold(0, |all, one| all.wrapping_add(crate::identity::hash(&one)))
+}
+
 pub(super) type ViewPrint = (u64, u64, String);
 
 pub(super) fn view_print(e: &EntityType) -> ViewPrint {

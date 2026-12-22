@@ -733,7 +733,7 @@ fn plan_parts(lines: &[Vec<[f64; 3]>]) -> Vec<Vec<XY>> {
     lines.iter().map(|l| l.iter().map(|p| [p[0], p[1]]).collect()).collect()
 }
 
-fn hits<'a>(line: &Cut, shown: &'a [Shown], kinds: &'a Kinds, unit: f64, wanted: &dyn Fn(&Kind) -> bool, band: &dyn Fn(&Shown, &Kind) -> f64) -> Vec<Hit<'a>> {
+fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64, wanted: &dyn Fn(&Kind) -> bool, band: &dyn Fn(&Shown, &Kind) -> f64) -> Vec<Hit<'a>> {
     let crossing = |lines: &[Vec<[f64; 3]>]| -> Vec<Crossing> { line.crossings(&plan_parts(lines)).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect() };
     let mut out = Vec::new();
     for s in shown {
@@ -775,6 +775,35 @@ fn hits<'a>(line: &Cut, shown: &'a [Shown], kinds: &'a Kinds, unit: f64, wanted:
     out
 }
 
+fn cut_hits<'a>(spec: &Spec, line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64) -> Vec<Hit<'a>> {
+    let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
+    hits(line, shown, kinds, unit, &wanted, &|_, _| spec.width / 2.0)
+}
+
+fn facts(hits: &[Hit]) -> u64 {
+    let along = |spans: &[(f64, f64)]| spans.iter().map(|(from, to)| format!("{from:.3}-{to:.3}")).collect::<Vec<_>>().join(" ");
+    super::facts(hits.iter().map(|Hit { shown, kind, reached, .. }| {
+        let place = match (reached, &shown.geometry) {
+            (_, Geometry::Point(p)) => format!("{:.3} {:.3} {:.3}", p[0], p[1], p[2]),
+            (Reached::Spans(spans) | Reached::Mark(Reach::Spans(spans, _)), _) => along(spans),
+            (Reached::Crossing(c) | Reached::Mark(Reach::Crossing(c)), _) => format!("{:.3} {:.6}", c.d, c.along),
+            _ => String::new(),
+        };
+        format!("{} {} {} {place}", shown.id, kind.id(), shown.record.rev)
+    }))
+}
+
+pub(crate) struct Met {
+    pub facts: u64,
+    pub things: Vec<Uuid>,
+}
+
+pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds) -> Result<Met, String> {
+    let spec = Spec::of(&view.spec)?;
+    let hits = cut_hits(&spec, &Cut::new(&spec.line), shown, kinds, super::looks(spec.scale)?.unit_factor);
+    Ok(Met { facts: facts(&hits), things: hits.iter().map(|h| h.shown.id).collect() })
+}
+
 fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<u32, usize> {
     let mut datums = BTreeMap::new();
     for (s, kind) in of {
@@ -808,8 +837,8 @@ impl Frame {
 pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<u32>, ground: Option<&Ground>) -> Drawn {
     let line = Cut::new(&spec.line);
     let u = looks.unit_factor;
-    let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
-    let hits = hits(&line, shown, kinds, u, &wanted, &|_, _| spec.width / 2.0);
+    let hits = cut_hits(spec, &line, shown, kinds, u);
+    let facts = facts(&hits);
     let datums = datums_of(hits.iter().map(|h| (h.shown, h.kind)));
     let datum = spec
         .datum
@@ -828,7 +857,11 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     }
     items.sort_by(|a, b| a.at.total_cmp(&b.at));
     listed.sort_by(|a, b| (a.drawn, a.at).partial_cmp(&(b.drawn, b.at)).unwrap_or(std::cmp::Ordering::Equal));
-    render(view, spec, &line, frame, items, listed, surface)
+    let mut drawn = render(view, spec, &line, frame, items, listed, surface);
+    if let Some((_, title)) = drawn.entities.iter_mut().find(|(_, e)| matches!(e, EntityType::Text(_)) && crate::identity::view_of(e).is_some_and(|(_, tag)| tag == "section-frame")) {
+        crate::identity::state_facts(title, facts);
+    }
+    drawn
 }
 
 pub struct Trace {

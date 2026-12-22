@@ -12,6 +12,7 @@ use super::record::{self, Read, Record};
 use super::shape::{self, Ring};
 use super::views;
 use super::kinds::Kinds;
+use super::behind::{self, Behind};
 use super::{copies, journal, place};
 use crate::bridge;
 use crate::lang::tr;
@@ -61,6 +62,8 @@ struct Tab {
     pasted: bool,
     count: Option<Arc<Count>>,
     removed: RemovedViews,
+    behind: Behind,
+    looked_behind: bool,
     held: Option<Held>,
     witness: HashMap<String, EntityType>,
 }
@@ -73,6 +76,7 @@ struct Held {
     deleted: BTreeSet<Handle>,
     everything: bool,
     terrain_changed: bool,
+    behind: Behind,
     told: BTreeSet<String>,
 }
 
@@ -159,6 +163,7 @@ fn hold(tab: u64, witnesses: Vec<EntityType>, held: Held) -> Option<String> {
     h.deleted.extend(held.deleted);
     h.everything |= held.everything;
     h.terrain_changed |= held.terrain_changed;
+    h.behind.extend(held.behind);
     h.told.extend(held.told);
     let untold: Vec<EntityType> = h.witnesses.iter().filter(|e| !h.told.contains(&normalize_name(&e.common().layer))).cloned().collect();
     h.told.extend(untold.iter().map(|e| normalize_name(&e.common().layer)));
@@ -197,6 +202,7 @@ fn release(tab: u64) -> Result<(), String> {
     t.lost.extend(h.due);
     t.everything |= h.everything;
     t.terrain_changed |= h.terrain_changed;
+    t.behind.extend(h.behind);
     t.changed.extend(h.changed.into_iter().filter(|c| !t.deleted.contains(c)));
     t.deleted.extend(h.deleted.into_iter().filter(|d| !t.changed.contains(d)));
     Ok(())
@@ -251,6 +257,14 @@ impl RemovedViews {
 impl Tab {
     fn indexed(&self) -> bool {
         self.index.is_some() && !self.refresh
+    }
+
+    fn unlooked(&self) -> bool {
+        !self.looked_behind && self.things != Some(false)
+    }
+
+    fn ready(&self) -> bool {
+        self.indexed() && !self.unlooked()
     }
 
     fn forget(&mut self) {
@@ -471,6 +485,7 @@ pub fn notice(notification: &HostNotification) {
             }
             if !crate::settings::things() {
                 tab.index = None;
+                tab.looked_behind = false;
                 return;
             }
             if !records.is_empty() || *full_refresh_required {
@@ -568,12 +583,16 @@ fn on_sheet() -> bool {
     matches!(bridge::variable("TILEMODE"), Some(HostSettingValue::Number(n)) if n == 0.0)
 }
 
-fn retry(tab: u64, revision: &Revision, changed: BTreeSet<Handle>, deleted: BTreeSet<Handle>, everything: bool, terrain_changed: bool, due: BTreeSet<Uuid>) {
+fn retry(tab: u64, revision: &Revision, changed: BTreeSet<Handle>, deleted: BTreeSet<Handle>, everything: bool, terrain_changed: bool, mut due: BTreeSet<Uuid>, behind: Behind) {
     let mut tabs = TABS.lock().unwrap();
     let Some(t) = tabs.get_mut(&tab).filter(|t| revision.same_tab(t)) else { return };
     t.everything |= everything;
     t.terrain_changed |= terrain_changed;
+    if !behind.is_empty() {
+        due.clear();
+    }
     t.lost.extend(due);
+    t.behind.extend(behind);
     t.changed.extend(changed.into_iter().filter(|h| !t.deleted.contains(h)));
     t.deleted.extend(deleted.into_iter().filter(|h| !t.changed.contains(h)));
 }
@@ -598,6 +617,9 @@ fn setup(tab: u64) -> Result<Setup, String> {
         if t.revision.setup == read_at.setup {
             t.things = Some(s.things);
             t.setup = Some(s.clone());
+            if !counts(t.setup.as_ref()) {
+                t.count = None;
+            }
             return Ok(s);
         }
         pasted = t.pasted;
@@ -664,19 +686,31 @@ pub fn recounted(counted: Vec<(Uuid, views::Shown)>) {
 }
 
 fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
-    let wanted = {
+    let (wanted, looking) = {
         let tabs = TABS.lock().unwrap();
         let Some(t) = tabs.get(&tab).filter(|t| read_at.same_tab(t)) else { return false };
         if !read_at.matches(t) && t.index.is_some() {
             return false;
         }
-        read_at.matches(t) && t.count.is_none() && counts(t.setup.as_ref())
+        (read_at.matches(t) && t.count.is_none() && counts(t.setup.as_ref()), t.setup.clone().filter(|s| s.things && !t.looked_behind))
     };
-    let count = wanted.then(|| Arc::new(Count::of(entities.iter().map(|(e, _)| e))));
-    let mut index = Index::default();
-    for (e, print) in entities {
-        index.add_printed(e, Some(*print));
-    }
+    let all = || entities.iter().map(|(e, _)| e);
+    let sheets = looking.as_ref().filter(|s| behind::followed(&s.views).next().is_some());
+    let (index, count, behind) = std::thread::scope(|s| {
+        let labels = looking.as_ref().map(|setup| s.spawn(move || (if setup.frozen { BTreeSet::new() } else { behind::labels(all()) }, behind::stated(all()))));
+        let counted = (wanted || sheets.is_some()).then(|| s.spawn(bridge::carried(move || {
+            let count = Count::of(all());
+            let now = sheets.and_then(|setup| behind::sheets(&setup.views, count.shown.values(), &setup.kinds).ok());
+            (count, now.unwrap_or_default())
+        })));
+        let mut index = Index::default();
+        for (e, print) in entities {
+            index.add_printed(e, Some(*print));
+        }
+        let (count, now) = counted.and_then(|c| c.join().ok()).unzip();
+        let behind = labels.and_then(|l| l.join().ok()).map(|(things, stated)| behind::compared(things, &stated, now.unwrap_or_default()));
+        (index, count.filter(|_| wanted).map(Arc::new), behind)
+    });
     let mut tabs = TABS.lock().unwrap();
     let Some(t) = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)) else { return false };
     if !read_at.matches(t) {
@@ -714,6 +748,10 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     if t.count.is_none() {
         t.count = count;
     }
+    if looking.is_some() {
+        t.looked_behind = true;
+        t.behind = behind.unwrap_or_default();
+    }
     true
 }
 
@@ -726,7 +764,7 @@ fn warm(target: &bridge::Target, site: &Option<crate::gis::site::Site>) {
     let read_at = {
         let mut tabs = TABS.lock().unwrap();
         let t = tabs.entry(tab).or_default();
-        if t.busy || t.things == Some(false) || t.indexed() {
+        if t.busy || t.things == Some(false) || t.ready() {
             return;
         }
         t.revision.clone()
@@ -744,10 +782,10 @@ fn warm(target: &bridge::Target, site: &Option<crate::gis::site::Site>) {
     }
     let Some(entities) = bridge::view_printed(&reader) else { return };
     drop(reader);
-    if !built(tab, &read_at, &entities) {
+    let (target, site) = (target.clone(), site.clone());
+    if !bridge::with_command_context(target.clone(), site.clone(), None, || built(tab, &read_at, &entities)) {
         return;
     }
-    let (target, site) = (target.clone(), site.clone());
     std::thread::spawn(move || {
         let entities = entities.into_iter().map(|(e, _)| e).collect();
         if current(tab, &read_at) {
@@ -763,7 +801,7 @@ fn index(tab: u64) -> Result<(), String> {
     let mut read_at = {
         let mut tabs = TABS.lock().unwrap();
         let t = tabs.entry(tab).or_default();
-        if t.indexed() {
+        if t.ready() {
             return Ok(());
         }
         t.revision.clone()
@@ -779,14 +817,14 @@ fn index(tab: u64) -> Result<(), String> {
         let needs_setup = {
             let tabs = TABS.lock().unwrap();
             let t = tabs.get(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
-            if t.indexed() {
+            if t.ready() {
                 return Ok(());
             }
             if t.busy && !read_at.matches(t) {
                 return Err(unavailable());
             }
             read_at = t.revision.clone();
-            t.refresh && t.setup.is_none()
+            t.setup.is_none()
         };
         if needs_setup {
             setup(tab)?;
@@ -1157,7 +1195,6 @@ fn section_things(tab: u64, view: Option<Uuid>, due: &BTreeSet<Uuid>, drawn: &mu
 fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, drawn: &mut HashMap<Handle, EntityType>, fresh: &[EntityType], cause: Redraw) -> Result<Option<views::Redraw>, String> {
     let reports = matches!(cause, Redraw::Command);
     let mut out = views::Redraw::default();
-    let mut tables = None;
     let active = setup.views.iter().filter(|v| !v.frozen && kinds.is_none_or(|ks| ks.iter().any(|k| v.shows(k))));
     let sections = active.clone().any(|v| v.what == views::section::WHAT);
     let levels = active.clone().any(|v| v.what == views::quantity::WHAT && views::quantity::needs_levels(v, &setup.kinds));
@@ -1168,6 +1205,11 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
         None
     };
     let ground = terrain.as_ref().filter(|_| sections).map(views::ground).transpose()?.flatten();
+    let tables = active.clone().any(|v| v.what == views::quantity::WHAT) || TABS.lock().unwrap().get(&tab).is_some_and(|t| t.count.is_some());
+    let count = tables.then(|| counted(tab, due, drawn, fresh)).transpose()?.map(|count| {
+        let marked = terrain.as_ref().filter(|_| levels).map_or_else(HashSet::new, |doc| levels_marked(&count, &setup.kinds, doc));
+        (count, marked)
+    });
     let all = (sections && matches!(cause, Redraw::Terrain)).then(|| section_things(tab, None, due, drawn, fresh)).transpose()?;
     for view in active {
         let old: Vec<Handle> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).and_then(|i| i.drawing.get(&view.id)).into_iter().flatten().copied().collect();
@@ -1175,15 +1217,9 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
         if old.iter().any(|h| drawn.get(h).and_then(crate::identity::view_record_of) != Some(view.id)) {
             return Ok(None);
         }
-        let (made, table) = if view.what == views::quantity::WHAT {
-            if tables.is_none() {
-                let count = counted(tab, due, drawn, fresh)?;
-                let marked = terrain.as_ref().filter(|_| levels).map_or_else(HashSet::new, |doc| levels_marked(&count, &setup.kinds, doc));
-                tables = Some((count, marked, setup.credits.clone()));
-            }
-            let (count, marked, credits) = tables.as_ref().unwrap();
+        let (made, table) = if let Some((count, marked)) = count.as_ref().filter(|_| view.what == views::quantity::WHAT) {
             let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, reports)?;
-            (views::quantity::layout(view, &rows, &looks, credits), reports.then_some((rows, looks)))
+            (views::quantity::layout(view, &rows, &looks, &setup.credits), reports.then_some((rows, looks)))
         } else {
             let band;
             let shown = match &all {
@@ -1242,6 +1278,45 @@ fn counted(tab: u64, due: &BTreeSet<Uuid>, drawn: &HashMap<Handle, EntityType>, 
     Ok(count)
 }
 
+#[derive(Default)]
+struct Told {
+    moved: usize,
+    kept: usize,
+    removed: usize,
+    hatched: usize,
+}
+
+impl Told {
+    fn of(drawn: &HashMap<Handle, EntityType>, update: &[EntityType], remove: &[Handle]) -> Told {
+        let mut told = Told::default();
+        for e in update.iter().filter(|e| plan_view(e)) {
+            match (views::plan::spot(e), drawn.get(&e.common().handle).and_then(views::plan::spot)) {
+                (Some(now), Some(then)) if now == then => told.kept += 1,
+                (Some(_), _) => told.moved += 1,
+                _ => told.hatched += 1,
+            }
+        }
+        for e in remove.iter().filter_map(|h| drawn.get(h)) {
+            match e {
+                EntityType::Text(_) => told.removed += 1,
+                _ => told.hatched += 1,
+            }
+        }
+        told
+    }
+
+    fn says(&self, sheets: usize) -> String {
+        let parts: Vec<String> = [
+            (self.moved, tr("label(s) meegezet met het object", "label(s) moved along with the object")),
+            (self.removed, tr("label(s) weggehaald, het object is weg", "label(s) removed, the object is gone")),
+            (self.kept, tr("label(s) gelaten waar u ze zette", "label(s) left where you put them")),
+            (self.hatched, tr("arcering(en) of omtrek(ken) aangepast", "hatch(es) or outline(s) adjusted")),
+            (sheets, tr("doorsnede(n) of hoeveelhedenstaat bijgewerkt", "section(s) or quantity table(s) updated")),
+        ].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        format!("{}: {}. {}", tr("Deze tekening is veranderd terwijl Open Infra de objecten niet volgde", "This drawing changed while Open Infra did not follow the objects"), parts.join("; "), tr("Met U draait u dit in één keer terug.", "U takes this back in one go."))
+    }
+}
+
 fn current(tab: u64, revision: &Revision) -> bool {
     TABS.lock().unwrap().get(&tab).is_some_and(|t| revision.matches(t) && !t.refresh)
 }
@@ -1253,7 +1328,9 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     for _ in 0..2 {
         if let Some(report) = pass(tab)? {
             *LAST.lock().unwrap() = Some(report);
-            break;
+            if TABS.lock().unwrap().get(&tab).is_none_or(|t| t.behind.is_empty()) {
+                break;
+            }
         }
         let tabs = TABS.lock().unwrap();
         let t = tabs.get(&tab).filter(|t| revision.same_tab(t)).ok_or_else(unavailable)?;
@@ -1267,7 +1344,7 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
 
 fn pass(tab: u64) -> Result<Option<Json>, String> {
     release(tab)?;
-    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh);
+    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh && t.behind.is_empty() && !t.unlooked());
     if TABS.lock().unwrap().get(&tab).is_none_or(waiting) || !crate::settings::things() {
         return Ok(None);
     }
@@ -1278,7 +1355,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     if !crate::settings::things() {
         return Ok(None);
     }
-    let (mut setup, changed, deleted, everything, mut terrain_changed, expected, lost, revision) = {
+    let (mut setup, changed, deleted, everything, mut terrain_changed, expected, lost, behind, revision) = {
         let mut tabs = TABS.lock().unwrap();
         let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
         if waiting(t) || !t.indexed() {
@@ -1287,8 +1364,14 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         let Some(setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
         let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
         let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
-        (setup, changed, deleted, std::mem::take(&mut t.everything), std::mem::take(&mut t.terrain_changed), expected, std::mem::take(&mut t.lost), t.revision.clone())
+        let ordinary = !(changed.is_empty() && deleted.is_empty() && t.lost.is_empty() && !t.everything && !t.terrain_changed);
+        let behind = if ordinary { Behind::default() } else { std::mem::take(&mut t.behind) };
+        (setup, changed, deleted, std::mem::take(&mut t.everything), std::mem::take(&mut t.terrain_changed), expected, std::mem::take(&mut t.lost), behind, t.revision.clone())
     };
+    let catching_up = !behind.is_empty();
+    if catching_up {
+        setup.views.retain(|v| behind.views.contains(&v.id));
+    }
     let ours = |h: &Handle, e: Option<&EntityType>| match (expected.get(h), e) {
         (Some(None), None) => true,
         (Some(Some(print)), Some(e)) => bridge::print_of(e) == *print,
@@ -1297,6 +1380,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     let mut verify: Vec<(Handle, Uuid)> = Vec::new();
     let started = Instant::now();
     let mut due = lost;
+    due.extend(&behind.things);
     let mut wanted: BTreeSet<Handle> = BTreeSet::new();
     let mut unknown: Vec<Handle> = Vec::new();
     {
@@ -1321,7 +1405,10 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
                 Some((thing, false)) => {
                     due.insert(*thing);
                 }
-                Some((_, true)) => {}
+                Some((_, true)) if setup.frozen || expected.contains_key(h) => {}
+                Some((_, true)) => {
+                    wanted.insert(*h);
+                }
                 None if index.in_view.contains_key(h) => {}
                 None => unknown.push(*h),
             }
@@ -1351,20 +1438,21 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         for thing in &due {
             wanted.extend(index.by.get(thing).into_iter().flatten().filter(|h| !drawn.contains_key(h)).copied());
         }
+        let members: BTreeSet<Uuid> = due.union(&behind.shown).copied().collect();
         for view in setup.views.iter().filter(|v| !v.frozen && v.what == views::section::WHAT) {
-            wanted.extend(index.band(view.id, &due).into_iter().filter(|h| !drawn.contains_key(h)));
+            wanted.extend(index.band(view.id, &members).into_iter().filter(|h| !drawn.contains_key(h)));
         }
         changed.iter().filter_map(|h| {
             let id = t.removed.detached.get(h)?;
             (index.in_view.get(h) == Some(id)).then_some((*h, *id))
         }).collect()
     };
-    if due.is_empty() {
+    if due.is_empty() && !catching_up {
         setup.views.retain(|v| {
             returned.values().any(|id| *id == v.id)
                 || terrain_changed && (v.what == views::section::WHAT || views::quantity::needs_levels(v, &setup.kinds))
         });
-        if setup.views.is_empty() {
+        if setup.views.is_empty() && wanted.is_empty() {
             return Ok(None);
         }
     }
@@ -1379,8 +1467,8 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         (read(&wanted, &mut drawn), sheet.join().unwrap_or(true))
     });
     wanted_read?;
-    let behind = correct(tab, &drawn, &mut due);
-    read(&behind, &mut drawn)?;
+    let unread = correct(tab, &drawn, &mut due);
+    read(&unread, &mut drawn)?;
     if let Some(index) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.index.as_mut()) {
         for (h, e) in &drawn {
             if index.of.get(h).is_some_and(|(_, view)| !view) {
@@ -1406,7 +1494,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     let mut kinds_touched: BTreeSet<String> = BTreeSet::new();
     let mut followed = 0usize;
     let mut handed = Vec::new();
-    let mut gone = false;
+    let mut kind_unknown = false;
     for (thing, hs) in &handles {
         let entities: Vec<&EntityType> = hs.iter().filter_map(|h| drawn.get(h)).filter(|e| thing_of(e).is_some_and(|(t, _)| t == *thing)).collect();
         let (own, copies) = instances(*thing, entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect());
@@ -1433,10 +1521,11 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
             }
         }
         if fragments {
+            kind_unknown = true;
             continue;
         }
         if parts.is_empty() {
-            gone = true;
+            kind_unknown = true;
             if !setup.frozen {
                 remove.extend(shown.iter().map(|v| v.common().handle));
             }
@@ -1445,9 +1534,12 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         let Some(r) = parts.values().find_map(|e| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
             Read::Thing(r) => Some(r),
             _ => None,
-        }) else { continue };
+        }) else {
+            kind_unknown = true;
+            continue;
+        };
         kinds_touched.insert(r.kind.clone());
-        if !parts.values().any(|e| changed.contains(&e.common().handle)) {
+        if !catching_up && !parts.values().any(|e| changed.contains(&e.common().handle)) {
             for (_, pieces) in &copies {
                 if pieces.len() == parts.len() && pieces.iter().all(|(.., e)| crate::identity::copied_from(e).is_none()) {
                     update.extend(pieces.iter().map(|(.., e)| {
@@ -1469,7 +1561,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         let Some(kind) = setup.kinds.get(&r.kind) else { continue };
         let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
         let value = |n: &str| r.value(kind, n);
-        let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| views_changed.contains(&h));
+        let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
         if !f.is_empty() {
             followed += 1;
         }
@@ -1487,16 +1579,22 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     }
     let handed_over = handed.len();
     update.extend(handed);
+    if !setup.frozen {
+        let alone = |e: &&EntityType| crate::identity::view_of(e).is_some_and(|(thing, _)| !due.contains(&thing));
+        update.extend(views_changed.iter().filter_map(|h| drawn.get(h)).filter(alone).filter_map(views::plan::put_by_hand));
+    }
     let plan_ms = started.elapsed().as_millis() as u64;
-    let redraw = match (gone || !returned.is_empty(), kinds_touched.is_empty()) {
-        _ if terrain_changed => redraw(tab, &setup, None, &due, &mut drawn, &update, Redraw::Terrain)?,
-        (true, _) => redraw(tab, &setup, None, &due, &mut drawn, &update, Redraw::Objects)?,
-        (false, true) => Some(views::Redraw::default()),
-        (false, false) => redraw(tab, &setup, Some(&kinds_touched), &due, &mut drawn, &update, Redraw::Objects)?,
+    let told = Told::of(&drawn, &update, &remove);
+    let members: BTreeSet<Uuid> = due.union(&behind.shown).copied().collect();
+    let affected = (!kind_unknown && returned.is_empty()).then_some(&kinds_touched);
+    let (affected, members, cause) = match (catching_up, terrain_changed) {
+        (true, _) => (None, &members, Redraw::Objects),
+        (false, true) => (None, &due, Redraw::Terrain),
+        (false, false) => (affected, &due, Redraw::Objects),
     };
-    let Some(redraw) = redraw else {
+    let Some(redraw) = redraw(tab, &setup, affected, members, &mut drawn, &update, cause)? else {
         stale(tab);
-        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due, behind);
         wake();
         return Ok(None);
     };
@@ -1520,7 +1618,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         return Ok(Some(json!({"things": due.len(), "followed": 0, "read_ms": read_ms, "ms": started.elapsed().as_millis() as u64})));
     }
     if sheet {
-        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due, behind);
         return Ok(None);
     }
     let written = (update.len(), add.len(), remove.len());
@@ -1532,7 +1630,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     if !locked.is_empty() {
         let waiting = bridge::layer_names(&locked);
         let things = due.len();
-        if let Some(says) = hold(tab, locked, Held { due, changed, deleted, everything, terrain_changed, ..Held::default() }) {
+        if let Some(says) = hold(tab, locked, Held { due, changed, deleted, everything, terrain_changed, behind, ..Held::default() }) {
             bridge::post_info(&format!("{says}."));
         }
         return Ok(Some(json!({"things": things, "followed": 0, "waiting": waiting, "read_ms": read_ms, "ms": started.elapsed().as_millis() as u64})));
@@ -1544,15 +1642,19 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         if let Some(t) = TABS.lock().unwrap().get(&tab) {
             t.removed.restore(&mut add);
         }
-        bridge::known_in_model_space(|| write_views(tab, None, layers, update, add, &remove)).map(|_| true)
+        let step = catching_up.then(|| tr("Open Infra: weergaven bijwerken", "Open Infra: catch up views"));
+        bridge::known_in_model_space(|| write_views(tab, step, layers, update, add, &remove)).map(|_| true)
     });
     if !matches!(applied, Ok(true)) {
-        retry(tab, &revision, changed, deleted, everything, terrain_changed, due);
+        retry(tab, &revision, changed, deleted, everything, terrain_changed, due, behind);
         applied?;
         wake();
         return Ok(None);
     }
     finished(&remove);
+    if catching_up {
+        bridge::post_info(&told.says(redraw.views));
+    }
     Ok(Some(json!({
         "things": due.len(),
         "followed": followed,

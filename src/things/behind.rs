@@ -1,0 +1,112 @@
+use std::collections::{BTreeSet, HashMap};
+
+use ocs_plugin_api::host::codec::EntityType;
+use uuid::Uuid;
+
+use super::kinds::Kinds;
+use super::record::{self, Read, Record};
+use super::shape::{self, Ring};
+use super::views::{self, plan};
+use crate::identity;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Behind {
+    pub things: BTreeSet<Uuid>,
+    pub views: BTreeSet<Uuid>,
+    pub shown: BTreeSet<Uuid>,
+}
+
+impl Behind {
+    pub fn is_empty(&self) -> bool {
+        self.things.is_empty() && self.views.is_empty()
+    }
+
+    pub fn extend(&mut self, other: Behind) {
+        self.things.extend(other.things);
+        self.views.extend(other.views);
+        self.shown.extend(other.shown);
+    }
+}
+
+#[derive(Default)]
+struct Placement<'a> {
+    parts: Vec<(u32, Option<Ring>, &'a EntityType)>,
+    views: Vec<&'a EntityType>,
+}
+
+impl Placement<'_> {
+    fn exploded(&self) -> bool {
+        self.parts.iter().any(|(_, ring, e)| ring.is_some() && shape::is_fragment(e))
+    }
+
+    fn own(&self) -> Vec<(u32, Option<Ring>, &EntityType)> {
+        let mut own = self.parts.clone();
+        own.sort_by_key(|(part, _, e)| (*part, e.common().handle.value()));
+        own.dedup_by_key(|(part, ..)| *part);
+        own
+    }
+
+    fn left_behind(&self) -> bool {
+        if self.views.is_empty() || self.exploded() {
+            return false;
+        }
+        let own = self.own();
+        let Some(placed) = plan::placed_of(&own) else { return own.is_empty() };
+        let reshaped = || own.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+            Read::Thing(r) => Some(r.fp),
+            _ => None,
+        }).is_some_and(|written| written != shape::fingerprint(own.iter().map(|(_, _, e)| *e)));
+        self.views.iter().any(|v| plan::left_behind(v, &placed) && (matches!(v, EntityType::Text(_)) || reshaped()))
+    }
+}
+
+pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSet<Uuid> {
+    let mut placements: HashMap<Uuid, Placement> = HashMap::new();
+    for e in entities {
+        if let Some((thing, tag)) = identity::view_of(e) {
+            if plan::followed(&tag) {
+                placements.entry(thing).or_default().views.push(e);
+            }
+        } else if e.common().extended_data.get_record(record::APP).is_some() {
+            if let Some((thing, part)) = identity::part_of(e) {
+                placements.entry(thing).or_default().parts.push((part, identity::ring_of(e), e));
+            }
+        }
+    }
+    placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
+}
+
+pub fn stated<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> HashMap<Uuid, u64> {
+    entities.into_iter().filter_map(|e| Some((identity::view_record_of(e)?, identity::facts_of(e)?))).collect()
+}
+
+pub struct Sheet {
+    view: Uuid,
+    facts: u64,
+    things: Vec<Uuid>,
+}
+
+pub fn followed(views: &[views::Stored]) -> impl Iterator<Item = &views::Stored> {
+    views.iter().filter(|v| !v.frozen && [views::section::WHAT, views::quantity::WHAT].contains(&v.what.as_str()))
+}
+
+pub fn sheets<'a>(views: &[views::Stored], shown: impl IntoIterator<Item = &'a views::Shown> + Clone, kinds: &'a Kinds) -> Result<Vec<Sheet>, String> {
+    followed(views).map(|view| {
+        if view.what == views::section::WHAT {
+            let met = views::section::met(view, shown.clone(), kinds)?;
+            return Ok(Sheet { view: view.id, facts: met.facts, things: met.things });
+        }
+        Ok(Sheet { view: view.id, facts: views::quantity::facts_now(view, shown.clone(), kinds)?, things: Vec::new() })
+    }).collect()
+}
+
+pub fn compared(things: BTreeSet<Uuid>, stated: &HashMap<Uuid, u64>, now: Vec<Sheet>) -> Behind {
+    let mut behind = Behind { things, ..Default::default() };
+    for sheet in now {
+        if stated.get(&sheet.view).map_or(!behind.things.is_empty(), |then| *then != sheet.facts) {
+            behind.views.insert(sheet.view);
+            behind.shown.extend(sheet.things);
+        }
+    }
+    behind
+}
