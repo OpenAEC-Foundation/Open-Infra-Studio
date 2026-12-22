@@ -50,6 +50,10 @@
   "filled_by": "forms-nl",
   "form": 1,
   "id": "nl-natura2000",
+  "label": {
+    "en": "Natura 2000 areas",
+    "nl": "Natura 2000-gebieden"
+  },
   "layers": [
     {
       "name": "natura2000"

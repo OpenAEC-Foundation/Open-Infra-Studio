@@ -809,7 +809,10 @@
       }
     }
   },
-  "label": {"nl": "Gebouwen BD TOPO (Frankrijk)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "countries": ["FR"],
   "name": {
     "en": "IGN BD TOPO buildings (mainland France)",

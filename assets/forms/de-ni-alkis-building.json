@@ -78,7 +78,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Gebouwen (Nedersaksen, ALKIS)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "de": "Gebäude (Niedersachsen, ALKIS)",
     "en": "Buildings (Lower Saxony, ALKIS)"

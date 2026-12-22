@@ -2,7 +2,10 @@
   "form": 1,
   "id": "usgs-imagery",
   "revision": 2,
-  "label": {"en": "USGS imagery", "nl": "USGS-luchtbeelden (VS)"},
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "name": {
     "en": "USGS imagery (USA)"
   },

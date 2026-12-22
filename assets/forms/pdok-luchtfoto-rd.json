@@ -2,7 +2,10 @@
   "form": 1,
   "id": "pdok-luchtfoto-rd",
   "revision": 1,
-  "label": {"en": "PDOK aerial photo", "nl": "PDOK luchtfoto"},
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "finest": 0.08,
   "name": {
     "en": "PDOK aerial photo, current (Netherlands, RD)"

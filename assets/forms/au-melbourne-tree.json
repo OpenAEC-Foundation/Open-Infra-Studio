@@ -56,7 +56,8 @@
   "form": 1,
   "id": "au-melbourne-tree",
   "label": {
-    "nl": "Bomen (Melbourne)"
+    "en": "Trees",
+    "nl": "Bomen"
   },
   "layers": [
     {
