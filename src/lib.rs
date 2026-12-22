@@ -547,7 +547,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     nlcs_check::repair(&doc, &r.repairs())
                 }
                 "GIS_QUANTITIES" => {
-                    let q = hoeveelheden::compute(&doc, t.unit_factor, None);
+                    let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing("hoeveelheden.csv");
                     let path = output::write(&path, hoeveelheden::csv(&q))?;
                     let rows = hoeveelheden::per_object(&q);
@@ -556,7 +556,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                         format!("{} ({}) {v:.1} {u}", r.object_label(), hoeveelheden::status_label(&r.status))
                     }).collect();
                     let note = q.duplicates_note().map(|n| format!(" — {n}")).unwrap_or_default();
-                    Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities, path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
+                    Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);

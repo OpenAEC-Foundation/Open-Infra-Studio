@@ -46,7 +46,7 @@ fn every_status_and_component_has_a_valid_nlcs_layer() {
                 drawing.add_entity(part).unwrap();
             }
             let q = open_infra::hoeveelheden::compute(&drawing, 1., None);
-            assert_eq!(q.entities, 1, "{}", item.id);
+            assert_eq!(q.entities(), 1, "{}", item.id);
             assert_eq!(q.rows[0].status, status, "{}", item.id);
             assert_eq!(q.rows[0].quantity_unit, item.quantity_unit, "{}", item.id);
         }
@@ -198,7 +198,7 @@ fn area_and_slope_are_computed_from_actual_geometry() {
             drawing.add_entity(part).unwrap();
         }
         let q = open_infra::hoeveelheden::compute(&drawing, 1000., None);
-        assert_eq!(q.entities, 1);
+        assert_eq!(q.entities(), 1);
         assert_eq!(q.rows[0].main(), expected);
         let report = infra::host::inspect(&drawing, Some(&p.instance), 1000.).unwrap();
         assert_eq!(report.len(), 1);
@@ -303,8 +303,8 @@ fn metadata_roundtrip_and_drawing_units_preserve_quantities() {
         assert_eq!(main.at, [187000., 432000., 9.]);
         let baseline = hoeveelheden::compute(&original, factor, None);
         let q = hoeveelheden::compute(&renamed, factor, None);
-        assert_eq!(baseline.entities, 3);
-        assert_eq!(q.entities, 6);
+        assert_eq!(baseline.entities(), 3);
+        assert_eq!(q.entities(), 6);
         assert!(q.rows.iter().all(|r| r.layer == UTILITIES));
         for quantities in [&baseline, &q] {
             let objects = hoeveelheden::per_object(quantities);
@@ -398,7 +398,7 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
         for part in parts.iter().rev() {
             let axis = infra::host::data(part)["infra_primary"] == "1";
             if axis {
-                assert_eq!(hoeveelheden::compute(&doc, factor, None).entities, 4);
+                assert_eq!(hoeveelheden::compute(&doc, factor, None).entities(), 4);
             }
             for mut piece in part.explode().into_iter().rev() {
                 assert!(matches!(piece, EntityType::Line(_)));
@@ -419,18 +419,18 @@ fn exploded_pipe_is_measured_as_two_lines_without_repeating_the_placement() {
             }
         }
         let q = hoeveelheden::compute(&doc, factor, None);
-        assert_eq!(q.entities, 2);
+        assert_eq!(q.entities(), 2);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
         assert!(hoeveelheden::per_object(&q).is_empty());
         assert!(infra::host::scene(&doc).unwrap().is_empty());
         let q = hoeveelheden::compute(&moved, factor, None);
-        assert_eq!(q.entities, 2);
+        assert_eq!(q.entities(), 2);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 10.);
         let q = hoeveelheden::compute(&copied, factor, None);
-        assert_eq!(q.entities, 4);
+        assert_eq!(q.entities(), 4);
         assert_eq!(q.rows.iter().map(|r| r.length).sum::<f64>(), 20.);
         let q = hoeveelheden::compute(&other_route, factor, None);
-        assert_eq!(q.entities, 5);
+        assert_eq!(q.entities(), 5);
         let loose = q.rows.iter().find(|r| r.layer == "RESEAUX").unwrap();
         assert_eq!(loose.count, 4);
         assert!((loose.length - 20.).abs() < 1e-8);

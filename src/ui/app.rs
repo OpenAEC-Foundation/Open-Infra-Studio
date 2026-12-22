@@ -3525,11 +3525,7 @@ impl App {
         if let Some(r) = poll(&mut self.hoev.job) {
             match r {
                 Ok(q) => {
-                    let mut m = tr_format!("Hoeveelheden van {} elementen op {} lagen.", "Quantities for {} entities on {} layers.", q.entities, q.rows.len());
-                    if let Some(note) = q.duplicates_note() {
-                        m.push_str(&format!(" {note}."));
-                    }
-                    self.message = Some((true, m));
+                    self.ok(tr("Hoeveelheden berekend.", "Quantities calculated."));
                     self.hoev.result = Some(q);
                 }
                 Err(e) => self.err(e),
@@ -3553,11 +3549,11 @@ impl App {
             });
             return;
         };
+        let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let filter = self.hoev.filter.trim().to_lowercase();
-        let annotation = self.hoev.annotation;
-        let rows: Vec<_> = rows.into_iter().filter(|r| annotation || !r.annotation()).filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
-        group(ui, &tr_format!("Resultaat — {} regels{}", "Result — {} rows{}", rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
+        let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
+        group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
                     for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), tr("Lengte (m)", "Length (m)"), tr("Opp. (m²)", "Area (m²)"), tr("Hoofdmaat", "Main dimension")] {

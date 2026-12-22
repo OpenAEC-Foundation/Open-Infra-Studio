@@ -58,7 +58,7 @@ fn pr57_arcs_with_endpoints_40_mm_apart_both_count() {
         let quantities = hoeveelheden::compute(&doc, factor, None);
         let row = &quantities.rows[0];
         assert!((row.length - 2000.04).abs() < 1e-8, "{row:?}");
-        assert_eq!((row.count, row.duplicates, quantities.entities), (2, 0, 2));
+        assert_eq!((row.count, row.duplicates, quantities.entities()), (2, 0, 2));
         assert!(quantities.duplicates.is_empty());
     }
 }
