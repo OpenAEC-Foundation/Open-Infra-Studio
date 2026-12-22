@@ -495,13 +495,13 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
     Ok(())
 }
 
-fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
+fn selected_axis(host: &mut dyn HostApi) -> Option<(as_profiel::Alignment, ocs_plugin_api::host::codec::Handle)> {
     let sel = host.selection();
     if sel.len() != 1 {
         return None;
     }
     let e = bridge::entities(&sel).ok()?.into_iter().next()??;
-    as_profiel::Alignment::from_entity(&e)
+    Some((as_profiel::Alignment::from_entity(&e)?, sel[0]))
 }
 
 struct ReferenceDialog {
@@ -696,6 +696,7 @@ enum Place {
 }
 
 struct PlaceViewCmd {
+    handle: ocs_plugin_api::host::codec::Handle,
     what: Place,
     size: [f64; 2],
 }
@@ -708,11 +709,11 @@ impl InteractiveCommand for PlaceViewCmd {
         }
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        let (what, at) = (self.what, [pt[0], pt[1]]);
+        let (what, handle, at) = (self.what, self.handle, [pt[0], pt[1]]);
         bridge::spawn_command(move || {
             let r = match what {
-                Place::LengthProfile => as_profiel::length_profile(&civiel::settings(), None, Some(at), &|_| {}),
-                Place::CrossSections => as_profiel::cross_sections(&civiel::settings(), None, Some(at), &|_| {}),
+                Place::LengthProfile => as_profiel::length_profile(&civiel::settings(), Some(handle), Some(at), &|_| {}),
+                Place::CrossSections => as_profiel::cross_sections(&civiel::settings(), Some(handle), Some(at), &|_| {}),
             };
             match r {
                 Ok(m) => bridge::info(&m),
@@ -1564,18 +1565,18 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             }
         }
         "CIV_STATION" | "CIV_LONG_PROFILE" | "CIV_CROSS_SECTIONS" => {
-            let Some(axis) = selected_axis(host) else {
+            let Some((axis, handle)) = selected_axis(host) else {
                 return Err("selecteer eerst één as (polylijn, lijn of boog) en kies dan de opdracht, of geef AS=<handle>".into());
             };
             match verb {
                 "CIV_STATION" => bridge::start_interactive(host, Box::new(StationCmd { axis, f: unit })),
                 "CIV_LONG_PROFILE" => {
                     let k = base.nlcs.scale / 1000.0 * unit;
-                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::LengthProfile, size: [axis.length(), 80.0 * k] }));
+                    bridge::start_interactive(host, Box::new(PlaceViewCmd { handle, what: Place::LengthProfile, size: [axis.length(), 80.0 * k] }));
                 }
                 _ => {
                     let (w, h) = as_profiel::sections_extent(&axis, &base, unit);
-                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::CrossSections, size: [w, h] }));
+                    bridge::start_interactive(host, Box::new(PlaceViewCmd { handle, what: Place::CrossSections, size: [w, h] }));
                 }
             }
         }
@@ -2141,11 +2142,10 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Wissel", "Turnout"), id, move |_| civiel::spoor::turnout(&o, h, st, &kind, left, forward, extra, name));
         }
         "CIV_TURNOUT" => {
-            let sel = host.selection();
-            let Some(axis) = selected_axis(host) else {
+            let Some((axis, handle)) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één spooras en kies dan Wissel, of geef AS= STATION= TYPE= ZIJDE=", "select one track first, then Turnout, or give AS= STATION= TYPE= ZIJDE=").into());
             };
-            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle: sel[0], f: unit }));
+            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle, f: unit }));
         }
         "CIV_INFO" => {
             opt(&[])?;
