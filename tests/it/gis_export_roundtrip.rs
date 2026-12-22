@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
 use ocs_plugin_api::host::codec::entities::{
-    Arc as CadArc, BoundaryEdge, BoundaryPath, Circle, Hatch, HatchPattern, HatchPatternLine, HatchStyleType, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment,
+    Arc as CadArc, AttributeEntity, BoundaryEdge, BoundaryPath, Circle, Hatch, HatchPattern, HatchPatternLine, HatchStyleType, Insert, LwPolyline, MText, Point, Text, TextHorizontalAlignment, TextVerticalAlignment,
 };
 use ocs_plugin_api::host::codec::tables::{Layer, LineType, LineTypeElement};
 use ocs_plugin_api::host::codec::objects::{ObjectType, SortEntitiesTable};
@@ -104,7 +104,7 @@ fn export_in(doc: &CadDocument, ext: &str, s: &Site, unit_factor: f64) -> PathBu
     if ext == "gpkg" {
         geoexport::geopackage(&feats, s, &path, &styles).unwrap();
     } else {
-        std::fs::write(&path, geoexport::geojson(&feats, s, &styles).unwrap()).unwrap();
+        geoexport::geojson(&feats, s, &styles, &mut std::fs::File::create(&path).unwrap()).unwrap();
     }
     path
 }
@@ -1094,6 +1094,48 @@ fn hole_added_to_a_circle_stays() {
     assert!(close(c.radius, 2.5, 1e-6), "{c:?}");
     let EntityType::LwPolyline(h) = find(&all, |e| matches!(e, EntityType::LwPolyline(_) if data(e).contains_key("diameter"))) else { unreachable!() };
     assert!(h.is_closed && h.vertices.len() == 4 && close(h.vertices[0].location.x, 29.0, 1e-6), "{h:?}");
+    let mut again = CadDocument::new();
+    for e in all {
+        again.add_entity(e).unwrap();
+    }
+    let feats = geoexport::features(&again, &site(), 1.0, &geoexport::Options { round_trip: true, ..Default::default() });
+    let areas: Vec<&geoexport::Geom> = feats.iter().filter(|f| f.props.contains_key("diameter")).map(|f| &f.geom).collect();
+    assert!(matches!(areas[..], [geoexport::Geom::Polygon(rings)] if rings.len() == 2 && rings[1].len() == 5), "{areas:#?}");
+}
+
+#[test]
+fn values_of_a_symbol_come_back_with_it() {
+    let mut tag = AttributeEntity::new("ID".into(), "P-17".into());
+    tag.insertion_point = Vector3::new(12.0, 6.0, 0.0);
+    tag.height = 0.5;
+    tag.common.layer = "SYMBOOL-TEKST".into();
+    let mut i = Insert::new("TAG", Vector3::new(10.0, 5.0, 0.0));
+    i.attributes.push(tag);
+    let mut doc = CadDocument::new();
+    let _ = doc.layers.add(Layer::new("SYMBOOL-TEKST"));
+    doc.add_entity(on(EntityType::Insert(i), EIGEN, &[])).unwrap();
+    for (n, ext) in ["gpkg", "geojson"].into_iter().enumerate() {
+        let path = export(&doc, ext);
+        if ext == "gpkg" {
+            edit_geometry(&path, "punten", "symbool", |b| moved_blob(b, 3.0));
+        }
+        let moved = if ext == "gpkg" { 3.0 } else { 0.0 };
+        let drawing = Arc::new(Drawing::default());
+        drawing.blocks.lock().unwrap().push("TAG".into());
+        import(&path, &drawing, 194_970 + n as u64);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::Insert(i) = find(&all, |e| matches!(e, EntityType::Insert(_))) else { unreachable!() };
+        let [a] = i.attributes.as_slice() else { panic!("{ext}: {i:?}") };
+        assert_eq!((a.tag.as_str(), a.value.as_str(), a.common.layer.as_str()), ("ID", "P-17", "SYMBOOL-TEKST"), "{ext}");
+        assert!(close(a.insertion_point.x, 12.0 + moved, 1e-6) && close(a.height, 0.5, 1e-9), "{ext}: {a:?}");
+        assert!(drawing.layers.lock().unwrap().iter().any(|l| l == "SYMBOOL-TEKST"), "{ext}");
+
+        let without_block = Arc::new(Drawing::default());
+        import(&path, &without_block, 194_972 + n as u64);
+        let _ = std::fs::remove_file(&path);
+        let all = without_block.entities.lock().unwrap().clone();
+        assert_eq!(data(find(&all, |e| matches!(e, EntityType::Circle(_))))["ID"], "P-17", "{ext}");
+    }
 }
 
 #[test]

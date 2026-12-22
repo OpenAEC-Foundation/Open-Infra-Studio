@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use serde_json::{Map, Value};
+use serde_json::{value::RawValue, Map, Value};
 
 use crate::lang::tr;
 
@@ -194,18 +194,67 @@ pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
     }
 }
 
-pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
+struct Collection<'a> {
+    head: Value,
+    features: Vec<&'a RawValue>,
+}
+
+impl<'de> serde::Deserialize<'de> for Collection<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> serde::de::Visitor<'de> for Members {
+            type Value = Collection<'de>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a GeoJSON object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut members: A) -> Result<Self::Value, A::Error> {
+                let mut head = Map::new();
+                let mut features = Vec::new();
+                while let Some(key) = members.next_key::<String>()? {
+                    if key == "features" {
+                        features = members.next_value()?;
+                    } else {
+                        head.insert(key, members.next_value()?);
+                    }
+                }
+                Ok(Collection { head: Value::Object(head), features })
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
+}
+
+fn features_apart(bytes: &[u8]) -> Option<(Value, Vec<Feature>)> {
+    let collection: Collection = serde_json::from_slice(bytes).ok().filter(|c: &Collection| c.head["type"] != "Feature")?;
+    let features = crate::parallel::map(&collection.features, |raw| Some(vector::owned_geojson_feature(serde_json::from_str(raw.get()).ok()?)));
+    Some((collection.head, features.into_iter().collect::<Option<_>>()?))
+}
+
+fn features_in_whole(bytes: &[u8]) -> Result<(Value, Vec<Feature>), String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
-    let (crs, source_crs) = geojson_crs(&v);
-    let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
-    let mut features = vector::parse_geojson(&v);
-    if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
+    if v["type"] == "Feature" {
+        let head = v.get("crs").map(|crs| ("crs".to_owned(), crs.clone())).into_iter().collect();
+        return Ok((Value::Object(head), vec![vector::owned_geojson_feature(v)]));
+    }
+    let features = vector::parse_geojson(&v);
+    Ok((v, features))
+}
+
+pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
+    let (head, mut features) = match features_apart(bytes) {
+        Some(parts) => parts,
+        None => features_in_whole(bytes)?,
+    };
+    if head["openinfra"]["formaat"] == crate::geoexport::FORMAT {
         for f in &mut features {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
+    let (crs, source_crs) = geojson_crs(&head);
     let mut warnings = Vec::new();
-    if vector::more_results(&v, features.len()) {
+    if vector::more_results(&head, features.len()) {
         warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
     }
     Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })

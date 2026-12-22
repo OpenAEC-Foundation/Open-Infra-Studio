@@ -1348,7 +1348,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
-    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied().unwrap_or_else(Uuid::new_v4)), writes, || {
+    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, || {
         let mut by_path: BTreeMap<Vec<String>, Vec<journal::Named>> = BTreeMap::new();
         for (p, named) in puts {
             by_path.entry(p).or_default().push(named);
@@ -1372,7 +1372,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         says.push('.');
     }
     says.push_str(failed_says.as_deref().unwrap_or_default());
-    Ok((json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "followed": followed, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
+    Ok(followed.tell(json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
 }
 
 pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
@@ -1496,7 +1496,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
     let n = writes.len();
     let label = tr("Open Infra: opnieuw tekenen", "Open Infra: draw again");
-    let (seq, _) = change::commit_with(label, Cause::Answer, writes.into_iter().map(Write::into_change).collect(), || Ok(()))?;
+    let (seq, followed) = change::commit_with(label, Cause::Answer, writes.into_iter().map(Write::into_change).collect(), || Ok(()))?;
     let mut says = format!("{} {}, {} ({} {seq})", tr("Opnieuw getekend uit de levering:", "Drawn again from the delivery:"), objects(n), tr("met correcties en ontwerp", "with corrections and design"), tr("wijziging", "change"));
     if lost > 0 {
         says.push_str(&format!(". {lost} {}", tr("hadden een zelf aangepaste vorm; die is niet bewaard en komt terug zoals geleverd", "had a shape you changed yourself; it was not kept and comes back as supplied")));
@@ -1507,5 +1507,5 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     if let Some(unclear_says) = unclear_says {
         says.push_str(&format!(". {unclear_says}"));
     }
-    Ok((json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "unclear": unclear, "change": seq, "says": says}), says))
+    Ok(followed.tell(json!({"redrawn": n, "shape_as_supplied": lost, "without": without, "unclear": unclear, "change": seq, "says": says}), says))
 }

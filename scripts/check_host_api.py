@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import json
 import re
 from pathlib import Path
@@ -8,13 +9,16 @@ import tomllib
 import urllib.request
 
 HOST = 'HakanSeven12/OpenCADStudio'
+REPO = 'OpenAEC-Foundation/Open-Infra-Studio'
 CODEC = ('opencaddocument', 'acadrust', 'serde-reflection')
 BINARY = '-windows-x86_64-portable.exe'
+TYPE_NAMES = 'crates/ocs_model/src/entities/names.rs'
+QUERIED = re.compile(r'"type": "([A-Z0-9_]+)"|for \(?kind\b.*')
 VERSION_INFO = re.compile(rb'\{"acadrust_source":"[^"]*"[^{}]{0,800}?"rustc_version":"([^"]+)"[^{}]{0,200}\}')
 
 
-def gh(path):
-    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{HOST}/{path}']))
+def gh(path, repo=HOST):
+    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/{path}']))
 
 
 def toolchain(root):
@@ -47,6 +51,14 @@ def check(root, revision, host_lock, api_version, rustc):
             raise ValueError(f'Cargo.lock: {name} differs from released host')
 
 
+def check_types(root, host_names):
+    for path in sorted((root / 'src').rglob('*.rs')):
+        for query in QUERIED.finditer(path.read_text()):
+            for name in [query[1]] if query[1] else re.findall(r'"([A-Z0-9_]+)"', query[0]):
+                if name not in host_names:
+                    raise ValueError(f'{path.relative_to(root)}: the host has no entity type {name}')
+
+
 def version_info(chunks):
     tail = b''
     for chunk in chunks:
@@ -63,8 +75,12 @@ def host_rustc(release):
         return version_info(iter(lambda: response.read(1 << 20), b''))['rustc_version']
 
 
+def host_types(ref):
+    source = gh(f'contents/{TYPE_NAMES}?ref={ref}')['content']
+    return set(re.findall(r'=> "([A-Z0-9_]+)"', base64.b64decode(source).decode()))
+
+
 def host_at(ref):
-    import base64
     revision = gh(f'commits/{ref}')['sha']
     content = gh(f'contents/Cargo.lock?ref={revision}')['content']
     host_lock = tomllib.loads(base64.b64decode(content).decode())
@@ -79,11 +95,45 @@ def latest_host():
     return {'release': release, **host_at(release)}
 
 
+def version_and_pin(cargo_toml):
+    manifest = tomllib.loads(cargo_toml)
+    return manifest['package']['version'], manifest['dependencies']['ocs_plugin_api']['rev']
+
+
+def numbers(version):
+    return tuple(map(int, version.split('.')))
+
+
+def newest_release():
+    tags = [ref['ref'].removeprefix('refs/tags/v') for ref in gh('git/matching-refs/tags/v', REPO)]
+    newest = max((tag for tag in tags if re.fullmatch(r'\d+\.\d+\.\d+', tag)), key=numbers)
+    source = gh(f'contents/Cargo.toml?ref=v{newest}', REPO)['content']
+    return version_and_pin(base64.b64decode(source).decode())
+
+
+def check_version(root, newest, newest_pin):
+    version, pin = version_and_pin((root / 'Cargo.toml').read_text())
+    if pin != newest_pin and numbers(version) <= numbers(newest):
+        raise ValueError(f'Cargo.toml: v{newest} is already released, so {version} cannot be the release for this host. '
+                         'Run scripts/version.sh and put the number it prints in README.md and RELEASE_NOTES.md')
+
+
+def pinned_host(root):
+    _, revision = version_and_pin((root / 'Cargo.toml').read_text())
+    for release in gh('releases?per_page=100'):
+        tag = release['tag_name']
+        if not release['prerelease'] and gh(f'commits/{tag}')['sha'] == revision:
+            return {'release': tag, **host_at(tag)}
+    raise ValueError(f'Cargo.toml: {revision} is not a released host')
+
+
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
-    host = latest_host()
+    check_version(root, *newest_release())
+    host = pinned_host(root)
     rustc = host_rustc(host['release'])
     check(root, host['revision'], host['host_lock'], host['api_version'], rustc)
+    check_types(root, host_types(host['revision']))
     print(f"Both plugins match {host['release']} ({host['revision']}), including locked codec sources and {rustc}")
 
 if __name__ == '__main__':

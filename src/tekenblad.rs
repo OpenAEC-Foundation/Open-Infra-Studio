@@ -544,7 +544,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     } else {
         format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", opt.scale)
     };
-    if let Some(note) = drawn.note {
+    for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');
         msg.push_str(&note);
     }

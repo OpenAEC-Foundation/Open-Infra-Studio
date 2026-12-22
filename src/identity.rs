@@ -91,6 +91,21 @@ pub fn thing_part(object: Uuid, part: u32, ring: Option<crate::things::shape::Ri
     r
 }
 
+pub(crate) fn join_ring(e: &mut EntityType, of: Option<(Uuid, u32)>, nth: u32) -> (Uuid, u32) {
+    const ADDED_HOLES: u32 = 1000;
+    let (object, part) = stored(e).unwrap_or_else(|| match of {
+        Some((object, outer)) => (object, (outer + 1) * ADDED_HOLES + nth),
+        None => (Uuid::new_v4(), 0),
+    });
+    if ring_of(e).is_none() {
+        let mut r = e.common().extended_data.get_record(APP).cloned().unwrap_or_else(|| Identity { object, part, state: State::Stored }.record());
+        let ring = of.map_or_else(|| format!("{RING}=outer"), |(_, outer)| format!("{RING}=hole:{outer}"));
+        r.add_value(XDataValue::String(ring));
+        e.common_mut().extended_data.upsert_record(r);
+    }
+    (object, part)
+}
+
 pub fn thing_view(object: Uuid, tag: &str, record: Uuid) -> ExtendedDataRecord {
     let mut r = ExtendedDataRecord::new(VIEW_APP);
     r.add_value(XDataValue::String(format!("{ID}={object}")));
@@ -258,42 +273,37 @@ impl Identities {
             members.sort_by_key(|m| m.0.value());
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
             let mut runs: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
-            let mut parts_in_run = std::collections::HashSet::new();
+            let mut parts = std::collections::HashSet::new();
             for m in members {
-                if runs.is_empty() || !parts_in_run.insert(m.1) {
-                    parts_in_run = std::collections::HashSet::from([m.1]);
-                    runs.push(Vec::new());
-                }
-                runs.last_mut().unwrap().push(m);
-            }
-            let mut runs = runs.into_iter();
-            let mut split: Vec<Vec<(Handle, u32, bool)>> = runs.next().into_iter().collect();
-            let original: HashMap<u32, [f64; 3]> = if runs.len() == 0 {
-                HashMap::new()
-            } else {
-                split.iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect()
-            };
-            for run in runs {
-                let mut copies: Vec<(Vec<(Handle, u32, bool)>, Vec<([f64; 3], [f64; 3])>)> = Vec::new();
-                for m in run {
-                    let moved = original.get(&m.1).copied().zip(doc.get_entity(m.0).map(anchor));
-                    let fits = |others: &[([f64; 3], [f64; 3])]| {
-                        moved.is_none_or(|(p, q)| {
-                            others.iter().all(|&(pc, qc)| {
-                                let (before, after) = (dist(p, pc), dist(q, qc));
-                                (before - after).abs() <= 1e-6 * before.max(1.0)
-                            })
-                        })
-                    };
-                    match copies.iter_mut().find(|(_, others)| fits(others)) {
-                        Some((copy, others)) => {
-                            copy.push(m);
-                            others.extend(moved);
-                        }
-                        None => copies.push((vec![m], moved.into_iter().collect())),
+                match runs.last_mut() {
+                    Some(run) if parts.insert(m.1) => run.push(m),
+                    _ => {
+                        parts = std::collections::HashSet::from([m.1]);
+                        runs.push(vec![m]);
                     }
                 }
-                split.extend(copies.into_iter().map(|(copy, _)| copy));
+            }
+            let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
+            let mut split = runs.drain(..1.min(runs.len())).collect::<Vec<_>>();
+            for run in runs {
+                let mut copies: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
+                for m in run {
+                    let at = |m: &(Handle, u32, bool)| Some((original.get(&m.1).copied()?, anchor(doc.get_entity(m.0)?)));
+                    let fits = |copy: &Vec<(Handle, u32, bool)>| {
+                        copy.iter().all(|c| match (at(&m), at(c)) {
+                            (Some((p, q)), Some((pc, qc))) => {
+                                let (before, after) = (dist(p, pc), dist(q, qc));
+                                (before - after).abs() <= 1e-6 * before.max(1.0)
+                            }
+                            _ => true,
+                        })
+                    };
+                    match copies.iter_mut().find(|c| fits(c)) {
+                        Some(copy) => copy.push(m),
+                        None => copies.push(vec![m]),
+                    }
+                }
+                split.extend(copies);
             }
             for (n, run) in split.into_iter().enumerate() {
                 let first = n == 0;
@@ -788,8 +798,8 @@ impl Retiring {
             drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
             drop_at(&mut l.fresh, pairs.iter().map(|p| p.0));
         });
-        for (h, record) in rewrites {
-            crate::bridge::register_object_data(h, record);
+        for (handle, record) in rewrites {
+            crate::bridge::register_object_data(handle, record);
         }
     }
 }
