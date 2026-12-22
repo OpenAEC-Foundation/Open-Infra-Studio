@@ -462,7 +462,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let originals_wanted = yes(a, "ORIGINALS");
         let mut rows: HashMap<(Uuid, u32), Vec<XRecordEntry>> = HashMap::new();
         let source = a.str("SOURCE");
-        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).is_some_and(|o| o.source.as_deref() == Some(s)));
+        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {

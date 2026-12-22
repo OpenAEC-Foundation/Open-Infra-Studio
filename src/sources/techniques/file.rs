@@ -413,7 +413,7 @@ enum Source {
     Package { path: PathBuf, table: String, geometry: String },
     Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
-    Whole { features: Vec<Json> },
+    Whole { features: Vec<Json>, unread: u64 },
 }
 
 struct Opened {
@@ -456,7 +456,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read(&text, &metres, None)?;
             let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
-            Ok(Opened { source: Source::Whole { features: page.features }, crs: code, north_first })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
         }
         _ => {
             let data = match ext.as_str() {
@@ -467,7 +467,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let crs = data.crs.clone().or(data.source_crs.clone());
-            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect() }, crs)
+            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect(), unread: data.skipped as u64 }, crs)
         }
     }
 }
@@ -578,18 +578,33 @@ fn package_shape(blob: &[u8]) -> Result<Json, String> {
     ))
 }
 
+fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite::Result<Option<String>> {
+    let index = format!("rtree_{table}_{geometry}");
+    let known: i64 = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get(0))?;
+    Ok((known > 0).then_some(index))
+}
+
+fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>) -> Result<u64, String> {
+    let count = || -> rusqlite::Result<u64> {
+        let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let Some(index) = index_of(&db, table, geometry)?.filter(|_| area.is_some()) else { return Ok(0) };
+        let sql = format!("SELECT count(*) FROM {} WHERE rowid NOT IN (SELECT id FROM {})", files::sql_name(table), files::sql_name(&index));
+        db.query_row(&sql, [], |r| r.get::<_, i64>(0)).map(i64::unsigned_abs)
+    };
+    count().map_err(|e| format!("GeoPackage: {e}"))
+}
+
 fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let index = format!("rtree_{table}_{geometry}");
-    let indexed = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get::<_, i64>(0)).map_err(err)? > 0;
+    let index = index_of(&db, table, geometry).map_err(err)?;
     let mut sql = format!("SELECT * FROM {}", files::sql_name(table));
-    if let (Some(_), true) = (area, indexed) {
-        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(&index)));
+    if let (Some(_), Some(index)) = (area, &index) {
+        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(index)));
     }
     let mut statement = db.prepare(&sql).map_err(err)?;
     let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
-    let mut rows = match area.filter(|_| indexed) {
+    let mut rows = match area.filter(|_| index.is_some()) {
         Some(b) => statement.query(b),
         None => statement.query([]),
     }.map_err(err)?;
@@ -664,21 +679,29 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
     Ok(())
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
-    let mut within = |feature: Json| if area.is_none_or(|b| meets(bounds(&feature["geometry"]), b)) { each(feature) } else { true };
+fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, String> {
+    let mut nowhere = 0;
+    let mut within = |feature: Json| {
+        let bounds = bounds(&feature["geometry"]);
+        nowhere += u64::from(bounds.is_none());
+        if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
+    };
     match source {
-        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within),
-        Source::Shapes { path, text } => shapes(path, text, &mut within),
-        Source::Stream { path } => stream(path, &mut within),
-        Source::Whole { features } => {
+        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area).and_then(|unread| {
+            package(path, table, geometry, area, &mut within)?;
+            Ok(unread)
+        }),
+        Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
+        Source::Stream { path } => stream(path, &mut within).map(|()| 0),
+        Source::Whole { features, unread } => {
             for feature in features {
                 if !within(feature.clone()) {
                     break;
                 }
             }
-            Ok(())
+            Ok(*unread)
         }
-    }
+    }.map(|unread| unread + nowhere)
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -746,6 +769,7 @@ impl Opening<'_> {
 struct Download<'a> {
     opening: Opening<'a>,
     crs: String,
+    nowhere: u64,
 }
 
 impl Technique for Reader {
@@ -824,7 +848,7 @@ pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several
     for url in urls {
         for opening in openings(server, url)? {
             let crs = opening.crs()?;
-            parts.push(Download { opening, crs });
+            parts.push(Download { opening, crs, nowhere: 0 });
         }
     }
     let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
@@ -865,7 +889,7 @@ impl Session for Several<'_> {
     fn notes(&self) -> Vec<Note> {
         let mut notes: Vec<Note> = Vec::new();
         for note in self.parts.iter().flat_map(Session::notes) {
-            if !notes.contains(&note) {
+            if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
                 notes.push(note);
             }
         }
@@ -932,8 +956,10 @@ impl Session for Download<'_> {
         });
         let end = match read {
             Err(error) => End::Failed(error.into()),
-            Ok(()) if matched > room => End::Capped,
-            Ok(()) => End::All,
+            Ok(nowhere) => {
+                self.nowhere = nowhere;
+                if matched > room { End::Capped } else { End::All }
+            }
         };
         Part { features, matched: Some(matched), end }
     }
@@ -943,6 +969,7 @@ impl Session for Download<'_> {
             Source::Shapes { text, .. } => text.assumed.clone(),
             _ => None,
         };
-        self.opening.copy.notes().into_iter().chain(assumed.map(|says| Note::CodePageAssumed { says })).collect()
+        let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
+        self.opening.copy.notes().into_iter().chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }
