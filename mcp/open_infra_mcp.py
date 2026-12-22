@@ -1016,15 +1016,8 @@ def t_view(a):
     return {"ok": True, "message": ", ".join(done)}
 
 
-PNG_END = b"IEND\xaeB`\x82"
-
-
-def _written(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read()
-    except OSError:
-        return b""
+def _has_content(path):
+    return os.path.exists(path) and os.path.getsize(path) > 0
 
 
 @tool("oi_capture", "Capture the drawing viewport as PNG (returned as an image). region = [xmin, ymin, xmax, ymax] in drawing coordinates.",
@@ -1041,14 +1034,15 @@ def t_capture(a):
         r = OCS.request_active("capture", body, timeout=180)
     if r.get("ok") is False:
         raise OcsError(f"capture: {r.get('error')}")
-    t0 = time.time()
-    image = _written(path)
-    while not image.endswith(PNG_END) and time.time() - t0 < 60:
-        _pause(t0)
-        image = _written(path)
-    if not image:
-        raise OcsError("capture: geen afbeelding ontvangen (is het venster zichtbaar?)")
-    png = base64.b64encode(image).decode()
+    if not _has_content(path):
+        t0 = time.time()
+        while not _has_content(path) and time.time() - t0 < 60:
+            _pause(t0)
+        if not os.path.exists(path):
+            raise OcsError("capture: geen afbeelding ontvangen (is het venster zichtbaar?)")
+        time.sleep(0.3)
+    with open(path, "rb") as f:
+        png = base64.b64encode(f.read()).decode()
     return {"__image__": png, "ok": True, "message": f"capture: {path}"}
 
 
