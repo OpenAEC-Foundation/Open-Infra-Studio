@@ -259,7 +259,7 @@ impl Caller {
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
         if self.credential.is_none() {
-            return heard(|| request(url).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
+            return heard(|| request(&sendable(url)).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
         }
         self.follow(url, |at, key| carrying(request(at), key).call())
     }
@@ -487,6 +487,10 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
     let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
     to.set_fragment(None);
     Some(to.into())
+}
+
+fn sendable(url: &str) -> String {
+    joined(url, "").unwrap_or_else(|| url.to_owned())
 }
 
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
