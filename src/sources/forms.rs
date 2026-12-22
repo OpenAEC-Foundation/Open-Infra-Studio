@@ -915,6 +915,14 @@ fn unknown_because(reason: Reason) -> &'static str {
     }
 }
 
+fn map_sheets_help() -> Json {
+    json!({
+        "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "index": "a source spread over many files, with an index that says which file covers which area: url = the address of the index, technique = how the sheets are read (cog for heights, file for objects), and \"sheets\": {\"link\": \"<the field of the index with the address of a sheet, or an address with {field} in it>\", \"technique\": \"<how the index is read: file (default), wfs, arcgis_layer, ogcapi_features …>\", \"layers\": [\"<the layers of the index, such as one per year; not needed for a file with one layer>\"], \"crs\": \"<only where the index does not say it>\", \"newest\": \"<field with the date or year; the newest sheet goes on top>\", \"filter\": [<as elsewhere, to choose a resolution, a system or an edition>]}. Heights need crs. A sheet may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the sheets of tiles.span",
+        "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the sheets of an index",
+    })
+}
+
 fn kinds_answer() -> Json {
     json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
@@ -939,7 +947,7 @@ fn kinds_answer() -> Json {
         "delivered_twice": "areas that equal another one in all but the identifier are taken as one by themselves. For points and lines the answer notes how many lie on an equal one (same-place); say layers[].one_per_place: true only when the supplier delivers one thing twice, not where two things can stand on one place, such as two lamps on a mast",
         "beyond_the_sample": "GIS_FORM_CHECK asks the service, outside the sample too, which words the mapped fields and the filters hold and which numbers and days lie below or above those of the sample. Give a word that means something its place in the map; a number that stands for nothing (999, 1900-01-01) belongs in missing. A word that stays out of the form stays unknown in the drawing",
         "large_areas": "the program splits an area by itself when the service refuses it, cuts it off or stays silent. limits.max_area (m2) is only needed when a service leaves things out of a large area without a sign",
-        "map_sheets": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "map_sheets": map_sheets_help(),
         "techniques": techniques::names(),
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),

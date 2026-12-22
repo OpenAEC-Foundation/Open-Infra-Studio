@@ -73,6 +73,7 @@ pub fn start(spot: &Spot) -> Form {
         axis_order: Default::default(),
         limits: Default::default(),
         tiles: None,
+        sheets: None,
         encoding: None,
         crs: None,
         cell: None,

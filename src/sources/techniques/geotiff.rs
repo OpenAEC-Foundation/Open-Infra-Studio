@@ -185,32 +185,54 @@ pub fn is_tiff(bytes: &[u8]) -> bool {
     bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") || bytes.starts_with(b"II+\0") || bytes.starts_with(b"MM\0+")
 }
 
-struct Remote {
-    caller: Caller,
-    url: String,
+enum Place {
+    Web { caller: Caller, url: String },
+    Disk(std::fs::File),
+}
+
+struct Bytes {
+    place: Place,
     length: u64,
     at: u64,
     blocks: BTreeMap<u64, Vec<u8>>,
 }
 
-impl Remote {
-    fn open(caller: &Caller, url: &str) -> Result<Remote, http::Error> {
+impl Bytes {
+    fn on_the_web(caller: &Caller, url: &str) -> Result<Bytes, http::Error> {
         let head = caller.get_range(url, 0, BLOCK - 1)?;
         let length = match caller.content_length(url) {
             Ok(n) => n,
             Err(_) if (head.len() as u64) < BLOCK => head.len() as u64,
             Err(e) => return Err(e),
         };
-        let mut remote = Remote { caller: caller.clone(), url: url.to_owned(), length, at: 0, blocks: BTreeMap::new() };
-        remote.blocks.insert(0, head);
-        Ok(remote)
+        let mut bytes = Bytes { place: Place::Web { caller: caller.clone(), url: url.to_owned() }, length, at: 0, blocks: BTreeMap::new() };
+        bytes.blocks.insert(0, head);
+        Ok(bytes)
+    }
+
+    fn on_disk(path: &std::path::Path) -> std::io::Result<Bytes> {
+        let file = std::fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        let mut bytes = Bytes { place: Place::Disk(file), length, at: 0, blocks: BTreeMap::new() };
+        if length > 0 {
+            bytes.load(0, 0)?;
+        }
+        Ok(bytes)
     }
 
     fn load(&mut self, from: u64, to: u64) -> std::io::Result<()> {
         let missing: Vec<u64> = (from / BLOCK..=to / BLOCK).filter(|b| !self.blocks.contains_key(b)).collect();
         let Some((&first, &last)) = missing.first().zip(missing.last()) else { return Ok(()) };
         let end = ((last + 1) * BLOCK).min(self.length) - 1;
-        let bytes = self.caller.get_range(&self.url, first * BLOCK, end).map_err(std::io::Error::other)?;
+        let bytes = match &mut self.place {
+            Place::Web { caller, url } => caller.get_range(url, first * BLOCK, end).map_err(std::io::Error::other)?,
+            Place::Disk(file) => {
+                let mut bytes = vec![0; (end + 1 - first * BLOCK) as usize];
+                file.seek(SeekFrom::Start(first * BLOCK))?;
+                file.read_exact(&mut bytes)?;
+                bytes
+            }
+        };
         for (i, chunk) in bytes.chunks(BLOCK as usize).enumerate() {
             self.blocks.entry(first + i as u64).or_insert_with(|| chunk.to_vec());
         }
@@ -218,7 +240,7 @@ impl Remote {
     }
 }
 
-impl Read for Remote {
+impl Read for Bytes {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.at >= self.length || buf.is_empty() {
             return Ok(0);
@@ -241,7 +263,7 @@ impl Read for Remote {
     }
 }
 
-impl Seek for Remote {
+impl Seek for Bytes {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         let at = match to {
             SeekFrom::Start(n) => n as i64,
@@ -261,7 +283,7 @@ struct Level {
 }
 
 pub struct Cog {
-    decoder: Decoder<Remote>,
+    decoder: Decoder<Bytes>,
     pub georef: Georef,
     levels: Vec<Level>,
     current: usize,
@@ -269,12 +291,20 @@ pub struct Cog {
 
 impl Cog {
     pub fn open(caller: &Caller, url: &str) -> Result<Cog, http::Error> {
+        Cog::of(Bytes::on_the_web(caller, url)?, url)
+    }
+
+    pub fn on_disk(path: &std::path::Path) -> Result<Cog, http::Error> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        Cog::of(Bytes::on_disk(path).map_err(|e| format!("{name} · {e}"))?, &name)
+    }
+
+    fn of(bytes: Bytes, url: &str) -> Result<Cog, http::Error> {
         let fault = |e: tiff::TiffError| format!("{url} · GeoTIFF: {e}");
-        let remote = Remote::open(caller, url)?;
-        if !remote.blocks.get(&0).is_some_and(|b| is_tiff(b)) {
+        if !bytes.blocks.get(&0).is_some_and(|b| is_tiff(b)) {
             return Err(format!("{url} · {}", tr("geen GeoTIFF", "not a GeoTIFF")).into());
         }
-        let mut decoder = Decoder::new(remote).map_err(fault)?.with_limits(Limits::unlimited());
+        let mut decoder = Decoder::new(bytes).map_err(fault)?.with_limits(Limits::unlimited());
         let georef = georef(&mut decoder, None)?;
         let full = georef.lattice;
         let mut levels = Vec::new();
@@ -306,7 +336,7 @@ impl Cog {
     }
 
     fn packed(&mut self, index: u32) -> Result<Vec<u8>, String> {
-        let at = |d: &mut Decoder<Remote>, tag| d.get_tag_u64_vec(tag).ok().and_then(|v| v.get(index as usize).copied()).ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel", "no place for tile")));
+        let at = |d: &mut Decoder<Bytes>, tag| d.get_tag_u64_vec(tag).ok().and_then(|v| v.get(index as usize).copied()).ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel", "no place for tile")));
         let tiled = self.decoder.get_chunk_type() == ChunkType::Tile;
         let offset = at(&mut self.decoder, if tiled { Tag::TileOffsets } else { Tag::StripOffsets })?;
         let length = at(&mut self.decoder, if tiled { Tag::TileByteCounts } else { Tag::StripByteCounts })?;
