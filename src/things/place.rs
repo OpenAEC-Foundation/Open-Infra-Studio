@@ -799,12 +799,14 @@ pub fn says(report: &Json) -> String {
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
+    let empty: Vec<&Json> = report["layers"].as_array().into_iter().flatten().filter(|l| l["nothing_found"].is_string()).collect();
+    if let Some(nothing) = empty.first().and_then(|l| l["nothing_found"].as_str()) {
+        let names: Vec<&str> = empty.iter().filter_map(|l| l["called"].as_str().or(l["layer"].as_str())).collect();
+        parts.push(format!("{}: {nothing}", names.join(", ")));
+    }
     for layer in report["layers"].as_array().into_iter().flatten() {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
-        }
-        if let Some(nothing) = layer["nothing_found"].as_str() {
-            parts.push(format!("{}: {nothing}", layer["called"].as_str().or(layer["layer"].as_str()).unwrap_or_default()));
         }
         if let Some(n) = layer["left_out"].as_u64() {
             parts.push(format!("{n} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
