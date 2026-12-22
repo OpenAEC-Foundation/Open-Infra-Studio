@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::riool::{Materiaal, Net, Stelsel};
@@ -136,13 +137,14 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
 
 pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut out = Vec::new();
+    let mut complete = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        std::fs::write(&path, tables.get(name).map(String::as_str).unwrap_or("")).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.push(path);
+        let mut out = crate::output::create(&path)?;
+        out.write_all(tables.get(name).map(String::as_str).unwrap_or("").as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        complete.push(out.complete()?);
     }
-    Ok(out)
+    complete.into_iter().map(crate::output::Complete::publish).collect()
 }
 
 pub fn today() -> String {
