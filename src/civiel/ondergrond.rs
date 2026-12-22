@@ -3,6 +3,7 @@ use ocs_plugin_api::host::codec::{Color, EntityType};
 
 use super::model3d::{MeshBuilder, P3};
 use super::{record, v3, CivielOptions, Ctx, Out};
+use crate::lang::DecimalMark;
 use crate::gis::bro::{self, Grond, Interval, Kind, Point};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -76,7 +77,7 @@ fn point_data(p: &Point) -> Vec<(&'static str, String)> {
 }
 
 fn comma(v: f64, decimals: usize) -> String {
-    format!("{v:.decimals$}").replace('.', ",")
+    format!("{v:.decimals$}").with_decimal_mark()
 }
 
 fn plan_symbol(ctx: &Ctx, p: &Point, at: XY, out: &mut Out) -> Result<(), String> {
@@ -326,6 +327,6 @@ mod tests {
         assert_eq!(kinds(Some("boringen")).unwrap(), vec![Kind::Bhr]);
         assert_eq!(kinds(None).unwrap().len(), 2);
         assert!(kinds(Some("x")).is_err());
-        assert_eq!(comma(25.225, 1), "25,2");
+        assert_eq!(comma(25.225, 1), crate::lang::tr("25,2", "25.2"));
     }
 }

@@ -15,6 +15,17 @@ pub enum Geometry {
     Areas(Vec<Vec<Vec<[f64; 2]>>>),
 }
 
+impl Geometry {
+    pub fn runs_past(&self, [x0, y0, x1, y1]: [f64; 4]) -> bool {
+        let outside = |x: f64, y: f64| x < x0 || y < y0 || x > x1 || y > y1;
+        match self {
+            Self::Point([x, y, _]) => outside(*x, *y),
+            Self::Lines(lines) => lines.iter().flatten().any(|p| outside(p[0], p[1])),
+            Self::Areas(areas) => areas.iter().flatten().flatten().any(|p| outside(p[0], p[1])),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bind {
     None,

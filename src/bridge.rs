@@ -12,7 +12,7 @@ use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
-use crate::gis::site::{unit_factor_for_insunits, Site};
+use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod refresh;
@@ -697,6 +697,11 @@ pub fn require_work_folder() -> Result<(), String> {
         return Err("de tekening staat niet in de werkmap".into());
     }
     Ok(())
+}
+
+pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
+    let still_open = self::site().is_none() || query_page(&serde_json::json!({"limit": 1})).is_ok_and(|page| page.entities.is_empty());
+    site.place(at, still_open)
 }
 
 pub fn save_site(site: &Site) -> Result<(), String> {
@@ -4312,10 +4317,17 @@ pub fn view_rect() -> Option<[f64; 4]> {
 }
 
 pub fn beside_drawing(suffix: &str) -> PathBuf {
-    file_beside(target().and_then(|t| t.doc_path), suffix)
+    let target = target();
+    let tab = target.as_ref().map_or(0, |t| t.tab_id);
+    file_beside(target.and_then(|t| t.doc_path), tab, suffix)
 }
 
-fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
+fn session_started() -> &'static str {
+    static STARTED: OnceLock<String> = OnceLock::new();
+    STARTED.get_or_init(|| chrono::Local::now().format("%Y%m%d-%H%M%S").to_string())
+}
+
+fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
     let suffix: String = suffix.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).collect();
     let suffix = suffix.as_str();
     match doc {
@@ -4323,7 +4335,7 @@ fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
             p.parent().map(|d| d.join(format!("{stem}_{suffix}"))).unwrap_or_else(|| crate::gis::servers::config_dir().join(suffix))
         }
-        None => crate::gis::servers::config_dir().join(format!("tekening_{suffix}")),
+        None => crate::gis::servers::config_dir().join(format!("{}-{}-{tab}_{suffix}", crate::lang::tr("tekening", "drawing"), session_started())),
     }
 }
 
@@ -4785,11 +4797,11 @@ mod tests {
     #[test]
     fn a_name_stays_one_file_beside_the_drawing() {
         let doc = PathBuf::from("/werkmap/tekening.dwg");
-        assert_eq!(file_beside(Some(doc.clone()), "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
-        let out = file_beside(Some(doc.clone()), "corridor_a/../../../outside/overwrite.csv");
+        assert_eq!(file_beside(Some(doc.clone()), 1, "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
+        let out = file_beside(Some(doc.clone()), 1, "corridor_a/../../../outside/overwrite.csv");
         assert_eq!(out, PathBuf::from("/werkmap/tekening_corridor_a_.._.._.._outside_overwrite.csv"));
         assert_eq!(out.parent(), Some(std::path::Path::new("/werkmap")));
-        assert_eq!(file_beside(Some(doc), "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
+        assert_eq!(file_beside(Some(doc), 1, "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
     }
 }
 
