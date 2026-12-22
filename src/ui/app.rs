@@ -1650,6 +1650,10 @@ impl App {
         }
     }
 
+    fn choose_crs(&mut self, code: &str) {
+        crs::Placement::for_interactive_step(|| self.place_draft(PlacedBy::LonLat, |site| site.use_crs(code)));
+    }
+
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
         if self.saved_draft_base != site {
             self.set_draft_base(site);
@@ -1801,7 +1805,7 @@ impl App {
         if let Some(r) = poll(&mut self.loc.crs_job) {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
-                Ok(info) => self.place_draft(PlacedBy::LonLat, |site| site.use_crs(&info.code)),
+                Ok(info) => self.choose_crs(&info.code),
                 Err(e) => self.err(e),
             }
         }
@@ -1924,7 +1928,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.place_draft(PlacedBy::LonLat, |site| site.use_crs(&c));
+                        self.choose_crs(&c);
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1933,6 +1937,12 @@ impl App {
                     }
                 });
                 ui.end_row();
+
+                if let Some(caution) = self.draft.position_caution() {
+                    ui.label("");
+                    ui.colored_label(WARN, caution);
+                    ui.end_row();
+                }
 
                 ui.label(tr("Breedtegraad / lengtegraad", "Latitude / longitude"));
                 ui.horizontal(|ui| {
@@ -2510,12 +2520,17 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
-                Ok(info) => {
-                    if let Ok(q) = crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
-                        self.coords.xy = q;
-                    }
+                Ok(info) if crs::is_geographic(&self.coords.crs) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
+                    self.ok(tr_format!("De getallen zijn geen lengte- en breedtegraad in {}. Ze blijven staan en gelden nu in {}.", "The numbers are not a longitude and latitude in {}. They stay as typed and now count in {}.", self.coords.crs, info.code));
                     self.coords.crs = info.code;
                 }
+                Ok(info) => match crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
+                    Ok(q) => {
+                        self.coords.xy = q;
+                        self.coords.crs = info.code;
+                    }
+                    Err(e) => self.err(e),
+                },
                 Err(e) => self.err(e),
             }
         }
@@ -2604,7 +2619,7 @@ impl App {
             bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
-            out.extend(crs::Placement::current().shortfall(&site.crs));
+            out.extend(site.position_caution());
             if origin || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
                 out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);

@@ -1782,6 +1782,42 @@ pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
     Transformer::new(from, to)?.apply(p)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShiftLeftOut {
+    NoConversionKnown,
+    GridMissing,
+}
+
+pub fn datum_shift_left_out(lon_lat: XY, code: &str, placed: XY) -> Option<ShiftLeftOut> {
+    const STORED_ROUNDING: f64 = 0.0006;
+    const SAME_PLACE_IN_METRES: f64 = 0.01;
+    let t = Transformer::build("EPSG:4326", code).ok()?;
+    if t.custom() || earth_centred(&t.to) || t.paths.iter().any(|p| p.grids.is_empty()) {
+        return None;
+    }
+    let unshifted = t.dst.forward(lon_lat).ok()?;
+    let tolerance = STORED_ROUNDING.max(SAME_PLACE_IN_METRES / metres_per_unit(&t.to)?);
+    if (0..2).any(|axis| (unshifted[axis] - placed[axis]).abs() > tolerance) {
+        return None;
+    }
+    let covered = t.paths.iter().any(|p| p.contains(table(), lon_lat[0], lon_lat[1]));
+    Some(if covered { ShiftLeftOut::GridMissing } else { ShiftLeftOut::NoConversionKnown })
+}
+
+fn earth_centred(code: &str) -> bool {
+    const GRS80_AND_WGS84_FLATTENING: std::ops::Range<f64> = 298.2571..298.2573;
+    let t = table();
+    match find(code) {
+        Some((_, crs)) => t.datums.get(t.horizontal(crs).datum).is_some_and(|d| GRS80_AND_WGS84_FLATTENING.contains(&d.rf)),
+        None => known(code).is_some_and(|i| ["+ellps=GRS80", "+ellps=WGS84", "+rf=298.25722"].iter().any(|shape| i.proj4.contains(shape))),
+    }
+}
+
+pub fn within_degrees(code: &str, p: XY) -> bool {
+    let to_degrees = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit);
+    (p[0] * to_degrees).abs() <= 360.0 && (p[1] * to_degrees).abs() <= 90.0
+}
+
 pub fn best(from: &str, to: &str) -> Option<Accuracy> {
     static BEST: OnceLock<Mutex<HashMap<(String, String), Option<Accuracy>>>> = OnceLock::new();
     let key = (normalize(from), normalize(to));

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
+use crate::lang::tr;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +129,20 @@ impl Site {
         self.origin_e = (e * 1000.0).round() / 1000.0;
         self.origin_n = (n * 1000.0).round() / 1000.0;
         Ok(())
+    }
+
+    pub fn position_caution(&self) -> Option<String> {
+        let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
+            return crs::Placement::current().shortfall(&self.crs);
+        };
+        let reason = match left_out {
+            crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
+            crs::ShiftLeftOut::GridMissing => tr("het correctiegrid ontbrak. Maak verbinding met internet en kies het stelsel opnieuw", "the correction grid was missing. Connect to the internet and choose the CRS again"),
+        };
+        Some(format!("{} {} {}: {reason}. {}",
+            tr("Het verschil tussen WGS 84 en", "The shift between WGS 84 and"), self.crs, tr("is niet verrekend", "is not applied"),
+            tr("Hoe ver de ligging daardoor afwijkt is onbekend; bij een ouder landelijk stelsel kan dat honderden meters zijn. Controleer het basispunt.",
+               "How far off the position is as a result is unknown; with an older national system it can be hundreds of metres. Check the origin.")))
     }
 
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
