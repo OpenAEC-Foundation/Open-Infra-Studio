@@ -487,6 +487,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));
     }
+    lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
     let refusals: Vec<&Json> = layers.iter().flat_map(|l| l["refusals"].as_array().into_iter().flatten()).collect();
     if n("refused") > 0 {
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
