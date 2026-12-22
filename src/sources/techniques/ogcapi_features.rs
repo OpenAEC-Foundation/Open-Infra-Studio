@@ -22,6 +22,7 @@ struct Collection<'a> {
     items: String,
     answer: Frame,
     area: Frame,
+    stored: Option<String>,
     filter: Option<String>,
     page: u64,
 }
@@ -209,6 +210,7 @@ impl Technique for Reader {
             None => storage.as_ref().map(|s| Frame { code: s.code.clone(), uri: s.uri.clone(), north_first: false }).unwrap_or_else(plain),
         };
         let stated = server.form.axis_order != AxisOrder::Auto;
+        let stored = storage.as_ref().map(|s| s.code.clone());
         let mut area = match storage {
             Some(storage) if !stated => storage,
             _ => Frame { code: answer.code.clone(), uri: answer.uri.clone(), north_first: false },
@@ -242,13 +244,17 @@ impl Technique for Reader {
             let can = ["/conf/features-filter", "/conf/cql2-text"].iter().all(|c| classes.iter().any(|k| k.ends_with(c)));
             if can { condition(&filters) } else { None }
         };
-        Ok(Box::new(Collection { server, items, answer, area, filter, page: server.page(None) }))
+        Ok(Box::new(Collection { server, items, answer, area, stored, filter, page: server.page(None) }))
     }
 }
 
 impl Session for Collection<'_> {
     fn crs(&self) -> &str {
         &self.answer.code
+    }
+
+    fn stored(&self) -> Option<&str> {
+        self.stored.as_deref()
     }
 
     fn area_crs(&self) -> &str {

@@ -165,7 +165,7 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
         let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref() == Some(expected.id.as_str())) else {
             return at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into());
         };
-        let to_sample = match form.placing(layer, &Placement::default(), &delivered[layer], &sample.crs) {
+        let to_sample = match form.placing(layer, &Placement::default(), delivered[layer].as_str().into(), &sample.crs) {
             Ok(transformer) => transformer,
             Err(why) => return at(why),
         };
@@ -179,7 +179,7 @@ fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area)
     let delivered = delivery.crs.as_str();
     let [w, s, e, n] = project.bbox;
     let centre = Transformer::new(&project.crs, delivered).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0])).ok();
-    let certainty = form.placing(layer, &Placement::default(), delivered, &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
+    let certainty = form.placing(layer, &Placement::default(), delivery.served(), &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
         Some(Ok(_)) => {
             t.rounded_to(fetch::rounding(&delivery.features, delivered));
             t.accuracy()

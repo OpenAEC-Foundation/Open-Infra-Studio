@@ -275,7 +275,7 @@ fn olds(here: &Here, members: &[usize], layer: &str, site: &Site, fallback_crs: 
         let header = here.headers.get(&delivery);
         let Some(form) = header.and_then(|h| here.form(&h.form)) else { continue };
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
-        let transform = form.placing(layer, &Placement::default(), crs, &site.crs)?;
+        let transform = form.placing(layer, &Placement::default(), crs.into(), &site.crs)?;
         let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
         let outcome = meaning::objects(form, layer, &here.kinds, &features)?;
         for thing in outcome.things {
@@ -388,7 +388,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let opened = open(&form);
             let mut features: Vec<Json> = Vec::new();
             let mut seen_text: HashSet<String> = HashSet::new();
-            let (mut complete, mut crs_new, mut at, mut updated) = (true, String::new(), String::new(), None);
+            let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -407,6 +407,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     notes.push(format!("{form_id}: {}", s.says()));
                 }
                 crs_new = delivery.crs.clone();
+                stored = delivery.stored.clone();
                 at = delivery.at.clone();
                 updated = delivery.updated.clone().or(updated);
                 for f in delivery.features {
@@ -432,7 +433,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
             let left_ids: HashSet<String> = left_ids.into_iter().flatten().collect();
             let placement = Placement::start();
-            let transform = form.placing(layer, &placement, &crs_new, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
+            let transform = form.placing(layer, &placement, crs::Served { crs: &crs_new, stored: stored.as_deref() }, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
             transform.rounded_to(fetch::rounding(&kept_features, &crs_new));
             let mut shapes = Vec::with_capacity(outcome.things.len());
             let mut news = Vec::with_capacity(outcome.things.len());
@@ -1456,7 +1457,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let crs = if header.crs.is_empty() { site.crs.clone() } else { header.crs.clone() };
-        let transform = form.placing(&layer, &Placement::default(), &crs, &site.crs)?;
+        let transform = form.placing(&layer, &Placement::default(), crs.as_str().into(), &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);

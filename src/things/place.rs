@@ -371,7 +371,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
-        let transform = request.form.placing(layer, &placement, &delivery.crs, &setting.site.crs)?;
+        let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();

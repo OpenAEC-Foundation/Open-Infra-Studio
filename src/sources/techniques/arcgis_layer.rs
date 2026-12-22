@@ -415,6 +415,10 @@ impl Session for Layer<'_> {
         &self.crs
     }
 
+    fn stored(&self) -> Option<&str> {
+        Some(&self.area)
+    }
+
     fn area_crs(&self) -> &str {
         &self.area
     }

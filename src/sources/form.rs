@@ -1175,10 +1175,10 @@ impl Form {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
     }
 
-    pub fn placing(&self, layer: &str, placement: &crs::Placement, from: &str, to: &str) -> Result<crs::Transformer, String> {
+    pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
         match self.meaning(layer).and_then(|m| m.position.as_ref()) {
-            Some(position) => placement.published(from, &position.kept_in, &position.publishing()?, to),
-            None => placement.transformer(from, to),
+            Some(position) => placement.published(served.crs, &position.kept_in, &position.publishing()?, to),
+            None => placement.unexplained(served, to),
         }
     }
 
