@@ -1177,7 +1177,7 @@ impl Form {
 
     pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
         match self.meaning(layer).and_then(|m| m.position.as_ref()) {
-            Some(position) => placement.published(served.crs, &position.kept_in, &position.publishing()?, to),
+            Some(position) => placement.published(served, &position.kept_in, &position.publishing()?, to),
             None => placement.unexplained(served, to),
         }
     }

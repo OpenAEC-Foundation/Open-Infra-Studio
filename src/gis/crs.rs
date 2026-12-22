@@ -1417,8 +1417,12 @@ impl Placement {
         Self(self.0.clone(), Some(Arc::new(Publication { site: normalize(site), kept_in: normalize(kept_in), how })))
     }
 
-    pub fn published(&self, from: &str, kept_in: &str, how: &Publishing, to: &str) -> Result<Transformer, String> {
-        Ok(Transformer::published(from, kept_in, how, to)?.placed(self))
+    pub fn published<'a>(&self, served: impl Into<Served<'a>>, kept_in: &str, how: &Publishing, to: &str) -> Result<Transformer, String> {
+        let served = served.into();
+        let mut built = Transformer::published(served.crs, kept_in, how, to)?;
+        let [delivered, stored, kept_in] = [Some(served.crs), served.stored, Some(kept_in)].map(|code| code.and_then(|code| datum_of(&normalize(code))));
+        built.unstated = datum_step(delivered, stored).filter(|_| datum_step(stored, kept_in).is_some()).into_iter().collect();
+        Ok(built.placed(self))
     }
 
     fn answer(&self, file: &'static str) -> Arc<Answer> {
