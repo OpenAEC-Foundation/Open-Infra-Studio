@@ -927,6 +927,7 @@ fn levels_and_numbers() -> Json {
     json!({
         "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
         "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands, always three digits; 2.5 therefore stays 2.5, for a supplier who mixes the two. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
+        "classes": "for a number the supplier gives as a class, such as «6 to 9 m»: \"from\": \"<field>\", \"classes\": {\"6 to 9 m\": 6, \"above 24 m\": 24} with unit. Use it twice, once for the property that holds the least and once for the one that holds the most, such as height_least and height_most of a tree; null where the class is open on that side. Never put the middle of a class in height",
         "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
     })
 }

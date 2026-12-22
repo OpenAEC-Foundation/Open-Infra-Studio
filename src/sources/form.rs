@@ -506,6 +506,8 @@ pub struct PropertySource {
     pub range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Option<f64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uri_term: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1831,6 +1833,9 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     if (!source.map.is_empty() || source.uri_term) && value_type != ValueType::Term {
         p.add(format!("{at}.map"), tr("bij een eigenschap die geen term is", "with a property that is not a term"), tr("weglaten", "leave it out"));
+    }
+    if !source.classes.is_empty() && !(number && source.from.is_some() && source.decimal.is_none() && source.classes.values().flatten().all(|v| v.is_finite()) && source.classes.values().any(Option::is_some)) {
+        p.add(format!("{at}.classes"), format!("{:?}", source.classes), tr("per woord van de leverancier een getal in unit, of null waar de klasse aan die kant open is; alleen voor een getal uit een veld, zonder decimal", "for each word of the supplier a number in unit, or null where the class is open on that side; only for a number from a field, without decimal"));
     }
     for (raw, term) in source.map.iter().filter(|(_, t)| !terms.contains(t)) {
         p.add(format!("{at}.map.{raw}"), format!("«{term}»"), format!("{} {}", tr("één van", "one of"), terms.join(", ")));

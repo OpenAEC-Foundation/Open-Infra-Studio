@@ -127,8 +127,8 @@ impl Look<'_> {
         let markers = || source.missing.iter().filter_map(|m| m.marker()).filter_map(|m| serde_json::to_value(m).ok());
         if let Some(field) = &source.from {
             let claim = format!("properties.{name}");
-            if !source.map.is_empty() {
-                let known = source.map.keys().cloned().chain(markers().filter_map(|m| meaning::text(&m)));
+            if !source.map.is_empty() || !source.classes.is_empty() {
+                let known = source.map.keys().chain(source.classes.keys()).cloned().chain(markers().filter_map(|m| meaning::text(&m)));
                 questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false });
             } else {
                 let seen: Vec<&Json> = self.sample.iter().map(|f| &f["properties"][field.as_str()]).filter(|raw| raw.is_number() || day(raw)).collect();

@@ -240,6 +240,15 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     if source.decimal.is_some() && marked(&raw) {
         return Value::Unknown(Reason::Sentinel);
     }
+    let raw = if source.classes.is_empty() {
+        raw
+    } else {
+        match text(&raw).and_then(|word| source.classes.get(&word)) {
+            Some(Some(bound)) => Json::from(*bound),
+            Some(None) => return Value::Unknown(Reason::DeclaredEmpty),
+            None => return Value::Unknown(Reason::Unmapped),
+        }
+    };
     match property.value_type() {
         ValueType::Text => text(&raw).map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Term => {
