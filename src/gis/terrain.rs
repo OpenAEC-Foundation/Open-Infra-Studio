@@ -23,6 +23,7 @@ pub struct Source {
     short: String,
     label: String,
     attribution: String,
+    stands_in: Option<String>,
 }
 
 pub(super) fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
@@ -90,7 +91,7 @@ impl Source {
         let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
         let (datum, proven_model) = (ground.datum, ground.model);
         drop(ground);
-        Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
+        Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution, stands_in: None })
     }
 
     fn holds_data(&self, site: &Site) -> Result<bool, String> {
@@ -142,6 +143,12 @@ impl Source {
     }
 
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
+        let src = Self::in_reserve(site, model)?;
+        src.say_stands_in();
+        Ok(src)
+    }
+
+    pub fn in_reserve(site: &Site, model: Model) -> Result<Source, String> {
         let candidates = Self::candidates(site, model)?;
         let mut why = Vec::new();
         let mut silent = Vec::new();
@@ -149,8 +156,8 @@ impl Source {
         for (i, (form, layer)) in candidates.iter().enumerate() {
             let opened = Source::open(form, layer, site, model).and_then(|src| if i == last { Ok((src, true)) } else { src.holds_data(site).map(|found| (src, found)) });
             match opened {
-                Ok((src, true)) => {
-                    src.stands_in_for(&silent);
+                Ok((mut src, true)) => {
+                    src.stands_in = src.instead_of(&silent);
                     return Ok(src);
                 }
                 Ok((src, false)) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
@@ -166,18 +173,21 @@ impl Source {
         Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
     }
 
-    fn stands_in_for(&self, silent: &[String]) {
-        if silent.is_empty() {
-            return;
+    pub fn say_stands_in(&self) {
+        if let Some(said) = &self.stands_in {
+            crate::civiel::api::note_height_source(said);
         }
-        crate::civiel::api::note_height_source(&format!(
+    }
+
+    fn instead_of(&self, silent: &[String]) -> Option<String> {
+        (!silent.is_empty()).then(|| format!(
             "{} {}. {} {}{}.",
             tr("Let op: niet te bereiken:", "Note: cannot be reached:"),
             silent.join("; "),
             tr("De hoogtes komen nu van", "The heights now come from"),
             self.label,
             if self.fine() { "" } else { tr(", die meters kan afwijken", ", which can be metres off") }
-        ));
+        ))
     }
 
     fn none_here(site: &Site, model: Model) -> String {

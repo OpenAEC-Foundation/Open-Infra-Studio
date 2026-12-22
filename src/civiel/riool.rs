@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::api::{self, handle_text};
 use super::heights::{HeightReference, HeightReferences};
-use super::{data_value, hoogtebron, nice_step, record, Ctx, Hoogtebron, Out};
+use super::{data_value, nice_step, record, Ctx, Hoogtebron, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::gis::gwsw;
@@ -856,7 +856,7 @@ impl Referentie {
 impl Grond {
     pub fn new(ctx: &Ctx, doc: &CadDocument, r: Referentie) -> Result<Grond, String> {
         let tins = super::levering::Ground::read(doc, r.statuses())?;
-        let (bron, bron_err) = match if r == Referentie::Ahn { super::hoogtebron_ahn_recorded(ctx) } else { hoogtebron(ctx) } {
+        let (bron, bron_err) = match if r == Referentie::Ahn { super::hoogtebron_ahn_recorded(ctx) } else { super::hoogtebron_in_reserve(ctx) } {
             Ok(b) => (Some(b), None),
             Err(e) => (None, Some(e)),
         };
@@ -905,6 +905,7 @@ impl Grond {
         let b = self.bron.as_mut()?;
         let z = b.height(d);
         if z.is_some() && self.used.insert(b.described()) {
+            b.source().say_stands_in();
             self.references.add(b.reference());
         }
         z

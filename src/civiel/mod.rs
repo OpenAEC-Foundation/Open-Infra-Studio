@@ -425,6 +425,10 @@ pub fn hoogtebron_ahn(ctx: &Ctx) -> Result<Hoogtebron, String> {
     hoogtebron_from(ctx, Source::ahn)
 }
 
+fn hoogtebron_in_reserve(ctx: &Ctx) -> Result<Hoogtebron, String> {
+    hoogtebron_from(ctx, Source::in_reserve)
+}
+
 fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
     hoogtebron_from(ctx, Source::ahn_recorded)
 }
