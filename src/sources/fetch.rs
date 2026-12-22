@@ -209,6 +209,7 @@ pub struct Delivery {
     pub form: String,
     pub layer: String,
     pub crs: String,
+    pub stored: Option<String>,
     pub asked: Asked,
     pub at: String,
     pub updated: Option<String>,
@@ -242,6 +243,12 @@ pub struct Offered {
     pub count: Option<u64>,
     pub size: Option<u64>,
     pub said: String,
+}
+
+impl Delivery {
+    pub fn served(&self) -> crs::Served<'_> {
+        crs::Served { crs: &self.crs, stored: self.stored.as_deref() }
+    }
 }
 
 impl Offered {
@@ -325,6 +332,9 @@ pub trait Session {
     fn crs(&self) -> &str;
     fn area_crs(&self) -> &str {
         self.crs()
+    }
+    fn stored(&self) -> Option<&str> {
+        None
     }
     fn north_first(&self) -> bool;
     fn filtered_there(&self) -> Vec<&Filter> {
@@ -1020,15 +1030,15 @@ fn square_metres(b: [f64; 4], crs: &str) -> Option<f64> {
     Some(size(b) * crs::metres_per_unit(crs)?.powi(2) * across)
 }
 
-fn reach(request: &Request, delivered: &str) -> Area {
+fn reach(request: &Request, served: crs::Served) -> Area {
     let area = &request.area;
     let [w, s, e, n] = area.bbox;
     let centre = [(w + e) / 2.0, (s + n) / 2.0];
     let Some(metres_per_unit) = crs::metres_per_unit(&area.crs) else { return area.clone() };
-    let Ok(at) = Transformer::new(&area.crs, delivered).and_then(|t| t.probe(centre)) else { return area.clone() };
-    let doubt = Transformer::new(delivered, &area.crs).map_or(0.0, |t| t.doubt_near(at));
-    let published = request.form.placing(request.layer, &Placement::default(), delivered, &area.crs)
-        .and_then(|t| t.probe(at))
+    let Ok(at) = Transformer::new(&area.crs, served.crs).and_then(|t| t.probe(centre)) else { return area.clone() };
+    let placing = request.form.placing(request.layer, &Placement::default(), served, &area.crs);
+    let doubt = placing.as_ref().map_or(0.0, |t| t.doubt_near(at));
+    let published = placing.and_then(|t| t.probe(at))
         .map_or(0.0, |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) * metres_per_unit);
     area.grown(doubt.max(published))
 }
@@ -1566,7 +1576,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
     let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
-    let reach = reach(&request, &crs);
+    let stored = session.stored().map(str::to_owned);
+    let served = crs::Served { crs: &crs, stored: stored.as_deref() };
+    let reach = reach(&request, served);
     let (boxes, approximate) = boxes_in(&reach, &area_crs)?;
     let (keep, approximately) = if area_crs == crs { (boxes.clone(), approximate) } else { boxes_in(&reach, &crs)? };
     let mut run = Run {
@@ -1652,7 +1664,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             "De coördinaten komen met omgedraaide assen: geen enkel object ligt in het gebied, omgedraaid wel. Zet axis_order in het formulier.",
             "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form."))));
     }
-    let into_area = request.form.placing(request.layer, &Placement::default(), &crs, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
+    let into_area = request.form.placing(request.layer, &Placement::default(), served, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
             let mut e = None;
@@ -1723,6 +1735,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         form: format!("{}@{}", form.id, form.revision),
         layer: layer.name.clone(),
         crs,
+        stored,
         asked,
         at,
         updated,
