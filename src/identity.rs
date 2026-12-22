@@ -646,7 +646,7 @@ impl Described {
             .values
             .iter()
             .map(|v| match v {
-                XDataValue::String(s) => s.clone(),
+                XDataValue::String(s) => crate::lang::as_stored(s).into_owned(),
                 other => format!("{other:?}"),
             })
             .collect();

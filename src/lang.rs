@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +101,26 @@ macro_rules! tr_format {
 }
 
 pub(crate) use tr_format;
+
+const STORED_IN_DUTCH: [(&str, &str); 4] = [
+    ("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)"),
+    ("bovenkant fundering (formatie)", "top of the foundation (formation)"),
+    (": sloot", ": ditch"),
+    ("zettingskaart", "settlement map"),
+];
+
+fn exchanged(text: &str, to: Lang) -> Cow<'_, str> {
+    let words = STORED_IN_DUTCH.iter().map(|&(nl, en)| if to == Lang::Nl { (en, nl) } else { (nl, en) });
+    words.into_iter().find_map(|(from, into)| Some(Cow::Owned(format!("{}{into}", text.strip_suffix(from)?)))).unwrap_or(Cow::Borrowed(text))
+}
+
+pub fn as_stored(text: &str) -> Cow<'_, str> {
+    exchanged(text, Lang::Nl)
+}
+
+pub fn as_shown(text: &str) -> Cow<'_, str> {
+    exchanged(text, current())
+}
 
 #[cfg(test)]
 mod tests {

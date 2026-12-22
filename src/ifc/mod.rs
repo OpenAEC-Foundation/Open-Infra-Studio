@@ -13,6 +13,7 @@ use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
 use crate::gis::site::Site;
 use crate::identity::{self, Identities};
+use crate::lang::as_shown;
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
 use crate::object_data::DrawingPoint;
@@ -541,7 +542,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "VH" if is_mesh && get(data, "laag").is_some() => {
             class("IfcCourse", Some(if get(data, "rol") == Some("verharding") { "PAVEMENT" } else { "USERDEFINED" }), get(data, "laag").map(str::to_string))
         }
-        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(str::to_string)) },
+        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(|surface| as_shown(surface).into_owned())) },
         "GW" if o.starts_with("WATERGANG") && (is_mesh || road_of(data).is_some()) => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "VH" => match o {
             _ if o.starts_with("ONVERHARD") => class("IfcGeographicElement", Some("TERRAIN"), ot),
@@ -1231,7 +1232,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                             .or_else(|| get(&data, "name"))
                             .or_else(|| get(&data, "put"))
                             .or_else(|| get(&data, "leiding"))
-                            .map(str::to_string)
+                            .map(|name| as_shown(name).into_owned())
                             .or_else(|| match &geo {
                                 Geo::Text { value, .. } => Some(value.clone()),
                                 _ => None,
