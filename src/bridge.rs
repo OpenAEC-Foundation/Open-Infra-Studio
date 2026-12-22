@@ -2835,6 +2835,15 @@ impl ImportRecord {
         }
     }
 
+    fn holds_a_folder(&self) -> bool {
+        self.name() != self.label || self.credits.iter().any(|credit| without_folder(credit) != credit)
+    }
+
+    fn drop_folders(&mut self) {
+        self.label = self.name();
+        self.credits.iter_mut().for_each(|credit| *credit = without_folder(credit).to_owned());
+    }
+
     pub(crate) fn handles(&self) -> Vec<Handle> {
         handles_of(&self.handles)
     }
@@ -2891,7 +2900,19 @@ pub(crate) struct Removal {
     pub(crate) refused: Vec<Handle>,
 }
 
+pub(crate) fn folders_still_inside() -> Option<String> {
+    let old: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(ImportRecord::holds_a_folder).collect();
+    let named = old.iter().map(|import| format!("{} ({})", import.name(), import.id)).collect::<Vec<_>>().join(", ");
+    let commands = old.iter().map(|import| format!("GIS_IMPORT_REMOVE {}", import.id)).collect::<Vec<_>>().join(", ");
+    (!old.is_empty()).then(|| crate::lang::tr_format!(
+        "In deze tekening staat nog in welke map op de pc het bestand stond: {named}. Zo haalt u dat eruit: {commands}, importeer het bestand opnieuw, en vervang een tekenblad dat er al stond.",
+        "This drawing still says in which folder on the PC the file was: {named}. To take that out: {commands}, import the file again, and replace a sheet that was already there.",
+    ))
+}
+
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
+    let mut import = import.clone();
+    import.drop_folders();
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {

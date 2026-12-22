@@ -1301,6 +1301,7 @@ fn import_list() -> String {
             import.id, import.name(), import.group,
         ));
     }
+    lines.extend(bridge::folders_still_inside());
     lines.join("\n")
 }
 
