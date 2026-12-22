@@ -4255,6 +4255,15 @@ pub fn image_dir() -> PathBuf {
     }
 }
 
+pub fn image_apart_from_drawing() -> Option<String> {
+    target().filter(|t| t.doc_path.is_none())?;
+    Some(crate::lang::tr_format!(
+        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
+        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
+        image_dir().display()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

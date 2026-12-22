@@ -84,7 +84,8 @@ fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &st
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
     let unit = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
     let east = if crate::gis::crs::is_geographic(&site.crs) { unit * site.lat.to_radians().cos() } else { unit };
-    format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]))
+    let placed = format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]));
+    [Some(placed), bridge::image_apart_from_drawing()].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -101,6 +102,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
             tr("Let op, WMS-delen ontbreken na opnieuw proberen:", "Warning, WMS parts are missing after retrying:")
         ));
     }
+    message.extend(bridge::image_apart_from_drawing().map(|note| format!(" {note}")));
     message
 }
 
