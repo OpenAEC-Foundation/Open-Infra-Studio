@@ -117,10 +117,12 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
             lines.push((TextStyle::Warning, at(why.says(count))));
         }
         for (property, words) in &outcome.unmapped {
-            let mut listed: Vec<(&String, &usize)> = words.iter().collect();
-            listed.sort_by(|a, b| b.1.cmp(a.1));
-            let shown: Vec<String> = listed.iter().take(5).map(|(w, n)| format!("«{w}» ×{n}")).collect();
-            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", shown.join(", "), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", most_seen(words), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+        }
+        for (property, written) in &outcome.unreadable {
+            let count: usize = written.values().sum();
+            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written),
+                tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.")))));
         }
         delivered.insert(layer.clone(), delivery.crs);
         outcomes.insert(layer, outcome);
@@ -901,6 +903,12 @@ fn kind_json(kind: &Kind) -> Json {
     said
 }
 
+fn most_seen(words: &BTreeMap<String, usize>) -> String {
+    let mut listed: Vec<(&String, &usize)> = words.iter().collect();
+    listed.sort_by(|a, b| b.1.cmp(a.1));
+    listed.iter().take(5).map(|(word, count)| format!("«{word}» ×{count}")).collect::<Vec<_>>().join(", ")
+}
+
 fn unknown_because(reason: Reason) -> &'static str {
     match reason {
         Reason::Absent => "no value: the field is empty, or the form takes no field for this property",
@@ -915,8 +923,16 @@ fn unknown_because(reason: Reason) -> &'static str {
     }
 }
 
-fn kinds_answer() -> Json {
+fn levels_and_numbers() -> Json {
     json!({
+        "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
+        "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
+        "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
+    })
+}
+
+fn kinds_answer() -> Json {
+    let mut answer = json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
         "subjects": form::subjects(),
         "statuses": {
@@ -933,8 +949,6 @@ fn kinds_answer() -> Json {
         "alternatives": "images only: [{\"name\": \"2016\", \"layer\": \"<layer>\", \"url\": \"<other address>\", \"tiles\": {…}, \"finest\": <metres per pixel, only where the service does not state it>}]: other editions of the same source, such as other years. Give only what differs from the form. A user asks for one with GIS_SOURCE FORM=<id> ALTERNATIVE=<name>",
         "shown_to_people": "\"countries\": [\"NL\"] (ISO 3166-1, or \"world\") and the label of a layer or an alternative: {\"en\": …, \"nl\": …}. They change no object, so they may be added to a checked form",
         "second_field": "for text or a term: \"otherwise\": {\"from\": \"<second field>\", \"map\": {…}} beside from and map. It is read only where the first field is empty or holds one of its missing values, and needs evidence of its own at properties.<name>.otherwise",
-        "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
-        "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
         "composed_text": "for text: \"template\": \"{number}[/{part}]\" instead of from. A piece between [ ] is left out where its field is empty; without brackets one empty field makes the whole value unknown",
         "empty_heights": "encoding.band.nodata is a number or a list of numbers that mean nothing was measured here; they are added to the marker the file or service names itself",
         "own_id": "when the only number is the feature's own id (the id beside properties in GeoJSON, gml:id in a WFS), write identifier: [\"@id\"], with evidence at \"field @id\" or at the field the service names as its id",
@@ -967,7 +981,11 @@ fn kinds_answer() -> Json {
             "GIS_FORM_CHECK FORM=<id or file> BY=<somebody else>: reads every piece of evidence again and the sample",
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
-    })
+    });
+    if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
+        answer.extend(more);
+    }
+    answer
 }
 
 fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, Failed> {

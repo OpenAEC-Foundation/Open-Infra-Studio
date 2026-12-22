@@ -61,6 +61,7 @@ pub struct Outcome {
     pub absent_fields: BTreeSet<String>,
     pub own_ids: bool,
     pub unmapped: BTreeMap<String, BTreeMap<String, usize>>,
+    pub unreadable: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
     pub no_start: BTreeMap<usize, NoStart>,
@@ -542,7 +543,7 @@ fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMu
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
-    let Outcome { absent_fields: absent, unmapped, no_start, .. } = outcome;
+    let Outcome { absent_fields: absent, unmapped, unreadable, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
     let reference = match (&meaning.kind, &meaning.kind_from) {
@@ -600,6 +601,10 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             let word = source.from.as_ref().and_then(|field| text(reader.get(field))).unwrap_or_default();
             let word = if source.uri_term { word.rsplit(['/', '#']).next().unwrap_or_default().to_owned() } else { word };
             *unmapped.entry(name.clone()).or_default().entry(word).or_default() += 1;
+        }
+        if value == Value::Unknown(Reason::Unreadable) {
+            let written = source.from.as_ref().and_then(|field| text(reader.get(field))).unwrap_or_default();
+            *unreadable.entry(name.clone()).or_default().entry(written).or_default() += 1;
         }
         properties.insert(name.clone(), value);
     }
