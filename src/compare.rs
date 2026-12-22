@@ -439,7 +439,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     let mut s = Shape {
         entity: entity_name(e).to_string(),
         layer: c.layer.clone(),
-        style: format!("{:?}|{}|{:?}", c.color, c.linetype.to_ascii_lowercase(), c.line_weight),
+        style: format!("{:?}|{}|{:?}", c.color, if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
         ..Default::default()
     };
     let ring = |pts: &[[f64; 3]], closed: bool| {
