@@ -160,11 +160,14 @@ class Table:
             axis, unit = self.axes(csa, csc) if csa else ("", 1.0)
             proj = self.proj_string(auth, code, datum)
             self.lines.append(["C", key, "p", clean(name), datum, self.area("projected_crs", auth, code), axis, number(unit), "d" if deprecated else "", proj])
-        for auth, code, name, da, dc, deprecated in self.db.execute(
-            "select auth_name, code, name, datum_auth_name, datum_code, deprecated from vertical_crs where auth_name in (?, ?)",
+        for auth, code, name, csa, csc, da, dc, deprecated in self.db.execute(
+            """select auth_name, code, name, coordinate_system_auth_name, coordinate_system_code,
+                      datum_auth_name, datum_code, deprecated
+               from vertical_crs where auth_name in (?, ?)""",
             AUTHORITIES,
-        ):
-            self.lines.append(["C", f"{auth}:{code}", "v", clean(name), f"{da}:{dc}" if da else "", self.area("vertical_crs", auth, code), "u", "1", "d" if deprecated else "", ""])
+        ).fetchall():
+            axis, unit = self.axes(csa, csc) if csa else ("u", 1.0)
+            self.lines.append(["C", f"{auth}:{code}", "v", clean(name), f"{da}:{dc}" if da else "", self.area("vertical_crs", auth, code), axis, number(unit), "d" if deprecated else "", ""])
         for auth, code, name, ha, hc, va, vc, deprecated in self.db.execute(
             """select auth_name, code, name, horiz_crs_auth_name, horiz_crs_code, vertical_crs_auth_name, vertical_crs_code, deprecated
                from compound_crs where auth_name in (?, ?)""",

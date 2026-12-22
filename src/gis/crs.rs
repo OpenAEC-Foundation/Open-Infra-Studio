@@ -64,6 +64,7 @@ struct Crs {
     horizontal: &'static str,
     axes: &'static str,
     degrees_per_unit: f64,
+    metres_per_height_unit: f64,
     deprecated: bool,
     three: bool,
 }
@@ -176,11 +177,12 @@ impl Table {
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
+                    let metres_per_height_unit = if kind == Kind::Vertical { number(unit) } else { 1.0 };
                     let three = *letter == "g3";
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit: 1.0, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -543,6 +545,10 @@ pub fn rounding(points: &[XY], code: &str) -> f64 {
 
 pub fn plane_unit_in_metres(code: &str) -> f64 {
     metres_per_unit(code).filter(|m| *m > 0.0 && !is_geographic(code)).unwrap_or(1.0)
+}
+
+pub fn height_unit_in_metres(vertical_system: &str) -> f64 {
+    find(vertical_system).map_or(1.0, |(_, crs)| crs.metres_per_height_unit)
 }
 
 pub fn metres_per_unit(code: &str) -> Option<f64> {

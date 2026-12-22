@@ -42,10 +42,11 @@ pub fn height_unit_in_metres(keys: &[u64]) -> f64 {
     const INTERNATIONAL_FOOT: f64 = 0.3048;
     const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
     let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]);
-    match (stated(VERTICAL_UNITS), stated(VERTICAL_SYSTEM)) {
-        (Some(9002), _) | (None, Some(8228)) => INTERNATIONAL_FOOT,
-        (Some(9003), _) | (None, Some(6360)) => US_SURVEY_FOOT,
-        _ => 1.0,
+    match stated(VERTICAL_UNITS) {
+        Some(9001) => 1.0,
+        Some(9002) => INTERNATIONAL_FOOT,
+        Some(9003) => US_SURVEY_FOOT,
+        _ => stated(VERTICAL_SYSTEM).map_or(1.0, |code| super::crs::height_unit_in_metres(&format!("EPSG:{code}"))),
     }
 }
 
