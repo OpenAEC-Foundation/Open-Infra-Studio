@@ -680,7 +680,7 @@ fn tiles(visible: impl Fn(&str) -> bool + Send + 'static) -> String {
 fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
     let notes = |host: String| {
         let form = json!({
-            "form": 1, "id": "invented-tiles", "revision": 1, "name": {"en": "Invented tiles"}, "technique": "xyz", "delivery": "image",
+            "form": 1, "id": "invented-tiles", "revision": 1, "name": {"en": "Invented tiles"}, "subject": "aerial", "technique": "xyz", "delivery": "image",
             "url": format!("http://{host}/{{z}}/{{x}}/{{y}}.png"), "layers": [{"name": "tiles"}], "tiles": {"max_zoom": 18}, "attribution": "Invented"
         });
         let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
