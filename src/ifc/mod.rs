@@ -1306,7 +1306,6 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         }
         let mut cuts: Vec<(usize, Id, Uuid)> = Vec::new();
-        let pavements: Vec<(usize, [f64; 4])> = groups.iter().enumerate().filter(|(_, g)| g.class.ifc == "IfcPavement").map(|(i, g)| (i, g.bbox)).collect();
         let hosts: Vec<Option<usize>> = groups
             .iter()
             .map(|g| {
@@ -1314,11 +1313,12 @@ impl<'a, W: Write> Exporter<'a, W> {
                     return None;
                 }
                 let c = [(g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0];
-                pavements
+                groups
                     .iter()
-                    .filter(|(_, b)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3])
-                    .min_by(|a, b| area(&a.1).total_cmp(&area(&b.1)))
-                    .map(|(i, _)| *i)
+                    .enumerate()
+                    .filter(|(_, p)| p.class.ifc == "IfcPavement" && c[0] >= p.bbox[0] && c[0] <= p.bbox[2] && c[1] >= p.bbox[1] && c[1] <= p.bbox[3])
+                    .min_by(|a, b| area(&a.1.bbox).total_cmp(&area(&b.1.bbox)))
+                    .map(|(i, _)| i)
             })
             .collect();
         for (g, host) in groups.iter_mut().zip(&hosts) {
@@ -1334,8 +1334,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut strata: BTreeMap<String, (Vec<Id>, String, Uuid)> = BTreeMap::new();
         let mut roads: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         let mut joins: Vec<(usize, String)> = Vec::new();
-        let road_surfaces: Vec<(&String, &Merged)> = groups.iter().filter(|s| s.class.role == Role::Terrain).filter_map(|s| s.road.as_ref().zip(s.merged.as_ref())).collect();
-        for (gi, g) in groups.iter().enumerate().filter(|_| !road_surfaces.is_empty()) {
+        for (gi, g) in groups.iter().enumerate() {
             if g.road.is_some() || g.handles.len() != 1 {
                 continue;
             }
@@ -1343,8 +1342,9 @@ impl<'a, W: Write> Exporter<'a, W> {
             let Some(v) = p.vertices.first() else { continue };
             let q = fr.p(v.position.x, v.position.y, v.position.z);
             let key = ((q[0] * 1000.0).round() as i64, (q[1] * 1000.0).round() as i64, (q[2] * 1000.0).round() as i64);
-            if let Some((road, _)) = road_surfaces.iter().find(|(_, m)| m.index.contains_key(&key)) {
-                joins.push((gi, (*road).clone()));
+            let on = groups.iter().find(|s| s.class.role == Role::Terrain && s.road.is_some() && s.merged.as_ref().is_some_and(|m| m.index.contains_key(&key)));
+            if let Some(r) = on.and_then(|s| s.road.clone()) {
+                joins.push((gi, r));
             }
         }
         for (gi, r) in joins {
