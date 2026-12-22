@@ -2836,7 +2836,13 @@ impl ImportRecord {
     }
 
     fn holds_a_folder(&self) -> bool {
-        self.name() != self.label || self.credits.iter().any(|credit| without_folder(credit) != credit)
+        self.name() != self.label || self.credits.iter().any(|credit| names_a_folder(credit)) || self.draws_a_folder()
+    }
+
+    fn draws_a_folder(&self) -> bool {
+        let looked_at = if self.source == SHEET_SOURCE { usize::MAX } else { 1 };
+        let elements: Vec<(Handle, usize)> = self.elements().into_iter().take(looked_at).map(|(handle, print)| (handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
+        entities_bounded(&elements).is_ok_and(|found| found.iter().flatten().any(shows_a_folder))
     }
 
     fn drop_folders(&mut self) {
@@ -2905,8 +2911,8 @@ pub(crate) fn folders_still_inside() -> Option<String> {
     let named = old.iter().map(|import| format!("{} ({})", import.name(), import.id)).collect::<Vec<_>>().join(", ");
     let commands = old.iter().map(|import| format!("GIS_IMPORT_REMOVE {}", import.id)).collect::<Vec<_>>().join(", ");
     (!old.is_empty()).then(|| crate::lang::tr_format!(
-        "In deze tekening staat nog in welke map op de pc het bestand stond: {named}. Zo haalt u dat eruit: {commands}, importeer het bestand opnieuw, en vervang een tekenblad dat er al stond.",
-        "This drawing still says in which folder on the PC the file was: {named}. To take that out: {commands}, import the file again, and replace a sheet that was already there.",
+        "In deze tekening staat nog in welke map op de pc een bestand stond: {named}. Zo haalt u dat eruit: {commands}. Importeer het bestand daarna opnieuw en plaats een nieuw tekenblad.",
+        "This drawing still says in which folder on the PC a file was: {named}. To take that out: {commands}. Then import the file again and place a new sheet.",
     ))
 }
 
@@ -3398,12 +3404,30 @@ pub(crate) fn layer_group_name(raw: &str) -> String {
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
+pub(crate) const SHEET_SOURCE: &str = "Tekenblad";
+
 pub(crate) fn file_name(path: &std::path::Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 pub(crate) fn file_source(path: &std::path::Path) -> String {
     format!("Bestand-{}", file_name(path))
+}
+
+fn names_a_folder(source: &str) -> bool {
+    without_folder(source) != source
+}
+
+fn shows_a_folder(entity: &EntityType) -> bool {
+    let written = match entity {
+        EntityType::Text(text) => text.value.split(" · ").any(names_a_folder),
+        _ => false,
+    };
+    let held = entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| record.values.iter().any(|value| match value {
+        XDataValue::String(pair) => pair.split_once('=').is_some_and(|(_, held)| names_a_folder(held)),
+        _ => false,
+    }));
+    written || held
 }
 
 fn without_folder(source: &str) -> &str {
