@@ -3,8 +3,10 @@ use std::collections::BTreeSet;
 use roxmltree::Node;
 use serde_json::Value as Json;
 
-use crate::gis::crs;
+use super::file;
+use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
+use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, askable, may_be_cut_off, with_one_for_any};
 use crate::sources::form::{self, AxisOrder, Filter, Op};
@@ -68,6 +70,8 @@ struct Features<'a> {
     counts: bool,
     table: bool,
     settled: bool,
+    own_order: Option<Option<bool>>,
+    reach: Option<[f64; 4]>,
     listed: Vec<String>,
 }
 
@@ -173,9 +177,15 @@ fn parse_caps(text: &str) -> Result<Caps, String> {
 }
 
 fn capabilities(server: &Server) -> Result<Caps, Fault> {
-    let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into()), ("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0".into())]);
-    let fetched = server.get(&url)?;
-    parse_caps(&http::decode_text(fetched.body)).map_err(Fault::Failed)
+    let answered = |version: (&str, &str)| -> Result<Caps, Fault> {
+        let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into()), (version.0, version.1.into())]);
+        parse_caps(&http::decode_text(server.get(&url)?.body)).map_err(Fault::Failed)
+    };
+    let first = answered(("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0"))?;
+    if !first.version.starts_with("1.0") {
+        return Ok(first);
+    }
+    Ok(answered(("VERSION", "1.1.0")).ok().filter(|newer| !newer.version.starts_with("1.0")).unwrap_or(first))
 }
 
 fn kind_of<'c>(caps: &'c Caps, name: &str) -> Result<&'c Type, String> {
@@ -319,26 +329,47 @@ impl Fes {
     }
 }
 
-fn positions(geometry: &Json, into: &mut Vec<[f64; 2]>) {
-    for nested in geometry["geometries"].as_array().into_iter().flatten() {
-        positions(nested, into);
-    }
-    fn walk(c: &Json, into: &mut Vec<[f64; 2]>) {
-        match (c[0].as_f64(), c[1].as_f64()) {
-            (Some(x), Some(y)) => into.push([x, y]),
-            _ => c.as_array().into_iter().flatten().for_each(|p| walk(p, into)),
-        }
-    }
-    walk(&geometry["coordinates"], into);
+const JUDGED: u64 = 20;
+
+const WORLD: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
+
+fn swapped(b: [f64; 4]) -> [f64; 4] {
+    [b[1], b[0], b[3], b[2]]
 }
 
-fn within(p: [f64; 2], b: [f64; 4]) -> bool {
-    p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]
+fn widened(b: [f64; 4]) -> [f64; 4] {
+    let m = (b[2] - b[0]).max(b[3] - b[1]) * 0.01;
+    [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
+}
+
+fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
+    let mut read = features.iter().filter_map(|f| {
+        let extent = file::bounds(&f["geometry"])?;
+        let (as_sent, turned) = (file::meets(Some(extent), within), file::meets(Some(swapped(extent)), within));
+        (as_sent != turned).then_some(turned)
+    });
+    let first = read.next()?;
+    read.all(|other| other == first).then_some(first)
+}
+
+fn reach(server: &Server, layer: Option<[f64; 4]>, code: &str) -> Option<[f64; 4]> {
+    let form = server.form.coverage.as_ref().map(|c| c.bbox);
+    let lonlat = layer.zip(form).and_then(|(a, b)| file::overlap(a, b)).or(form).or(layer).or(crs::is_geographic(code).then_some(WORLD))?;
+    envelope(lonlat, &Transformer::new("EPSG:4326", code).ok()?).ok()
+}
+
+fn lies_in_its_system(b: [f64; 4], code: &str) -> bool {
+    let centre = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+    Transformer::new(code, "EPSG:4326").and_then(|to_lonlat| to_lonlat.apply(centre)).is_ok_and(|[lon, lat]| crs::reaches(code, lon, lat))
+}
+
+fn order(north_first: bool) -> &'static str {
+    if north_first { "north-east" } else { "east-north" }
 }
 
 impl Features<'_> {
     fn ordered(&self, b: [f64; 4]) -> [f64; 4] {
-        if self.area_north_first { [b[1], b[0], b[3], b[2]] } else { b }
+        if self.area_north_first { swapped(b) } else { b }
     }
 
     fn filter_in(&self, filters: &[&Filter], geometry: &str, bbox: Option<[f64; 4]>) -> String {
@@ -415,8 +446,8 @@ impl Features<'_> {
         self.read(fetched).map_err(|e| Fault::Refused(e).into())
     }
 
-    fn first(&mut self, bbox: [f64; 4]) -> Result<Vec<Json>, End> {
-        let refused = match self.get(&self.params(Some(bbox), Some(1), 0, false, false)) {
+    fn first(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
+        let refused = match self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
             Err(refused) if refused.is_refusal() => refused,
             answered => return answered.map(|(features, _, _)| features),
         };
@@ -424,7 +455,7 @@ impl Features<'_> {
         let simpler = [filter.is_some().then(|| format.clone()), format.is_some().then_some(None)];
         for format in simpler.into_iter().flatten() {
             self.format = format;
-            if let Ok((features, _, _)) = self.get(&self.params(Some(bbox), Some(1), 0, false, false)) {
+            if let Ok((features, _, _)) = self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
                 return Ok(features);
             }
         }
@@ -432,55 +463,83 @@ impl Features<'_> {
         Err(refused)
     }
 
-    fn settle(&mut self, bbox: [f64; 4]) -> Result<(), End> {
-        let stated = self.server.form.axis_order != AxisOrder::Auto;
-        let said = self.server.north_first(false);
-        let mut seen = None;
-        let mut refused = None;
-        let mut elsewhere = false;
-        for area_north_first in if stated { vec![said] } else { vec![self.table, !self.table] } {
-            self.area_north_first = area_north_first;
-            let found = match self.first(bbox) {
-                Err(refusal) if refusal.is_refusal() && (area_north_first == self.table || stated) => {
-                    refused = Some(refusal);
-                    continue;
-                }
-                Err(refusal) if refusal.is_refusal() => continue,
-                other => other?,
-            };
-            let Some(feature) = found.first() else { continue };
-            elsewhere = true;
-            let m = (bbox[2] - bbox[0]).max(bbox[3] - bbox[1]) * 0.01;
-            let near = [bbox[0] - m, bbox[1] - m, bbox[2] + m, bbox[3] + m];
-            let mut raw = Vec::new();
-            positions(&feature["geometry"], &mut raw);
-            match (raw.iter().any(|p| within(*p, near)), raw.iter().any(|p| within([p[1], p[0]], near))) {
-                (true, false) => seen = Some(false),
-                (false, true) => seen = Some(true),
-                _ => continue,
+    fn own_order(&mut self, reach: [f64; 4]) -> Result<Option<bool>, End> {
+        if self.own_order.is_none() {
+            let asked_with = (self.filter.clone(), self.format.clone());
+            let answered = self.first(None);
+            (self.filter, self.format) = asked_with;
+            if answered == Err(End::Cancelled) {
+                return Err(End::Cancelled);
             }
-            refused = None;
-            break;
+            self.own_order = Some(read_north_first(&answered.unwrap_or_default(), widened(reach)));
         }
-        if let Some(refused) = refused {
+        Ok(self.own_order.flatten())
+    }
+
+    fn settle(&mut self, bbox: [f64; 4]) -> Result<(), End> {
+        if self.server.form.axis_order != AxisOrder::Auto {
+            return self.settle_as_stated(bbox);
+        }
+        let near = widened(bbox);
+        let mirrored = self.reach.is_none_or(|reach| file::meets(Some(swapped(near)), reach)) && lies_in_its_system(swapped(near), &self.answer.code);
+        let own = match self.reach.filter(|_| mirrored) {
+            Some(reach) => self.own_order(reach)?,
+            None => None,
+        };
+        let in_area = |features: &[Json]| read_north_first(features, near).filter(|read| own.is_none_or(|own| own == *read));
+
+        self.area_north_first = self.table;
+        let as_declared = match self.first(Some(bbox)) {
+            Err(refusal) if !refusal.is_refusal() => return Err(refusal),
+            answered => answered,
+        };
+        let mut read = as_declared.as_deref().ok().and_then(in_area);
+        let mut elsewhere = as_declared.as_ref().is_ok_and(|found| !found.is_empty());
+        if read.is_none() {
+            self.area_north_first = !self.table;
+            let turned = match self.first(Some(bbox)) {
+                Err(End::Cancelled) => return Err(End::Cancelled),
+                answered => answered.unwrap_or_default(),
+            };
+            elsewhere |= !turned.is_empty();
+            read = in_area(&turned);
+            if read.is_some() && mirrored && own.is_none() {
+                return Err(End::Failed(Fault::Axes(self.undecided())));
+            }
+        }
+        if let (None, Err(refused)) = (read, as_declared) {
             return Err(refused);
         }
-        if seen.is_none() && elsewhere && !self.listed.contains(&self.answer.srs) {
-            return Err(End::Failed(Fault::Failed(not_delivered(&self.answer.code, &self.listed))));
-        }
-        match (seen, stated) {
-            (Some(north_first), true) if north_first != said || self.area_north_first != said => {
-                let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
-                return Err(End::Failed(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(north_first), self.answer.code))));
-            }
-            (Some(north_first), _) => self.answer.north_first = north_first,
-            (None, true) => self.answer.north_first = said,
-            (None, false) => {
-                self.area_north_first = self.table;
-                self.answer.north_first = self.table;
+        if read.is_none() {
+            self.area_north_first = self.table;
+            if elsewhere && !self.listed.contains(&self.answer.srs) {
+                return Err(End::Failed(Fault::Failed(not_delivered(&self.answer.code, &self.listed))));
             }
         }
-        self.settled = seen.is_some() || stated;
+        self.answer.north_first = read.or(own).unwrap_or(self.table);
+        self.settled = read.is_some();
+        Ok(())
+    }
+
+    fn undecided(&self) -> String {
+        let (table, turned) = (order(self.table), order(!self.table));
+        format!("axis_order · {}", tr(
+            "{crs} noemt {table} als asvolgorde, en zo gevraagd geeft de server hier niets. Omgedraaid gevraagd geeft hij wel objecten, maar niet te zien is of ze hier liggen of op de gespiegelde plek. Zoek er één op bij de leverancier. Ligt het hier, zet dan axis_order op {turned}; anders op {table}.",
+            "{crs} names {table} as its axis order, and asked that way the server gives nothing here. Asked the other way round it does give objects, but whether they lie here or at the mirrored place cannot be told. Look one up at the supplier. If it lies here, set axis_order to {turned}; otherwise to {table}."))
+            .replace("{crs}", &self.answer.code).replace("{table}", table).replace("{turned}", turned)
+    }
+
+    fn settle_as_stated(&mut self, bbox: [f64; 4]) -> Result<(), End> {
+        let said = self.server.north_first(false);
+        self.area_north_first = said;
+        self.answer.north_first = said;
+        let found = self.first(Some(bbox))?;
+        match read_north_first(&found, widened(bbox)) {
+            Some(answers) if answers != said => {
+                return Err(End::Failed(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(answers), self.answer.code))));
+            }
+            _ => self.settled = true,
+        }
         Ok(())
     }
 
@@ -574,6 +633,8 @@ impl Technique for Reader {
             counts: true,
             table,
             settled: false,
+            own_order: None,
+            reach: reach(server, t.lonlat, &code),
             listed: t.crs.clone(),
         };
         session.page = server.page(Some(caps.count_default.unwrap_or(u64::MAX).min(if session.format.is_some() { 5000 } else { 1000 })));

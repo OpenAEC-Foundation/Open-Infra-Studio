@@ -12,6 +12,7 @@ pub mod meaning;
 pub mod portals;
 pub mod propose;
 pub mod recognise;
+pub mod sheets;
 pub mod store;
 pub mod techniques;
 pub mod update;
