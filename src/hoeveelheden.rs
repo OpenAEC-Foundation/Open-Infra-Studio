@@ -40,6 +40,9 @@ impl Row {
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
+    fn words(&self) -> bool {
+        matches!(self.element.as_str(), "T" | "M" | "L")
+    }
     pub fn annotation(&self) -> bool {
         !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
     }
@@ -109,7 +112,7 @@ impl Quantities {
     }
 
     pub fn entities(&self) -> usize {
-        self.rows.iter().map(|r| r.count).sum()
+        self.rows.iter().filter(|r| !r.annotation() && !r.words()).map(|r| r.count).sum()
     }
 
     pub fn looks(&self) -> Looks {
@@ -636,7 +639,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && !r.annotation() && r.element != "T" && r.element != "M" && r.element != "L") {
+    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && !r.annotation() && !r.words()) {
         let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
