@@ -139,6 +139,7 @@ impl Delivery {
             Note::NothingHere { outside: Some([w, s, e, n]) } => Some(format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
                 tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees"))),
             Note::NothingHere { outside: None } => Some(tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned()),
+            Note::EnclosingAreaUnseen => Some(tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned()),
             _ => None,
         })
     }
@@ -246,6 +247,9 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
+    fn count(&self, _server: &Server) -> Option<Result<u64, Fault>> {
+        None
+    }
     fn key(&self) -> Option<form::Key> {
         None
     }
@@ -283,6 +287,9 @@ pub trait Session {
     }
     fn divisible(&self) -> bool {
         true
+    }
+    fn misses_enclosing_areas(&self) -> bool {
+        false
     }
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part;
     fn notes(&self) -> Vec<Note> {
@@ -522,6 +529,10 @@ impl<'a> Server<'a> {
         self.form.filter.iter().chain(&self.layer.filter).collect()
     }
 
+    pub fn boxes(&self, crs: &str) -> Result<Vec<[f64; 4]>, String> {
+        self.area.as_ref().map_or_else(|| Ok(Vec::new()), |area| boxes_in(area, crs).map(|(boxes, _)| boxes))
+    }
+
     pub fn north_first(&self, by_default: bool) -> bool {
         match self.form.axis_order {
             AxisOrder::Auto => by_default,
@@ -674,8 +685,8 @@ impl<'a> Server<'a> {
                 Err(error) => error,
             };
             attempt += 1;
-            let too_heavy = error.status.is_some_and(|status| status >= 500) && asked_at.elapsed() > LONGEST_WAIT_WORTH_REPEATING;
-            if attempt == attempts || too_heavy || !error.is_passing() {
+            let waited_long = asked_at.elapsed() > LONGEST_WAIT_WORTH_REPEATING;
+            if attempt == attempts || waited_long || !error.is_passing() {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
@@ -696,6 +707,10 @@ impl<'a> Server<'a> {
 
     pub fn once(&self, url: &str) -> Result<http::Fetched, Fault> {
         self.asked(url, 1, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
+    }
+
+    pub fn post_once(&self, url: &str, form: &[(&str, String)]) -> Result<http::Fetched, Fault> {
+        self.asked(&http::with_params(url, form), 1, || self.caller.post_form(url, form))
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
@@ -1300,14 +1315,28 @@ impl Run<'_> {
     }
 }
 
-pub fn fetch(request: Request) -> Result<Delivery, Fault> {
-    let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
     let form = request.form;
     let layer = form.layer(request.layer).ok_or_else(|| {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();
         format!("{} · {} {}", request.layer, tr("geen laag van dit formulier; het kent", "not a layer of this form; it knows"), names.join(", "))
     })?;
-    let server = Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together);
+    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together))
+}
+
+pub fn count(request: Request) -> Result<Option<u64>, Fault> {
+    let server = server(&request)?;
+    match server.technique()?.count(&server) {
+        Some(counted) => counted.map(Some).map_err(|fault| server.told(fault)),
+        None => fetch(Request { most: Some(1), ..request }).map(|delivery| delivery.count),
+    }
+}
+
+pub fn fetch(request: Request) -> Result<Delivery, Fault> {
+    let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let form = request.form;
+    let server = server(&request)?;
+    let layer = server.layer;
     let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
     let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
@@ -1438,10 +1467,14 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {
         notes.extend(number_by_own_id(&mut features).err());
     }
-    if features.is_empty() && cut == 0 && run.short.is_empty() {
+    if features.is_empty() && run.short.is_empty() {
         let covers = form.coverage.as_ref().map(|c| c.bbox);
         let outside = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
-        notes.push(Note::NothingHere { outside });
+        match outside {
+            None if session.misses_enclosing_areas() => notes.push(Note::EnclosingAreaUnseen),
+            None if cut > 0 => {}
+            outside => notes.push(Note::NothingHere { outside }),
+        }
     }
     let asked = Asked {
         area: request.area,

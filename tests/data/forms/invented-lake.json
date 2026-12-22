@@ -1,0 +1,67 @@
+{
+  "form": 1,
+  "id": "invented-lake",
+  "revision": 1,
+  "name": {
+    "en": "Invented lake"
+  },
+  "provider": "Open Infra Studio tests",
+  "subject": "water",
+  "attribution": "Invented test data",
+  "technique": "overpass",
+  "url": "https://example.invalid/api/interpreter",
+  "layers": [
+    {
+      "name": "water",
+      "filter": [
+        {
+          "field": "natural",
+          "op": "=",
+          "value": "water"
+        }
+      ],
+      "meaning": {
+        "kind": "water_body",
+        "identifier": [
+          "@id"
+        ],
+        "evidence": {
+          "kind": {
+            "says": "Invented water",
+            "at": "layer"
+          },
+          "identifier": {
+            "says": "type/number",
+            "at": "field @id"
+          }
+        }
+      }
+    },
+    {
+      "name": "buildings",
+      "filter": [
+        {
+          "field": "building",
+          "op": "notnull"
+        }
+      ],
+      "meaning": {
+        "kind": "building",
+        "identifier": [
+          "@id"
+        ],
+        "evidence": {
+          "kind": {
+            "says": "Invented buildings",
+            "at": "layer"
+          },
+          "identifier": {
+            "says": "type/number",
+            "at": "field @id"
+          }
+        }
+      }
+    }
+  ],
+  "delivery": "objects"
+}

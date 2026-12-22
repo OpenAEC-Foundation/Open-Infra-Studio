@@ -295,6 +295,29 @@ impl Caller {
         self.finish(url, self.ask(url, headers)?)
     }
 
+    pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
+        let mut to = url.to_owned();
+        for _ in 0..=HOPS {
+            let credential = self.credential.as_ref().filter(|c| c.reaches(&to));
+            let at = match credential {
+                Some(c) if c.in_query => with_params(&to, &[(&c.name, c.secret.value.clone())]),
+                _ => to.clone(),
+            };
+            let asked = default_agent().post(&at).header("Accept-Language", "nl,en").config().max_redirects(0).build();
+            let asked = match credential {
+                Some(c) if !c.in_query => asked.header(&c.name, &c.secret.value),
+                _ => asked,
+            };
+            let response = asked.send_form(form.iter().map(|(name, value)| (*name, value.as_str()))).map_err(|e| self.cleaned(Error::unanswered(&to, e)))?;
+            let onward = response.status().is_redirection().then(|| said_in(&response, "location")).flatten();
+            match onward.and_then(|location| joined(&to, &location)) {
+                Some(next) => to = next,
+                None => return self.finish(&to, response),
+            }
+        }
+        Err(self.cleaned(Error::unanswered(url, tr("te vaak doorgestuurd", "redirected too often"))))
+    }
+
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
         let response = self.call(url, |at| {
             let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));

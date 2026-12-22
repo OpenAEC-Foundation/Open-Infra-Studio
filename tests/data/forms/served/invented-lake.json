@@ -1,0 +1,175 @@
+{
+ "answer": {
+  "version": 0.6,
+  "osm3s": {
+   "timestamp_osm_base": "2026-12-01T00:00:00Z"
+  },
+  "elements": [
+   {
+    "type": "relation",
+    "id": 71,
+    "tags": {
+     "type": "multipolygon",
+     "natural": "water",
+     "name": "Invented Lake"
+    },
+    "members": [
+     {
+      "type": "way",
+      "ref": 1,
+      "role": "outer",
+      "geometry": [
+       {
+        "lon": 5.001,
+        "lat": 52.001
+       },
+       {
+        "lon": 5.009,
+        "lat": 52.001
+       }
+      ]
+     },
+     {
+      "type": "way",
+      "ref": 2,
+      "role": "outer",
+      "geometry": [
+       {
+        "lon": 5.009,
+        "lat": 52.006
+       },
+       {
+        "lon": 5.009,
+        "lat": 52.001
+       }
+      ]
+     },
+     {
+      "type": "way",
+      "ref": 3,
+      "role": "outer",
+      "geometry": [
+       {
+        "lon": 5.009,
+        "lat": 52.006
+       },
+       {
+        "lon": 5.001,
+        "lat": 52.006
+       },
+       {
+        "lon": 5.001,
+        "lat": 52.001
+       }
+      ]
+     },
+     {
+      "type": "way",
+      "ref": 4,
+      "role": "inner",
+      "geometry": [
+       {
+        "lon": 5.003,
+        "lat": 52.003
+       },
+       {
+        "lon": 5.005,
+        "lat": 52.003
+       },
+       {
+        "lon": 5.005,
+        "lat": 52.004
+       }
+      ]
+     },
+     {
+      "type": "way",
+      "ref": 5,
+      "role": "inner",
+      "geometry": [
+       {
+        "lon": 5.005,
+        "lat": 52.004
+       },
+       {
+        "lon": 5.003,
+        "lat": 52.004
+       },
+       {
+        "lon": 5.003,
+        "lat": 52.003
+       }
+      ]
+     },
+     {
+      "type": "way",
+      "ref": 6,
+      "role": "outer",
+      "geometry": [
+       {
+        "lon": 5.004,
+        "lat": 52.007
+       },
+       {
+        "lon": 5.006,
+        "lat": 52.007
+       },
+       {
+        "lon": 5.005,
+        "lat": 52.008
+       },
+       {
+        "lon": 5.004,
+        "lat": 52.007
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "type": "way",
+    "id": 72,
+    "tags": {
+     "building": "yes"
+    },
+    "geometry": [
+     {
+      "lon": 5.0035,
+      "lat": 52.0032
+     },
+     {
+      "lon": 5.0045,
+      "lat": 52.0032
+     },
+     {
+      "lon": 5.0045,
+      "lat": 52.0038
+     },
+     {
+      "lon": 5.0035,
+      "lat": 52.0032
+     }
+    ]
+   }
+  ]
+ },
+ "counted": {
+  "osm3s": {},
+  "elements": [
+   {
+    "type": "count",
+    "id": 0,
+    "tags": {
+     "total": "1"
+    }
+   },
+   {
+    "type": "count",
+    "id": 0,
+    "tags": {
+     "total": "4"
+    }
+   }
+  ]
+ }
+}
