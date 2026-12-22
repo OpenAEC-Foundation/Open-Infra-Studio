@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::riool::{Materiaal, Net, Stelsel};
+use crate::gis::site::Metric;
 use crate::gis::crs::XY;
 
 pub const FILES: [&str; 10] = ["Knooppunt", "Verbinding", "Profiel", "Kunstwerk", "Oppervlak", "Debiet", "Verloop", "Nwrw", "ItObject", "Meta"];
@@ -68,7 +69,7 @@ fn unique_ids(nets: &[&Net], names: Vec<Vec<String>>, taken: &mut BTreeSet<Strin
     out
 }
 
-pub fn tables(nets: &[&Net], rd: &dyn Fn(XY) -> Result<XY, String>, date: &str, description: &str) -> Result<BTreeMap<&'static str, String>, String> {
+pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &str, description: &str) -> Result<BTreeMap<&'static str, String>, String> {
     let mut knp = format!("{KNOOPPUNT}\n");
     let mut vrb = format!("{VERBINDING}\n");
     let mut profiles: BTreeMap<String, String> = BTreeMap::new();
@@ -164,9 +165,9 @@ mod tests {
     use super::*;
 
     fn net() -> Net {
-        let mut a = Put::new("P1".into(), [100.0, 200.0], Stelsel::Dwa, [1000.0, 0.0]);
+        let mut a = Put::new("P1".into(), Metric::from_metres([100.0, 200.0]), Stelsel::Dwa, [1000.0, 0.0]);
         a.maaiveld = Some(1.25);
-        let mut b = Put::new("P2".into(), [140.0, 200.0], Stelsel::Dwa, [800.0, 800.0]);
+        let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, [800.0, 800.0]);
         b.maaiveld = Some(1.10);
         let mut l = Leiding::new(0, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa);
         l.bob_van = -0.40;
@@ -200,7 +201,7 @@ mod tests {
     fn duplicate_manhole_names_get_their_network() {
         let (a, mut b) = (net(), net());
         b.naam = "Riool 2".into();
-        let t = tables(&[&a, &b], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&a, &b], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert!(t["Knooppunt"].contains("\nRiool 1_P1;") && t["Knooppunt"].contains("\nRiool 2_P1;"));
         assert!(t["Verbinding"].contains(";Riool 2_P1;Riool 2_P2;"));
     }
@@ -224,11 +225,11 @@ mod tests {
     fn duplicate_pipe_names_get_their_network() {
         let (a, mut b) = (net(), net());
         b.naam = "Riool 2".into();
-        let t = tables(&[&a, &b], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&a, &b], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
         assert!(t["Verbinding"].contains("\nRiool 1_P1-P2;Riool 1_P1;Riool 1_P2;GSL;Riool 1_P1-P2;"));
         assert!(t["Verbinding"].contains("\nRiool 2_P1-P2;Riool 2_P1;Riool 2_P2;GSL;Riool 2_P1-P2;"));
-        let t = tables(&[&a], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&a], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert!(t["Verbinding"].contains("\nP1-P2;P1;P2;GSL;P1-P2;"));
     }
 
@@ -236,17 +237,17 @@ mod tests {
     fn pipe_ids_unique_in_every_case() {
         let mut a = net();
         a.leidingen.push(a.leidingen[0].clone());
-        let t = tables(&[&a], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&a], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
         assert!(t["Verbinding"].contains("\nP1-P2;P1;P2;") && t["Verbinding"].contains("\nP1-P2_2;P1;P2;"));
-        let t = tables(&[&net(), &net()], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&net(), &net()], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
         let mut c = net();
         c.putten[0].naam = "P;1".into();
-        c.putten.push(Put::new("P 1".into(), [100.0, 210.0], Stelsel::Dwa, [1000.0, 0.0]));
-        c.putten.push(Put::new("P 1-P2".into(), [100.0, 220.0], Stelsel::Dwa, [1000.0, 0.0]));
+        c.putten.push(Put::new("P 1".into(), Metric::from_metres([100.0, 210.0]), Stelsel::Dwa, [1000.0, 0.0]));
+        c.putten.push(Put::new("P 1-P2".into(), Metric::from_metres([100.0, 220.0]), Stelsel::Dwa, [1000.0, 0.0]));
         c.leidingen.push(Leiding::new(2, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa));
-        let t = tables(&[&c], &|p| Ok(p), "04/11/2026", "").unwrap();
+        let t = tables(&[&c], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);
     }
 

@@ -169,6 +169,10 @@ pub fn offset(points: &[[f64; 2]], distance: f64) -> Vec<[f64; 2]> {
 }
 
 pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
+    build_at(item, p, super::metres_per_unit())
+}
+
+pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Result<Built, String> {
     item.validate(p)?;
     let (l, w) = (item.value(p, "length"), item.value(p, "width"));
     let diameter = if item.system == "curb" {
@@ -545,8 +549,8 @@ pub fn build(item: &Item, p: &Placement) -> Result<Built, String> {
     let (s, c) = p.rotation.sin_cos();
     let transform = |a: [f64; 3]| {
         [
-            p.at[0] + c * a[0] - s * a[1],
-            p.at[1] + s * a[0] + c * a[1],
+            p.at[0] * metres_per_unit + c * a[0] - s * a[1],
+            p.at[1] * metres_per_unit + s * a[0] + c * a[1],
             p.at[2] + a[2],
         ]
     };

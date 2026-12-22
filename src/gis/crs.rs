@@ -64,6 +64,7 @@ struct Crs {
     horizontal: &'static str,
     axes: &'static str,
     degrees_per_unit: f64,
+    metres_per_height_unit: f64,
     deprecated: bool,
     three: bool,
 }
@@ -176,11 +177,12 @@ impl Table {
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
+                    let metres_per_height_unit = if kind == Kind::Vertical { number(unit) } else { 1.0 };
                     let three = *letter == "g3";
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit: 1.0, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -539,6 +541,14 @@ pub fn rounding(points: &[XY], code: &str) -> f64 {
         1.0
     };
     (step(0) * per_unit * across).hypot(step(1) * per_unit)
+}
+
+pub fn plane_unit_in_metres(code: &str) -> f64 {
+    metres_per_unit(code).filter(|m| *m > 0.0 && !is_geographic(code)).unwrap_or(1.0)
+}
+
+pub fn height_unit_in_metres(vertical_system: &str) -> f64 {
+    find(vertical_system).map_or(1.0, |(_, crs)| crs.metres_per_height_unit)
 }
 
 pub fn metres_per_unit(code: &str) -> Option<f64> {
@@ -1253,6 +1263,11 @@ impl Placement {
     pub fn end_object(&self, placed: bool) {
         self.0.in_objects.store(true, Ordering::Relaxed);
         self.0.tallies.lock().unwrap().iter().for_each(|tally| tally.end_object(placed));
+    }
+
+    pub fn shortfall(&self, site_crs: &str) -> Option<String> {
+        let missed_a_grid = self.0.tallies.lock().unwrap().iter().any(|t| t.waiting.load(Ordering::Relaxed) != usize::MAX);
+        missed_a_grid.then(|| self.note(site_crs)).flatten()
     }
 
     pub fn note(&self, site_crs: &str) -> Option<String> {

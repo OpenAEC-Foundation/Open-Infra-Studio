@@ -106,7 +106,7 @@ impl InfraPage {
                         for source in &item.sources{ui.label(format!("{} · {} · {}",source.document,source.revision,source.location));}
                     });
                     ui.separator();
-                    ui.label(tr("Plaatsing in projectcoördinaten (m)","Placement in project coordinates (m)"));
+                    ui.label(tr("Plaatsing in projectcoördinaten, z in meters","Placement in project coordinates, z in metres"));
                     ui.horizontal(|ui|{ui.label("x,y,z");ui.text_edit_singleline(&mut self.at);});
                     if matches!(item.kind.as_str(),"line"|"area"){
                         ui.label(tr("Hoekpunten x,y;x,y;… of wijs punten aan","Vertices x,y;x,y;… or pick points"));ui.text_edit_singleline(&mut self.path);

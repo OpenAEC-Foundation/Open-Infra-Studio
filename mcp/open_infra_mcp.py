@@ -396,7 +396,7 @@ def _quote(path):
 
 NUM = {"type": "number"}
 STR = {"type": "string"}
-PT = {"type": "array", "items": NUM, "minItems": 2, "maxItems": 3, "description": "[x, y] or [x, y, z], project coordinates (m)"}
+PT = {"type": "array", "items": NUM, "minItems": 2, "maxItems": 3, "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"}
 PTS = {"type": "array", "items": PT}
 AXIS = {"type": "string", "description": "Handle of the axis (hex, from civ_alignment or oi_status); empty = the selection"}
 SURF = {"type": "string", "enum": ["B", "N"], "description": "B = existing ground, N = design surface"}
@@ -434,7 +434,7 @@ def _infra_parameters(values):
     return ' '.join(out)
 
 
-@tool("infra_place", "Place a parametric infrastructure object or attach it to an existing instance. Coordinates in project metres; rotation in degrees. Conflict items require confirm=true and explicit design parameters. Returns instance, handles, ports and warnings.",
+@tool("infra_place", "Place a parametric infrastructure object or attach it to an existing instance. Coordinates in the unit of the project's coordinate system (metres in RD), sizes and heights in metres; rotation in degrees. Conflict items require confirm=true and explicit design parameters. Returns instance, handles, ports and warnings.",
       {"item": STR, "at": PT, "path": PTS, "rotation": NUM, "scale": NUM,
        "status": {"type":"string", "enum":["B","N","T","V"]}, "discipline": STR,
        "parameters": {"type":"object", "additionalProperties": NUM},
@@ -1110,7 +1110,7 @@ INSTRUCTIONS = (
     "Start with oi_sessions and oi_site (project location and area), then import data (gis_import), "
     "terrain (civ_tin), axes (civ_alignment), profiles (civ_length_profile, civ_design_profile), corridors (civ_corridor), "
     "earthwork (civ_volume), the 3D model (civ_photo_terrain, civ_bag3d, civ_bgt3d) and the subsurface (civ_subsurface: BRO CPTs and boreholes). oi_status lists handles; "
-    "oi_view and oi_capture show the result. Coordinates are project coordinates in metres (RD in NL)."
+    "oi_view and oi_capture show the result. Coordinates are project coordinates in the unit of the project's coordinate system (metres in RD); sizes and heights are in metres."
 )
 
 

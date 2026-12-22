@@ -16,6 +16,14 @@ pub(crate) const SIDE: usize = 2000;
 const READS: usize = 3;
 const EARTH: [f32; 2] = [-11_000.0, 9_000.0];
 const SAMPLER_CELLS: f64 = 500.0;
+const PIT_WALL_METRES: f32 = 50.0;
+const PIT_WALL_STEEPNESS: f64 = 10.0;
+const DEEPEST_STREET: f32 = -50.0;
+const MOST_PIT_SHARE: f64 = 0.05;
+
+fn impossible(z: f32) -> bool {
+    z.is_finite() && !(EARTH[0]..=EARTH[1]).contains(&z)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Lattice {
@@ -46,6 +54,35 @@ impl Raw {
         }
         let v = self.z[r as usize * self.at.w + c as usize];
         v.is_finite().then_some(f64::from(v))
+    }
+
+    fn beside(at: Lattice, cell: usize) -> impl Iterator<Item = usize> {
+        let (c, r) = (cell % at.w, cell / at.w);
+        (r.saturating_sub(1)..=(r + 1).min(at.h - 1)).flat_map(move |r| (c.saturating_sub(1)..=(c + 1).min(at.w - 1)).map(move |c| r * at.w + c))
+    }
+
+    fn pits(&self, metres_per_unit: f64) -> Vec<(usize, f32)> {
+        let wall = PIT_WALL_METRES.max((PIT_WALL_STEEPNESS * self.at.dx.max(self.at.dy) * metres_per_unit) as f32);
+        let walled_in = |cell: usize, z: f32| z < DEEPEST_STREET && Raw::beside(self.at, cell).any(|beside| self.z[beside] - z > wall);
+        self.z.iter().copied().enumerate().filter(|&(cell, z)| impossible(z) || walled_in(cell, z)).collect()
+    }
+
+    fn without_pits(mut self, metres_per_unit: f64) -> Option<Raw> {
+        let known = self.z.iter().filter(|z| z.is_finite()).count();
+        let mut open = self.pits(metres_per_unit);
+        open.iter().for_each(|&(cell, _)| self.z[cell] = f32::NAN);
+        let mut removed = open.len();
+        while let Some((cell, depth)) = open.pop() {
+            for beside in Raw::beside(self.at, cell) {
+                let z = self.z[beside];
+                if (z - depth).abs() > PIT_WALL_METRES {
+                    self.z[beside] = f32::NAN;
+                    open.push((beside, z));
+                    removed += 1;
+                }
+            }
+        }
+        (removed as f64 <= known as f64 * MOST_PIT_SHARE).then_some(self)
     }
 
     fn holds(&self, x: f64, y: f64) -> bool {
@@ -236,20 +273,23 @@ impl Ground {
     fn read(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
-        let mut impossible = 0.0;
-        for _ in 0..READS {
+        let metres_per_unit = crs::metres_per_unit(&self.crs).unwrap_or(f64::INFINITY);
+        let mut left = READS;
+        loop {
+            left -= 1;
             let mut pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
             if self.factor != 1.0 {
                 for piece in &mut pieces {
                     piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
                 }
             }
-            match pieces.iter().flat_map(|p| &p.z).find(|z| z.is_finite() && !(EARTH[0]..=EARTH[1]).contains(*z)) {
-                Some(z) => impossible = *z,
-                None => return Ok(pieces),
+            let Some((_, wrong)) = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied()) else { return Ok(pieces) };
+            if left == 0 {
+                return pieces.into_iter().map(|p| p.without_pits(metres_per_unit)).collect::<Option<_>>().ok_or_else(|| {
+                    format!("{} · {} {wrong} m", self.form.id, tr("de leverancier stuurde steeds een onmogelijke hoogte, zoals", "the supplier kept sending an impossible height, such as"))
+                });
             }
         }
-        Err(format!("{} · {} {impossible} m", self.form.id, tr("de leverancier stuurde steeds een onmogelijke hoogte, zoals", "the supplier kept sending an impossible height, such as")))
     }
 
     pub fn grid(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Grid, String> {
@@ -552,7 +592,7 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
             }
             let datum = meaning.and_then(|m| m.properties.get("height")).and_then(|h| h.datum.clone());
             let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
-            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c });
+            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c * form.crs.as_deref().and_then(crs::metres_per_unit).unwrap_or(1.0) });
             found.push((form.clone(), Offer { form: form.id.clone(), layer: layer.name.clone(), name, cell, model: layer_model, datum, covers, own: own.contains(&form.id) }));
         }
     }

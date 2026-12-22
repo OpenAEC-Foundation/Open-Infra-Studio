@@ -300,7 +300,7 @@ const REPLACES: Arg = k("replaces", "VERVANGT", Ty::Text, "The survey this new e
 const ABOVE: Arg = k("above", "BOVEN", Ty::Text, "Put the new existing ground directly above this terrain (name or handle) instead of in the default order");
 const BELOW: Arg = k("below", "ONDER", Ty::Text, "Put the new existing ground directly under this terrain (name or handle) instead of in the default order");
 const LINE: Arg = k("line", "LIJN", Ty::Handle, "Handle of a line, polyline or feature line; empty: the selection or points");
-const POINTS: Arg = k("points", "PUNTEN", Ty::Points, "Corner points instead of a line (project coordinates, m)");
+const POINTS: Arg = k("points", "PUNTEN", Ty::Points, "Corner points instead of a line (project coordinates, in the unit of the project's coordinate system)");
 const AT: Arg = k("at", "PLAATS", Ty::Point, "Where to draw the view (drawing position, project coordinates)");
 const NAME: Arg = k("name", "NAAM", Ty::Text, "Name");
 const SURFACE: Ty = Ty::Choice(&["B", "N"]);
@@ -523,7 +523,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_INFRA_PLACE",
-        doc: "Place a parametric infrastructure item at a point or along a path, or attach it to a connector of an existing instance. Coordinates in project metres, rotation in degrees. Items with a source conflict need confirm and explicit design parameters. Returns instance, handles, ports and warnings. Attach example: {\"item\": \"opsluitband-150x250\", \"instance\": \"band-2\", \"connect\": \"band-1\", \"port\": \"out\", \"own\": \"in\"}.",
+        doc: "Place a parametric infrastructure item at a point or along a path, or attach it to a connector of an existing instance. Coordinates in the unit of the project's coordinate system (metres in RD), sizes and heights in metres, rotation in degrees. Items with a source conflict need confirm and explicit design parameters. Returns instance, handles, ports and warnings. Attach example: {\"item\": \"opsluitband-150x250\", \"instance\": \"band-2\", \"connect\": \"band-1\", \"port\": \"out\", \"own\": \"in\"}.",
         args: &[
             req(k("item", "ITEM", Ty::Text, "Item from GIS_INFRA_CATALOG")),
             k("at", "AT", Ty::Point, "Insertion point"),

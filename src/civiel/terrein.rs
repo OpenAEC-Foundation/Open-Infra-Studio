@@ -515,8 +515,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         spacing = if crate::settings::things() { used } else { opt.ahn_spacing };
         thinned = note;
         let b = bron.in_source(area)?;
-        let cell = used / bron.source().unit_in_metres();
-        let expected = ((b[2] - b[0]) / cell).ceil() * ((b[3] - b[1]) / cell).ceil();
+        let expected = ((b[2] - b[0]) / used).ceil() * ((b[3] - b[1]) / used).ceil();
         if crate::settings::things() {
             super::api::note("punten_vooraf", expected);
         }

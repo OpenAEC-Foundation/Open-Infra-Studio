@@ -13,7 +13,7 @@ De server leest het resultaat van elk commando terug. Het is één Python-bestan
 - **Een venster kiezen:** `oi_sessions` met `select` (sessie-id, pid of tekeningnaam), of de omgevingsvariabele `OI_SESSION`. Vindt die geen venster, dan weigert de server de opdracht; hij kiest dan geen ander venster.
 - **Commando's:** de server stuurt Open Infra-commando's mét `ID=<naam>`. De plugin schrijft het resultaat naar `<config>/OpenCADStudio/open-infra/api/<naam>.json`, als `{ "ok", "message", "data" }`. De server wacht daarop en geeft `data` terug als `structuredContent` (handles, lengtes, volumes enzovoort).
 - **Alternatief via REST:** zet `OI_REST_PORT` en `OCS_API_TOKEN` voor een venster dat met `--http <poort>` is gestart. Die route kent de antwoordmap van de flatpak niet; gebruik voor een flatpak de automatische ontdekking.
-- **Coördinaten:** projectcoördinaten in meters, in het CRS van de projectlocatie. In Nederland is dat RD.
+- **Coördinaten:** projectcoördinaten in de eenheid van het projectstelsel, in Nederland RD in meters; objectmaten en hoogtes zijn altijd in meters.
 
 ## Installeren
 
@@ -66,7 +66,7 @@ Daar draait Open CAD Studio met beide plugins als gestreamde desktop (route B va
 
 ## Tools
 
-De infra-bibliotheek biedt daarnaast `infra_catalog`, `infra_place`, `infra_inspect` en `infra_update`. Lees [de bibliotheekreferentie](../docs/infra-bibliotheek.md) voor aansluitpunten, parameters, bronconflicten en voorbeelden. `parameters` bevat numerieke waarden met de sleutels uit de catalogus; `path` bevat absolute projectpunten in meters.
+De infra-bibliotheek biedt daarnaast `infra_catalog`, `infra_place`, `infra_inspect` en `infra_update`. Lees [de bibliotheekreferentie](../docs/infra-bibliotheek.md) voor aansluitpunten, parameters, bronconflicten en voorbeelden. `parameters` bevat numerieke waarden met de sleutels uit de catalogus; `path` bevat absolute projectpunten in de eenheid van het projectstelsel.
 
 | Groep | Tools |
 |---|---|

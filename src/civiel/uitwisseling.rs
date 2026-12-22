@@ -151,28 +151,6 @@ impl Model {
     }
 }
 
-pub(super) struct ProjectMetres {
-    origin: XY,
-    drawing_units: f64,
-    pub crs_unit: f64,
-}
-
-impl ProjectMetres {
-    pub fn new(ctx: &Ctx) -> Self {
-        let crs_unit = ctx.site.as_ref().map_or(1.0, |s| s.drawing_metres_per_unit());
-        let origin = ctx.from_drawing([0.0, 0.0]).map(|v| v * crs_unit);
-        Self { origin, drawing_units: ctx.f, crs_unit }
-    }
-
-    pub fn to_drawing(&self, p: XY) -> XY {
-        std::array::from_fn(|i| (p[i] - self.origin[i]) * self.drawing_units)
-    }
-
-    fn from_drawing(&self, p: XY) -> XY {
-        std::array::from_fn(|i| p[i] / self.drawing_units + self.origin[i])
-    }
-}
-
 pub(super) fn map_segment(s: &Seg, point: impl Fn(XY) -> XY, scale: f64) -> Seg {
     match *s {
         Seg::Line { a, b } => Seg::Line { a: point(a), b: point(b) },
@@ -182,8 +160,7 @@ pub(super) fn map_segment(s: &Seg, point: impl Fn(XY) -> XY, scale: f64) -> Seg 
 }
 
 pub fn seg_to_project(ctx: &Ctx, s: &Seg) -> Seg {
-    let metres = ProjectMetres::new(ctx);
-    map_segment(s, |p| metres.from_drawing(p), 1.0 / ctx.f)
+    map_segment(s, |p| ctx.metric_at(p).metres(), 1.0 / ctx.f)
 }
 
 pub struct Scope {
@@ -276,10 +253,9 @@ pub fn gather_from(
     progress: &dyn Fn(String),
 ) -> Result<Model, String> {
     let f = ctx.f;
-    let metres = ProjectMetres::new(ctx);
     let mut model = Model { crs: ctx.site.as_ref().map(Crs::of_site), ..Default::default() };
     let to_project = |p: P3| -> P3 {
-        let q = metres.from_drawing([p[0], p[1]]);
+        let q = ctx.metric_at([p[0], p[1]]);
         [q[0], q[1], p[2] / f]
     };
 
@@ -297,8 +273,7 @@ pub fn gather_from(
     if !survey.is_empty() {
         model.points = super::landmeten::collect(doc, ctx, &survey);
         for p in &mut model.points {
-            p.e *= metres.crs_unit;
-            p.n *= metres.crs_unit;
+            [p.e, p.n] = ctx.metric([p.e, p.n]).metres();
         }
     }
 

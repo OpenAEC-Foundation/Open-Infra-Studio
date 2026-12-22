@@ -203,7 +203,7 @@ impl Bron {
         };
         match &self.invoer {
             Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut v),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing, progress, &mut v),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), progress, &mut v),
         }
     }
 
