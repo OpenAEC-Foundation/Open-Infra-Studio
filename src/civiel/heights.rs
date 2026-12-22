@@ -14,6 +14,8 @@ const INPUT_DATUM: &str = "oi.height.v1.input.datum";
 const INPUT_SYSTEM: &str = "oi.height.v1.input.system";
 const FIXED_DATUM: &str = "oi.height.v1.fixed.datum";
 const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
+const FOLLOWS: &str = "oi.height.v1.follows";
+const FOLLOWS_GROUND: &str = "ground";
 pub(super) const OBSERVATIONS: &str = "punt_handles";
 
 pub(super) fn observation_key(h: Handle) -> String {
@@ -74,7 +76,7 @@ impl HeightReference {
         let data = &mut e.common_mut().extended_data;
         let mut record = data.get_record(bridge::XDATA_APP).cloned().unwrap_or_else(|| super::record(&[]));
         record.values.retain(|v| !matches!(v, XDataValue::String(s)
-            if matches!(s.split_once('='), Some((DATUM | SYSTEM | INPUT_DATUM | INPUT_SYSTEM, _)))));
+            if matches!(s.split_once('='), Some((DATUM | SYSTEM | INPUT_DATUM | INPUT_SYSTEM | FOLLOWS, _)))));
         record.values.extend(super::record(&pairs).values);
         data.upsert_record(record);
         true
@@ -91,7 +93,9 @@ impl HeightReference {
             r = Self::read(e, INPUT_DATUM, INPUT_SYSTEM);
             r.partial = r.known();
         }
-        r.as_ground = !r.known() && ["corridor", "zijweg", "rotonde"].iter().any(|k| crate::object_data::value(e, k).is_some());
+        r.as_ground = !r.known()
+            && (crate::object_data::value(e, FOLLOWS) == Some(FOLLOWS_GROUND)
+                || ["corridor", "zijweg", "rotonde"].iter().any(|k| crate::object_data::value(e, k).is_some()));
         r
     }
 
@@ -109,7 +113,9 @@ impl HeightReference {
     }
 
     pub(super) fn write(&self, pairs: &mut Vec<(&'static str, String)>) {
-        if self.partial {
+        if self.as_ground {
+            pairs.push((FOLLOWS, FOLLOWS_GROUND.into()));
+        } else if self.partial {
             self.write_as(pairs, INPUT_DATUM, INPUT_SYSTEM);
         } else {
             self.write_as(pairs, DATUM, SYSTEM);
