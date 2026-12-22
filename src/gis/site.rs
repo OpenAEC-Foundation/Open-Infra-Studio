@@ -14,6 +14,8 @@ pub enum DrawingScale {
 #[serde(default)]
 pub struct Site {
     pub region: crate::localisation::Region,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub region_chosen: bool,
     pub label: String,
     pub lon: f64,
     pub lat: f64,
@@ -79,6 +81,7 @@ impl Default for Site {
     fn default() -> Self {
         let mut s = Site {
             region: crate::localisation::Region::Netherlands,
+            region_chosen: false,
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
@@ -169,6 +172,7 @@ impl Site {
     pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
         let mut next = Site { lon, lat, ..self.clone() };
         next.reproject_origin()?;
+        next.region_follows([self.lon, self.lat]);
         *self = next;
         Ok(())
     }
@@ -178,9 +182,17 @@ impl Site {
         self.origin_e = e;
         self.origin_n = n;
         self.origin_given = true;
+        let before = [self.lon, self.lat];
         self.lon = lon;
         self.lat = lat;
+        self.region_follows(before);
         Ok(())
+    }
+
+    fn region_follows(&mut self, [lon, lat]: [f64; 2]) {
+        if !self.region_chosen && crs::in_netherlands(self.lon, self.lat) != crs::in_netherlands(lon, lat) {
+            self.region = crate::localisation::Region::at(self.lon, self.lat);
+        }
     }
 
     pub fn register_crs(&self) {

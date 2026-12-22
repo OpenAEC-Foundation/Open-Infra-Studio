@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight};
 
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{self, LayerSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,7 +117,16 @@ pub struct Report {
     pub nlcs_layers: usize,
     pub entities: usize,
     pub conform_entities: usize,
+    pub pictures: Vec<String>,
     pub layer_props: bool,
+}
+
+pub fn applies() -> bool {
+    crate::bridge::site().is_none_or(|s| s.region == crate::localisation::Region::Netherlands)
+}
+
+pub fn elsewhere() -> &'static str {
+    tr("NLCS is de Nederlandse standaard; dit project ligt buiten Nederland en krijgt geen percentage", "NLCS is the Dutch standard; this project lies outside the Netherlands and gets no percentage")
 }
 
 pub fn counted(n: usize, one: &str, many: &str) -> String {
@@ -124,6 +134,10 @@ pub fn counted(n: usize, one: &str, many: &str) -> String {
 }
 
 impl Report {
+    pub fn left_out(&self) -> Option<String> {
+        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Niet meegeteld, want een beeld heeft geen NLCS-laag", "Left out, as a picture has no NLCS layer"), self.pictures.join(", ")))
+    }
+
     pub fn count(&self, s: Severity) -> usize {
         self.findings.iter().filter(|f| f.rule.severity() == s).count()
     }
@@ -131,7 +145,7 @@ impl Report {
         if self.conform_entities >= self.entities {
             "100 %".into()
         } else {
-            format!("{:.1} %", (self.score() * 10.0).floor() / 10.0).replace('.', ",")
+            format!("{:.1} %", (self.score() * 10.0).floor() / 10.0).with_decimal_mark()
         }
     }
 
@@ -200,6 +214,11 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             if !elements.is_empty() {
                 report.findings.push(Finding { rule: Rule::LayerZero, layer: name, message: format!("{} element(en) op laag 0", elements.len()), handles: handles(), repair: None });
             }
+            continue;
+        }
+        if !elements.is_empty() && elements.iter().all(|e| matches!(e, EntityType::RasterImage(_))) {
+            report.pictures.push(name);
+            report.entities -= elements.len();
             continue;
         }
         if exempt(&name) || layer.flags.xref_dependent {
@@ -392,22 +411,29 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
 }
 
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
-    let mut md = format!(
-        "# NLCS-controle — {drawing}\n\nNLCS 5.02, tekstklassen bij 1:{}. {} lagen ({} NLCS), {} elementen; **{} conform**. {}, {}, {}.\n\n",
+    let outcome = if applies() { crate::lang::tr_format!("**{} conform**", "**{} compliant**", r.score_label()) } else { elsewhere().to_string() };
+    let faults = counted(r.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors"));
+    let warnings = counted(r.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"));
+    let notes = counted(r.count(Severity::Info), tr("melding", "note"), tr("meldingen", "notes"));
+    let mut md = crate::lang::tr_format!(
+        "# NLCS-controle — {drawing}\n\nNLCS 5.02, tekstklassen bij 1:{}. {} lagen ({} NLCS), {} elementen; {outcome}. {faults}, {warnings}, {notes}.\n\n",
+        "# NLCS check — {drawing}\n\nNLCS 5.02, text classes at 1:{}. {} layers ({} NLCS), {} elements; {outcome}. {faults}, {warnings}, {notes}.\n\n",
         opt.scale,
         r.layers,
         r.nlcs_layers,
-        r.entities,
-        r.score_label(),
-        counted(r.count(Severity::Fout), "fout", "fouten"),
-        counted(r.count(Severity::Waarschuwing), "waarschuwing", "waarschuwingen"),
-        counted(r.count(Severity::Info), "melding", "meldingen")
+        r.entities
     );
+    if let Some(pictures) = r.left_out() {
+        md.push_str(&format!("{pictures}\n\n"));
+    }
     if !r.layer_props {
-        md.push_str("_Laagkleur, -lijndikte en -lijntype zijn niet gecontroleerd: deze grote tekening is via de gedeelde weergave van Open CAD Studio gelezen, die alleen laagnamen bevat._\n\n");
+        md.push_str(tr(
+            "_Laagkleur, -lijndikte en -lijntype zijn niet gecontroleerd: deze grote tekening is via de gedeelde weergave van Open CAD Studio gelezen, die alleen laagnamen bevat._\n\n",
+            "_Layer colour, line weight and line type were not checked: this large drawing was read through the shared view of Open CAD Studio, which holds layer names only._\n\n",
+        ));
     }
     for (rule, list) in r.by_rule() {
-        md.push_str(&format!("## {} {} ({}, {}×)\n\n| laag | melding |\n|---|---|\n", rule.code(), rule.title(), rule.severity().label(), list.len()));
+        md.push_str(&format!("## {} {} ({}, {}×)\n\n| {} | {} |\n|---|---|\n", rule.code(), rule.title(), rule.severity().label(), list.len(), tr("laag", "layer"), tr("melding", "finding")));
         for f in list {
             md.push_str(&format!("| `{}` | {} |\n", f.layer, f.message.replace('|', "/")));
         }

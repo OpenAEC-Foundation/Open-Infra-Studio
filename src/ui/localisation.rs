@@ -59,9 +59,11 @@ impl App {
         if before != region {
             if let Some(mut site) = site {
                 site.region = region;
+                site.region_chosen = true;
                 match bridge::save_site(&site) {
                     Ok(()) => {
                         self.draft.region = region;
+                        self.draft.region_chosen = true;
                         self.ok(tr(
                             "Projectregio opgeslagen in de tekening.",
                             "Project region stored in the drawing.",

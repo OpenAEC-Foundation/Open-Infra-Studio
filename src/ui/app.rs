@@ -30,7 +30,7 @@ use crate::gis::terrain::{self, Model};
 use crate::gis::pointcloud::{self, Colouring, Edition};
 use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
-use crate::things::views::{fixed, quantity::Rule};
+use crate::things::views::{fixed, quantity::Rule as Counted};
 use crate::nlcs_check::{self, Report, Rule, Severity};
 use crate::civiel::{self, landmeten::Format, CivielOptions};
 
@@ -927,21 +927,6 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new((galley.size().x + 12.0).max(84.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 9.0, colour);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::BLACK);
-}
-
-fn nl(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let (int, frac) = s.split_once('.').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((s.clone(), None));
-    let neg = int.starts_with('-');
-    let digits: Vec<char> = int.trim_start_matches('-').chars().collect();
-    let mut grouped = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push('.');
-        }
-        grouped.push(*c);
-    }
-    format!("{}{}{}", if neg { "-" } else { "" }, grouped, frac.map(|f| format!(",{f}")).unwrap_or_default())
 }
 
 struct NlcsPage {
@@ -3373,7 +3358,7 @@ impl App {
         if let Some(r) = poll(&mut self.controle.job) {
             match r {
                 Ok(rep) => {
-                    self.message = Some((true, tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings")))));
+                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
                     self.controle.report = Some(rep);
                 }
                 Err(e) => self.err(e),
@@ -3426,6 +3411,10 @@ impl App {
             return;
         };
         group(ui, tr("Resultaat", "Result"), |ui| {
+            if !nlcs_check::applies() {
+                ui.label(RichText::new(nlcs_check::elsewhere()).strong());
+                return;
+            }
             ui.horizontal(|ui| {
                 let score = rep.score();
                 let colour = if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
@@ -3441,6 +3430,9 @@ impl App {
             });
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
             ui.add(bar);
+            if let Some(pictures) = rep.left_out() {
+                ui.label(RichText::new(pictures).small().weak());
+            }
         });
         group(ui, tr("Bevindingen", "Findings"), |ui| {
             if rep.findings.is_empty() {
@@ -3500,7 +3492,7 @@ impl App {
             if ui.add_enabled(self.controle.report.is_some(), egui::Button::new(tr("Rapport opslaan", "Save report"))).clicked() {
                 if let Some(rep) = &self.controle.report {
                     let opt = nlcs_check::Options { scale: self.controle.scale, ..Default::default() };
-                    let path = bridge::beside_drawing("nlcs-controle.md");
+                    let path = bridge::beside_drawing(tr("nlcs-controle.md", "nlcs-check.md"));
                     match std::fs::write(&path, nlcs_check::markdown(rep, &bridge::drawing_name(), &opt)) {
                         Ok(()) => self.ok(tr_format!("Rapport opgeslagen: {}", "Report saved: {}", path.display())),
                         Err(e) => self.err(format!("{}: {e}", path.display())),
@@ -3573,20 +3565,20 @@ impl App {
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Rule::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Rule::Area.unit(&looks)));
+                    let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Counted::Area.unit(&looks)));
                     for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, tr("Hoofdmaat", "Main dimension")] {
                         ui.label(RichText::new(h).small().strong().color(ACCENT));
                     }
                     ui.end_row();
-                    let shown = |rule: Rule, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
+                    let shown = |rule: Counted, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
                     let (mut tl, mut ta) = (0.0, 0.0);
                     for r in &rows {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Rule::Length, r.length) } else { "–".into() }));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Rule::Area, r.area) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Counted::Length, r.length) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
                         ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
                         tl += r.length;
@@ -3596,8 +3588,8 @@ impl App {
                     ui.label("");
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Rule::Length, tl)).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Rule::Area, ta)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Length, tl)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Area, ta)).strong()));
                     ui.end_row();
                 });
             });

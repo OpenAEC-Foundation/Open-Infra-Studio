@@ -538,7 +538,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     host.push_info(&format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let result = || -> Result<String, String> {
-            let t = bridge::target().ok_or("geen tekening actief")?;
+            let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no drawing is active"))?;
             let (doc, partial) = bridge::snapshot_with_partial()?;
             let opt = nlcs_check::Options { unit_factor: t.unit_factor, layer_props: !partial, ..Default::default() };
             match verb.as_str() {
@@ -558,16 +558,16 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 }
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
-                    let path = bridge::beside_drawing("nlcs-controle.md");
+                    let path = bridge::beside_drawing(lang::tr("nlcs-controle.md", "nlcs-check.md"));
                     let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
-                    Ok(format!(
-                        "NLCS-controle: {} conform — {}, {}, {}. Rapport: {}",
-                        r.score_label(),
-                        nlcs_check::counted(r.count(nlcs_check::Severity::Fout), "fout", "fouten"),
-                        nlcs_check::counted(r.count(nlcs_check::Severity::Waarschuwing), "waarschuwing", "waarschuwingen"),
-                        nlcs_check::counted(r.count(nlcs_check::Severity::Info), "melding", "meldingen"),
-                        path.display()
-                    ))
+                    let path = path.display();
+                    if !nlcs_check::applies() {
+                        return Ok(format!("{}. {}: {path}", nlcs_check::elsewhere(), lang::tr("Rapport", "Report")));
+                    }
+                    let faults = nlcs_check::counted(r.count(nlcs_check::Severity::Fout), lang::tr("fout", "error"), lang::tr("fouten", "errors"));
+                    let warnings = nlcs_check::counted(r.count(nlcs_check::Severity::Waarschuwing), lang::tr("waarschuwing", "warning"), lang::tr("waarschuwingen", "warnings"));
+                    let notes = nlcs_check::counted(r.count(nlcs_check::Severity::Info), lang::tr("melding", "note"), lang::tr("meldingen", "notes"));
+                    Ok(lang::tr_format!("NLCS-controle: {} conform — {faults}, {warnings}, {notes}. Rapport: {path}", "NLCS check: {} compliant — {faults}, {warnings}, {notes}. Report: {path}", r.score_label()))
                 }
             }
         };
@@ -800,7 +800,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
-            let t = bridge::target().ok_or("geen tekening actief")?;
+            let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no drawing is active"))?;
             let (doc, partial) = bridge::snapshot_with_partial()?;
             let mut opt = opt;
             if selection {
@@ -914,16 +914,19 @@ const RD_NEW: &str = "EPSG:28992";
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
-    let mut site = bridge::site().unwrap_or_else(||Site::for_region(localisation::current()));
+    let stored = bridge::site();
+    let is_new = stored.is_none();
+    let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
     let at = if rd { 1 } else { 0 };
     let (Some(a), Some(b)) = (num(at), num(at + 1)) else {
-        host.push_error("[Open Infra] GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code]  of  GIS_SITE RD <x> <y> [breedte] [hoogte]");
-        bridge::reply(false, "GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]");
+        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE RD <x> <y> [width] [height]");
+        host.push_error(&format!("[Open Infra] {usage}"));
+        bridge::reply(false, usage);
         return;
     };
     if !rd && (a.abs() > 180.0 || b.abs() > 90.0) {
-        let msg = format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …");
+        let msg = lang::tr_format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …", "GIS_SITE {a} {b}: that is no longitude and latitude. For RD coordinates: GIS_SITE RD {a} {b} …");
         host.push_error(&format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
@@ -935,6 +938,8 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         site.crs = code.to_ascii_uppercase();
     } else if rd {
         site.crs = RD_NEW.into();
+    } else if is_new && !gis::crs::in_netherlands(b, a) {
+        site.crs = gis::crs::suggest(a, b);
     }
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
     if keyword("RELATIEF") {
@@ -979,7 +984,7 @@ fn save_site_reply(site: Site) {
         Ok(()) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
-            say_with_caution(&site, format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
+            say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),
@@ -1048,7 +1053,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
         });
         let Some(g) = found else { return };
         let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-        match gis::geodata::site_from(&g, unit).and_then(|mut site| {site.region=localisation::current();bridge::adopt_site(&site).map(|stored| stored.then_some(site))}) {
+        match gis::geodata::site_from(&g, unit).and_then(|mut site| {site.region=localisation::Region::at(site.lon,site.lat);bridge::adopt_site(&site).map(|stored| stored.then_some(site))}) {
             Ok(Some(site)) => {
                 say_with_caution(&site, format!("{} {} ({}).", lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:"), site.crs, if site.absolute { lang::tr("absoluut", "absolute") } else { lang::tr("relatief", "relative") }));
                 ui::repaint();

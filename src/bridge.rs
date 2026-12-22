@@ -674,8 +674,15 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
+fn region_of_what_stands(site: &Site) -> Option<crate::localisation::Region> {
+    let stored = self::site().map(|s| s.region).filter(|r| *r != site.region && !site.region_chosen)?;
+    let forms: Vec<String> = crate::things::copies::FORM_PATH.iter().map(|s| s.to_string()).collect();
+    (!xrecord_names(&forms).is_empty()).then_some(stored)
+}
+
 pub fn save_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
+    let site = &Site { region: region_of_what_stands(site).unwrap_or(site.region), ..site.clone() };
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -3896,10 +3903,12 @@ pub fn view_rect() -> Option<[f64; 4]> {
 }
 
 pub fn beside_drawing(suffix: &str) -> PathBuf {
-    file_beside(target().and_then(|t| t.doc_path), suffix)
+    let target = target();
+    let tab = target.as_ref().map_or(0, |t| t.tab_id);
+    file_beside(target.and_then(|t| t.doc_path), tab, suffix)
 }
 
-fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
+fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
     let suffix: String = suffix.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).collect();
     let suffix = suffix.as_str();
     match doc {
@@ -3907,7 +3916,7 @@ fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
             p.parent().map(|d| d.join(format!("{stem}_{suffix}"))).unwrap_or_else(|| crate::gis::servers::config_dir().join(suffix))
         }
-        None => crate::gis::servers::config_dir().join(format!("tekening_{suffix}")),
+        None => crate::gis::servers::config_dir().join(format!("{}-{}-{tab}_{suffix}", crate::lang::tr("tekening", "drawing"), chrono::Local::now().format("%Y%m%d"))),
     }
 }
 
@@ -4369,11 +4378,11 @@ mod tests {
     #[test]
     fn a_name_stays_one_file_beside_the_drawing() {
         let doc = PathBuf::from("/werkmap/tekening.dwg");
-        assert_eq!(file_beside(Some(doc.clone()), "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
-        let out = file_beside(Some(doc.clone()), "corridor_a/../../../outside/overwrite.csv");
+        assert_eq!(file_beside(Some(doc.clone()), 1, "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
+        let out = file_beside(Some(doc.clone()), 1, "corridor_a/../../../outside/overwrite.csv");
         assert_eq!(out, PathBuf::from("/werkmap/tekening_corridor_a_.._.._.._outside_overwrite.csv"));
         assert_eq!(out.parent(), Some(std::path::Path::new("/werkmap")));
-        assert_eq!(file_beside(Some(doc), "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
+        assert_eq!(file_beside(Some(doc), 1, "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
     }
 }
 
