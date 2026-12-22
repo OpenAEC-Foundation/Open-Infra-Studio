@@ -1,0 +1,133 @@
+{
+  "attribution": "Ajuntament de Barcelona, Open Data BCN (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-eu",
+    "checked": "2026-12-22T10:47:52.993391295+01:00",
+    "digest": "cdf3eb950cbcbac6",
+    "expect": {
+      "count": [
+        45,
+        45
+      ],
+      "values": [
+        {
+          "equals": "Platanus × acerifolia",
+          "id": "0094856AR",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "430568.506 4581972.161",
+          "id": "0094856AR",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "45 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        430505.306,
+        4581951.506,
+        430705.306,
+        4582151.506
+      ],
+      "crs": "EPSG:25831"
+    }
+  },
+  "coverage": {
+    "box": [
+      2.05,
+      41.31,
+      2.24,
+      41.48
+    ]
+  },
+  "crs": "EPSG:25831",
+  "countries": ["ES"],
+  "delivery": "objects",
+  "filled_by": "agent-s2",
+  "form": 1,
+  "id": "es-barcelona-tree",
+  "layers": [
+    {
+      "name": "download"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id=arbrat-viari",
+        "says": "Codi de l'element"
+      },
+      "kind": {
+        "at": "page https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id=arbrat-viari",
+        "says": "The street trees of the city of Barcelona are made up of trees located in the streets"
+      },
+      "properties.species": {
+        "at": "field cat_nom_cientific",
+        "says": "cat_nom_cientific"
+      },
+      "status": {
+        "at": "page https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id=arbrat-viari",
+        "says": "The street trees of the city of Barcelona are made up of trees located in the streets"
+      }
+    },
+    "identifier": [
+      "codi"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "properties": {
+      "species": {
+        "from": "cat_nom_cientific"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Straatbomen (Barcelona)"},
+  "name": {
+    "ca": "Arbrat viari de la ciutat de Barcelona",
+    "en": "Street trees of the city of Barcelona"
+  },
+  "provider": "Ajuntament de Barcelona",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id=arbrat-viari",
+        "says": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_show?id=arbrat-viari",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://opendata-ajuntament.barcelona.cat/data/dataset/27b3f8a7-e536-4eea-b025-ce094817b2bd/resource/23124fd5-521f-40f8-85b8-efb1e71c2ec8/download"
+}

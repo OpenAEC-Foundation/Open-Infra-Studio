@@ -397,6 +397,15 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
     out
 }
 
+pub fn oriented(rings: &[Vec<XY>]) -> Vec<Vec<XY>> {
+    rings
+        .iter()
+        .filter(|ring| ring.len() > 2)
+        .enumerate()
+        .map(|(i, ring)| if (signed_area(ring) > 0.0) == (i == 0) { ring.clone() } else { ring.iter().rev().copied().collect() })
+        .collect()
+}
+
 pub fn polygons_of(rings: Vec<Vec<XY>>) -> Vec<Vec<Vec<XY>>> {
     let area = |r: &[XY]| signed_area(r).abs();
     let mut rings: Vec<Vec<XY>> = rings.into_iter().filter(|r| r.len() > 2).collect();

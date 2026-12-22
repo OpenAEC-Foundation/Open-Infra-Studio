@@ -1,0 +1,243 @@
+{
+  "attribution": "Basisregistratie Ondergrond (BRO), TNO Geologische Dienst Nederland, via PDOK",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:11:46.217559804+01:00",
+    "digest": "321b3b50bd101723",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5709",
+          "equals": -1.932,
+          "id": "GMW000000012568",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "2008-07-03",
+          "id": "GMW000000012568",
+          "property": "drilled",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "86771.80 446560.41",
+          "id": "GMW000000012568",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": -0.85,
+          "id": "GMW000000023370",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "2015-08-12",
+          "id": "GMW000000023370",
+          "property": "drilled",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "86060.00 447068.01",
+          "id": "GMW000000023370",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": -0.8,
+          "id": "GMW000000023377",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "2007-09-17",
+          "id": "GMW000000023377",
+          "property": "drilled",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "86059.10 447060.61",
+          "id": "GMW000000023377",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "GMW000000012518",
+          "property": "drilled",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "24 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        85890,
+        445759,
+        87290,
+        447159
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-bro-groundwater-well",
+  "layers": [
+    {
+      "name": "gm_gmw"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field bro_id",
+        "says": "bro_id"
+      },
+      "kind": {
+        "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1/collections/gm_gmw?f=json",
+        "says": "Een grondwatermonitoringput is een werk dat in een geboord gat is gerealiseerd om gedurende langere tijd veranderingen in het grondwater in een specifiek deel van de ondergrond te kunnen registreren."
+      },
+      "properties.drilled": {
+        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
+        "says": "De datum waarop de inrichting van de grondwatermonitoringput voltooid is."
+      },
+      "properties.drilled.missing": {
+        "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1/collections/gm_gmw/items?f=html&limit=50&bbox=4.3809,51.9959,4.4010,52.0087",
+        "says": "well_construction_date onbekend"
+      },
+      "properties.ground_level": {
+        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
+        "says": "De positie van het maaiveld ten opzichte van het lokaal verticaal referentiepunt"
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
+        "says": "Het referentieniveau voor de verticale positie van het lokaal verticaal referentiepunt. Juridische status Authentiek Kardinaliteit 1 Domein Naam VerticaalReferentievlak Type Waardelijst uitbreidbaar Regels De waarde van het attribuut moet gelijk zijn aan NAP"
+      },
+      "properties.ground_level.missing": {
+        "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1/collections/gm_gmw/items?f=html&limit=50&bbox=6.80995,52.25197,6.81174,52.25302",
+        "says": "ground_level_position 99.99"
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
+        "says": "Eenheid m (meter)"
+      },
+      "properties.purpose": {
+        "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1/collections/gm_gmw?f=json",
+        "says": "Een grondwatermonitoringput is een werk dat in een geboord gat is gerealiseerd om gedurende langere tijd veranderingen in het grondwater in een specifiek deel van de ondergrond te kunnen registreren."
+      },
+      "status": {
+        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
+        "says": "De datum waarop de grondwatermonitoringput geheel of gedeeltelijk uit de ondergrond is verwijderd."
+      }
+    },
+    "identifier": [
+      "bro_id"
+    ],
+    "identity": "unknown",
+    "kind_from": {
+      "field": "well_removal_date",
+      "map": {
+        "": "borehole"
+      }
+    },
+    "properties": {
+      "drilled": {
+        "from": "well_construction_date",
+        "missing": [
+          "onbekend",
+          "1900-01-01",
+          "1899-12-30",
+          "1899-12-31"
+        ]
+      },
+      "ground_level": {
+        "datum": "EPSG:5709",
+        "from": "ground_level_position",
+        "missing": [
+          99.99,
+          {
+            "value": 0,
+            "where": {
+              "owner": [
+                "17277734",
+                "05069581"
+              ]
+            }
+          }
+        ],
+        "unit": "m"
+      },
+      "purpose": {
+        "value": "groundwater"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Groundwater monitoring wells (BRO)",
+    "nl": "Grondwatermonitoringputten (BRO)"
+  },
+  "provider": "TNO Geologische Dienst Nederland",
+  "request_crs": "EPSG:4258",
+  "revision": 2,
+  "subject": "subsurface",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1?f=json",
+        "says": "CC0 1.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://creativecommons.org/publicdomain/zero/1.0/",
+      "https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1?f=json",
+      "https://www.pdok.nl/pdc-afnemers-van-data"
+    ]
+  },
+  "url": "https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1"
+}

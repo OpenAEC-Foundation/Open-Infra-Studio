@@ -1,0 +1,218 @@
+{
+  "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlg",
+    "checked": "2026-12-22T12:13:14.917189941+01:00",
+    "digest": "6a4f1aa3af8d9ee5",
+    "expect": {
+      "values": [
+        {
+          "equals": "yard",
+          "id": "G0503.032e68ef4a7049cce0532ee22091b28c",
+          "layer": "onbegroeidterreindeel",
+          "property": "ground_type"
+        }
+      ]
+    },
+    "result": "25 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892.0,
+        448119.0,
+        84092.0,
+        448319.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-bgt-open-ground",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eind_registratie",
+          "op": "null"
+        }
+      ],
+      "name": "onbegroeidterreindeel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "identity": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "kind": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/",
+        "says": "Om de onbegroeide terreindelen in te delen is het fysieke voorkomen bepalend."
+      },
+      "properties.ground_type": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/",
+        "says": "Onbegroeide zandige kustvlakte op de overgang van zee met land."
+      },
+      "properties.ground_type.otherwise": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Terreindeel dat bij een pand of overig bouwwerk hoort, dat niet nader wordt ingewonnen"
+      },
+      "properties.surface": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/",
+        "says": "Synthetisch vervaardigd materiaal dat als verharding dient, zoals kunstgras of kunststof toplagen op atletiekbanen."
+      },
+      "properties.surface.otherwise": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Verharding gevormd door in verband aangebrachte elementen van beperkte afmetingen, zoals bijvoorbeeld klinkers en tegels."
+      },
+      "status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT bevat alleen die objecten die de bestaande situatie in de werkelijkheid representeren."
+      }
+    },
+    "identifier": [
+      "lokaal_id"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind_from": {
+      "field": "status",
+      "map": {
+        "bestaand": "open_ground"
+      }
+    },
+    "properties": {
+      "ground_type": {
+        "from": "plus_fysiek_voorkomen",
+        "map": {
+          "strand en strandwal": "beach",
+          "zandverstuiving": "shifting_sand"
+        },
+        "otherwise": {
+          "from": "fysiek_voorkomen",
+          "map": {
+            "erf": "yard",
+            "zand": "natural_sand"
+          }
+        }
+      },
+      "surface": {
+        "from": "plus_fysiek_voorkomen",
+        "map": {
+          "asfalt": "asphalt",
+          "beton element": "concrete_elements",
+          "betonstraatstenen": "block_paving",
+          "boomschors": "bark",
+          "cementbeton": "concrete",
+          "gebakken klinkers": "brick",
+          "grasklinkers": "grass_pavers",
+          "gravel": "crushed_brick",
+          "grind": "gravel",
+          "kunststof": "synthetic",
+          "puin": "rubble",
+          "schelpen": "shells",
+          "sierbestrating": "decorative_paving",
+          "tegels": "tiles",
+          "zand": "sand"
+        },
+        "otherwise": {
+          "from": "fysiek_voorkomen",
+          "map": {
+            "gesloten verharding": "paved",
+            "half verhard": "semi_paved",
+            "onverhard": "unpaved",
+            "open verharding": "unit_paving"
+          }
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "De vermelde waarden voor kwaliteit zijn minimumwaarden."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Objecten met een hoge positionele nauwkeurigheid: 20 cm x √2 = 28,3 cm, afgerond: 30 cm;"
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "dat niet nader wordt ingewonnen en dat bestaat uit een mengvorm van begroeiing, verharding, en/of water."
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "bestaand": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Yards, paving outside roads and bare ground (BGT onbegroeid terreindeel)",
+    "nl": "Erf, terreinverharding en kale grond (BGT onbegroeid terreindeel)"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "landcover",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Basisregistratie Grootschalige Topografie (BGT)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bgt/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/ba8b66c9-5b11-4a15-90d6-73335029061d/formatters/xml",
+      "https://data.overheid.nl/dataset/84004-basisregistratie-grootschalige-topografie--bgt-",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bgt/ogc/v1"
+}

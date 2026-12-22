@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use super::crs::{self, XY};
 use crate::lang::tr;
 
+const SIZE_ERROR_AT_A_ZONE_EDGE: f64 = 0.001;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawingScale {
@@ -137,6 +139,26 @@ impl Site {
         Ok(())
     }
 
+    pub fn outside_caution(&self) -> Option<String> {
+        if crs::reaches(&self.crs, self.lon, self.lat) {
+            return None;
+        }
+        let near = crs::comes_near(&self.crs, self.lon, self.lat);
+        if near && self.size_error().is_some_and(|error| error <= SIZE_ERROR_AT_A_ZONE_EDGE) {
+            return None;
+        }
+        let fitting = crs::suggest(self.lon, self.lat);
+        let advice = (!near || crs::known_frame(&self.crs) == crs::known_frame(&fitting)).then(|| format!(" {} {fitting}.", tr("Hier past", "What fits here is"))).unwrap_or_default();
+        Some(format!("{} {}: {}.{advice}",
+            tr("Let op: deze plek ligt buiten het gebied van", "Note: this place lies outside the area of"), self.crs,
+            tr("maten en ligging kunnen er afwijken", "sizes and positions can be off there")))
+    }
+
+    fn size_error(&self) -> Option<f64> {
+        let scale = super::terrain::scale_at(&self.crs, self.lon, self.lat)? * crs::metres_per_unit(&self.crs)?;
+        Some((scale - 1.0).abs())
+    }
+
     pub fn position_caution(&self, conversions: &crs::Placement) -> Option<String> {
         let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
             return conversions.shortfall(&self.crs);
@@ -173,6 +195,14 @@ impl Site {
         next.reproject_origin()?;
         *self = next;
         Ok(())
+    }
+
+    pub fn cut_to(&self, bbox: [f64; 4]) -> Result<Site, String> {
+        let mut part = self.clone();
+        part.set_origin((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)?;
+        part.width = bbox[2] - bbox[0];
+        part.height = bbox[3] - bbox[1];
+        Ok(part)
     }
 
     pub fn set_origin(&mut self, e: f64, n: f64) -> Result<(), String> {

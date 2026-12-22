@@ -41,6 +41,7 @@ pub const SURVEY_GRADE: f64 = 0.05;
 
 const RD_NEW: &str = "EPSG:28992";
 const WGS84_DATUM: &str = "EPSG:6326";
+const NAD83_DATUM: &str = "EPSG:6269";
 const RDNAP_GRID: &str = "NSGI RDNAPTRANS2018";
 const ENSEMBLE_WORTH_SAYING: f64 = 1.0;
 
@@ -110,6 +111,16 @@ impl Area {
         east && lat >= self.s && lat <= self.n
     }
 
+    fn within_one_width(&self, lon: f64, lat: f64) -> bool {
+        let (width, height) = (self.width(), self.n - self.s);
+        let eastward = (lon - self.w).rem_euclid(360.0);
+        (eastward <= 2.0 * width || eastward >= 360.0 - width) && lat >= self.s - height && lat <= self.n + height
+    }
+
+    fn width(&self) -> f64 {
+        if self.w <= self.e { self.e - self.w } else { 360.0 - self.w + self.e }
+    }
+
     fn spans(&self) -> Vec<(f64, f64)> {
         if self.w <= self.e { vec![(self.w, self.e)] } else { vec![(self.w, 180.0), (-180.0, self.e)] }
     }
@@ -120,8 +131,7 @@ impl Area {
     }
 
     fn size(&self) -> f64 {
-        let width = if self.w <= self.e { self.e - self.w } else { 360.0 - self.w + self.e };
-        width * (self.n - self.s)
+        self.width() * (self.n - self.s)
     }
 }
 
@@ -408,6 +418,21 @@ pub fn suggest(lon: f64, lat: f64) -> String {
     }
     if inside(-5.2, 41.3, 9.6, 51.1) { return "EPSG:2154".into(); }
     utm_code_for(lon, lat)
+}
+
+pub fn reaches(code: &str, lon: f64, lat: f64) -> bool {
+    any_area(code, |a| a.contains(lon, lat))
+}
+
+pub fn comes_near(code: &str, lon: f64, lat: f64) -> bool {
+    any_area(code, |a| a.within_one_width(lon, lat))
+}
+
+fn any_area(code: &str, holds: impl Fn(&Area) -> bool) -> bool {
+    let Some((_, crs)) = find(code) else { return true };
+    let t = table();
+    let mut areas = t.horizontal(crs).areas.split(',').filter_map(|a| a.parse::<usize>().ok()).filter_map(|a| t.areas.get(a)).peekable();
+    areas.peek().is_none() || areas.any(holds)
 }
 
 pub fn known(code: &str) -> Option<CrsInfo> {
@@ -1426,6 +1451,7 @@ pub struct Transformer {
     route: String,
     shifts: [Option<Towgs84>; 2],
     paths: Vec<Path>,
+    by_state: bool,
     strict: bool,
     ensemble: Option<(&'static str, f64)>,
     unstated: Option<(&'static str, &'static str)>,
@@ -1504,20 +1530,16 @@ impl Transformer {
         let route = format!("{} → {}", named(&from, a), named(&to, b));
         let (a, b) = (a.or(shifts[0].map(|_| WGS84_DATUM)), b.or(shifts[1].map(|_| WGS84_DATUM)));
         let authorities: Vec<&str> = [a, b].into_iter().flatten().map(|d| d.split(':').next().unwrap_or("")).collect();
-        let mut paths = match (a, b) {
+        let paths = match (a, b) {
             _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
             (Some(a), Some(b)) if a == b => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
             (Some(a), Some(b)) => paths_between(t, a, b, &authorities),
             _ => vec![],
         };
-        match (a, b) {
-            (Some("EPSG:6269"), Some(WGS84_DATUM)) => prefer_zone_grid(t, &from, &mut paths),
-            (Some(WGS84_DATUM), Some("EPSG:6269")) => prefer_zone_grid(t, &to, &mut paths),
-            _ => {}
-        }
+        let by_state = matches!((a, b), (Some(NAD83_DATUM), Some(WGS84_DATUM)) | (Some(WGS84_DATUM), Some(NAD83_DATUM)));
         let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d).map(|datum| (d, datum))).filter_map(|(d, datum)| datum.ensemble.map(|e| (if d == WGS84_DATUM { "WGS 84" } else { datum.name.trim_end_matches(" ensemble") }, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
         let unstated = a.zip(b).filter(|(a, b)| a != b && is_geographic(&from));
-        Ok(Self { from, to, route, shifts, src, dst, paths, strict: false, ensemble, unstated, published: None, doubt: OnceLock::new(), placement: Placement::default(), tally: Arc::default() })
+        Ok(Self { from, to, route, shifts, src, dst, paths, by_state, strict: false, ensemble, unstated, published: None, doubt: OnceLock::new(), placement: Placement::default(), tally: Arc::default() })
     }
 
     fn published(from: &str, kept_in: &str, how: &Publishing, to: &str) -> Result<Self, String> {
@@ -1661,8 +1683,11 @@ impl Transformer {
         }
         let t = table();
         let through = |path: &Path| path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll));
-        let found = self.paths.iter().enumerate()
-            .filter(|(_, path)| path.contains(t, ll[0], ll[1]))
+        let mut within: Vec<(usize, &Path)> = self.paths.iter().enumerate().filter(|(_, path)| path.contains(t, ll[0], ll[1])).collect();
+        if self.by_state {
+            own_state_first(&mut within, ll);
+        }
+        let found = within.into_iter()
             .find_map(|(i, path)| {
                 if !self.ready(path) {
                     path.grids.iter().for_each(|&g| self.placement.ask(g));
@@ -1718,19 +1743,39 @@ fn path(t: &Table, ops: &[(usize, bool)]) -> Option<Path> {
     Some(Path { legs, named: ops.iter().map(|&(op, _)| op).collect(), accuracy, size, grids })
 }
 
-fn prefer_zone_grid(t: &Table, crs: &str, paths: &mut [Path]) {
-    let Some(zone) = find(crs).map(|(_, c)| t.horizontal(c)).filter(|c| c.kind == Kind::Projected)
-        .and_then(|c| c.areas.parse::<usize>().ok()).and_then(|i| t.areas.get(i)) else { return };
-    let regional = |p: &Path| p.named.len() == 1 && matches!(p.grids.as_slice(), [file] if file.starts_with("us_noaa_"));
-    let mut covering = paths.iter().enumerate().filter(|(_, p)| {
-        regional(p) && p.contains(t, zone.w, zone.s) && p.contains(t, zone.e, zone.n)
-    });
-    let Some((i, best)) = covering.next() else { return };
-    if covering.next().is_some() {
-        return;
+fn state_zones() -> &'static HashMap<usize, Vec<&'static Area>> {
+    static ZONES: OnceLock<HashMap<usize, Vec<&'static Area>>> = OnceLock::new();
+    ZONES.get_or_init(|| {
+        let t = table();
+        let states: Vec<(usize, &Area)> = t.by_datum.get(NAD83_DATUM).into_iter().flatten()
+            .filter(|&&op| matches!(&t.ops[op].method, Method::Grid { file, .. } if file.starts_with("us_noaa_")) && [t.ops[op].source, t.ops[op].target].contains(&WGS84_DATUM))
+            .flat_map(|&op| t.ops[op].areas.iter().filter_map(move |&a| Some((op, t.areas.get(a as usize)?)))).collect();
+        let mut zones: HashMap<usize, Vec<&Area>> = HashMap::new();
+        for crs in t.crs.values().filter(|c| c.kind == Kind::Projected && c.datum == NAD83_DATUM) {
+            let Some(zone) = crs.areas.parse::<usize>().ok().and_then(|i| t.areas.get(i)) else { continue };
+            let mut holding = states.iter().filter(|(_, state)| state.contains(zone.w, zone.s) && state.contains(zone.e, zone.n));
+            if let (Some((op, _)), None) = (holding.next(), holding.next()) {
+                zones.entry(*op).or_default().push(zone);
+            }
+        }
+        zones
+    })
+}
+
+fn smallest_zone(path: &Path, ll: XY) -> Option<f64> {
+    let [op] = path.named.as_slice() else { return None };
+    let zones = state_zones().get(op)?;
+    Some(zones.iter().filter(|z| z.contains(ll[0], ll[1])).map(|z| z.size()).fold(f64::INFINITY, f64::min))
+}
+
+fn own_state_first(within: &mut [(usize, &Path)], ll: XY) {
+    let zones: Vec<Option<f64>> = within.iter().map(|(_, path)| smallest_zone(path, ll)).collect();
+    let Some(first) = zones.iter().position(Option::is_some) else { return };
+    let nearest = (first..within.len()).filter(|&i| within[i].1.accuracy == within[first].1.accuracy)
+        .filter_map(|i| Some((i, zones[i]?))).min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((nearest, _)) = nearest {
+        within[first..=nearest].rotate_right(1);
     }
-    let peers = paths[..i].iter().rev().take_while(|p| regional(p) && p.accuracy == best.accuracy).count();
-    paths[i - peers..=i].rotate_right(1);
 }
 
 fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&str]) -> Vec<Path> {

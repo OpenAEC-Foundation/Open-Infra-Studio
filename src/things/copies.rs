@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use ocs_plugin_api::host::XRecordEntry;
 
 use super::journal::Named;
@@ -23,6 +25,14 @@ fn text(entries: &[XRecordEntry]) -> String {
 
 pub fn kind(kind: &Kind) -> Result<Named, String> {
     Ok(named(kind.id(), &serde_json::to_string(kind).map_err(|e| e.to_string())?))
+}
+
+pub fn definitions(ids: &BTreeSet<&str>) -> Result<Vec<Named>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = kinds()?;
+    ids.iter().filter_map(|id| known.get(id)).map(kind).collect()
 }
 
 pub fn form(form: &Form) -> Result<Named, String> {

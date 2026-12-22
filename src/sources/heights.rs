@@ -11,7 +11,6 @@ use crate::sources::fetch::{Fault, Server};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
 use crate::sources::store;
 
-const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/forms.rs"));
 pub(crate) const SIDE: usize = 2000;
 const READS: usize = 3;
 const EARTH: [f32; 2] = [-11_000.0, 9_000.0];
@@ -153,10 +152,10 @@ pub fn band(form: &Form, layer: &Layer) -> u32 {
     form.meaning(&layer.name).and_then(|m| m.properties.get("height")).and_then(|p| p.band).unwrap_or(1)
 }
 
-pub fn nodata(form: &Form) -> Option<f64> {
+pub fn nodata(form: &Form) -> Vec<f64> {
     match &form.encoding {
-        Some(form::Encoding::Band(b)) => b.nodata,
-        _ => None,
+        Some(form::Encoding::Band(b)) => b.nodata.iter().flat_map(|empty| empty.values()).copied().collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -472,20 +471,11 @@ impl Sampler {
 
 pub fn form_name(form: &Form) -> String {
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-    form.name.get(language).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone())
+    form.called(language).to_owned()
 }
 
 pub fn datum_name(code: u32) -> Option<String> {
     include_str!("../../assets/kinds/datums.tsv").lines().skip(1).filter_map(|l| l.split_once('\t')).find(|(c, _)| c.parse() == Ok(code)).map(|(_, n)| n.trim().to_owned())
-}
-
-pub fn shipped() -> Vec<Form> {
-    SHIPPED
-        .iter()
-        .filter_map(|(_, json)| Form::parse(json, crate::sources::forms::kinds()).ok().map(|f| (f, json)))
-        .filter(|(f, json)| if any_form() { crate::sources::forms::checked(f, json) } else { BEFORE_THINGS.contains(&f.id.as_str()) })
-        .map(|(f, _)| f)
-        .collect()
 }
 
 pub fn delivers(name: &str) -> bool {
@@ -507,14 +497,10 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
         let area = crate::things::area(a, &site)?;
         let area = if crs::normalize(&area.crs) == crs::normalize(&site.crs) { area.bbox } else { envelope(area.bbox, &Transformer::new(&area.crs, &site.crs)?)? };
         let choice = Choice::from_args(a.str("VERVANGT").or(a.str("REPLACES")), a.str("BOVEN").or(a.str("ABOVE")), a.str("ONDER").or(a.str("BELOW")))?;
-        let mut opt = crate::civiel::CivielOptions::default();
-        if let Some(spacing) = a.str("SPACING").or(a.str("AFSTAND")) {
-            opt.ahn_spacing = spacing.replace(',', ".").parse().map_err(|_| format!("SPACING={spacing}: {}", tr("een afstand in meter", "a distance in metres")))?;
-        }
-        let heights = terrein::Heights { form, layer: a.str("LAYER").map(str::to_owned), area: Some(area) };
-        Ok((opt, heights, choice))
+        let resolution = crate::sources::image::resolution(a)?;
+        Ok((terrein::Heights { form, layer: a.str("LAYER").map(str::to_owned), area: Some(area), resolution }, choice))
     })();
-    let (opt, heights, choice) = match asked {
+    let (heights, choice) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
@@ -523,7 +509,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
     };
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site), reply, || {
-            let outcome = terrein::create(&opt, terrein::TinSource::Form(Box::new(heights)), &choice, &|m| crate::bridge::post_info(&m));
+            let outcome = terrein::create(&crate::civiel::CivielOptions::default(), terrein::TinSource::Form(Box::new(heights)), &choice, &|m| crate::bridge::post_info(&m));
             drop(placing);
             match outcome {
                 Ok(says) => crate::bridge::info(&says),
@@ -533,7 +519,12 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
     });
 }
 
-const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
+pub fn detail(form: &Form, site: &crate::gis::site::Site, area: &crate::sources::fetch::Area, asked: Option<f64>) -> Result<crate::sources::image::Detail, String> {
+    let source = crate::gis::terrain::Source::of_form(form, None, site)?;
+    let area = if crs::normalize(&area.crs) == crs::normalize(&source.crs) { area.bbox } else { envelope(area.bbox, &Transformer::new(&area.crs, &source.crs)?)? };
+    let (used, _) = source.thinned(area, asked.unwrap_or(0.0), crate::civiel::terrein::MOST_POINTS);
+    Ok(crate::sources::image::Detail { finest: source.native_cell(), used })
+}
 
 pub fn any_form() -> bool {
     crate::settings::things()
@@ -550,11 +541,7 @@ pub fn named(name: &str) -> Result<Option<Form>, String> {
 }
 
 pub fn forms() -> Vec<Form> {
-    let own: Vec<Form> = store::list().into_iter().filter(|k| k.finished).filter_map(|k| store::open(&k.id).ok().map(|(f, _)| f)).collect();
-    let mut all: Vec<Form> = own.into_iter().chain(shipped()).filter(|f| f.delivery == Delivery::Heights).collect();
-    let mut seen = BTreeSet::new();
-    all.retain(|f| seen.insert(f.id.clone()) && if any_form() { true } else { BEFORE_THINGS.contains(&f.id.as_str()) });
-    all
+    store::delivering(Delivery::Heights)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -574,7 +561,7 @@ fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
 }
 
 pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
-    let own: BTreeSet<String> = store::list().into_iter().map(|k| k.id).collect();
+    let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished).map(|k| k.id).collect();
     let mut found: Vec<(Form, Offer)> = Vec::new();
     for form in forms() {
         let covers = match &form.coverage {
@@ -591,7 +578,7 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
                 continue;
             }
             let datum = meaning.and_then(|m| m.properties.get("height")).and_then(|h| h.datum.clone());
-            let name = form.name.get("en").cloned().unwrap_or_else(|| form.id.clone());
+            let name = form.called("en").to_owned();
             let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c * form.crs.as_deref().and_then(crs::metres_per_unit).unwrap_or(1.0) });
             found.push((form.clone(), Offer { form: form.id.clone(), layer: layer.name.clone(), name, cell, model: layer_model, datum, covers, own: own.contains(&form.id) }));
         }
@@ -655,6 +642,9 @@ pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>) -
         v.cells += grid.w * grid.h;
         v.known += grid.z.iter().filter(|z| z.is_finite()).count();
         v.range = grid.range();
+        if let Some((lowest, _)) = v.range.filter(|(lowest, highest)| lowest == highest && v.known > 1) {
+            failures.push(format!("{} · {} {lowest}: {}", layer.name, tr("elke hoogte in het voorbeeldgebied is", "every height in the sample area is"), tr("dat kan een teken voor leeg zijn. Kies een gebied met reliëf, of noem het in nodata.", "that may be a sign for empty. Choose an area with relief, or name it in nodata.")));
+        }
         for note in ground.notes(&grid) {
             v.lines.push(note.says());
         }

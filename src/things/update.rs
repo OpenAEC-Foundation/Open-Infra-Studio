@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
-use super::kinds::{Kind, Kinds, Quantity};
+use super::kinds::{without_revision, Kind, Kinds, Quantity};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
@@ -65,6 +65,7 @@ struct Item {
     conflicts: Vec<Conflict>,
     designed: Vec<(String, Value)>,
     shape_stays: bool,
+    relabelled: Option<(String, String)>,
 }
 
 struct Group {
@@ -162,6 +163,15 @@ impl Here {
 
     fn latest(&self, id: &str) -> Option<&Form> {
         self.forms.iter().filter(|f| f.id == id).max_by_key(|f| f.revision)
+    }
+
+    fn revision_for(&self, r: &Record, offered: &str) -> String {
+        let enough = without_revision(&r.kind) != without_revision(offered) || self.kinds.get(&r.kind).is_some_and(|own| own.describes(r));
+        if enough { r.kind.clone() } else { offered.to_string() }
+    }
+
+    fn labelled(&self, kind: &str, r: &Record) -> String {
+        self.kinds.get(kind).map(|k| plan::label_text(k, language(), &|name| r.value(k, name))).unwrap_or_default()
     }
 
     fn entity(&self, handle: &str) -> Option<&EntityType> {
@@ -463,7 +473,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind: r.kind.clone(), source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
+                let after = with_taken(r, d);
+                let kind = here.revision_for(&after, &news[*j].kind);
+                let relabelled = (kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&kind, &after))).filter(|(old, new)| old != new);
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -491,11 +504,11 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     continue;
                 }
                 if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
-                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false });
+                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None });
                 } else if let Some((s, reason)) = source.as_deref().and_then(|s| unreadable.get(s).map(|reason| (s, reason))) {
                     unread.push(format!("{s} ({reason})"));
                 } else if why_not.is_empty() {
-                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false });
+                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None });
                 } else {
                     absent += 1;
                 }
@@ -504,8 +517,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for &j in &c.added {
                 let source = news[j].identifier.clone();
                 match source.as_ref().and_then(|s| erased_sources.get(s)) {
-                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false }),
-                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false }),
+                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None }),
+                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None }),
                 }
             }
             if !unread.is_empty() {
@@ -563,7 +576,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     it.conflicts.retain(|c| c.property != change::SHAPE);
                     it.shape_stays = true;
                 } else {
-                    *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), ..it.clone() };
+                    *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), relabelled: None, ..it.clone() };
                 }
             }
             if !beyond.is_empty() {
@@ -601,6 +614,20 @@ pub fn placed_in(journal: &Journal, id: &Uuid) -> Option<Uuid> {
     journal.changes.iter().filter_map(|c| if let Cause::Import(d) = c.cause { Some(d) } else { None }).find(|d| {
         bridge::xrecords_read(&originals::path(d), &[originals::THINGS]).is_ok_and(|r| r.iter().any(|(_, e)| originals::read_things(e).contains(id)))
     })
+}
+
+fn with_taken(r: &Record, d: &Difference) -> Record {
+    let mut after = r.clone();
+    for (p, _, new) in &d.properties {
+        match new {
+            Some(v) => after.set(p, Layer::Supplied, v.clone()),
+            None => unset(&mut after, p, Layer::Supplied),
+        };
+    }
+    for (role, _, new) in &d.relations {
+        after.supply_relation(role, new.clone());
+    }
+    after
 }
 
 fn erased_source(here: &Here, id: &Uuid) -> Option<String> {
@@ -749,6 +776,10 @@ fn item_line(here: &Here, it: &Item) -> String {
                 Some(Moved::By(m)) => parts.push(format!("{} {}", tr("verplaatst", "moved"), metres(m))),
                 Some(Moved::Reshaped(m)) => parts.push(format!("{} {})", tr("vorm veranderd (tot", "shape changed (up to"), metres(m))),
                 None => {}
+            }
+            if let Some((old, new)) = &it.relabelled {
+                let word = |w: &String| if w.is_empty() { tr("leeg", "empty").to_owned() } else { w.clone() };
+                parts.push(format!("{} {} → {}", tr("label in de plattegrond", "label in the plan"), word(old), word(new)));
             }
             if it.shape_stays {
                 parts.push(tr("de nieuwe vorm valt buiten wat je van de bron neemt, dus de vorm blijft zoals hij is", "the new shape falls outside what you take from the source, so the shape stays as it is").into());
@@ -1031,13 +1062,13 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let id = it.thing.ok_or("thing")?;
     let t = here.things.iter().find(|t| t.id == id).ok_or_else(|| format!("{id} · {}", tr("staat niet meer in de tekening", "is no longer in the drawing")))?;
     let mut r = t.record.clone().ok_or("record")?;
-    let kind = here.kinds.get(&r.kind).cloned().ok_or_else(|| format!("{} · {}", r.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
+    let named = here.kinds.get(&it.kind);
     let j = it.new.ok_or("new")?;
     let base_rev = r.rev;
     let source_wins = |property: &str| wins.wins(&key(g, it), property);
     let mut patch = Vec::new();
     for (p, old, new) in &it.difference.properties {
-        if !choice.property(Some(&kind), p) {
+        if !choice.property(named, p) {
             continue;
         }
         let was = match new {
@@ -1058,7 +1089,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     }
     for c in &it.conflicts {
         let drop = (source_wins(&c.property) && c.needed) || (let_go && !c.needed);
-        if !drop || (c.property != change::SHAPE && !choice.property(Some(&kind), &c.property)) {
+        if !drop || (c.property != change::SHAPE && !choice.property(named, &c.property)) {
             continue;
         }
         if c.property == change::STATUS {
@@ -1072,6 +1103,8 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
             patch.push(Patch { property: c.property.clone(), layer: c.layer, old, new: None });
         }
     }
+    r.kind = here.revision_for(&r, &it.kind);
+    let kind = here.kinds.get(&r.kind).cloned().ok_or_else(|| format!("{} · {}", r.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let shape_taken = it.difference.moved.is_some() && (!choice.aspects_only() || choice.shape);
     let shape_mine = shape_is_mine(t, &r);
     let reshape = shape_taken && (shape_mine.is_none() || (source_wins(change::SHAPE) && shape_mine == Some(Layer::Corrected)));
@@ -1406,7 +1439,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             None => {
                 let mut fitting = Vec::new();
                 for layer in form.layers.iter().map(|l| &l.name).filter(|l| form.meaning(l).is_some()) {
-                    if let Some(thing) = read(layer)?.filter(|thing| thing.kind == t.kind) {
+                    if let Some(thing) = read(layer)?.filter(|thing| without_revision(&thing.kind) == without_revision(&t.kind)) {
                         fitting.push((layer.clone(), thing));
                     }
                 }
@@ -1437,6 +1470,10 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
                     redo.push(p.clone());
                 }
             }
+        }
+        if without_revision(&t.kind) == without_revision(&r.kind) {
+            let offered = std::mem::replace(&mut r.kind, t.kind.clone());
+            r.kind = here.revision_for(&r, &offered);
         }
         let shape_lost = here.journal.changes.iter().flat_map(|c| &c.things).filter(|tc| tc.id == t.id).flat_map(|tc| &tc.patch).any(|p| p.property == change::SHAPE && p.layer != Layer::Supplied);
         let kind = here.kinds.get(&r.kind).cloned().ok_or("kind")?;

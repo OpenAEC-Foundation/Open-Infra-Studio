@@ -1,0 +1,133 @@
+{
+  "attribution": "Freie und Hansestadt Hamburg, Behörde für Umwelt und Energie",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-eu",
+    "checked": "2026-12-22T10:47:10.249038422+01:00",
+    "digest": "703ee2d575335071",
+    "expect": {
+      "count": [
+        4,
+        4
+      ],
+      "values": [
+        {
+          "equals": "Lohmühlen-Grünzug",
+          "id": "000954",
+          "layer": "verzeichnis_oeffentlicher_gruenanlagen",
+          "property": "name",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "000954",
+          "layer": "verzeichnis_oeffentlicher_gruenanlagen",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "4 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        567709.794,
+        5934344.244,
+        567909.794,
+        5934544.244
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "coverage": {
+    "box": [
+      8.490376149395694,
+      53.398973402959186,
+      10.28983065786379,
+      53.91669092728257
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-hamburg",
+  "form": 1,
+  "id": "hh-green-area",
+  "layers": [
+    {
+      "name": "verzeichnis_oeffentlicher_gruenanlagen"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://metaver.de/trefferanzeige?cmd=doShowDocument&docuuid=63A9A629-C051-4876-B18B-C535016F0B8A",
+        "says": "Eindeutige Identifikationsnummer (IDNR)"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Verzeichnis öffentlicher Grünanlagen"
+      },
+      "properties.name": {
+        "at": "field benennung",
+        "says": "Benennung"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Verzeichnis öffentlicher Grünanlagen"
+      }
+    },
+    "identifier": [
+      "idnr"
+    ],
+    "identity": "unknown",
+    "kind": "green_area",
+    "properties": {
+      "name": {
+        "from": "benennung"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {"nl": "Openbaar groen (Hamburg)"},
+  "name": {
+    "en": "Verzeichnis öffentlicher Grünanlagen"
+  },
+  "request_crs": "EPSG:25832",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "ogcapi_features",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "Jede Nutzung ist unter den Bedingungen dieser"
+      },
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "Die bereitgestellten Daten und Metadaten dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.govdata.de/dl-de/by-2-0",
+      "https://metaver.de/trefferanzeige?cmd=doShowDocument&docuuid=63A9A629-C051-4876-B18B-C535016F0B8A",
+      "https://api.hamburg.de/datasets/v1/gruenplan?f=json",
+      "https://api.hamburg.de/robots.txt"
+    ]
+  },
+  "url": "https://api.hamburg.de/datasets/v1/gruenplan"
+}

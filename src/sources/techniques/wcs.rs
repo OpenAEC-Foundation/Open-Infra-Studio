@@ -107,7 +107,7 @@ struct Grid {
     described: Described,
     format: String,
     band: u32,
-    nodata: Option<f64>,
+    nodata: Vec<f64>,
 }
 
 impl Coverage for Grid {
@@ -141,7 +141,8 @@ impl Coverage for Grid {
             let body = http::decode_text(fetched.body);
             return Err(Fault::Failed(http::service_error(&body).unwrap_or_else(|| format!("WCS {} · {}", d.id, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))));
         }
-        let (raw, _) = geotiff::decode(&fetched.body, self.band, self.nodata.or(d.nodata)).map_err(Fault::Failed)?;
+        let empty: Vec<f64> = self.nodata.iter().copied().chain(d.nodata).collect();
+        let (raw, _) = geotiff::decode(&fetched.body, self.band, &empty).map_err(Fault::Failed)?;
         Ok(vec![raw])
     }
 }
@@ -159,10 +160,11 @@ impl Technique for Reader {
         Err(format!("wcs · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
     }
 
-    fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         let upper = address.to_ascii_uppercase();
         let service = upper.contains("SERVICE=WCS") || upper.split('?').next().unwrap_or_default().trim_end_matches('/').ends_with("/WCS");
-        if !service {
+        let answered = answer.is_some_and(|a| a.text.contains("opengis.net/wcs") && a.text.contains("Capabilities"));
+        if !service && !answered {
             return None;
         }
         let coverage = address.split(['?', '&']).find_map(|kv| {
@@ -170,6 +172,10 @@ impl Technique for Reader {
             matches!(k.to_ascii_uppercase().as_str(), "COVERAGEID" | "COVERAGE" | "IDENTIFIER").then(|| v.to_owned())
         });
         Some((plain(address), coverage))
+    }
+
+    fn capabilities(&self) -> Option<&'static str> {
+        Some("WCS")
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
