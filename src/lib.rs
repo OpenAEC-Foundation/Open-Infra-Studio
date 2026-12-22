@@ -1395,6 +1395,9 @@ impl BuiltinPlugin for OpenInfra {
         }
         panel::notify(host, &notification);
         answer_held(host);
+        for command in bridge::own_commands(host) {
+            self.dispatch(host, &command);
+        }
     }
 
     fn tools(&self) -> Vec<ocs_plugin_api::host::PluginTool> {

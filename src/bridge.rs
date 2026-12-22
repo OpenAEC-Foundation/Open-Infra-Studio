@@ -3035,8 +3035,25 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         }
     }
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    feed(&serde_json::to_value(entity).unwrap_or_default(), &mut hash);
+    feed(&serde_json::to_value(as_placed(entity).as_ref()).unwrap_or_default(), &mut hash);
     hash
+}
+
+fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
+    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment as Across, TextVerticalAlignment as Up};
+    use std::borrow::Cow;
+
+    let EntityType::Text(text) = entity else { return Cow::Borrowed(entity) };
+    let host_derives_insertion = !matches!((text.horizontal_alignment, text.vertical_alignment), (Across::Aligned | Across::Fit, _) | (Across::Left, Up::Baseline));
+    match text.alignment_point.filter(|_| host_derives_insertion) {
+        Some(at) => {
+            let mut text = text.clone();
+            text.insertion_point.x = at.x;
+            text.insertion_point.y = at.y;
+            Cow::Owned(EntityType::Text(text))
+        }
+        None => Cow::Borrowed(entity),
+    }
 }
 
 fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {
@@ -3560,6 +3577,7 @@ impl ImportLayers {
     }
 }
 
+const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
 const SCRIPT_COMMANDS_OFF: &str = "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1";
 
 fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static str>, String> {
@@ -3580,7 +3598,7 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
                 "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat de tekening niet meer actief is.",
                 "Map images were placed. Draw order was skipped because the drawing is no longer active.",
             ),
-            "a command is already active; cancel it first" => crate::lang::tr(
+            COMMAND_ACTIVE => crate::lang::tr(
                 "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat er al een tekenopdracht actief is.",
                 "Map images were placed. Draw order was skipped because another drawing command is active.",
             ),
@@ -3710,7 +3728,11 @@ fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
 }
 
 fn run_on_target(line: &str) -> Result<(), String> {
-    match request(PluginRequest::RunCommand { request: CommandRequest::Run { line: line.into() } })? {
+    run_request(|line| CommandRequest::Run { line }, line)
+}
+
+fn run_request(run: fn(String) -> CommandRequest, line: &str) -> Result<(), String> {
+    match request(PluginRequest::RunCommand { request: run(line.to_owned()) })? {
         PluginResponse::CommandResult(result) => {
             let result = result?;
             if let Some(error) = result.error {
@@ -3852,7 +3874,39 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
     false
 }
 
+static OWN_COMMANDS: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+
+pub fn own_commands(host: &dyn HostApi) -> Vec<String> {
+    if OWN_COMMANDS.lock().unwrap().is_empty() {
+        return Vec::new();
+    }
+    take_own_commands(host.tab_id())
+}
+
+fn take_own_commands(tab: u64) -> Vec<String> {
+    let mut waiting = OWN_COMMANDS.lock().unwrap();
+    let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut *waiting).into_iter().partition(|(of, _)| *of == tab);
+    *waiting = later;
+    now.into_iter().map(|(_, command)| command).collect()
+}
+
+fn execute_own(command: &str) -> Result<(), String> {
+    let tab = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
+    let notify_us = || run_request(|line| CommandRequest::RunQuiet { line }, "REDRAW");
+    if notify_us().is_err_and(|error| error == COMMAND_ACTIVE) {
+        request(PluginRequest::RunCommand { request: CommandRequest::Cancel })?;
+    }
+    OWN_COMMANDS.lock().unwrap().push((tab, command.to_owned()));
+    match notify_us() {
+        Err(error) if !take_own_commands(tab).is_empty() => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub fn execute(command: &str) -> Result<(), String> {
+    if crate::commands::normalise(command).starts_with("GIS_") {
+        return execute_own(command);
+    }
     match request(PluginRequest::ExecuteCommand(command.into()))? {
         PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
         _ => Ok(()),
