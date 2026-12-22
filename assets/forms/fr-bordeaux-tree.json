@@ -1,0 +1,211 @@
+{
+  "attribution": "Bordeaux Métropole, patrimoine arboré (Licence Ouverte)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west32",
+    "checked": "2026-12-22T20:27:12.814575276+01:00",
+    "digest": "e747ba8f9c8c2729",
+    "expect": {
+      "values": [
+        {
+          "equals": 5,
+          "id": "48643",
+          "property": "height",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.25,
+          "id": "46743",
+          "property": "trunk_circumference",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "Acer tataricum subsp. ginnala",
+          "id": "46731",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "507 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        -0.56,
+        44.835,
+        -0.553,
+        44.839
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -0.87,
+      44.72,
+      -0.4,
+      45.07
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bordeaux-tree",
+  "label": {
+    "en": "Trees (Bordeaux)",
+    "nl": "Bomen (Bordeaux)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "statut",
+          "op": "in",
+          "value": [
+            "VIVANT",
+            "MORT",
+            "PROJET"
+          ]
+        }
+      ],
+      "name": "ec_arbre_p"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Ensemble du patrimoine arboré sur le territoire de Bordeaux Métropole"
+      },
+      "identifier": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Clé primaire"
+      },
+      "kind": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Ensemble du patrimoine arboré sur le territoire de Bordeaux Métropole"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Diamètre de la couronne (en m)"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Diamètre de la couronne (en m)"
+      },
+      "properties.height": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Hauteur totale (en m)"
+      },
+      "properties.height.unit": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Hauteur totale (en m)"
+      },
+      "properties.species": {
+        "at": "field espece",
+        "says": "espece"
+      },
+      "properties.species.missing": {
+        "at": "field espece",
+        "says": "Indéterminé"
+      },
+      "properties.trunk_circumference": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Circonférence à 1m30 (en cm)"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Circonférence à 1m30 (en cm)"
+      },
+      "status": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "PROJET : Projet"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "diametre_couronne",
+        "range": [
+          1,
+          60
+        ],
+        "unit": "m"
+      },
+      "height": {
+        "from": "hauteur",
+        "range": [
+          1,
+          60
+        ],
+        "unit": "m"
+      },
+      "species": {
+        "from": "espece",
+        "missing": [
+          "Indéterminé"
+        ]
+      },
+      "trunk_circumference": {
+        "from": "circonference_tronc",
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "field": "statut",
+      "map": {
+        "MORT": "existing",
+        "PROJET": "planned",
+        "VIVANT": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Trees of Bordeaux Métropole",
+    "fr": "Patrimoine arboré de Bordeaux Métropole"
+  },
+  "provider": "Bordeaux Métropole",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+        "says": "Licence Ouverte"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Reproduire, copier, publier et transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Diffuser et redistribuer"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/ec_arbre_p",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-1.0"
+    ]
+  },
+  "url": "https://opendata.bordeaux-metropole.fr"
+}

@@ -1,0 +1,175 @@
+{
+  "attribution": "© Gouvernement du Québec, Référentiel québécois des adresses (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na7",
+    "checked": "2026-12-22T20:12:39.233118160+01:00",
+    "digest": "4f4f0b275546f915",
+    "expect": {
+      "count": [
+        558,
+        558
+      ],
+      "values": [
+        {
+          "equals": "141",
+          "id": "1cbe2260171636bee05358f2298ed5fe",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "135",
+          "id": "51f7f602d89947e2b7f03b72ac228205",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "135",
+          "id": "dcd8675562a54e7193bdb3ed30922154",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "1220",
+          "id": "1e11bcb606834caab212524129b761f0",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "155",
+          "id": "4ebe61f68cc6431796394c389307e6dc",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "135",
+          "id": "2c9ab2435c9a4c3cb6f8d9a49b44c484",
+          "property": "text",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "558 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -71.22605,
+        46.80005,
+        -71.22205,
+        46.80285
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.8,
+      44.9,
+      -57.0,
+      62.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-qc-address",
+  "label": {
+    "en": "House numbers (Quebec)",
+    "nl": "Huisnummers (Québec)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ETAT",
+          "op": "=",
+          "value": "Certifiée"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/diffusion/RGQ/Vectoriel/Theme/Local/RQA/Document/Guide_d_utilisation_RQA.pdf",
+        "says": "Identifiant unique de l’adresse géolocalisée"
+      },
+      "kind": {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel-quebecois-des-adresses",
+        "says": "regroupe l’ensemble des adresses municipales du territoire québécois"
+      },
+      "properties.text": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/diffusion/RGQ/Vectoriel/Theme/Local/RQA/Document/Guide_d_utilisation_RQA.pdf",
+        "says": "Numéro municipal de l’adresse."
+      },
+      "properties.text_type": {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel-quebecois-des-adresses",
+        "says": "Le numéro municipal"
+      },
+      "quality": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/diffusion/RGQ/Vectoriel/Theme/Local/RQA/Document/Guide_d_utilisation_RQA.pdf",
+        "says": "Information sur la qualité du positionnement géométrique"
+      }
+    },
+    "identifier": [
+      "IDENTIFIANT_UNIQUE_ADRESSE"
+    ],
+    "identity": "unknown",
+    "kind": "map_text",
+    "position": null,
+    "properties": {
+      "text": {
+        "template": "{NUMERO_MUNICIPAL}[ {NUMERO_MUNICIPAL_SUFFIXE}]"
+      },
+      "text_type": {
+        "value": "house_number"
+      }
+    },
+    "quality": {
+      "from": "QUALITE_POSITIONNEMENT_GEOMETRIQUE"
+    }
+  },
+  "name": {
+    "en": "Civic addresses, Quebec (house number)"
+  },
+  "provider": "Ministère des Ressources naturelles et des Forêts",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel-quebecois-des-adresses",
+        "says": "Attribution (CC-BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel-quebecois-des-adresses",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://servicescarto.mrnf.gouv.qc.ca/pes/rest/services/Territoire/RQA/MapServer"
+}

@@ -1,0 +1,139 @@
+{
+  "attribution": "©GeoBasis-DE / LVermGeoRP, dl-de/by-2-0, www.lvermgeo.rlp.de",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east11",
+    "checked": "2026-12-22T20:06:47.566577963+01:00",
+    "digest": "8da9205093de57bc",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 90.81,
+          "id": "447050.5 5539050.5",
+          "layer": "dgm1",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40200 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        447000,
+        5539000,
+        447300,
+        5539300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      6.02,
+      48.88,
+      8.64,
+      51.02
+    ]
+  },
+  "crs": "EPSG:25832",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-rp-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Rijnland-Palts)"
+  },
+  "layers": [
+    {
+      "name": "dgm1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.adv-online.de/sites/default/files/documents/2026-04/PQS_DGM.pdf",
+        "says": "Sie beinhalten keine Information über Bauwerke (z.B. Brücken) und Vegetation"
+      },
+      "properties.height": {
+        "at": "page https://www.adv-online.de/sites/default/files/documents/2026-04/PQS_DGM.pdf",
+        "says": "Koordinatenwerte für Höhe"
+      },
+      "properties.height.datum": {
+        "at": "page https://geobasis-rlp.de/data/dgm1/current/metadata/dgm1_32_447_5539_1_rp_2023_meta.xml",
+        "says": "DE_DHHN2016_NH"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.adv-online.de/sites/default/files/documents/2026-04/PQS_DGM.pdf",
+        "says": "Die Koordinatenwerte sind in Meter mit zwei Nachkommastellen anzugeben"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Rheinland-Pfalz)",
+    "en": "DGM1 terrain model 1 m (Rhineland-Palatinate)"
+  },
+  "provider": "Vermessungs- und Katasterverwaltung Rheinland-Pfalz (LVermGeo)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://lvermgeo.rlp.de/geodaten-geoshop/open-data/",
+        "says": "Datenlizenz Deutschland – Namensnennung – Version 2.0 geldleistungsfrei zum Download und zur Online-Nutzung zur Verfügung"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://lvermgeo.rlp.de/geodaten-geoshop/open-data/",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "tiles": {
+    "index": "https://geobasis-rlp.de/data/dgm1/current/tif/",
+    "span": 1000.0
+  },
+  "url": "https://geobasis-rlp.de/data/dgm1/current/tif/dgm1_32_{west:/1000}_{south:/1000}_1_rp_*.tif"
+}

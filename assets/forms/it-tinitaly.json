@@ -1,0 +1,564 @@
+{
+  "attribution": "Tarquini S., I. Isola, M. Favalli, A. Battistini, G. Dotta (2023). TINITALY, a digital elevation model of Italy with a 10 meters cell size (Version 1.1). INGV. https://doi.org/10.13127/tinitaly/1.1",
+  "axis_order": "auto",
+  "cell": 10.0,
+  "check": {
+    "by": "checker-ceuk-six",
+    "checked": "2026-12-22T20:25:50.553877720+01:00",
+    "digest": "b0fa2fce619ef44f",
+    "expect": {
+      "values": [
+        {
+          "equals": 253.326,
+          "id": "687505.0 4850495.0",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "equals": 152.23,
+          "id": "688505.0 4847495.0",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "equals": 290.408,
+          "id": "690505.0 4848495.0",
+          "property": "height",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "40401 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        686000,
+        4846000,
+        692000,
+        4852000
+      ],
+      "crs": "EPSG:32632"
+    }
+  },
+  "countries": [
+    "IT"
+  ],
+  "coverage": {
+    "box": [
+      6.6,
+      35.4,
+      18.6,
+      47.1
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": [
+        -9999.0,
+        0.0
+      ],
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "it-tinitaly",
+  "label": {
+    "nl": "Terrein 10 m (Italië)"
+  },
+  "layers": [
+    {
+      "name": "TINItaly_1_1__tinitaly_dem"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://tinitaly.pi.ingv.it/",
+        "says": "The dataset is about the elevation of the bare ground, and thus it can be called a DTM (Digital Terrain Model)."
+      },
+      "properties.height": {
+        "at": "page https://tinitaly.pi.ingv.it/",
+        "says": "elevation of the bare ground"
+      },
+      "properties.height.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-ceuk",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "36 cells in the hills north of Florence: terrain (Terrarium tiles, zoom 14) minus the value lies between -12.27 and 19.68 m read as metres (median -0.09 m); read as feet the median is 108 m.",
+            "rows": [
+              {
+                "id": "686505.0 4851495.0",
+                "reference": 227.49,
+                "value": 225.77
+              },
+              {
+                "id": "686505.0 4850495.0",
+                "reference": 125.3,
+                "value": 121.58
+              },
+              {
+                "id": "686505.0 4849495.0",
+                "reference": 88.68,
+                "value": 86.31
+              },
+              {
+                "id": "686505.0 4848495.0",
+                "reference": 56.31,
+                "value": 57.26
+              },
+              {
+                "id": "686505.0 4847495.0",
+                "reference": 61.92,
+                "value": 62.7
+              },
+              {
+                "id": "686505.0 4846495.0",
+                "reference": 113.8,
+                "value": 110.61
+              },
+              {
+                "id": "687505.0 4851495.0",
+                "reference": 325.44,
+                "value": 325.83
+              },
+              {
+                "id": "687505.0 4850495.0",
+                "reference": 251.23,
+                "value": 253.33
+              },
+              {
+                "id": "687505.0 4849495.0",
+                "reference": 155.63,
+                "value": 154.54
+              },
+              {
+                "id": "687505.0 4848495.0",
+                "reference": 60.33,
+                "value": 60.05
+              },
+              {
+                "id": "687505.0 4847495.0",
+                "reference": 83.76,
+                "value": 90.4
+              },
+              {
+                "id": "687505.0 4846495.0",
+                "reference": 142.77,
+                "value": 141.34
+              },
+              {
+                "id": "688505.0 4851495.0",
+                "reference": 195.64,
+                "value": 193.52
+              },
+              {
+                "id": "688505.0 4850495.0",
+                "reference": 247.11,
+                "value": 247.4
+              },
+              {
+                "id": "688505.0 4849495.0",
+                "reference": 131.04,
+                "value": 143.31
+              },
+              {
+                "id": "688505.0 4848495.0",
+                "reference": 72.2,
+                "value": 72.97
+              },
+              {
+                "id": "688505.0 4847495.0",
+                "reference": 148.12,
+                "value": 152.23
+              },
+              {
+                "id": "688505.0 4846495.0",
+                "reference": 155.34,
+                "value": 155.98
+              },
+              {
+                "id": "689505.0 4851495.0",
+                "reference": 150.0,
+                "value": 147.81
+              },
+              {
+                "id": "689505.0 4850495.0",
+                "reference": 118.02,
+                "value": 117.9
+              },
+              {
+                "id": "689505.0 4849495.0",
+                "reference": 73.89,
+                "value": 73.69
+              },
+              {
+                "id": "689505.0 4848495.0",
+                "reference": 181.92,
+                "value": 188.96
+              },
+              {
+                "id": "689505.0 4847495.0",
+                "reference": 383.36,
+                "value": 379.72
+              },
+              {
+                "id": "689505.0 4846495.0",
+                "reference": 195.79,
+                "value": 200.2
+              },
+              {
+                "id": "690505.0 4851495.0",
+                "reference": 201.16,
+                "value": 181.48
+              },
+              {
+                "id": "690505.0 4850495.0",
+                "reference": 70.14,
+                "value": 69.82
+              },
+              {
+                "id": "690505.0 4849495.0",
+                "reference": 174.7,
+                "value": 176.15
+              },
+              {
+                "id": "690505.0 4848495.0",
+                "reference": 281.65,
+                "value": 290.41
+              },
+              {
+                "id": "690505.0 4847495.0",
+                "reference": 404.32,
+                "value": 402.23
+              },
+              {
+                "id": "690505.0 4846495.0",
+                "reference": 281.65,
+                "value": 267.09
+              },
+              {
+                "id": "691505.0 4851495.0",
+                "reference": 132.8,
+                "value": 139.74
+              },
+              {
+                "id": "691505.0 4850495.0",
+                "reference": 148.42,
+                "value": 150.86
+              },
+              {
+                "id": "691505.0 4849495.0",
+                "reference": 302.91,
+                "value": 303.39
+              },
+              {
+                "id": "691505.0 4848495.0",
+                "reference": 261.41,
+                "value": 264.41
+              },
+              {
+                "id": "691505.0 4847495.0",
+                "reference": 464.34,
+                "value": 462.02
+              },
+              {
+                "id": "691505.0 4846495.0",
+                "reference": 394.57,
+                "value": 385.77
+              }
+            ],
+            "sample": {
+              "area": [
+                686000.0,
+                4846000.0,
+                692000.0,
+                4852000.0
+              ],
+              "crs": "EPSG:32632"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-ceuk-six",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "36 cells in Umbria, south-east of Perugia: terrain (Terrarium tiles, zoom 14) minus the value lies between -6.39 and 7.59 m read as metres (median -2.26 m); read as feet the median is 133 m.",
+            "rows": [
+              {
+                "id": "780505.0 4775495.0",
+                "reference": 190.45,
+                "value": 190.3
+              },
+              {
+                "id": "780505.0 4774495.0",
+                "reference": 186.11,
+                "value": 189.51
+              },
+              {
+                "id": "780505.0 4773495.0",
+                "reference": 184.77,
+                "value": 189.46
+              },
+              {
+                "id": "780505.0 4772495.0",
+                "reference": 188.91,
+                "value": 192.51
+              },
+              {
+                "id": "780505.0 4771495.0",
+                "reference": 187.78,
+                "value": 187.67
+              },
+              {
+                "id": "780505.0 4770495.0",
+                "reference": 186.77,
+                "value": 189.96
+              },
+              {
+                "id": "781505.0 4775495.0",
+                "reference": 302.21,
+                "value": 305.87
+              },
+              {
+                "id": "781505.0 4774495.0",
+                "reference": 279.39,
+                "value": 278.01
+              },
+              {
+                "id": "781505.0 4773495.0",
+                "reference": 225.72,
+                "value": 230.26
+              },
+              {
+                "id": "781505.0 4772495.0",
+                "reference": 212.33,
+                "value": 214.6
+              },
+              {
+                "id": "781505.0 4771495.0",
+                "reference": 240.18,
+                "value": 235.58
+              },
+              {
+                "id": "781505.0 4770495.0",
+                "reference": 175.75,
+                "value": 178.84
+              },
+              {
+                "id": "782505.0 4775495.0",
+                "reference": 225.3,
+                "value": 219.11
+              },
+              {
+                "id": "782505.0 4774495.0",
+                "reference": 251.17,
+                "value": 247.96
+              },
+              {
+                "id": "782505.0 4773495.0",
+                "reference": 281.1,
+                "value": 287.49
+              },
+              {
+                "id": "782505.0 4772495.0",
+                "reference": 253.28,
+                "value": 245.69
+              },
+              {
+                "id": "782505.0 4771495.0",
+                "reference": 229.03,
+                "value": 233.32
+              },
+              {
+                "id": "782505.0 4770495.0",
+                "reference": 177.36,
+                "value": 179.26
+              },
+              {
+                "id": "783505.0 4775495.0",
+                "reference": 204.48,
+                "value": 204.79
+              },
+              {
+                "id": "783505.0 4774495.0",
+                "reference": 225.45,
+                "value": 223.05
+              },
+              {
+                "id": "783505.0 4773495.0",
+                "reference": 251.21,
+                "value": 252.59
+              },
+              {
+                "id": "783505.0 4772495.0",
+                "reference": 236.45,
+                "value": 232.91
+              },
+              {
+                "id": "783505.0 4771495.0",
+                "reference": 188.14,
+                "value": 190.29
+              },
+              {
+                "id": "783505.0 4770495.0",
+                "reference": 179.85,
+                "value": 180.87
+              },
+              {
+                "id": "784505.0 4775495.0",
+                "reference": 195.35,
+                "value": 198.59
+              },
+              {
+                "id": "784505.0 4774495.0",
+                "reference": 194.03,
+                "value": 197.63
+              },
+              {
+                "id": "784505.0 4773495.0",
+                "reference": 191.53,
+                "value": 196.63
+              },
+              {
+                "id": "784505.0 4772495.0",
+                "reference": 190.45,
+                "value": 194.72
+              },
+              {
+                "id": "784505.0 4771495.0",
+                "reference": 185.0,
+                "value": 187.37
+              },
+              {
+                "id": "784505.0 4770495.0",
+                "reference": 178.18,
+                "value": 181.92
+              },
+              {
+                "id": "785505.0 4775495.0",
+                "reference": 198.12,
+                "value": 199.2
+              },
+              {
+                "id": "785505.0 4774495.0",
+                "reference": 195.23,
+                "value": 197.03
+              },
+              {
+                "id": "785505.0 4773495.0",
+                "reference": 191.7,
+                "value": 195.41
+              },
+              {
+                "id": "785505.0 4772495.0",
+                "reference": 190.54,
+                "value": 193.62
+              },
+              {
+                "id": "785505.0 4771495.0",
+                "reference": 189.0,
+                "value": 190.1
+              },
+              {
+                "id": "785505.0 4770495.0",
+                "reference": 181.05,
+                "value": 183.3
+              }
+            ],
+            "sample": {
+              "area": [
+                780000.0,
+                4770000.0,
+                786000.0,
+                4776000.0
+              ],
+              "crs": "EPSG:32632"
+            }
+          }
+        }
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "en": "TINITALY 1.1, terrain model 10 m (Italy)",
+    "it": "TINITALY 1.1, modello digitale del terreno 10 m"
+  },
+  "provider": "Istituto Nazionale di Geofisica e Vulcanologia (INGV)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://tinitaly.pi.ingv.it/",
+        "says": "TINITALY is published with a CC BY 4.0 license and can be used freely, even partly, but it must be cited as follows."
+      },
+      {
+        "at": "page https://tinitaly.pi.ingv.it/",
+        "says": "The DEM is freely"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://tinitaly.pi.ingv.it/",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs"
+}

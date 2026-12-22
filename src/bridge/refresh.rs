@@ -779,6 +779,7 @@ pub(crate) struct Refreshed {
     pub(crate) uncertain: BTreeMap<String, usize>,
     pub(crate) incomplete: bool,
     pub(crate) older_maps: usize,
+    pub(crate) beside: Option<f64>,
 }
 
 impl Refreshed {
@@ -795,6 +796,7 @@ impl Refreshed {
         self.yours += other.yours;
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
+        self.beside = self.beside.or(other.beside);
         for (layer, count) in other.uncertain {
             *self.uncertain.entry(layer).or_default() += count;
         }
@@ -828,6 +830,13 @@ impl Refreshed {
                 more => tr_format!("De onzekere staan op {names} en nog {more} lagen.", "The uncertain ones are on {names} and {more} more layers."),
             });
         }
+        if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
+            told.push(' ');
+            told.push_str(&tr_format!(
+                "Ze staan allemaal {apart} naast dezelfde objecten van nu; waarschijnlijk zijn ze eerder met een andere omzetting geplaatst. Haal de oude import weg met GIS_IMPORT_REMOVE.",
+                "They all stand {apart} beside the same objects of now; they were probably placed earlier by another conversion. Take the old import out with GIS_IMPORT_REMOVE."
+            ));
+        }
         if self.older_maps > 0 {
             told.push(' ');
             told.push_str(tr(
@@ -851,6 +860,33 @@ struct Judged {
     earlier: Vec<Earlier>,
     relations: Relations,
     decision: Decision,
+    beside: Option<f64>,
+}
+
+fn shifted_from(old: &Earlier, entity: &EntityType, piece: &Piece, per_metre: f64) -> Option<[f64; 2]> {
+    const SAME_SHAPE_METRES: f64 = 0.02;
+    if old.piece.form != piece.form || old.piece.layer != piece.layer || old.piece.text != piece.text || !old.piece.may_be(piece) {
+        return None;
+    }
+    let (before, now) = (outline(&old.now)?, outline(entity)?);
+    let shifts: Vec<[f64; 2]> = before.iter().zip(&now).map(|(p, q)| [(q[0] - p[0]) / per_metre, (q[1] - p[1]) / per_metre]).collect();
+    let first = *shifts.first()?;
+    (before.len() == now.len() && shifts.iter().all(|s| (s[0] - first[0]).hypot(s[1] - first[1]) <= SAME_SHAPE_METRES)).then_some(first)
+}
+
+fn beside_the_new(earlier: &[Earlier], fates: &[Old], entities: &[EntityType], arriving: &[Piece]) -> Option<f64> {
+    const SAMPLES: usize = 9;
+    const FEWEST: usize = 2;
+    const SHIFTS_OF_A_CONVERSION: std::ops::Range<f64> = 0.01..30.0;
+    const ALIKE: f64 = 0.05;
+    let per_metre = target().map_or(1.0, |t| t.unit_factor);
+    let uncertain: Vec<&Earlier> = earlier.iter().zip(fates).filter(|(_, fate)| **fate == Old::Uncertain).map(|(old, _)| old).collect();
+    let nearest = |old: &&Earlier| entities.iter().zip(arriving).filter_map(|(entity, piece)| shifted_from(old, entity, piece, per_metre)).min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+    let shifts: Vec<[f64; 2]> = uncertain.iter().step_by(uncertain.len().div_ceil(SAMPLES).max(1)).map(nearest).collect::<Option<_>>()?;
+    let [first, ..] = shifts.as_slice() else { return None };
+    let metres = first[0].hypot(first[1]);
+    let together = shifts.iter().all(|s| (s[0] - first[0]).hypot(s[1] - first[1]) <= ALIKE);
+    (shifts.len() >= FEWEST && together && SHIFTS_OF_A_CONVERSION.contains(&metres)).then_some(metres)
 }
 
 impl Judged {
@@ -871,11 +907,12 @@ impl Judged {
             earlier.iter_mut().filter(|old| linked.contains(&old.handle())).for_each(|old| old.mine = true);
             decision = Rule::decide(&mut earlier, &relations, source, entities, &arriving, delivery);
         }
-        Ok(Self { imports, earlier, relations, decision })
+        let beside = beside_the_new(&earlier, &decision.old, entities, &arriving);
+        Ok(Self { imports, earlier, relations, decision, beside })
     }
 
     fn counted(&self) -> (Refreshed, Vec<(&EntityType, usize)>) {
-        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, ..Refreshed::default() };
+        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, ..Refreshed::default() };
         let mut updates = Vec::new();
         for (old, fate) in self.earlier.iter().zip(&self.decision.old) {
             match fate {
@@ -929,7 +966,7 @@ impl ImportLayers {
         let judged = Judged::of(&source, &entities, delivery)?;
         let (mut refreshed, updates) = judged.counted();
         let updates: Vec<EntityType> = updates.into_iter().filter_map(|(old, new)| brought_up_to_date(old, &entities[new])).collect();
-        let Judged { mut imports, earlier, relations, decision } = judged;
+        let Judged { mut imports, earlier, relations, decision, .. } = judged;
         let originals: Vec<(Handle, String)> = earlier.iter().zip(&decision.old).filter(|(_, fate)| fate.leaves())
             .map(|(old, _)| (old.handle(), old.now.common().layer.clone())).collect();
         self.asks(&delivery.asked);
