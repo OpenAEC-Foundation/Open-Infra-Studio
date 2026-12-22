@@ -485,7 +485,7 @@ mod tests {
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(s) if s.name == "B-XX-VH-OPENVERHARDING-G")));
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
         assert!(r.score() < 100.0 && r.score() > 0.0);
-        assert!(markdown(&r, "test.dwg", &Options::default()).contains("L4 Laagkleur"));
+        assert!(markdown(&r, "test.dwg", &Options::default()).contains(crate::lang::tr("L4 Laagkleur", "L4 Layer colour")));
     }
 
     #[test]

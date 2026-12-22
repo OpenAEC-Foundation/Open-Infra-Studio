@@ -117,7 +117,7 @@ impl Failure {
         match self {
             Failure::Status { code, retry_after } => {
                 let what = match (code, nl) {
-                    (429, true) => crate::lang::tr(" (te veel verzoeken)", " (too many requests)"),
+                    (429, true) => " (te veel verzoeken)",
                     (429, false) => " (too many requests)",
                     (502 | 503, true) => " (server vol)",
                     (502 | 503, false) => " (server at capacity)",
@@ -132,17 +132,17 @@ impl Failure {
                 };
                 format!("HTTP {code}{what}{after}")
             }
-            Failure::Timeout if nl => crate::lang::tr_format!("geen antwoord binnen {ATTEMPT_TIMEOUT_S} s", "no answer within {ATTEMPT_TIMEOUT_S} s"),
+            Failure::Timeout if nl => format!("geen antwoord binnen {ATTEMPT_TIMEOUT_S} s"),
             Failure::Timeout => format!("no answer within {ATTEMPT_TIMEOUT_S} s"),
-            Failure::Dns if nl => crate::lang::tr("servernaam onbekend (DNS)", "server name unknown (DNS)").into(),
+            Failure::Dns if nl => "servernaam onbekend (DNS)".into(),
             Failure::Dns => "unknown host name (DNS)".into(),
-            Failure::Connect(e) if nl => crate::lang::tr_format!("verbinding mislukt ({e})", "connection failed ({e})"),
+            Failure::Connect(e) if nl => format!("verbinding mislukt ({e})"),
             Failure::Connect(e) => format!("connection failed ({e})"),
             Failure::Stale(date) if nl => format!("verouderde gegevens (stand {date})"),
             Failure::Stale(date) => format!("stale data (as of {date})"),
             Failure::Remark(r) if nl => format!("serverfout: {r}"),
             Failure::Remark(r) => format!("server error: {r}"),
-            Failure::Invalid if nl => crate::lang::tr("ongeldig antwoord", "invalid answer").into(),
+            Failure::Invalid if nl => "ongeldig antwoord".into(),
             Failure::Invalid => "invalid answer".into(),
         }
     }
@@ -206,9 +206,9 @@ impl<'a> Attempts<'a> {
                 let reasons: Vec<String> = if f.is_empty() {
                     let limited = self.paused_until(i) > now;
                     vec![match (limited, lang) {
-                        (true, Lang::Nl) => crate::lang::tr("niet geprobeerd: deze server vroeg via een andere naam om een pauze", "not tried: this server asked for a pause under another name").into(),
+                        (true, Lang::Nl) => "niet geprobeerd: deze server vroeg via een andere naam om een pauze".into(),
                         (true, Lang::En) => "not tried: this server asked for a pause via another name".into(),
-                        (false, Lang::Nl) => crate::lang::tr_format!("niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt", "not tried: time limit of {DEADLINE_S} s reached"),
+                        (false, Lang::Nl) => format!("niet geprobeerd: tijdslimiet van {DEADLINE_S} s bereikt"),
                         (false, Lang::En) => format!("not tried: time limit of {DEADLINE_S} s reached"),
                     }]
                 } else {
@@ -218,7 +218,7 @@ impl<'a> Attempts<'a> {
             })
             .collect();
         match lang {
-            Lang::Nl => crate::lang::tr_format!("OpenStreetMap (Overpass): geen enkele server gaf bruikbare gegevens — probeer het later opnieuw. {}.", "OpenStreetMap (Overpass): no server gave usable data — try again later. {}.", per_server.join("; ")),
+            Lang::Nl => format!("OpenStreetMap (Overpass): geen enkele server gaf bruikbare gegevens — probeer het later opnieuw. {}.", per_server.join("; ")),
             Lang::En => format!("OpenStreetMap (Overpass): no server returned usable data — please try again later. {}.", per_server.join("; ")),
         }
     }
@@ -328,14 +328,14 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
                     tiles_error = t.padding_error;
                     let names: Vec<&str> = t.unsure.iter().filter_map(|id| themes.iter().find(|th| th.id == *id)).map(|th| crate::lang::tr(th.label, th.label_en)).collect();
                     progress(match lang {
-                        Lang::Nl => crate::lang::tr_format!("{} niet volledig in de OpenFreeMap-tegels; verder via Overpass…", "{} not complete in the OpenFreeMap tiles; continuing with Overpass…", names.join(", ")),
+                        Lang::Nl => format!("{} niet volledig in de OpenFreeMap-tegels; verder via Overpass…", names.join(", ")),
                         Lang::En => format!("{} not complete in the OpenFreeMap tiles; continuing via Overpass…", names.join(", ")),
                     });
                 }
             }
             Err(e) => {
                 progress(match lang {
-                    Lang::Nl => crate::lang::tr_format!("OpenFreeMap niet bereikbaar ({e}); verder via Overpass…", "OpenFreeMap cannot be reached ({e}); continuing with Overpass…"),
+                    Lang::Nl => format!("OpenFreeMap niet bereikbaar ({e}); verder via Overpass…"),
                     Lang::En => format!("OpenFreeMap unavailable ({e}); continuing via Overpass…"),
                 });
                 rest.extend(tiled);
@@ -379,7 +379,7 @@ fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> 
             progress(match (attempts.failed[i].last(), lang) {
                 (Some((f, _)), Lang::Nl) => format!("{h}: {}; opnieuw over {wait_s} s…", f.describe(lang)),
                 (Some((f, _)), Lang::En) => format!("{h}: {}; retrying in {wait_s} s…", f.describe(lang)),
-                (None, Lang::Nl) => crate::lang::tr_format!("{h}: deze server vroeg via een andere naam om een pauze; proberen over {wait_s} s…", "{h}: this server asked for a pause under another name; trying in {wait_s} s…"),
+                (None, Lang::Nl) => format!("{h}: deze server vroeg via een andere naam om een pauze; proberen over {wait_s} s…"),
                 (None, Lang::En) => format!("{h}: this server asked for a pause via another name; trying in {wait_s} s…"),
             });
             std::thread::sleep(wait);
