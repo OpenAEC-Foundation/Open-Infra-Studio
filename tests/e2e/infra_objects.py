@@ -37,7 +37,7 @@ def drawing(root, path=None, offline=False, disk=None):
             assert allow_error or reply.get("ok"), reply
             return reply
 
-        def command(line, name, success=True, part="infra", warned=False, wait=30):
+        def command(line, name, success=True, part="infra", wait=30):
             result = root / "OpenCADStudio" / "open-infra" / "api" / (name + ".json")
             result.unlink(missing_ok=True)
             stop = time.monotonic() + wait
@@ -45,7 +45,7 @@ def drawing(root, path=None, offline=False, disk=None):
             while not result.exists():
                 if time.monotonic() > stop:
                     raise TimeoutError(line)
-                send("run", cmd=current, allow_error=warned or not success)
+                send("run", cmd=current, allow_error=not success)
                 current = "GIS_INFRA_CATALOG QUERY=persleiding"
             reply = json.loads(result.read_text(encoding="utf-8"))
             assert reply["ok"] == success, reply

@@ -971,13 +971,16 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
+fn say_with_caution(site: &Site, stored: String) {
+    bridge::info(&[Some(stored), site.position_caution()].into_iter().flatten().collect::<Vec<_>>().join(" "));
+}
+
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
         Ok(()) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
-            let caution = site.position_caution().map(|c| format!(" {c}")).unwrap_or_default();
-            bridge::info(&format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.{caution}", site.label, site.origin_e, site.origin_n, site.crs, width, height));
+            say_with_caution(&site, format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),
@@ -1050,7 +1053,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
         let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
         match gis::geodata::site_from(&g, unit).and_then(|mut site| {site.region=localisation::current();bridge::adopt_site(&site).map(|stored| stored.then_some(site))}) {
             Ok(Some(site)) => {
-                bridge::info(&format!("{} {} ({}).", lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:"), site.crs, if site.absolute { lang::tr("absoluut", "absolute") } else { lang::tr("relatief", "relative") }));
+                say_with_caution(&site, format!("{} {} ({}).", lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:"), site.crs, if site.absolute { lang::tr("absoluut", "absolute") } else { lang::tr("relatief", "relative") }));
                 ui::repaint();
             }
             Ok(None) => {}

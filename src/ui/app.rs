@@ -2499,6 +2499,10 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
+                Ok(info) if crs::is_geographic(&self.coords.crs) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
+                    self.ok(tr_format!("De getallen zijn geen lengte- en breedtegraad in {}. Ze blijven staan en gelden nu in {}.", "The numbers are not a longitude and latitude in {}. They stay as typed and now count in {}.", self.coords.crs, info.code));
+                    self.coords.crs = info.code;
+                }
                 Ok(info) => match crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
                     Ok(q) => {
                         self.coords.xy = q;

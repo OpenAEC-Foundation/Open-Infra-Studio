@@ -98,10 +98,14 @@ impl Site {
     }
 
     pub fn position_caution(&self) -> Option<String> {
-        crs::datum_shift_unknown("EPSG:4326", &self.crs).then(|| format!("{} {}: {}",
-            tr("Geen omzetting bekend tussen WGS 84 en", "No conversion is known between WGS 84 and"), self.crs,
-            tr("het verschil tussen de twee datums is niet verrekend, dus de ligging kan honderden meters afwijken. Controleer het basispunt, of kies een ander stelsel.",
-               "the shift between the two datums is not applied, so the position can be off by hundreds of metres. Check the origin, or choose another CRS.")))
+        let reason = match crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n])? {
+            crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
+            crs::ShiftLeftOut::GridMissing => tr("het correctiegrid ontbrak. Maak verbinding met internet en kies het stelsel opnieuw", "the correction grid was missing. Connect to the internet and choose the CRS again"),
+        };
+        Some(format!("{} {} {}: {reason}. {}",
+            tr("Het verschil tussen WGS 84 en", "The shift between WGS 84 and"), self.crs, tr("is niet verrekend", "is not applied"),
+            tr("Hoe ver de ligging daardoor afwijkt is onbekend; bij een ouder landelijk stelsel kan dat honderden meters zijn. Controleer het basispunt.",
+               "How far off the position is as a result is unknown; with an older national system it can be hundreds of metres. Check the origin.")))
     }
 
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
