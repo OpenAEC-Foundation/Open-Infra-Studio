@@ -534,9 +534,10 @@ impl Decimal {
         let end = text.find(|c: char| c.is_alphabetic() || c == '%').unwrap_or(text.len());
         let (written, unit) = text.split_at(end);
         let (sign, size) = written.trim().strip_prefix('-').map_or(("", written.trim()), |rest| ("-", rest));
-        let (whole, fraction) = size.split_once(point).unwrap_or((size, "0"));
-        let groups: Vec<&str> = whole.split(|c: char| c == thousands || c == '\'' || c == '’' || c.is_whitespace()).collect();
         let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let other_point = |(whole, fraction): &(&str, &str)| digits(whole) && digits(fraction) && fraction.len() != 3;
+        let (whole, fraction) = size.split_once(point).or_else(|| size.split_once(thousands).filter(other_point)).unwrap_or((size, "0"));
+        let groups: Vec<&str> = whole.split(|c: char| c == thousands || c == '\'' || c == '’' || c.is_whitespace()).collect();
         let grouped = groups.iter().all(|g| digits(g)) && groups.iter().skip(1).all(|g| g.len() == 3) && (groups.len() == 1 || groups[0].len() <= 3);
         (grouped && digits(fraction)).then(|| format!("{sign}{}.{fraction}{}{unit}", groups.concat(), if unit.is_empty() { "" } else { " " }))
     }
