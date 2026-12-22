@@ -475,11 +475,16 @@ impl<'a> Rule<'a> {
             (Old::Left, New::Stands)
         } else if moved_by_source {
             (Old::Replaced, New::Drawn)
-        } else if brought_up_to_date(&old.now, &self.entities[new]).is_some() {
-            (Old::Updated(new), New::Stands)
         } else {
-            (Old::Left, New::Stands)
+            (self.left_or_updated(at, new), New::Stands)
         };
+    }
+
+    fn left_or_updated(&self, at: usize, new: usize) -> Old {
+        match brought_up_to_date(&self.earlier[at].now, &self.entities[new]) {
+            Some(_) => Old::Updated(new),
+            None => Old::Left,
+        }
     }
 
     fn beyond_the_area(&mut self) {
@@ -490,18 +495,18 @@ impl<'a> Rule<'a> {
                 Reach::Inside => continue,
                 Reach::Outside => Old::Aside,
                 Reach::Across => match self.stands_for_its_cut(at, area) {
-                    true if mine => Old::Yours,
-                    true => Old::Left,
-                    false if self.compares(at) => Old::Uncertain,
-                    false => Old::Aside,
+                    Some(_) if mine => Old::Yours,
+                    Some(new) => self.left_or_updated(at, new),
+                    None if self.compares(at) => Old::Uncertain,
+                    None => Old::Aside,
                 },
             };
         }
     }
 
-    fn stands_for_its_cut(&mut self, at: usize, area: Rect) -> bool {
+    fn stands_for_its_cut(&mut self, at: usize, area: Rect) -> Option<usize> {
         let old = &self.earlier[at];
-        let EntityType::LwPolyline(line) = &old.now else { return false };
+        let EntityType::LwPolyline(line) = &old.now else { return None };
         let points = outline(&old.now).unwrap_or_default();
         let pieces = cut(&points, line.is_closed, area);
         let mut found = Vec::new();
@@ -512,13 +517,13 @@ impl<'a> Rule<'a> {
             });
             match same {
                 Some(new) => found.push(new),
-                None => return false,
+                None => return None,
             }
         }
         for new in &found {
             self.new[*new] = New::Stands;
         }
-        !found.is_empty()
+        found.first().copied()
     }
 
     fn settle(&mut self, at: usize, new: usize) {
