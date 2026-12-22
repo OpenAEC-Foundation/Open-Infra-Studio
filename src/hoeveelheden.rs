@@ -26,6 +26,7 @@ pub struct Row {
     pub length: f64,
     pub area: f64,
     pub closed: usize,
+    pub symbols: usize,
     pub duplicates: usize,
     pub duplicate_length: f64,
     pub klic_detail: bool,
@@ -62,7 +63,7 @@ impl Row {
             "st" => return (self.count as f64, "st"),
             _ => {}
         }
-        if self.element == "S" {
+        if self.symbols > 0 && self.symbols == self.count {
             return (self.count as f64, "st");
         }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
@@ -465,9 +466,72 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     Things { rows: rows.into_values().collect(), past_edge, drawn }
 }
 
+type Ring = Vec<([f64; 2], f64)>;
+
+fn closed_ring(e: &EntityType) -> Option<Ring> {
+    match e {
+        EntityType::LwPolyline(p) if p.is_closed => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
+        EntityType::Polyline2D(p) if p.flags.is_closed() => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
+        _ => None,
+    }
+}
+
+fn lies_within(inner: &Ring, outer: &Ring) -> bool {
+    let corners: Vec<[f64; 2]> = outer.iter().map(|(p, _)| *p).collect();
+    let halfway = |i: usize| {
+        let (a, b) = (inner[i].0, inner[(i + 1) % inner.len()].0);
+        crate::gis::crs::in_polygon((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, &corners)
+    };
+    (0..inner.len()).filter(|i| halfway(*i)).count() * 2 > inner.len()
+}
+
+struct Outline {
+    handles: Vec<Handle>,
+    ring: Ring,
+    area: f64,
+    extent: [f64; 4],
+}
+
+impl Outline {
+    fn holds(&self, other: &Outline) -> bool {
+        let (a, b) = (self.extent, other.extent);
+        self.area > other.area && a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] && lies_within(&other.ring, &self.ring)
+    }
+}
+
+fn take_off_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let mut objects: HashMap<(String, BTreeMap<String, String>), HashMap<Vec<i64>, Outline>> = HashMap::new();
+    for e in entities {
+        let c = e.common();
+        if found.net.contains_key(&c.handle) || found.holes.contains(&c.handle) {
+            continue;
+        }
+        let Some(ring) = closed_ring(e).filter(|r| r.len() > 2) else { continue };
+        let fields = crate::object_data::data(e);
+        if fields.is_empty() {
+            continue;
+        }
+        let extent = ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (p, _)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+        let area = ring_measure(&ring, true).1;
+        objects.entry((c.layer.clone(), fields)).or_default().entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(c.handle);
+    }
+    for outlines in objects.into_values().filter(|o| o.len() > 1) {
+        let mut outlines: Vec<Outline> = outlines.into_values().collect();
+        outlines.sort_by(|a, b| b.area.total_cmp(&a.area));
+        for (i, hole) in outlines.iter().enumerate() {
+            let around: Vec<&Outline> = outlines[..i].iter().filter(|o| o.holds(hole)).collect();
+            if let (Some(outer), 1) = (around.last(), around.len() % 2) {
+                *found.net.entry(outer.handles[0]).or_insert(outer.area) -= hole.area;
+                found.holes.extend(&hole.handles);
+            }
+        }
+    }
+}
+
 struct Fills {
     net: HashMap<Handle, f64>,
     drawn_twice: HashSet<Handle>,
+    holes: HashSet<Handle>,
 }
 
 fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
@@ -475,20 +539,14 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
     let mut outlines: HashMap<_, Vec<Handle>> = HashMap::new();
     let mut hatches = Vec::new();
     for e in entities {
-        let ring: Vec<([f64; 2], f64)> = match e {
-            EntityType::LwPolyline(p) if p.is_closed => p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect(),
-            EntityType::Polyline2D(p) if p.flags.is_closed() => p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect(),
-            EntityType::Hatch(h) if boundary_hatch(e).is_none() => {
-                hatches.extend(object(e).map(|o| (e.common().handle, o, &**h)));
-                continue;
-            }
-            _ => continue,
-        };
-        if let Some(o) = object(e) {
+        if let (EntityType::Hatch(h), None) = (e, boundary_hatch(e)) {
+            hatches.extend(object(e).map(|o| (e.common().handle, o, &**h)));
+        }
+        if let (Some(ring), Some(o)) = (closed_ring(e), object(e)) {
             outlines.entry((o, ring_key(&ring, f))).or_default().push(e.common().handle);
         }
     }
-    let mut found = Fills { net: HashMap::new(), drawn_twice: HashSet::new() };
+    let mut found = Fills { net: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new() };
     let mut taken: HashSet<Handle> = HashSet::new();
     let mut inner = Vec::new();
     for (handle, o, h) in &hatches {
@@ -510,10 +568,18 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
     for on in inner {
         if let Some(h) = on.into_iter().find(|h| !taken.contains(h)) {
             taken.insert(*h);
-            found.drawn_twice.insert(*h);
+            found.holes.insert(*h);
         }
     }
     found
+}
+
+fn is_symbol(e: &EntityType, element: &str, fields: &BTreeMap<String, String>) -> bool {
+    element == "S" || matches!(e, EntityType::Circle(_)) && !fields.is_empty() || fields.get("rol").is_some_and(|role| role == "put")
+}
+
+fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
+    !matches!(e, EntityType::Text(_) | EntityType::MText(_)) && fields.contains_key("riool") && fields.get("rol").is_some_and(|role| role == "label")
 }
 
 #[derive(Default)]
@@ -546,7 +612,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut q = Quantities { from_selection: selection.is_some(), unit_factor: f, ..Default::default() };
     let things = things(doc, f, &q.looks(), selection);
     let loose = || doc.model_space_entities().filter(|e| !things.drawn.contains(&e.common().handle) && selection.is_none_or(|s| s.contains(&e.common().handle)));
-    let fills = fills(loose(), f);
+    let mut fills = fills(loose(), f);
+    take_off_holes(loose(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
@@ -562,6 +629,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         let fields = crate::object_data::data(e);
+        if explains_a_sewer(e, &fields) {
+            continue;
+        }
         let primary = match library_part(e, &fields) {
             Some(part) => match part.primary {
                 Some(p) => Some(p),
@@ -620,12 +690,17 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
             continue;
         }
-        if row.element == "S" {
-            row.count += usize::from(!symbols.continues(e, fields));
+        if is_symbol(e, &row.element, &fields) {
+            let pieces = usize::from(!symbols.continues(e, fields));
+            row.count += pieces;
+            row.symbols += pieces;
+            continue;
+        }
+        row.length += len / f;
+        if fills.holes.contains(&c.handle) {
             continue;
         }
         row.count += 1;
-        row.length += len / f;
         row.area += area / (f * f);
         if closed {
             row.closed += 1;
@@ -657,6 +732,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
         e.length += r.length;
         e.area += r.area;
         e.closed += r.closed;
+        e.symbols += r.symbols;
         e.duplicates += r.duplicates;
         e.duplicate_length += r.duplicate_length;
         if r.element == "A" {
