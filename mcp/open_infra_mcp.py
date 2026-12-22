@@ -176,6 +176,10 @@ def _alive(pid):
         return False
 
 
+def _pause(since):
+    time.sleep(min(0.25, 0.005 + (time.time() - since) / 10))
+
+
 def _exchange(desc, request, timeout=120):
     req = dict(request, token=desc["token"], session_id=desc["session_id"], protocol=1)
     wire = (json.dumps(req) + "\n").encode()
@@ -346,7 +350,7 @@ class Ocs:
                     pass
                 out["seconds"] = round(time.time() - t0, 1)
                 return out
-            time.sleep(0.25)
+            _pause(t0)
         raise OcsError(f"{cmd.split()[0]}: geen antwoord binnen {timeout} s (draait het nog? zie de opdrachtregel)")
 
 
@@ -1012,6 +1016,17 @@ def t_view(a):
     return {"ok": True, "message": ", ".join(done)}
 
 
+PNG_END = b"IEND\xaeB`\x82"
+
+
+def _written(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
 @tool("oi_capture", "Capture the drawing viewport as PNG (returned as an image). region = [xmin, ymin, xmax, ymax] in drawing coordinates.",
       {"region": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "max_dimension": NUM, "path": STR})
 def t_capture(a):
@@ -1027,13 +1042,13 @@ def t_capture(a):
     if r.get("ok") is False:
         raise OcsError(f"capture: {r.get('error')}")
     t0 = time.time()
-    while not (os.path.exists(path) and os.path.getsize(path) > 0) and time.time() - t0 < 60:
-        time.sleep(0.25)
-    if not os.path.exists(path):
+    image = _written(path)
+    while not image.endswith(PNG_END) and time.time() - t0 < 60:
+        _pause(t0)
+        image = _written(path)
+    if not image:
         raise OcsError("capture: geen afbeelding ontvangen (is het venster zichtbaar?)")
-    time.sleep(0.3)
-    with open(path, "rb") as f:
-        png = base64.b64encode(f.read()).decode()
+    png = base64.b64encode(image).decode()
     return {"__image__": png, "ok": True, "message": f"capture: {path}"}
 
 
