@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gis::crs::{Placement, Transformer};
 use crate::gis::http::Caller;
@@ -382,7 +383,8 @@ pub fn verdict(form: &Form, area_crs: &str, key: Option<&str>, cancelled: &dyn F
     let mut lines: Vec<(TextStyle, String)> = Vec::new();
     let mut things = Vec::new();
     let expected: Vec<&crate::sources::form::Expected> = form.check.iter().flat_map(|c| &c.expect.values).filter(|e| e.property == "image").collect();
-    let out_dir = std::env::temp_dir().join(format!("ois-image-check-{}", std::process::id()));
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    let out_dir = std::env::temp_dir().join(format!("ois-image-check-{}-{}", std::process::id(), CHECKS.fetch_add(1, Ordering::Relaxed)));
     for e in &expected {
         match compared_at(form, key, e, area_crs, &out_dir, cancelled, &mut things) {
             Ok(said) => lines.push((TextStyle::Success, format!("✓ {} {}: {said}", tr("beeld bij", "image at"), e.id))),
