@@ -13,6 +13,11 @@ use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Site};
+use crate::gis::vector::{inside, Rect};
+
+mod refresh;
+pub(crate) use refresh::{refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+use refresh::{Look, Origin};
 
 #[derive(Clone)]
 pub struct Target {
@@ -585,6 +590,7 @@ pub fn held() -> Option<HostNotification> {
 }
 
 pub fn handle_document_notification(notification: &HostNotification) {
+    crate::pointing::notice(notification);
     if let HostNotification::DocumentChangedDelta { tab_id, .. } | HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
         forget_reads(*tab_id);
     }
@@ -1255,7 +1261,7 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
     }
 }
 
-fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
+pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
         other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
@@ -2555,6 +2561,7 @@ pub(crate) struct ImportLayers {
     registered: bool,
     pub(crate) group: Option<String>,
     label: String,
+    origin: Origin,
 }
 
 impl ImportLayers {
@@ -2616,14 +2623,14 @@ impl ImportLayers {
         let layer = &entity.common().layer;
         self.mark_written(layer);
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.label, layer, handle, estimated_size(entity), true));
+            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, estimated_size(entity), true));
         }
     }
 
     pub(crate) fn moved(&mut self, layer: &str, handle: Handle) {
         self.mark_written(layer);
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.label, layer, handle, 0, false));
+            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, 0, false));
         }
     }
 
@@ -2710,6 +2717,7 @@ fn with_layer_writes<R>(
             registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
+            origin: Origin::default(),
         };
         let result = write(&mut layers);
         let mut errors = Vec::new();
@@ -2842,9 +2850,18 @@ pub(crate) struct ImportRecord {
     handles: String,
     #[serde(default)]
     prints: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    layers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    looks: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    asked: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service: Option<String>,
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
+pub(crate) const KLIC_GROUP: &str = "KLIC";
 
 fn handles_of(listed: &str) -> Vec<Handle> {
     listed.split_whitespace().filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect()
@@ -2902,6 +2919,32 @@ impl ImportRecord {
             Some((print, size)) => format!("{print:X}.{size:X}"),
             None => "-".to_owned(),
         }).collect::<Vec<_>>().join(" ");
+    }
+
+    fn service(&self) -> Option<&String> {
+        self.service.as_ref().or((self.source == KLIC_GROUP).then_some(&self.label))
+    }
+
+    fn drawn_as(&mut self, looks: &HashMap<Handle, String>, gone: &HashSet<Handle>) {
+        let elements = self.elements();
+        let rest: Vec<_> = elements.iter().filter(|(handle, _)| !gone.contains(handle)).copied().collect();
+        let changed: Vec<Handle> = rest.iter().map(|(handle, _)| *handle).filter(|handle| looks.contains_key(handle)).collect();
+        if rest.len() == elements.len() && changed.is_empty() {
+            return;
+        }
+        for listing in self.looks.values_mut() {
+            *listing = listed(handles_of(listing).iter().filter(|handle| !looks.contains_key(handle)));
+        }
+        self.looks.retain(|_, handles| !handles.is_empty());
+        for handle in changed {
+            let listing = self.looks.entry(looks[&handle].clone()).or_default();
+            if !listing.is_empty() {
+                listing.push(' ');
+            }
+            listing.push_str(&listed([handle].iter()));
+        }
+        self.set_elements(&rest);
+        let _ = if rest.is_empty() { self.delete() } else { self.write() };
     }
 
     fn write(&self) -> Result<(), String> {
@@ -3218,14 +3261,7 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
         let elements: Vec<(Handle, Option<(u64, usize)>)> = unique.iter().filter_map(|handle| Some((*handle, *prints.get(handle)?))).collect();
         let erased = erase_unchanged(None, &elements)?;
         let gone: HashSet<Handle> = erased.removed.iter().map(|(handle, _)| *handle).collect();
-        for mut import in imports {
-            let elements = import.elements();
-            if elements.iter().any(|(handle, _)| gone.contains(handle)) {
-                let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
-                import.set_elements(&rest);
-                let _ = if rest.is_empty() { import.delete() } else { import.write() };
-            }
-        }
+        forget_removed(imports, &gone);
         Ok(Replaced {
             removed: erased.removed.len(),
             changed: erased.changed,
@@ -3233,6 +3269,17 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
             kept: erased.linked.into_iter().chain(erased.refused).map(|(handle, _)| handle).collect(),
         })
     })
+}
+
+fn forget_removed(imports: Vec<ImportRecord>, gone: &HashSet<Handle>) {
+    for mut import in imports {
+        let elements = import.elements();
+        if elements.iter().any(|(handle, _)| gone.contains(handle)) {
+            let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
+            import.set_elements(&rest);
+            let _ = if rest.is_empty() { import.delete() } else { import.write() };
+        }
+    }
 }
 
 fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, String> {
@@ -3300,8 +3347,22 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         }
     }
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    feed(&serde_json::to_value(entity).unwrap_or_default(), &mut hash);
+    feed(&serde_json::to_value(as_placed(entity).as_ref()).unwrap_or_default(), &mut hash);
     hash
+}
+
+fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
+    use std::borrow::Cow;
+
+    let EntityType::Text(text) = entity else { return Cow::Borrowed(entity) };
+    let anchor = crate::emit::text_anchor(text);
+    if anchor == text.insertion_point {
+        return Cow::Borrowed(entity);
+    }
+    let mut text = text.clone();
+    text.insertion_point.x = anchor.x;
+    text.insertion_point.y = anchor.y;
+    Cow::Owned(EntityType::Text(text))
 }
 
 fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {
@@ -3343,7 +3404,7 @@ fn step_imports<R>(f: impl FnOnce(&mut StepImports) -> R) -> R {
 
 #[derive(Default)]
 struct StepImports {
-    sources: BTreeMap<String, SourceWrite>,
+    sources: BTreeMap<(String, Option<String>), SourceWrite>,
 }
 
 #[derive(Default)]
@@ -3351,18 +3412,25 @@ struct SourceWrite {
     label: String,
     layers: BTreeMap<String, (String, Handle)>,
     drawn: Vec<(Handle, usize)>,
+    drawn_on: BTreeMap<String, Vec<Handle>>,
+    asked: BTreeMap<String, Vec<Handle>>,
     credits: Vec<String>,
 }
 
 impl StepImports {
-    fn drew(&mut self, source: &str, label: &str, layer: &str, handle: Handle, size: usize, new: bool) {
-        let write = self.sources.entry(source.trim().to_owned()).or_default();
+    #[allow(clippy::too_many_arguments)]
+    fn drew(&mut self, source: &str, origin: &Origin, label: &str, layer: &str, handle: Handle, size: usize, new: bool) {
+        let write = self.sources.entry((source.trim().to_owned(), origin.service.clone())).or_default();
         if write.label.is_empty() {
             label.clone_into(&mut write.label);
         }
         write.layers.entry(normalize_name(layer)).or_insert_with(|| (layer.to_owned(), handle));
         if new {
             write.drawn.push((handle, size));
+            write.drawn_on.entry(layer.to_owned()).or_default().push(handle);
+            if let Some(asked) = &origin.asked {
+                write.asked.entry(asked.clone()).or_default().push(handle);
+            }
             CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
                 credited.held_by_import = true;
                 if !credited.credits.iter().all(|credit| write.credits.contains(credit)) {
@@ -3390,7 +3458,7 @@ impl StepImports {
         let before = record.clone();
         let mut drawing = None;
         let at = chrono::Utc::now().timestamp();
-        for (source, write) in self.sources {
+        for ((source, service), write) in self.sources {
             if write.layers.is_empty() && write.drawn.is_empty() {
                 continue;
             }
@@ -3403,9 +3471,14 @@ impl StepImports {
                     label: write.label,
                     at,
                     credits: write.credits,
+                    layers: listings(write.drawn_on),
+                    asked: listings(write.asked),
+                    service,
                     ..ImportRecord::default()
                 };
-                import.set_elements(&drawn_prints(&write.drawn));
+                let (elements, looks) = drawn_as_read(&write.drawn);
+                import.set_elements(&elements);
+                import.looks = listings(looks);
                 if let Err(error) = import.write() {
                     CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), import.credits));
                     push_info(&format!("{} {error}", tr(
@@ -3427,15 +3500,29 @@ impl StepImports {
     }
 }
 
-fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
-    drawn.chunks(HELD_AT_ONCE).flat_map(|group| {
+fn listings(handles: BTreeMap<String, Vec<Handle>>) -> BTreeMap<String, String> {
+    handles.into_iter().map(|(what, handles)| (what, listed(handles.iter()))).collect()
+}
+
+type Element = (Handle, Option<(u64, usize)>);
+
+fn drawn_as_read(drawn: &[(Handle, usize)]) -> (Vec<Element>, BTreeMap<String, Vec<Handle>>) {
+    let mut elements = Vec::with_capacity(drawn.len());
+    let mut looks: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+    for group in drawn.chunks(HELD_AT_ONCE) {
         let read = entities_bounded(group).unwrap_or_default();
-        let prints = crate::parallel::map(&read, |entity| {
+        let seen = crate::parallel::map(&read, |entity| {
             let entity = entity.as_ref()?;
-            Some((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)))
+            Some(((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)), Look::of(entity).written()))
         });
-        group.iter().zip(prints.into_iter().chain(std::iter::repeat(None))).map(|((handle, _), print)| (*handle, print)).collect::<Vec<_>>()
-    }).collect()
+        for ((handle, _), seen) in group.iter().zip(seen.into_iter().chain(std::iter::repeat(None))) {
+            elements.push((*handle, seen.as_ref().map(|(print, _)| *print)));
+            if let Some((_, look)) = seen {
+                looks.entry(look).or_default().push(*handle);
+            }
+        }
+    }
+    (elements, looks)
 }
 
 const GROUP_NAME_LEN: usize = 60;
@@ -3724,7 +3811,7 @@ pub(crate) fn run_quiet(line: String) -> Result<(), String> {
 }
 
 pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities, false)
+    write_import(label, group, entities)
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
@@ -3799,21 +3886,11 @@ fn confirmed_entities(handles: Vec<Handle>) -> Result<Vec<Handle>, String> {
     Ok(handles)
 }
 
-pub(crate) fn add_imported_map(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities, true)
-}
-
-fn write_import(label: &str, group: &str, entities: Vec<EntityType>, map: bool) -> Result<Vec<Handle>, String> {
+fn write_import(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
-    with_import_layers(label, Some(group), |layers| {
-        let handles = layers.write_entities(entities)?;
-        if map {
-            image_to_back(&handles, layers)?;
-        }
-        Ok(handles)
-    })
+    with_import_layers(label, Some(group), |layers| layers.write_entities(entities))
 }
 
 impl ImportLayers {
@@ -3878,6 +3955,7 @@ impl ImportLayers {
     }
 }
 
+pub(crate) const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
 const SCRIPT_COMMANDS_OFF: &str = "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1";
 
 fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static str>, String> {
@@ -3898,7 +3976,7 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
                 "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat de tekening niet meer actief is.",
                 "Map images were placed. Draw order was skipped because the drawing is no longer active.",
             ),
-            "a command is already active; cancel it first" => crate::lang::tr(
+            COMMAND_ACTIVE => crate::lang::tr(
                 "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat er al een tekenopdracht actief is.",
                 "Map images were placed. Draw order was skipped because another drawing command is active.",
             ),
@@ -4028,18 +4106,30 @@ fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
 }
 
 fn run_on_target(line: &str) -> Result<(), String> {
-    match request(PluginRequest::RunCommand { request: CommandRequest::Run { line: line.into() } })? {
+    run_whole(line, CommandRequest::Run { line: line.into() })
+}
+
+pub(crate) fn run_unseen(line: &str) -> Result<(), String> {
+    run_whole(line, CommandRequest::RunQuiet { line: line.into() })
+}
+
+fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
+    match command_step(step)?.as_str() {
+        "completed" => Ok(()),
+        _ => Err(format!("Open CAD Studio heeft '{line}' niet voltooid")),
+    }
+}
+
+pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
+    match request(PluginRequest::RunCommand { request: step.clone() })? {
         PluginResponse::CommandResult(result) => {
             let result = result?;
-            if let Some(error) = result.error {
-                return Err(error);
+            match result.error {
+                Some(error) => Err(error),
+                None => Ok(result.status),
             }
-            if result.status != "completed" {
-                return Err(format!("Open CAD Studio heeft '{line}' niet voltooid"));
-            }
-            Ok(())
         }
-        other => Err(format!("onverwacht antwoord op '{line}': {other:?}")),
+        other => Err(format!("onverwacht antwoord op {step:?}: {other:?}")),
     }
 }
 
@@ -5946,6 +6036,184 @@ mod layer_group_tests {
             let entity = back.get_entity(*handle).unwrap_or_else(|| panic!("{handle:?} not read back"));
             assert_eq!(geometry_print(entity), print, "{entity:?}");
         }
+    }
+
+    #[test]
+    fn a_centred_text_the_host_realigned_on_saving_leaves_with_its_import() {
+        in_drawing(143_017, |drawing| {
+            ensure_layer("GIS-PERCEEL", Color::from_index(3));
+            let parcel = |at| crate::emit::text(at, "1032", 1.0, 0.3, "GIS-PERCEEL", None);
+            let handles = add_imported_entities("Percelen", "WFS-Perceel", vec![parcel([10.0, 20.0]), parcel([30.0, 20.0])]).unwrap();
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                for (handle, moved) in handles.iter().zip([0.0, 4.0]) {
+                    let Some(EntityType::Text(text)) = doc.get_entity_mut(*handle) else { panic!("{handle:?}") };
+                    let at = text.alignment_point.as_mut().unwrap();
+                    at.x += moved;
+                    let at = *at;
+                    text.insertion_point.x = at.x - 1.1;
+                    text.insertion_point.y = at.y - 0.5;
+                }
+            }
+            let removal = remove_import(&ImportRecord::all()[0]).unwrap();
+            assert_eq!((removal.removed, removal.changed), (1, vec![handles[1]]));
+        });
+    }
+
+    #[test]
+    fn a_source_placed_again_replaces_its_own_work_and_keeps_yours() {
+        in_drawing(143_018, |drawing| {
+            let site = |x: f64| -> Rect { [x, 0.0, x + 100.0, 100.0] };
+            let line = |x: f64, layer: &str| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, layer, 1.0, None);
+            for layer in ["GIS-PAND", "MINE"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let place = |xs: &[f64], area, complete| {
+                let delivery = Delivery { area: Some(area), complete, ..Delivery::default() };
+                refresh_import("Panden", "WFS-pand", xs.iter().map(|x| line(*x, "GIS-PAND")).collect(), &delivery).unwrap()
+            };
+            let first = place(&[10.0, 20.0, 30.0, 40.0, 50.0], site(0.0), true).drawn;
+            let elsewhere = place(&[210.0], site(200.0), true).drawn;
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                let Some(EntityType::LwPolyline(moved)) = doc.get_entity_mut(first[1]) else { panic!() };
+                moved.vertices[1].location.y = 14.0;
+                doc.get_entity_mut(first[2]).unwrap().common_mut().layer = "MINE".into();
+            }
+            let cut_off = place(&[10.0, 20.0, 30.0], site(0.0), false);
+            assert!(cut_off.drawn.is_empty() && cut_off.incomplete);
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 6);
+
+            let again = place(&[10.0, 20.0, 30.0, 40.0, 55.0], site(0.0), true);
+            assert_eq!((again.drawn.len(), again.unchanged, again.gone, again.yours), (1, 2, 1, 2));
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().count(), 6);
+            assert!(doc.get_entity(first[4]).is_none());
+            assert!(first[..4].iter().chain(&elsewhere).all(|handle| doc.get_entity(*handle).is_some()));
+        });
+    }
+
+    #[test]
+    fn a_source_with_ids_brings_its_new_values_and_leaves_your_version_single() {
+        in_drawing(143_019, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let building = |id: &str, year: &str, y: f64| {
+                let data = object_data([("identificatie", id.to_owned()), ("bouwjaar", year.to_owned())]);
+                crate::emit::polyline(&[[10.0, y], [15.0, y]], false, false, "GIS-PAND", 1.0, Some(&data))
+            };
+            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, &Delivery { area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let first = place(vec![building("a", "1976", 10.0), building("b", "1980", 20.0)]).drawn;
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                let Some(EntityType::LwPolyline(mine)) = doc.get_entity_mut(first[1]) else { panic!() };
+                mine.vertices[1].location.y = 24.0;
+            }
+            let again = place(vec![building("a", "1977", 10.0), building("b", "1980", 21.0)]);
+            assert_eq!((again.drawn.len(), again.updated, again.replaced, again.yours), (0, 1, 0, 1));
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().count(), 2);
+            let data = doc.get_entity(first[0]).unwrap().common().extended_data.get_record(XDATA_APP).unwrap();
+            assert!(data.values.contains(&XDataValue::String("bouwjaar=1977".into())), "{data:?}");
+        });
+    }
+
+    fn data(pairs: &[(&'static str, &str)]) -> ExtendedDataRecord {
+        object_data(pairs.iter().map(|(key, value)| (*key, value.to_string())))
+    }
+
+    fn drawn_text(drawing: &Drawing) -> Vec<(String, f64)> {
+        let mut texts: Vec<(String, f64)> = drawing.doc.lock().unwrap().model_space_entities()
+            .filter_map(|entity| match entity { EntityType::Text(text) => Some((text.value.clone(), text.height)), _ => None })
+            .collect();
+        texts.sort_by(|a, b| a.0.cmp(&b.0));
+        texts
+    }
+
+    #[test]
+    fn a_moved_label_stands_for_itself_and_never_for_another_piece_of_its_object() {
+        in_drawing(143_020, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let building = data(&[("objecttype", "pand"), ("lokaal_id", "a")]);
+            let pieces = |height: f64, wide: f64| vec![
+                crate::emit::polyline(&[[10.0, 10.0], [10.0 + wide, 10.0], [15.0, 15.0]], true, false, "GIS-PAND", 1.0, Some(&building)),
+                crate::emit::text([12.0, 12.0], "12", height, 0.0, "GIS-PAND", Some(&building)),
+                crate::emit::text([14.0, 12.0], "14", height, 0.0, "GIS-PAND", Some(&building)),
+            ];
+            let place = |pieces| refresh_import("BGT", "BGT", pieces, &Delivery { asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let first = place(pieces(1.0, 5.0)).drawn;
+            {
+                let mut doc = drawing.doc.lock().unwrap();
+                let Some(EntityType::Text(mine)) = doc.get_entity_mut(first[2]) else { panic!() };
+                mine.insertion_point.x += 3.0;
+                if let Some(at) = mine.alignment_point.as_mut() {
+                    at.x += 3.0;
+                }
+            }
+            let again = place(pieces(2.0, 6.0));
+            assert_eq!((again.drawn.len(), again.replaced, again.yours, again.uncertain.len()), (2, 2, 1, 0));
+            assert_eq!(drawn_text(drawing), [("12".to_owned(), 2.0), ("14".to_owned(), 1.0)]);
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 3);
+        });
+    }
+
+    #[test]
+    fn a_road_through_two_neighbouring_areas_keeps_both_its_halves() {
+        for (number, areas) in [(143_021, [0.0, 100.0]), (143_022, [100.0, 0.0])] {
+            in_drawing(number, |drawing| {
+                ensure_layer("GIS-WEG", Color::from_index(7));
+                let road = data(&[("identificatie", "road")]);
+                let place = |x: f64, y: f64| {
+                    let half = crate::emit::polyline(&[[x, y], [x + 100.0, y]], false, false, "GIS-WEG", 1.0, Some(&road));
+                    refresh_import("Wegen", "WFS-weg", vec![half], &Delivery { area: Some([x, 0.0, x + 100.0, 100.0]), clipped: true, ..Delivery::default() }).unwrap()
+                };
+                let first = place(areas[0], 50.0);
+                let second = place(areas[1], 50.0);
+                assert_eq!((second.drawn.len(), second.replaced + second.gone), (1, 0));
+                let moved = place(areas[1], 60.0);
+                assert_eq!((moved.drawn.len(), moved.replaced), (1, 1));
+                let doc = drawing.doc.lock().unwrap();
+                assert!(doc.get_entity(first.drawn[0]).is_some());
+                assert_eq!(doc.model_space_entities().count(), 2);
+            });
+        }
+    }
+
+    #[test]
+    fn nothing_of_another_or_an_unknown_service_is_erased() {
+        in_drawing(143_023, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, None);
+            let place = |service: &str, xs: &[f64]| {
+                let delivery = Delivery { service: Service::Named(service.into()), asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() };
+                refresh_import("Panden", "WFS-pand", xs.iter().map(|x| building(*x)).collect(), &delivery).unwrap()
+            };
+            add_imported_entities("Panden", "WFS-pand", vec![building(10.0), building(20.0)]).unwrap();
+            let one = place("one/wfs", &[10.0, 30.0]);
+            assert_eq!((one.drawn.len(), one.unchanged, one.uncertain.values().sum::<usize>(), one.replaced + one.gone), (1, 1, 1, 0));
+            let two = place("two/wfs", &[40.0]);
+            assert_eq!((two.drawn.len(), two.replaced + two.gone), (1, 0));
+            assert_eq!(place("one/wfs", &[50.0]).gone, 1);
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 4);
+        });
+    }
+
+    #[test]
+    fn a_file_brings_its_changes_and_another_file_of_that_name_stays_apart() {
+        in_drawing(143_024, |drawing| {
+            ensure_layer("GIS-WEGEN", Color::from_index(7));
+            let place = |xs: &[f64]| {
+                let lines = xs.iter().map(|x| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-WEGEN", 1.0, None)).collect();
+                refresh_import("GIS wegen", "Bestand-wegen.geojson", lines, &Delivery { service: Service::File, ..Delivery::default() }).unwrap()
+            };
+            place(&[10.0, 20.0, 30.0]);
+            let changed = place(&[10.0, 20.0, 31.0]);
+            assert_eq!((changed.drawn.len(), changed.unchanged, changed.gone), (1, 2, 1));
+            let changed = place(&[10.0, 20.0, 32.0]);
+            assert_eq!((changed.drawn.len(), changed.unchanged, changed.gone), (1, 2, 1));
+            let other = place(&[310.0, 320.0, 330.0]);
+            assert_eq!((other.drawn.len(), other.gone, other.uncertain.values().sum::<usize>()), (3, 0, 3));
+            assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 6);
+        });
     }
 
     #[test]

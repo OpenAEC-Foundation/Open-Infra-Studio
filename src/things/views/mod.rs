@@ -553,21 +553,7 @@ pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType
 pub(super) type ViewPrint = (u64, u64, String);
 
 pub(super) fn view_print(e: &EntityType) -> ViewPrint {
-    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::{Left, Right}, TextVerticalAlignment::Middle};
-    let aligned = match e {
-        EntityType::Text(t) if matches!(t.vertical_alignment, Middle) && matches!(t.horizontal_alignment, Left | Right)
-            && crate::identity::view_record_of(e).is_some()
-            && crate::identity::view_of(e).is_some_and(|(_, role)| matches!(role.as_str(), "quantity" | "quantity-frame" | "quantity-total")) => {
-            t.alignment_point.map(|at| {
-                let mut text = t.clone();
-                text.insertion_point.x = at.x;
-                text.insertion_point.y = at.y;
-                EntityType::Text(text)
-            })
-        }
-        _ => None,
-    };
-    (bridge::geometry_print(aligned.as_ref().unwrap_or(e)), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
+    (bridge::geometry_print(e), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
 }
 
 fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn) -> bool {
