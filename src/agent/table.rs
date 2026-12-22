@@ -510,7 +510,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file"))] },
     Cmd { name: "GIS_NLCS_REPORT", doc: "NLCS 5.0.2 check of the drawing, with a report beside the drawing.", args: &[] },
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
-    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities per NLCS layer (count, length, area) as CSV beside the drawing.", args: &[] },
+    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
     Cmd {
         name: "GIS_BGT_MUTATION",
         doc: "The NLCS design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing. Layers N become plan topography (as_built: built), R built (changed when it carries a BGT lokaal_id), V ends the BGT object; ambiguous objects are listed in the report, not exported.",

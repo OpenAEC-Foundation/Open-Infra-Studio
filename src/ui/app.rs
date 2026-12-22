@@ -30,6 +30,7 @@ use crate::gis::terrain::{self, Model};
 use crate::gis::pointcloud::{self, Colouring, Edition};
 use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
+use crate::things::views::{fixed, quantity::Rule};
 use crate::nlcs_check::{self, Report, Rule, Severity};
 use crate::civiel::{self, landmeten::Format, CivielOptions};
 
@@ -3546,7 +3547,7 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
-        page_header(ui, "quantities", tr("Hoeveelheden", "Quantities"), tr("Aantal, lengte en oppervlakte per NLCS-laag of per object, uit de geometrie van de tekening.", "Count, length and area by NLCS layer or object, calculated from the drawing geometry."));
+        page_header(ui, "quantities", tr("Hoeveelheden", "Quantities"), tr("Aantal, lengte en oppervlakte per laag of per soort object, uit de tekening.", "Count, length and area by layer or kind of object, taken from the drawing."));
         group(ui, tr("Instellingen", "Settings"), |ui| {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.hoev.selection, tr("Alleen de selectie in de tekening", "Selected entities only"));
@@ -3567,26 +3568,26 @@ impl App {
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let filter = self.hoev.filter.trim().to_lowercase();
+        let looks = q.looks();
         let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), tr("Lengte (m)", "Length (m)"), tr("Opp. (m²)", "Area (m²)"), tr("Hoofdmaat", "Main dimension")] {
+                    let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Rule::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Rule::Area.unit(&looks)));
+                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, tr("Hoofdmaat", "Main dimension")] {
                         ui.label(RichText::new(h).small().strong().color(ACCENT));
                     }
                     ui.end_row();
+                    let shown = |rule: Rule, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
                     let (mut tl, mut ta) = (0.0, 0.0);
                     for r in &rows {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { nl(r.length, 2) } else { "–".into() }));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { nl(r.area, 2) } else { "–".into() }));
-                        let (v, unit) = r.main();
-                        let count = unit == "st";
-                        let unit = if count { tr("st", "pcs") } else { unit };
-                        ui.label(RichText::new(format!("{} {unit}", nl(v, if count { 0 } else { 1 }))).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Rule::Length, r.length) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Rule::Area, r.area) } else { "–".into() }));
+                        ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
                         tl += r.length;
                         ta += r.area;
@@ -3595,8 +3596,8 @@ impl App {
                     ui.label("");
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(nl(tl, 2)).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(nl(ta, 2)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Rule::Length, tl)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Rule::Area, ta)).strong()));
                     ui.end_row();
                 });
             });
@@ -3613,7 +3614,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Oppervlakte: gesloten polylijnen (met bogen), cirkels, ellipsen en arceringen (met eilanden). Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Area covers closed polylines (including arcs), circles, ellipses and hatches (including islands). Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen en arceringen (met eilanden); een arcering binnen haar eigen omtrek telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses and hatches (including islands); a hatch inside its own outline counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 
@@ -3622,9 +3623,9 @@ impl App {
             if ui.add_enabled(self.hoev.job.is_none(), primary_button(tr("Berekenen", "Calculate"))).clicked() {
                 self.start_quantities();
             }
-            if ui.add_enabled(self.hoev.result.is_some(), egui::Button::new(tr("CSV opslaan", "Save CSV"))).on_hover_text(tr("Puntkomma's en decimale komma's, voor Excel en LibreOffice", "Semicolon delimiters and decimal commas for Excel and LibreOffice")).clicked() {
+            if ui.add_enabled(self.hoev.result.is_some(), egui::Button::new(tr("CSV opslaan", "Save CSV"))).on_hover_text(tr("Puntkomma's en decimale komma's, voor Excel en LibreOffice", "Commas between columns and decimal points, for Excel and LibreOffice")).clicked() {
                 if let Some(q) = &self.hoev.result {
-                    let path = bridge::beside_drawing("hoeveelheden.csv");
+                    let path = bridge::beside_drawing(tr("hoeveelheden.csv", "quantities.csv"));
                     match std::fs::write(&path, hoeveelheden::csv(q)) {
                         Ok(()) => self.ok(tr_format!("Hoeveelheden opgeslagen: {}", "Quantities saved: {}", path.display())),
                         Err(e) => self.err(format!("{}: {e}", path.display())),

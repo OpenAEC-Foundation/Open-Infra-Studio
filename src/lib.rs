@@ -501,36 +501,36 @@ struct TableCmd;
 
 impl InteractiveCommand for TableCmd {
     fn prompt(&self) -> String {
-        "Hoeveelhedenstaat: linkerbovenhoek van de tabel".into()
+        lang::tr("Hoeveelhedenstaat: linkerbovenhoek van de tabel", "Bill of quantities: top left corner of the table").into()
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let at = [pt[0], pt[1]];
         bridge::spawn_command(move || match quantities_table(at) {
             Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&format!("Hoeveelhedenstaat: {e}")),
+            Err(e) => bridge::error(&format!("{}: {e}", lang::tr("Hoeveelhedenstaat", "Bill of quantities"))),
         });
         CommandStep::Done
     }
 }
 
 fn quantities_table(at: [f64; 2]) -> Result<String, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let sel: std::collections::HashSet<_> = bridge::selection().unwrap_or_default().into_iter().collect();
     let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) });
     let rows = hoeveelheden::per_object(&q);
     if rows.is_empty() {
-        return Err("geen elementen op NLCS-lagen".into());
+        return Err(lang::tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers").into());
     }
     let scale = basisdata::NlcsOptions::default().scale;
     let k = scale / 1000.0 * t.unit_factor;
     let mut ents = Vec::new();
-    for (spec, e) in hoeveelheden::table(&rows, at, k, "XX") {
+    for (spec, e) in hoeveelheden::table(&rows, &q.looks(), at, k, "XX") {
         bridge::ensure_nlcs_layer(&spec);
         ents.extend(e);
     }
-    let n = bridge::add_entities("Hoeveelhedenstaat", ents)?;
-    Ok(format!("Hoeveelhedenstaat: {} regels ({} elementen{}).", rows.len(), n, if sel.is_empty() { "" } else { ", van de selectie" }))
+    let n = bridge::add_entities(lang::tr("Hoeveelhedenstaat", "Bill of quantities"), ents)?;
+    Ok(lang::tr_format!("Hoeveelhedenstaat: {} regels ({} elementen{}).", "Bill of quantities: {} rows ({} elements{}).", rows.len(), n, if sel.is_empty() { "" } else { lang::tr(", van de selectie", ", from the selection") }))
 }
 
 fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
@@ -548,15 +548,13 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
-                    let path = bridge::beside_drawing("hoeveelheden.csv");
+                    let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
                     let path = output::write(&path, hoeveelheden::csv(&q))?;
+                    let looks = q.looks();
                     let rows = hoeveelheden::per_object(&q);
-                    let top: Vec<String> = rows.iter().take(6).map(|r| {
-                        let (v, u) = r.main();
-                        format!("{} ({}) {v:.1} {u}", r.object_label(), hoeveelheden::status_label(&r.status))
-                    }).collect();
+                    let top: Vec<String> = rows.iter().take(6).map(|r| format!("{} ({}) {}", r.object_label(), hoeveelheden::status_label(&r.status), r.told(&looks))).collect();
                     let note = q.duplicates_note().map(|n| format!(" — {n}")).unwrap_or_default();
-                    Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
+                    Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);

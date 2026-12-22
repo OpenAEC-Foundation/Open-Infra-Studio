@@ -173,6 +173,7 @@ pub struct Look {
     pub linetype: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Looks {
     pub standard: Standard,
     pub scale: f64,
@@ -747,7 +748,7 @@ pub fn create_quantities(kinds_wanted: Vec<String>, at: Option<XY>, scale: f64, 
     view.store()?;
     crate::things::follow::recounted(bases.into_iter().zip(shown).collect());
     let mut report = put(id, &doc, drawn, tr("Open Infra: hoeveelheden", "Open Infra: quantities"))?;
-    let path = csv.unwrap_or_else(|| bridge::beside_drawing("hoeveelheden.csv"));
+    let path = csv.unwrap_or_else(|| bridge::beside_drawing(tr("hoeveelhedenstaat.csv", "quantity-table.csv")));
     let written = crate::output::write(&path, quantity::csv(&rows.entries, &style))?;
     report["csv"] = json!(written.display().to_string());
     report["name"] = view.spec["name"].clone();
