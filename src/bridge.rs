@@ -2840,9 +2840,13 @@ impl ImportRecord {
     }
 
     fn draws_a_folder(&self) -> bool {
-        let looked_at = if self.source == SHEET_SOURCE { usize::MAX } else { 1 };
+        let looked_at = if self.is_sheet() { usize::MAX } else { 1 };
         let elements: Vec<(Handle, usize)> = self.elements().into_iter().take(looked_at).map(|(handle, print)| (handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
-        entities_bounded(&elements).is_ok_and(|found| found.iter().flatten().any(shows_a_folder))
+        entities_bounded(&elements).is_ok_and(|found| found.iter().flatten().any(|entity| shows_a_folder(entity, self.is_sheet())))
+    }
+
+    fn is_sheet(&self) -> bool {
+        self.source == SHEET_SOURCE
     }
 
     fn name_by_file(mut self, label: &str) -> Result<(), String> {
@@ -2850,8 +2854,8 @@ impl ImportRecord {
         let sizes: Vec<(Handle, usize)> = elements.iter().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
         let mut renamed = Vec::new();
         for ((_, print), entity) in elements.iter_mut().zip(entities_bounded(&sizes)?) {
-            let Some(old) = entity.filter(shows_a_folder) else { continue };
-            let new = named_by_file(&old);
+            let Some(old) = entity.filter(|entity| shows_a_folder(entity, self.is_sheet())) else { continue };
+            let new = named_by_file(&old, self.is_sheet());
             if print.is_some_and(|(print, _)| print == geometry_print(&old)) {
                 *print = Some((geometry_print(&new), estimated_size(&new)));
             }
@@ -3451,34 +3455,32 @@ fn names_a_folder(source: &str) -> bool {
     without_folder(source) != source
 }
 
-fn whole_value(pair: &str) -> Option<(&str, &str)> {
-    pair.split_once('=').filter(|(key, _)| !key.starts_with(crate::plannen::PART))
+fn source_held(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => pair.strip_prefix(crate::plannen::SOURCE)?.strip_prefix('='),
+        _ => None,
+    }
 }
 
-fn shows_a_folder(entity: &EntityType) -> bool {
+fn shows_a_folder(entity: &EntityType, on_sheet: bool) -> bool {
     let written = match entity {
-        EntityType::Text(text) => text.value.split(" · ").any(names_a_folder),
+        EntityType::Text(text) if on_sheet => text.value.split(" · ").any(names_a_folder),
         _ => false,
     };
-    let held = entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| record.values.iter().any(|value| match value {
-        XDataValue::String(pair) => whole_value(pair).is_some_and(|(_, held)| names_a_folder(held)),
-        _ => false,
-    }));
+    let held = entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| record.values.iter().filter_map(source_held).any(names_a_folder));
     written || held
 }
 
-fn named_by_file(entity: &EntityType) -> EntityType {
+fn named_by_file(entity: &EntityType, on_sheet: bool) -> EntityType {
     let mut named = entity.clone();
-    if let EntityType::Text(text) = &mut named {
+    if let (EntityType::Text(text), true) = (&mut named, on_sheet) {
         text.value = text.value.split(" · ").map(without_folder).collect::<Vec<_>>().join(" · ");
     }
     if let Some(mut record) = entity.common().extended_data.get_record(XDATA_APP).cloned() {
         crate::plannen::rename_source(&mut record.values, without_folder);
         for value in &mut record.values {
-            if let XDataValue::String(pair) = value {
-                if let Some((key, held)) = whole_value(pair) {
-                    *pair = format!("{key}={}", without_folder(held));
-                }
+            if let Some(named) = source_held(value).map(|held| format!("{}={}", crate::plannen::SOURCE, without_folder(held))) {
+                *value = XDataValue::String(named);
             }
         }
         named.common_mut().extended_data.upsert_record(record);

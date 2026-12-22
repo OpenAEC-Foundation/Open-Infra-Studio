@@ -82,7 +82,7 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         }
     }
     if let Some(source) = source {
-        pairs.push(("imro_bron".into(), source.into()));
+        pairs.push((SOURCE.into(), source.into()));
     }
     let text=serde_json::to_string(&json!({"id":object.id,"kind":object.kind,"group":object.group,"name":object.name,"properties":object.properties,"source":source})).map_err(|e|e.to_string())?;
     let mut record = bridge::object_data(pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
@@ -90,7 +90,8 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
     Ok(record)
 }
 
-pub(crate) const PART: &str = "imro_json_";
+const PART: &str = "imro_json_";
+pub(crate) const SOURCE: &str = "imro_bron";
 
 fn in_parts(text: &str) -> Vec<XDataValue> {
     let mut parts = Vec::new();
