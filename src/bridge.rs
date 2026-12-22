@@ -832,6 +832,30 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
     send_on(t, req)
 }
 
+const REQUESTS_IN_FLIGHT: usize = 64;
+
+pub(crate) fn requests_together(requests: impl ExactSizeIterator<Item = PluginRequest> + Send) -> Result<Vec<Result<PluginResponse, String>>, String> {
+    let t = target().ok_or("geen tekening actief")?;
+    let threads = requests.len().min(REQUESTS_IN_FLIGHT);
+    let queue = Mutex::new(requests.enumerate());
+    let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+    let mut answers: Vec<(usize, Result<PluginResponse, String>)> = std::thread::scope(|s| {
+        let senders: Vec<_> = (0..threads)
+            .map(|_| s.spawn(|| std::iter::from_fn(next).map(|(at, req)| (at, send_on(&t, req))).collect::<Vec<_>>()))
+            .collect();
+        senders.into_iter().flat_map(|sender| sender.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    });
+    answers.sort_unstable_by_key(|(at, _)| *at);
+    Ok(answers.into_iter().map(|(_, answer)| answer).collect())
+}
+
+fn send_ahead(req: PluginRequest) {
+    if let Some(t) = target() {
+        forget_the_sheet_after_a_pause();
+        let _ = t.sender.post(req);
+    }
+}
+
 fn added_something(response: &PluginResponse) -> bool {
     match response {
         PluginResponse::Handle(handle) => *handle != Handle::NULL,
@@ -913,8 +937,8 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
     (rest.join(" "), id)
 }
 
-pub fn ensure_layer(name: &str, color: Color) -> bool {
-    matches!(request(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() })), Ok(PluginResponse::OptHandle(Some(_))))
+pub fn ensure_layer(name: &str, color: Color) {
+    send_ahead(PluginRequest::AddLayer(LayerConfig { name: name.into(), color: Some(color), ..Default::default() }));
 }
 
 pub(crate) fn adopt_layer(old: &str, new: &str) -> Result<(), String> {
@@ -929,15 +953,15 @@ pub(crate) fn adopt_layer(old: &str, new: &str) -> Result<(), String> {
 
 pub const XDATA_APP: &str = "OPENINFRA";
 
-pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) -> bool {
-    let Some(tab) = target().map(|t| t.tab_id) else { return false };
+pub fn ensure_nlcs_layer(spec: &crate::nlcs::LayerSpec) {
+    let Some(tab) = target().map(|t| t.tab_id) else { return };
     {
         let mut s = shared().lock().unwrap();
         if !s.nlcs_layers.iter().any(|(t, layer)| *t == tab && layer.name == spec.name) {
             s.nlcs_layers.push((tab, spec.clone()));
         }
     }
-    ensure_styled_layer(spec)
+    ensure_styled_layer(spec);
 }
 
 pub(crate) fn layer_to_add(spec: &crate::nlcs::LayerSpec) -> (Option<TableOperation>, LayerConfig) {
@@ -961,22 +985,23 @@ pub(crate) fn layer_to_add(spec: &crate::nlcs::LayerSpec) -> (Option<TableOperat
     (linetype, config)
 }
 
-pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) -> bool {
-    let linetype = ensure_linetype(&spec.linetype)
-        .or_else(|| (!spec.linetype.is_empty() && !spec.linetype.eq_ignore_ascii_case("CONTINUOUS")).then(|| spec.linetype.clone()));
-    let config = |linetype: Option<String>| LayerConfig {
+pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
+    let create = linetype_create(&spec.linetype);
+    let styled = create.is_some() || !(spec.linetype.is_empty() || spec.linetype.eq_ignore_ascii_case("CONTINUOUS"));
+    let layer = LayerConfig {
         name: spec.name.clone(),
         color: Some(nlcs_color(spec)),
-        linetype,
         lineweight: spec.lineweight.map(LineWeight::from_value),
         description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
         ..Default::default()
     };
-    let made = matches!(request(PluginRequest::AddLayer(config(linetype.clone()))), Ok(PluginResponse::OptHandle(Some(_))));
-    if !made && linetype.is_some() {
-        return matches!(request(PluginRequest::AddLayer(config(None))), Ok(PluginResponse::OptHandle(Some(_))));
+    if let Some(operation) = create {
+        send_ahead(PluginRequest::TableOperation { operation });
     }
-    made
+    if styled {
+        send_ahead(PluginRequest::AddLayer(LayerConfig { linetype: Some(spec.linetype.clone()), ..layer.clone() }));
+    }
+    send_ahead(PluginRequest::AddLayer(layer));
 }
 
 pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<bool, String> {
@@ -2255,14 +2280,17 @@ pub(crate) fn entity_batches(
     Ok(())
 }
 
-fn change_layer_lock(name: &str, locked: bool) -> Result<(), String> {
-    let config = LayerConfig { name: name.into(), locked: Some(locked), ..Default::default() };
-    match request(PluginRequest::ModifyLayer(config))? {
-        PluginResponse::Bool(true) => Ok(()),
-        other => Err(format!("{} {name}: {other:?}", crate::lang::tr(
+fn change_layer_locks(names: impl IntoIterator<Item = String>, locked: bool) -> Result<(), String> {
+    let names: Vec<String> = names.into_iter().collect();
+    let changes = names.iter().map(|name| PluginRequest::ModifyLayer(LayerConfig { name: name.clone(), locked: Some(locked), ..Default::default() }));
+    let errors: Vec<String> = names.iter().zip(requests_together(changes)?).filter_map(|(name, answer)| match answer {
+        Ok(PluginResponse::Bool(true)) => None,
+        Ok(other) => Some(format!("{} {name}: {other:?}", crate::lang::tr(
             "OCS kon het laagslot niet wijzigen voor", "OCS could not change the lock for layer",
         ))),
-    }
+        Err(error) => Some(error),
+    }).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2316,32 +2344,41 @@ impl ImportLayers {
     pub(crate) fn unlock(&mut self, layers: impl IntoIterator<Item = String>) -> Result<(), String> {
         use ocs_plugin_api::host::codec::Point;
 
-        for name in layers {
-            let key = normalize_name(&name);
-            if self.writable.contains(&key) || self.kept_locked.contains_key(&key) {
-                continue;
-            }
+        let mut seen = HashSet::new();
+        let unknown: Vec<(String, String)> = layers.into_iter()
+            .map(|name| (normalize_name(&name), name))
+            .filter(|(key, _)| !self.writable.contains(key) && !self.kept_locked.contains_key(key) && seen.insert(key.clone()))
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let probes = unknown.iter().map(|(_, name)| {
             let mut point = Point::default();
             point.common.layer = name.clone();
-            match request(PluginRequest::AddEntity(EntityType::Point(point)))? {
-                PluginResponse::Handle(handle) if handle.is_null() => {
-                    self.found_locked.insert(key.clone());
-                    if self.locks == Locks::Imported && !self.imported.get_or_insert_with(locked_by_imports).contains(&key) {
-                        self.kept_locked.insert(key, name);
-                        continue;
-                    }
-                    self.relock.insert(key.clone(), name.clone());
-                    change_layer_lock(&name, false)?;
+            EntityType::Point(point)
+        }).collect();
+        let probed = match request(PluginRequest::AddEntities(probes))? {
+            PluginResponse::Handles(handles) if handles.len() == unknown.len() => handles,
+            other => return Err(format!("AddEntities: {other:?}")),
+        };
+        let placed: Vec<Handle> = probed.iter().copied().filter(|handle| !handle.is_null()).collect();
+        if remove_each(&placed).len() != placed.len() {
+            return Err(crate::lang::tr("OCS kon een proefpunt niet verwijderen", "OCS could not remove a probe point").into());
+        }
+        let mut locked = Vec::new();
+        for ((key, name), handle) in unknown.into_iter().zip(probed) {
+            if handle.is_null() {
+                self.found_locked.insert(key.clone());
+                if self.locks == Locks::Imported && !self.imported.get_or_insert_with(locked_by_imports).contains(&key) {
+                    self.kept_locked.insert(key, name);
+                    continue;
                 }
-                PluginResponse::Handle(handle) => match request(PluginRequest::RemoveEntity { handle })? {
-                    PluginResponse::Bool(true) => {}
-                    other => return Err(format!("RemoveEntity: {other:?}")),
-                },
-                other => return Err(format!("AddEntity: {other:?}")),
+                self.relock.insert(key.clone(), name.clone());
+                locked.push(name);
             }
             self.writable.insert(key);
         }
-        Ok(())
+        change_layer_locks(locked, false)
     }
 
     pub(crate) fn was_locked(&self, layer: &str) -> bool {
@@ -2469,11 +2506,7 @@ fn with_layer_writes<R>(
                 errors.push(error);
             }
         }
-        for name in layers.relock.into_values() {
-            if let Err(error) = change_layer_lock(&name, true) {
-                errors.push(error);
-            }
-        }
+        errors.extend(change_layer_locks(layers.relock.into_values(), true).err());
         if errors.is_empty() {
             return result;
         }
@@ -2671,15 +2704,10 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
             ..Removal::default()
         };
         let mut seen = HashSet::new();
-        for (_, layer) in &erased.removed {
-            if !seen.insert(normalize_name(layer)) {
-                continue;
-            }
-            let delete = TableOperation::LayerDelete { name: layer.clone(), erase_objects: false };
-            if matches!(request(PluginRequest::TableOperation { operation: delete }), Ok(PluginResponse::TableResult(Ok(_)))) {
-                removal.layers.push(layer.clone());
-            }
-        }
+        let emptied: Vec<String> = erased.removed.iter().filter(|(_, layer)| seen.insert(normalize_name(layer))).map(|(_, layer)| layer.clone()).collect();
+        let deletes = emptied.iter().map(|name| PluginRequest::TableOperation { operation: TableOperation::LayerDelete { name: name.clone(), erase_objects: false } });
+        let deleted = requests_together(deletes)?;
+        removal.layers = emptied.into_iter().zip(deleted).filter(|(_, answer)| matches!(answer, Ok(PluginResponse::TableResult(Ok(_))))).map(|(name, _)| name).collect();
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
@@ -2895,27 +2923,31 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
 }
 
 fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityType>>, String> {
-    let mut out = Vec::with_capacity(elements.len());
-    let mut read = |chunk: &[Handle]| -> Result<(), String> {
-        let got = entities(chunk)?;
-        if got.len() != chunk.len() {
-            return Err(format!("{} / {}", got.len(), chunk.len()));
-        }
-        out.extend(got);
-        Ok(())
-    };
-    let (mut chunk, mut bytes) = (Vec::new(), 0);
+    let mut chunks: Vec<Vec<Handle>> = Vec::new();
+    let mut bytes = 0;
     for &(handle, size) in elements {
-        if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() >= 500) {
-            read(&chunk)?;
-            chunk.clear();
-            bytes = 0;
+        match chunks.last_mut() {
+            Some(chunk) if bytes + size <= BATCH_BYTES && chunk.len() < 500 => chunk.push(handle),
+            _ => {
+                chunks.push(vec![handle]);
+                bytes = 0;
+            }
         }
-        chunk.push(handle);
         bytes += size;
     }
-    if !chunk.is_empty() {
-        read(&chunk)?;
+    let reads = chunks.iter().map(|chunk| PluginRequest::GetEntitiesBatch { handles: chunk.clone() });
+    let mut out = Vec::with_capacity(elements.len());
+    for (chunk, answer) in chunks.iter().zip(requests_together(reads)?) {
+        match answer? {
+            PluginResponse::GetEntitiesBatchResult(got) => {
+                let got = got?;
+                if got.len() != chunk.len() {
+                    return Err(format!("{} / {}", got.len(), chunk.len()));
+                }
+                out.extend(got);
+            }
+            other => return Err(format!("GetEntitiesBatch: {other:?}")),
+        }
     }
     Ok(out)
 }
@@ -3118,7 +3150,7 @@ pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, boo
     })
 }
 
-fn layer_exists(name: &str) -> bool {
+pub(crate) fn layer_exists(name: &str) -> bool {
     let rename = TableOperation::LayerRename { from: name.into(), to: name.into() };
     matches!(request(PluginRequest::TableOperation { operation: rename }), Ok(PluginResponse::TableResult(Err(e))) if e != format!("layer {name:?} does not exist"))
 }
@@ -3294,10 +3326,8 @@ pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Re
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(records.iter().map(|(_, layer, _)| layer.clone()))?;
-        Ok(records
-            .iter()
-            .map(|(handle, _, record)| matches!(request(PluginRequest::WriteRecord { handle: *handle, record: record.clone() }), Ok(PluginResponse::Bool(true))))
-            .collect())
+        let writes = records.iter().map(|(handle, _, record)| PluginRequest::WriteRecord { handle: *handle, record: record.clone() });
+        Ok(requests_together(writes)?.iter().map(|answer| matches!(answer, Ok(PluginResponse::Bool(true)))).collect())
     })
 }
 
@@ -3903,7 +3933,7 @@ mod tests {
                         PluginResponse::SystemVariableResult(Ok(HostSettingValue::Text(layer)))
                     }
                     PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
-                    PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::new(0xF00)),
+                    PluginRequest::AddEntities(probes) => PluginResponse::Handles(vec![Handle::new(0xF00); probes.len()]),
                     PluginRequest::RemoveEntity { handle } => {
                         let refused = self.locked && handle == Handle::new(0xE13);
                         if !refused {
@@ -4034,7 +4064,7 @@ mod tests {
                     PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(Some(HostSettingValue::Text("0".into()))),
                     PluginRequest::SetSystemVariable { value, .. } => PluginResponse::SystemVariableResult(Ok(value)),
                     PluginRequest::AddLayer(_) => PluginResponse::OptHandle(None),
-                    PluginRequest::AddEntity(_) => PluginResponse::Handle(Handle::new(0xF00)),
+                    PluginRequest::AddEntities(probes) => PluginResponse::Handles(vec![Handle::new(0xF00); probes.len()]),
                     PluginRequest::RemoveEntity { handle } => {
                         self.clouds.lock().unwrap().retain(|c| c.common().handle != handle);
                         PluginResponse::Bool(true)
@@ -5243,7 +5273,7 @@ mod layer_group_tests {
             }
             let by_hand = drawing.doc.lock().unwrap().add_entity(on(SURFACE)).unwrap();
             add_imported_entities("LandXML terrein.xml", "LandXML", vec![on(POINTS), on(SURFACE)]).unwrap();
-            change_layer_lock(SURFACE, false).unwrap();
+            change_layer_locks([SURFACE.to_owned()], false).unwrap();
             let corridor = add_entities_handles("Corridor", vec![on(SURFACE)]).unwrap();
             assert_eq!(groups(drawing), [group("LandXML", &[POINTS, SURFACE])]);
             let imports = ImportRecord::all();
