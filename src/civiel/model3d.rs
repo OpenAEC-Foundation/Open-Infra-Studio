@@ -563,7 +563,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
+    let n = out.write_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);

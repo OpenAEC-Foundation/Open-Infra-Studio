@@ -387,7 +387,7 @@ pub fn cpt_intervals(samples: &[Sample], min: f64) -> Vec<Interval> {
         let run = &samples[start..end];
         let top = run[0].depth;
         if top - last_bottom > 0.05 {
-            out.push(Interval { top: last_bottom, bottom: top, soil: Grond::Onbekend, name: crate::lang::tr("geen meting", "no measurement").into(), qc: None, rf: None });
+            out.push(Interval { top: last_bottom, bottom: top, soil: Grond::Onbekend, name: "geen meting".into(), qc: None, rf: None });
         }
         let bottom = run[run.len() - 1].depth;
         out.extend(run_intervals(run, min));
@@ -414,7 +414,7 @@ fn run_intervals(run: &[Sample], min: f64) -> Vec<Interval> {
         let bottom = if i + 1 == n { s.depth } else { (s.depth + run[i + 1].depth) / 2.0 };
         let (soil, name) = match s.rf {
             Some(rf) => classify(s.qc, rf),
-            None => (Grond::Onbekend, crate::lang::tr("geen kleefmeting", "no sleeve friction measured")),
+            None => (Grond::Onbekend, "geen kleefmeting"),
         };
         let h = bottom - top;
         let (rh, rw) = s.rf.map(|r| (r * h, h)).unwrap_or((0.0, 0.0));
@@ -523,10 +523,10 @@ fn layer_of(l: Node) -> Option<Interval> {
         Some(n) => (soil_of_name(&n), humanize(&n)),
         None => match text_of(l, "specialMaterial") {
             Some(m) => (Grond::Antropogeen, humanize(&m)),
-            None => (Grond::Onbekend, crate::lang::tr("niet beschreven", "not described").into()),
+            None => (Grond::Onbekend, "niet beschreven".into()),
         },
     };
-    let name = if text_of(l, "anthropogenic").as_deref() == Some("ja") && soil != Grond::Antropogeen { format!("{name} ({})", crate::lang::tr("opgebracht", "made ground")) } else { name };
+    let name = if text_of(l, "anthropogenic").as_deref() == Some("ja") && soil != Grond::Antropogeen { format!("{name} (opgebracht)") } else { name };
     (bottom > top).then_some(Interval { top, bottom, soil, name, qc: None, rf: None })
 }
 

@@ -587,7 +587,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let match_g = ctx.layer("AL", "BLADVERWIJZING_AS", Element::G)?;
     let match_t = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     for (i, sp) in spans.iter().enumerate() {
-        let d = record(&[("bladen", set.clone()), ("as", al.name.clone()), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("van", st(&al, sp.s0, f)), ("tot", st(&al, sp.s1, f))]);
+        let d = record(&[("bladen", set.clone()), ("as", al.name.clone()), ("blad", format!("{} van {n}", i + 1)), ("van", st(&al, sp.s0, f)), ("tot", st(&al, sp.s1, f))]);
         let (hw, hh) = (frame.w / 2.0, frame.h / 2.0);
         out.put(&grens, crate::emit::polylines(&[(plan_window(sp, &frame).to_vec(), true)], &grens.name, k, Some(&d)));
         let at = add(sp.centre, rotate([-hw + 4.0 * k, hh - 5.0 * k], sp.angle));
@@ -1043,11 +1043,11 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
     }
     let vpl = ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("aanzicht", "situatie".into())]);
+    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
     out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, &vpl.name, &d)]);
     let w_model = [pr.w() * k, pr.h() * k];
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", crate::lang::tr_format!("{} van {n}", "{} of {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
+    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
     out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
