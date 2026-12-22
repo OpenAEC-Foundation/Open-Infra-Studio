@@ -18,6 +18,7 @@ const VIEW: &str = "oi.view";
 const VIEW_RECORD: &str = "oi.record";
 const AT: &str = "oi.at";
 const OF: &str = "oi.of";
+const FACTS: &str = "oi.facts";
 const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -170,8 +171,21 @@ pub fn copied_from(e: &EntityType) -> Option<Uuid> {
 }
 
 pub fn print(e: &EntityType) -> u64 {
-    let text = view_tie(e).or_else(|| e.common().extended_data.get_record(APP)).map(|r| format!("{:?}", r.values)).unwrap_or_default();
+    hash(&view_tie(e).or_else(|| e.common().extended_data.get_record(APP)).map(|r| format!("{:?}", r.values)).unwrap_or_default())
+}
+
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+pub fn state_facts(e: &mut EntityType, facts: u64) {
+    let Some(mut r) = view_tie(e).cloned() else { return };
+    r.add_value(XDataValue::String(format!("{FACTS}={facts:016x}")));
+    e.common_mut().extended_data.upsert_record(r);
+}
+
+pub fn facts_of(e: &EntityType) -> Option<u64> {
+    u64::from_str_radix(field(view_tie(e)?, FACTS)?, 16).ok()
 }
 
 pub fn mark_copied(e: &mut EntityType, from: Uuid) {
