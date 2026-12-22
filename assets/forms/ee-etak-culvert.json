@@ -71,7 +71,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Duikers (Estland, ETAK)"},
+  "label": {
+    "en": "Culverts",
+    "nl": "Duikers"
+  },
   "name": {
     "en": "Culverts (Estonia, ETAK)",
     "et": "Truubid (ETAK)"

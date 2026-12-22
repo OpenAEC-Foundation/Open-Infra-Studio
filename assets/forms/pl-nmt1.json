@@ -87,7 +87,10 @@
       }
     }
   },
-  "label": {"nl": "NMT-hoogtemodel 1 m (Polen)"},
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "name": {
     "en": "NMT terrain model 1 m (Poland)",
     "pl": "Numeryczny model terenu, siatka 1 m"

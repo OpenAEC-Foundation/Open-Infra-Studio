@@ -1,0 +1,200 @@
+{
+  "attribution": "Données SITG",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west7",
+    "checked": "2026-12-22T13:35:00.728733089+01:00",
+    "digest": "4c9ebaaf86af4d73",
+    "expect": {
+      "values": [
+        {
+          "equals": 32,
+          "id": "2472.0",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 20.5,
+          "id": "21524.0",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 21.6,
+          "id": "935.0",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "geotechnical",
+          "id": "935.0",
+          "property": "purpose",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "10 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        2499500,
+        1117000,
+        2499900,
+        1117400
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      5.95,
+      46.12,
+      6.32,
+      46.37
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "ch-geneve-borehole",
+  "label": {
+    "en": "Boreholes with depth",
+    "nl": "Boringen met diepte"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "METHODE",
+          "op": "in",
+          "value": [
+            "Carotté",
+            "Destructif",
+            "Carotté et destructif"
+          ]
+        },
+        {
+          "field": "ORIENTATION",
+          "op": "in",
+          "value": [
+            "Vertical vers le bas",
+            "Incliné",
+            "Inconnu"
+          ]
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "L'objectif est de connaître la position des relevés géologiques existants"
+      },
+      "identifier": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Identifiant unique du sondage décrit"
+      },
+      "identity": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Identifiant unique du sondage décrit"
+      },
+      "kind": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Localisation et caractéristiques des sondages et forages réalisés dans le canton de Genève"
+      },
+      "properties.depth": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Profondeur du forage, \"true vertical depth\" (mètres)"
+      },
+      "properties.depth.defined": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Profondeur du forage, \"true vertical depth\" (mètres)"
+      },
+      "properties.depth.unit": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Profondeur du forage, \"true vertical depth\" (mètres)"
+      },
+      "properties.purpose": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Objectif du sondage"
+      },
+      "status": {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Statut de réalisation du sondage"
+      }
+    },
+    "identifier": [
+      "ID_SONDAGE"
+    ],
+    "identity": "unique_in_delivery",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "PROFONDEUR_TVD",
+        "unit": "m"
+      },
+      "purpose": {
+        "from": "BUT",
+        "map": {
+          "Géotechnique": "geotechnical",
+          "Hydrogéologie": "groundwater",
+          "Sites contaminés": "environmental"
+        }
+      }
+    },
+    "status": {
+      "field": "STATUT",
+      "map": {
+        "Equipé": "existing",
+        "Hors-service / Abandonné": "disused",
+        "Réalisé": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Boreholes of the canton of Geneva with their depth",
+    "fr": "Sondages géologiques du canton de Genève (forages)"
+  },
+  "provider": "République et canton de Genève (SITG)",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://sitg.ge.ch/donnees/gol-sondage",
+        "says": "Niveau d'accès A - Accès libre"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "Vous pouvez utiliser ce jeu de données à des fins commerciales."
+      },
+      "copies": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      },
+      "public_sample": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://sitg.ge.ch/donnees/gol-sondage",
+      "https://sitg.ge.ch/ressources/conditions-utilisation-donnees"
+    ]
+  },
+  "url": "https://vector.sitg.ge.ch/arcgis/rest/services/GOL_SONDAGE/FeatureServer"
+}

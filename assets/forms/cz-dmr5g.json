@@ -87,7 +87,10 @@
       }
     }
   },
-  "label": {"nl": "DMR 5G-hoogtemodel (Tsjechië)"},
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "name": {
     "cs": "Digitální model reliéfu 5. generace (DMR 5G)",
     "en": "DMR 5G terrain model (Czech Republic)"

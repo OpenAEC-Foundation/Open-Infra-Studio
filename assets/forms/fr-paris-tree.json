@@ -123,7 +123,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Bomen (Parijs)"},
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "countries": ["FR"],
   "name": {
     "en": "Trees of the city of Paris",

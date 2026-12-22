@@ -88,7 +88,10 @@
       }
     }
   },
-  "label": {"nl": "ALS-hoogtemodel 1 m (Oostenrijk)"},
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "name": {
     "de": "ALS-DGM Höhenraster 1 m",
     "en": "ALS terrain model 1 m (Austria)"

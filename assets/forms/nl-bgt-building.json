@@ -44,6 +44,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-building",
+  "label": {
+    "en": "Buildings at ground level",
+    "nl": "Panden op maaiveld"
+  },
   "layers": [
     {
       "filter": [

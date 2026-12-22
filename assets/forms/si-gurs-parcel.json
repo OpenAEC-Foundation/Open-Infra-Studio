@@ -98,7 +98,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Slovenië)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "en": "Cadastral parcels (Slovenia)",
     "sl": "Parcele (Kataster nepremičnin)"
