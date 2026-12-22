@@ -822,11 +822,12 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             }
             let styles = geoexport::styles(&doc, &feats, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
-            if geojson {
-                std::fs::write(&path, geoexport::geojson(&feats, &site, &styles)?).map_err(|e| format!("{}: {e}", path.display()))?;
+            let path = if geojson {
+                output::write(&path, geoexport::geojson(&feats, &site, &styles)?)?
             } else {
                 geoexport::geopackage(&feats, &site, &path, &styles)?;
-            }
+                path
+            };
             let (p, l, a) = geoexport::counts(&feats);
             civiel::api::note("punten", p);
             civiel::api::note("lijnen", l);
