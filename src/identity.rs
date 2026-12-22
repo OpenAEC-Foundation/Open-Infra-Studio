@@ -388,14 +388,13 @@ pub(crate) fn stored_id(e: &EntityType) -> Option<Uuid> {
 }
 
 fn stored(e: &EntityType) -> Option<(Uuid, u32)> {
-    let r = e.common().extended_data.get_record(APP)?;
-    if field(r, VIEW).is_some() {
-        return None;
-    }
-    stored_in(r)
+    stored_in(e.common().extended_data.get_record(APP)?)
 }
 
 fn stored_in(r: &ExtendedDataRecord) -> Option<(Uuid, u32)> {
+    if field(r, VIEW).is_some() {
+        return None;
+    }
     let mut id = None;
     let mut part = 0;
     for v in &r.values {

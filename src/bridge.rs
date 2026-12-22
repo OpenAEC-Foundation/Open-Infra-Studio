@@ -3301,10 +3301,8 @@ impl ImportLayers {
             let left: Vec<Handle> = handles.iter().copied().filter(|h| !gone.contains(h)).collect();
             if !left.is_empty() {
                 let remaining = entities(&left)?;
-                if remaining.len() == left.len() {
-                    removed.extend(left.iter().zip(&remaining).filter(|(_, e)| e.is_none()).map(|(&h, _)| h));
-                }
-                if remaining.len() != left.len() || remaining.iter().any(Option::is_some) {
+                removed.extend(left.iter().zip(&remaining).filter(|(_, e)| e.is_none()).map(|(&h, _)| h));
+                if remaining.iter().any(Option::is_some) {
                     return Err(crate::lang::tr(
                         "OCS kon een origineel object niet verwijderen.",
                         "OCS could not remove an original entity.",
