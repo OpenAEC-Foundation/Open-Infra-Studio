@@ -2,12 +2,12 @@ use ocs_plugin_api::host::codec::{
     entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment},
     Circle, Color, EntityType, LwPolyline, Text, Vector2, Vector3,
 };
-use ocs_plugin_api::host::ExtendedDataRecord;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
 use crate::gis::raster::PlacedImage;
 use crate::gis::site::Site;
 use crate::gis::crs::XY;
-use crate::gis::vector::{Feature, Stroke};
+use crate::gis::vector::{AreaId, Feature, Stroke};
 use crate::object_data::Part;
 
 fn on_layer(mut e: EntityType, layer: &str) -> EntityType {
@@ -143,9 +143,15 @@ pub(crate) fn polyline(pts: &[XY], stroke: impl Into<Stroke>, plinegen: bool, la
     lw.is_closed = stroke.is_closed();
     lw.plinegen = plinegen;
     let mut e = styled(EntityType::LwPolyline(lw), layer, ltscale, data);
+    let own = |area: AreaId| {
+        area.of_object(data.into_iter().flat_map(|d| &d.values).filter_map(|v| match v {
+            XDataValue::String(s) => Some(s.as_str()),
+            _ => None,
+        }))
+    };
     match stroke {
-        Stroke::Outline => Part::Outline.mark(&mut e),
-        Stroke::Hole => Part::Hole.mark(&mut e),
+        Stroke::Outline(area) => Part::Outline(own(area)).mark(&mut e),
+        Stroke::Hole(area) => Part::Hole(own(area)).mark(&mut e),
         Stroke::Open | Stroke::Closed => {}
     }
     e
