@@ -36,6 +36,19 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     found
 }
 
+pub fn height_unit_in_metres(keys: &[u64]) -> f64 {
+    const VERTICAL_SYSTEM: u64 = 4096;
+    const VERTICAL_UNITS: u64 = 4099;
+    const INTERNATIONAL_FOOT: f64 = 0.3048;
+    const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
+    let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]);
+    match (stated(VERTICAL_UNITS), stated(VERTICAL_SYSTEM)) {
+        (Some(9002), _) | (None, Some(8228)) => INTERNATIONAL_FOOT,
+        (Some(9003), _) | (None, Some(6360)) => US_SURVEY_FOOT,
+        _ => 1.0,
+    }
+}
+
 pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::Tag;
@@ -48,6 +61,7 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
+    let height_unit = keys.as_deref().map_or(1.0, height_unit_in_metres);
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let (x0, y1, sx, sy) = match (scale, tie, transform) {
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
@@ -58,7 +72,7 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let bbox = [x0, y1 - h as f64 * sy, x0 + w as f64 * sx, y1];
     let data = dec.read_image().map_err(err)?;
     let heights = |v: Vec<f64>| -> Raster {
-        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
+        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { (v * height_unit) as f32 }).collect();
         Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone() }
     };
     Ok(match (color, data) {
@@ -203,15 +217,15 @@ fn image_from_tiff(bytes: &[u8]) -> Result<RgbaImage, String> {
     }
 }
 
-pub fn hillshade(g: &Grid) -> RgbaImage {
+pub fn hillshade(g: &Grid, cell_in_metres: f64) -> RgbaImage {
     let mut img = RgbaImage::new(g.w as u32, g.h as u32);
     let at = |c: i64, r: i64| -> Option<f64> { g.at(c.clamp(0, g.w as i64 - 1) as usize, r.clamp(0, g.h as i64 - 1) as usize) };
     let (az, alt) = (315f64.to_radians(), 45f64.to_radians());
     for r in 0..g.h as i64 {
         for c in 0..g.w as i64 {
             let Some(z) = at(c, r) else { continue };
-            let dzdx = (at(c + 1, r).unwrap_or(z) - at(c - 1, r).unwrap_or(z)) / (2.0 * g.cell);
-            let dzdy = (at(c, r - 1).unwrap_or(z) - at(c, r + 1).unwrap_or(z)) / (2.0 * g.cell);
+            let dzdx = (at(c + 1, r).unwrap_or(z) - at(c - 1, r).unwrap_or(z)) / (2.0 * cell_in_metres);
+            let dzdy = (at(c, r - 1).unwrap_or(z) - at(c, r + 1).unwrap_or(z)) / (2.0 * cell_in_metres);
             let slope = (dzdx.hypot(dzdy)).atan();
             let aspect = dzdy.atan2(-dzdx);
             let v = (alt.sin() * slope.cos() + alt.cos() * slope.sin() * (az - aspect).cos()).clamp(0.0, 1.0);
@@ -268,7 +282,8 @@ fn to_site(placement: &super::crs::Placement, site: &Site, img: RgbaImage, bbox:
 fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     let (lo, hi) = grid.range().ok_or("het hoogtemodel heeft geen waarden")?;
     progress("Reliëf en hoogtelijnen…".into());
-    let shade = hillshade(grid);
+    let cell = grid.cell * super::crs::metres_per_unit(crs).unwrap_or(1.0);
+    let shade = hillshade(grid, cell);
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let placement = super::crs::Placement::start();
     let (shade, sbbox) = to_site(&placement, site, shade, bbox, crs)?;
@@ -309,7 +324,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
         "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
         grid.w,
         grid.h,
-        format!("{}", grid.cell).replace('.', ","),
+        format!("{}", (cell * 1e6).round() / 1e6).replace('.', ","),
         crate::hoogte::nap(lo, 2),
         crate::hoogte::nap(hi, 2),
         format!("{interval}").replace('.', ",")
@@ -549,7 +564,7 @@ mod tests {
                 z.push((c + r) as f32);
             }
         }
-        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z });
+        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z }, 1.0);
         assert_eq!(shade.get_pixel(2, 2)[3], 255);
     }
 }
