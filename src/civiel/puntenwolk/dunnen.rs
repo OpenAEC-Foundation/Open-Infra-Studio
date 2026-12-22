@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::{cores, lang::tr};
 
@@ -11,16 +12,35 @@ struct Cell {
     low: P3,
 }
 
+#[derive(Default)]
+struct CellHasher(u64);
+
+impl Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|byte| self.write_i64(i64::from(*byte)));
+    }
+
+    fn write_i64(&mut self, number: i64) {
+        self.0 = (self.0.rotate_left(23) ^ number as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+type CellHash = BuildHasherDefault<CellHasher>;
+
 pub struct CellGrid {
     cell: f64,
-    cells: HashMap<(i64, i64), Cell>,
+    cells: HashMap<(i64, i64), Cell, CellHash>,
     max_cells: usize,
     track_low: bool,
 }
 
 impl CellGrid {
     pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid {
-        CellGrid { cell: cell.max(1e-9), cells: HashMap::new(), max_cells: max_cells.max(16), track_low }
+        CellGrid { cell: cell.max(1e-9), cells: HashMap::default(), max_cells: max_cells.max(16), track_low }
     }
 
     pub fn cell(&self) -> f64 {
@@ -140,7 +160,7 @@ fn hull(pts: &[P3]) -> Vec<usize> {
 struct Occupancy {
     cell: f64,
     reach: f64,
-    set: HashSet<(i64, i64)>,
+    set: HashSet<(i64, i64), CellHash>,
 }
 
 impl Occupancy {
