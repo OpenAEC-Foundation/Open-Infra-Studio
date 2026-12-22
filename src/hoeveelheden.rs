@@ -94,6 +94,7 @@ pub struct Quantities {
     pub unit_factor: f64,
     pub from_selection: bool,
     pub duplicates: Vec<(String, Handle, Handle)>,
+    pub past_edge: usize,
 }
 
 impl Quantities {
@@ -110,6 +111,18 @@ impl Quantities {
 
     pub fn looks(&self) -> Looks {
         Looks::new(crate::localisation::Region::International, 1.0, self.unit_factor)
+    }
+
+    pub fn notes(&self) -> Option<String> {
+        let past_edge = (self.past_edge > 0).then(|| {
+            crate::lang::tr_format!(
+                "{} objecten lopen door buiten het projectgebied en tellen in hun geheel mee",
+                "{} objects run past the edge of the project area and count in full",
+                self.past_edge
+            )
+        });
+        let notes: Vec<String> = self.duplicates_note().into_iter().chain(past_edge).collect();
+        (!notes.is_empty()).then(|| notes.join("; "))
     }
 
     pub fn duplicates_note(&self) -> Option<String> {
@@ -385,6 +398,7 @@ fn hatch_area(h: &Hatch) -> f64 {
 
 struct Things {
     rows: Vec<Row>,
+    past_edge: usize,
     drawn: HashSet<Handle>,
 }
 
@@ -396,7 +410,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
     let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && e.common().extended_data.get_record(record::APP).is_some()).collect();
     if recorded.is_empty() {
-        return Things { rows: Vec::new(), drawn };
+        return Things { rows: Vec::new(), past_edge: 0, drawn };
     }
     let kinds = crate::things::copies::kinds_or_shipped();
     let ids = identity::Identities::read(doc, Uuid::nil());
@@ -409,6 +423,8 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
         }
     }
     let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let area = crate::bridge::site().map(|s| s.drawing_rect(f));
+    let mut past_edge = 0;
     for s in crate::things::views::things(doc) {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
         let role = nlcs::parse_layer(layer).ok();
@@ -431,6 +447,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             ..Default::default()
         });
         row.count += 1;
+        past_edge += usize::from(rules != [Rule::Count] && area.is_some_and(|a| s.geometry.runs_past(a)));
         if rules.contains(&Rule::Length) {
             row.length += s.length / f;
         }
@@ -439,7 +456,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             row.closed += 1;
         }
     }
-    Things { rows: rows.into_values().collect(), drawn }
+    Things { rows: rows.into_values().collect(), past_edge, drawn }
 }
 
 struct Fills {
@@ -579,6 +596,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.closed += 1;
         }
     }
+    q.past_edge = things.past_edge;
     q.rows = rows.into_values().chain(things.rows).collect();
     q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element)));
     q

@@ -3593,10 +3593,10 @@ impl App {
                     ui.end_row();
                 });
             });
-            if let Some(note) = q.duplicates_note() {
+            if let Some(note) = q.notes() {
                 ui.horizontal(|ui| {
                     ui.colored_label(WARN, format!("⚠ {note}."));
-                    if ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
+                    if !q.duplicates.is_empty() && ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
                         let copies: Vec<_> = q.duplicates.iter().map(|d| d.2).collect();
                         bridge::spawn_command(move || {
                             if let Err(e) = crate::bridge::select(&copies) {

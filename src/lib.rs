@@ -553,7 +553,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     let looks = q.looks();
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| format!("{} ({}) {}", r.object_label(), hoeveelheden::status_label(&r.status), r.told(&looks))).collect();
-                    let note = q.duplicates_note().map(|n| format!(" — {n}")).unwrap_or_default();
+                    let note = q.notes().map(|n| format!(" — {n}")).unwrap_or_default();
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
