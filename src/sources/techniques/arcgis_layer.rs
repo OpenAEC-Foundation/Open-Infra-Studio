@@ -161,10 +161,10 @@ fn wkid_of(layer: &Json) -> Option<u32> {
 
 const LONLAT: u64 = 4326;
 
-fn lonlat_extent(layer: &Json) -> Option<[f64; 4]> {
-    let e = &layer["extent"];
+pub fn lonlat_extent(service: &Json, named: &str) -> Option<[f64; 4]> {
+    let e = &service[named];
     let b = [e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?];
-    let wkid = [&e["spatialReference"], &layer["spatialReference"]].into_iter()
+    let wkid = [&e["spatialReference"], &service["spatialReference"]].into_iter()
         .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))
         .map(|w| if matches!(w, 102100 | 102113) { 3857 } else { w })?;
     lonlat(b, &format!("EPSG:{wkid}"))
@@ -254,7 +254,7 @@ impl Technique for Reader {
             description: layer["description"].as_str().unwrap_or_default().to_owned(),
             crs: storage.iter().cloned().collect(),
             storage,
-            extent: lonlat_extent(&layer),
+            extent: lonlat_extent(&layer, "extent"),
             fields,
             identifier: layer["objectIdField"].as_str().map(str::to_owned),
             count: None,

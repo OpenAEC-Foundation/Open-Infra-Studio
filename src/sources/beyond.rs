@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
-use super::fetch::{self, Area, End, Fault, Offered, Request, Server, Together};
+use super::fetch::{self, Area, End, Fault, Offered, Request, Server, Short, Together};
 use super::form::{Filter, Form, Meaning, Op, PropertySource};
 use super::form::Measurement;
 use super::meaning;
 use super::propose;
+use super::strict::Judged;
 use crate::gis::crs::Transformer;
 use crate::gis::site::envelope;
 use crate::lang::tr;
@@ -138,11 +139,10 @@ pub struct Codes {
     pub codes: Vec<Code>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Repeats {
-    pub too_many_objects: u64,
-    pub most_repeated: Vec<(String, u64)>,
-    pub on_different_objects: Vec<String>,
+struct Repeats {
+    too_many_objects: u64,
+    most_repeated: Vec<(String, u64)>,
+    on_different_objects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -161,11 +161,11 @@ pub struct Copies {
 }
 
 impl Copies {
-    pub fn are_too_many(&self) -> bool {
+    fn are_too_many(&self) -> bool {
         self.copies * 100 > self.of
     }
 
-    pub fn says(&self) -> String {
+    fn says(&self) -> String {
         format!("{} {} {} {}: {}", self.copies, tr("van de", "of the"), self.of,
             tr("objecten zijn een kopie van een ander: dezelfde plek en dezelfde waarden onder een ander nummer, dus aantallen en lengtes worden te hoog", "objects are a copy of another: the same place and the same values under another identifier, so counts and lengths come out too high"),
             self.alike.iter().map(|ids| ids.iter().take(3).cloned().collect::<Vec<_>>().join(" = ")).collect::<Vec<_>>().join("; "))
@@ -173,11 +173,12 @@ impl Copies {
 }
 
 impl Repeats {
-    pub fn is_a_wrong_identifier(&self) -> bool {
-        self.too_many_objects > REPEATS_A_LAYER_MAY_HAVE && !self.on_different_objects.is_empty()
+    fn judged(&self) -> Judged {
+        let says = format!("{}: {}", tr("in de hele laag", "in the whole layer"), self.says());
+        if self.too_many_objects > REPEATS_A_LAYER_MAY_HAVE && !self.on_different_objects.is_empty() { Judged::Wrong(says) } else { Judged::Doubtful(says) }
     }
 
-    pub fn says(&self) -> String {
+    fn says(&self) -> String {
         format!("{} {} ({})", self.too_many_objects, if self.on_different_objects.is_empty() {
             tr("kopieën van een object met hetzelfde nummer; van elk wordt er één getekend", "copies of an object with the same identifier; one of each is drawn")
         } else {
@@ -214,7 +215,7 @@ pub struct Look<'a> {
     pub area: &'a Area,
     pub key: Option<&'a str>,
     pub together: &'a Together,
-    pub cancelled: &'a dyn Fn() -> bool,
+    pub stop: &'a dyn Fn() -> bool,
     pub kind: Option<&'a Kind>,
     pub clock: &'a Clock,
     pub around: OnceCell<Result<Vec<Json>, String>>,
@@ -382,7 +383,7 @@ impl Look<'_> {
 
     fn read_now(&self, form: &Form) -> Result<Option<Rows>, Fault> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
-        let server = Server::new(form, layer, self.key, self.cancelled).remembering(self.together);
+        let server = Server::new(form, layer, self.key, self.stop).remembering(self.together);
         let mut session = server.open()?;
         if session.filtered_there().is_empty() && !session.has_the_whole_layer() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
@@ -409,7 +410,7 @@ impl Look<'_> {
 
     fn left_out_of_the_layer(&self) -> Result<Option<LeftOut>, Fault> {
         let layer = self.form.layer(self.layer).ok_or(self.layer)?;
-        let server = Server::new(self.form, layer, self.key, self.cancelled).remembering(self.together);
+        let server = Server::new(self.form, layer, self.key, self.stop).remembering(self.together);
         let session = server.open()?;
         let filters = server.filters();
         if !session.has_the_whole_layer() && !filters.iter().all(|f| session.filtered_there().contains(f)) || self.form.limits.max_area.is_some() {
@@ -443,7 +444,7 @@ impl Look<'_> {
         }
         let of_the_layer = match self.left_out_of_the_layer() {
             Ok(counted) => counted,
-            Err(fault) => return Some(Err(fault.says())),
+            Err(fault) => return Some(Err(self.why(&fault))),
         };
         Some(of_the_layer.map_or_else(|| self.nearby().map(|rows| LeftOut {
             objects: rows.iter().filter(|row| !fetch::kept(self.form, self.layer, row)).count() as u64,
@@ -457,7 +458,7 @@ impl Look<'_> {
     }
 
     fn tally(&self, fields: &[&str], past_the_filter_on: Option<&str>, most: u64) -> Option<Result<fetch::Tally, Fault>> {
-        let server = Server::new(self.form, self.form.layer(self.layer)?, self.key, self.cancelled).remembering(self.together);
+        let server = Server::new(self.form, self.form.layer(self.layer)?, self.key, self.stop).remembering(self.together);
         let filters: Vec<&Filter> = server.filters().into_iter().filter(|f| Some(f.field.as_str()) != past_the_filter_on).collect();
         if fetch::askable(&filters).len() < filters.len() {
             return None;
@@ -516,13 +517,20 @@ impl Look<'_> {
         doubts
     }
 
-    pub fn standing_for_nothing(&self, meaning: &Meaning) -> Vec<String> {
+    pub fn standing_for_nothing(&self, meaning: &Meaning) -> Vec<(String, Judged)> {
         let Some(kind) = self.kind else { return Vec::new() };
         let read = meaning.properties.iter().filter(|(name, source)| source.map.is_empty() && kind.property(name).is_some());
-        read.filter_map(|(name, source)| {
-            let field = source.from.as_deref()?;
+        read.flat_map(|(name, source)| {
+            let Some(field) = source.from.as_deref() else { return Vec::new() };
+            let claim = format!("properties.{name} ({field})");
             let is_number = kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number);
-            let raws: Vec<(Json, Option<u64>)> = match self.tally(&[field], None, MOST_COMMON) {
+            let tallied = self.tally(&[field], None, MOST_COMMON);
+            let looked = match &tallied {
+                Some(Ok(_)) => Judged::Good,
+                Some(Err(fault)) if !fault.is_refusal() => Judged::NotLookedAt(self.why(fault)),
+                _ => Judged::OnlyAroundTheSample,
+            };
+            let raws: Vec<(Json, Option<u64>)> = match tallied {
                 Some(Ok(tally)) => tally.rows.into_iter().filter_map(|(row, n)| Some((row.get(field)?.clone(), n))).collect(),
                 _ => {
                     let near = self.around.get().and_then(|a| a.as_ref().ok()).into_iter().flatten().filter(|row| fetch::kept(self.form, self.layer, row));
@@ -532,7 +540,8 @@ impl Look<'_> {
             };
             let shown: Vec<String> = raws.into_iter().filter(|(raw, _)| (stands_for_nothing(raw) || is_number && all_nines(raw)) && meaning::reaches_the_drawing(source, kind, name, raw))
                 .filter_map(|(raw, n)| Some(meaning::text(&raw)? + &n.map(|n| format!(" ×{n}")).unwrap_or_default())).collect();
-            (!shown.is_empty()).then(|| format!("properties.{name} ({field}): {} {}", shown.join(", "), tr("komt als echte waarde in de tekening", "reaches the drawing as a real value")))
+            let doubt = (!shown.is_empty()).then(|| Judged::Doubtful(format!("{} {}", shown.join(", "), tr("komt als echte waarde in de tekening", "reaches the drawing as a real value"))));
+            [Some(looked), doubt].into_iter().flatten().map(|judged| (claim.clone(), judged)).collect()
         }).collect()
     }
 
@@ -546,28 +555,34 @@ impl Look<'_> {
         self.read(&form)
     }
 
-    pub fn repeats(&self, meaning: &Meaning) -> Option<Result<Repeats, String>> {
+    pub fn repeats(&self, meaning: &Meaning) -> Judged {
         let fields: Vec<&str> = meaning.identifier.iter().map(String::as_str).collect();
-        let first = *fields.first()?;
-        if fields.iter().any(|f| f.starts_with('@') || self.offered.identifier.as_deref() == Some(*f)) {
-            return None;
+        let numbered_by_the_supplier = fields.iter().any(|f| self.offered.identifier.as_deref() == Some(*f));
+        let Some(first) = fields.first().copied().filter(|_| !numbered_by_the_supplier) else { return Judged::Good };
+        if fields.iter().any(|f| f.starts_with('@')) {
+            return Judged::OnlyAroundTheSample;
         }
-        let tally = match self.tally(&fields, None, MOST_REPEATS)? {
-            Ok(tally) => tally,
-            Err(fault) => return Some(Err(fault.says())),
+        let tally = match self.tally(&fields, None, MOST_REPEATS) {
+            None => return Judged::OnlyAroundTheSample,
+            Some(Ok(tally)) => tally,
+            Some(Err(fault)) => return Judged::NotLookedAt(self.why(&fault)),
         };
         let repeated: Vec<_> = tally.rows.into_iter().filter(|(row, n)| n.is_some_and(|n| n > 1) && fields.iter().all(|f| row.get(*f).is_some_and(|raw| !meaning::blank(raw)))).collect();
         let too_many_objects = repeated.iter().filter_map(|(_, n)| n.map(|n| n - 1)).sum();
         let most_repeated = repeated.iter().take(REPEATS_SHOWN).map(|(row, n)| (fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/"), n.unwrap_or_default())).collect();
         let ids: Vec<Json> = repeated.iter().take(ROWS_AT_ONCE).filter_map(|(row, _)| row.get(first).cloned()).collect();
         if ids.is_empty() {
-            return Some(Ok(Repeats::default()));
+            return Judged::Good;
         }
-        Some(match self.with_ids(first, &ids, false) {
-            Ok(Some(rows)) => meaning::objects(self.form, self.layer, super::forms::kinds(), &rows.features).map(|read| Repeats { too_many_objects, most_repeated, on_different_objects: read.repeated.into_iter().collect() }),
-            Ok(None) => Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into()),
-            Err(fault) => Err(fault.says()),
-        })
+        let read = match self.with_ids(first, &ids, false) {
+            Ok(Some(Rows { features, error: None })) => meaning::objects(self.form, self.layer, super::forms::kinds(), &features),
+            Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => Err(self.why(&fault)),
+            Ok(None) => Err(cannot_search_by_the_identifier()),
+        };
+        match read {
+            Ok(read) => Repeats { too_many_objects, most_repeated, on_different_objects: read.repeated.into_iter().collect() }.judged(),
+            Err(why) => Judged::NotLookedAt(format!("{too_many_objects} {}: {why}", tr("objecten met een nummer dat al bestaat, niet teruggelezen", "objects with an identifier that already exists, not read back"))),
+        }
     }
 
     fn shares_its_meaning(&self) -> bool {
@@ -576,11 +591,18 @@ impl Look<'_> {
     }
 
     pub fn read_again(&self, meaning: &Meaning, claim: &str, measured: &Measurement) -> Option<Result<ReadAgain, String>> {
-        let property = claim.strip_prefix("properties.")?.split('.').next()?;
-        let field = meaning.properties.get(property)?.from.as_deref()?;
-        let [identifier] = meaning.identifier.as_slice() else { return None };
-        if measured.rows.is_empty() || identifier.starts_with('@') {
+        if measured.rows.is_empty() {
             return None;
+        }
+        let property = claim.strip_prefix("properties.").and_then(|claim| meaning.properties.get(claim.split('.').next()?));
+        let Some(field) = property.and_then(|source| source.from.as_deref()) else {
+            return Some(Err(tr("alleen waarden die uit één veld komen worden teruggelezen", "only values that come from one field are read back").into()));
+        };
+        let [identifier] = meaning.identifier.as_slice() else {
+            return Some(Err(tr("het nummer bestaat niet uit één veld", "the identifier is not one field").into()));
+        };
+        if identifier.starts_with('@') {
+            return Some(Err(cannot_search_by_the_identifier()));
         }
         if self.shares_its_meaning() {
             return Some(Err(tr("de rijen zeggen niet uit welke laag ze komen", "the rows do not say which layer they come from").into()));
@@ -592,8 +614,8 @@ impl Look<'_> {
             let ids = self.typed(identifier, some.iter().map(|r| r.id.clone()));
             let read = match self.with_ids(identifier, &ids, true) {
                 Ok(Some(Rows { features, error: None })) => self.with_empty_filter_fields(features),
-                Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => return Some(Err(fault.says())),
-                Ok(None) => return Some(Err(tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into())),
+                Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => return Some(Err(self.why(&fault))),
+                Ok(None) => return Some(Err(cannot_search_by_the_identifier())),
             };
             for (row, id) in some.iter().zip(&ids) {
                 let known_as: Vec<&Json> = read.iter().filter(|f| meaning::same(id, &f["properties"][identifier.as_str()])).collect();
@@ -607,23 +629,51 @@ impl Look<'_> {
         Some(Ok(again))
     }
 
-    pub fn copies(&self, meaning: &Meaning) -> Option<Copies> {
-        let mut found = self.copies_among(self.all_read, meaning)?;
+    pub fn copies(&self, meaning: &Meaning) -> (Copies, Judged) {
+        let mut found = self.copies_among(self.all_read, meaning);
+        let mut widest = None;
+        let mut unread = None;
         let started = Instant::now();
         for sides in WIDER_SIDES {
             if !found.are_too_many() {
                 break;
             }
-            let Some(rows) = self.all_within(sides, started) else { break };
-            found = self.copies_among(&rows, meaning).unwrap_or(found);
+            match self.all_within(sides, started) {
+                Ok(rows) => (found, widest) = (self.copies_among(&rows, meaning), Some(sides)),
+                Err(why) => {
+                    unread = Some(format!("{} {sides:.0} {}: {why}", tr("een gebied", "an area"), tr("keer zo breed is niet gelezen", "times as wide was not read")));
+                    break;
+                }
+            }
         }
-        Some(found)
+        let judged = match widest {
+            _ if !found.are_too_many() => Judged::Good,
+            None => Judged::NotLookedAt(format!("{} {}; {}", tr("in het voorbeeld:", "in the sample:"), found.says(), unread.unwrap_or_default())),
+            Some(sides) => Judged::Wrong(format!("{} ({} {sides:.0} {}{})", found.says(), tr("geteld in een gebied", "counted in an area"), tr("keer zo breed als het voorbeeld", "times as wide as the sample"), unread.map(|why| format!("; {why}")).unwrap_or_default())),
+        };
+        (found, judged)
     }
 
-    fn all_within(&self, sides: f64, started: Instant) -> Option<Vec<Json>> {
-        let cancelled = || (self.cancelled)() || started.elapsed() > LONGEST_WIDER;
-        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &cancelled }).ok()?;
-        read.complete.then_some(read.features)
+    fn all_within(&self, sides: f64, started: Instant) -> Result<Vec<Json>, String> {
+        let too_long = || started.elapsed() > LONGEST_WIDER;
+        let stop = || (self.stop)() || too_long();
+        if self.clock.is_over() {
+            return Err(Clock::too_slow().into());
+        }
+        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &stop });
+        let read = match read {
+            Err(Fault::Cancelled) if too_long() => return Err(Clock::too_slow().into()),
+            read => read.map_err(|fault| self.why(&fault))?,
+        };
+        match read.short.iter().find(|short| !matches!(short, Short::Conflict { .. })) {
+            None => Ok(read.features),
+            Some(Short::Cancelled) if too_long() || self.clock.is_over() => Err(Clock::too_slow().into()),
+            Some(short) => Err(short.says()),
+        }
+    }
+
+    fn why(&self, fault: &Fault) -> String {
+        if *fault == Fault::Cancelled && self.clock.is_over() { Clock::too_slow().into() } else { fault.says() }
     }
 
     fn widened(&self, sides: f64) -> Area {
@@ -632,7 +682,7 @@ impl Look<'_> {
         Area { crs: self.area.crs.clone(), bbox: [w - x, s - y, e + x, n + y] }
     }
 
-    fn copies_among(&self, read: &[Json], meaning: &Meaning) -> Option<Copies> {
+    fn copies_among(&self, read: &[Json], meaning: &Meaning) -> Copies {
         let rows: Vec<&Json> = read.iter().filter(|row| fetch::kept(self.form, self.layer, row)).collect();
         let fields: BTreeSet<&String> = rows.iter().filter_map(|row| row["properties"].as_object()).flat_map(|p| p.keys()).collect();
         let numbers_each_row = |field: &str| {
@@ -650,23 +700,29 @@ impl Look<'_> {
         }
         let repeated: Vec<Vec<String>> = alike.into_values().filter(|ids| ids.len() > 1).collect();
         let copies = repeated.iter().map(|ids| ids.len() - 1).sum();
-        (copies > 0).then(|| Copies { copies, of: rows.len(), alike: repeated.into_iter().take(REPEATS_SHOWN).collect() })
+        Copies { copies, of: rows.len(), alike: repeated.into_iter().take(REPEATS_SHOWN).collect() }
     }
 
-    pub fn on_each_other(&self) -> Option<String> {
+    pub fn on_each_other(&self) -> Judged {
         if self.kind.is_some_and(|k| k.text_only) {
-            return None;
+            return Judged::Good;
         }
         let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.all_read.len());
         let rows: Vec<Json> = near.map_or(self.all_read, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
-        let things = meaning::objects(self.form, self.layer, super::forms::kinds(), &rows).ok()?.things;
+        let things = match meaning::objects(self.form, self.layer, super::forms::kinds(), &rows) {
+            Ok(read) => read.things,
+            Err(why) => return Judged::NotLookedAt(why),
+        };
         let mut places: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for thing in things.iter().filter(|t| !t.parts.is_empty()) {
             places.entry(format!("{} {:?}", thing.kind, thing.parts)).or_default().push(thing.identifier.clone().unwrap_or_default());
         }
         let stacked: Vec<&Vec<String>> = places.values().filter(|ids| ids.len() > 1).collect();
         let extra: usize = stacked.iter().map(|ids| ids.len() - 1).sum();
-        (extra * 100 > things.len()).then(|| format!("{extra} {} {} {}: {}", tr("van de", "of the"), things.len(), tr("objecten liggen precies op een ander van dezelfde soort", "objects lie exactly on another of the same kind"),
+        if extra * 100 <= things.len() {
+            return Judged::Good;
+        }
+        Judged::Doubtful(format!("{extra} {} {} {}: {}", tr("van de", "of the"), things.len(), tr("objecten liggen precies op een ander van dezelfde soort", "objects lie exactly on another of the same kind"),
             stacked.iter().take(3).map(|ids| ids.iter().take(3).cloned().collect::<Vec<_>>().join(" = ")).collect::<Vec<_>>().join("; ")))
     }
 
@@ -675,10 +731,18 @@ impl Look<'_> {
     }
 
     fn around(&self) -> Result<Vec<Json>, String> {
+        if self.clock.is_over() {
+            return Err(Clock::too_slow().into());
+        }
         let mut form = self.form.clone();
         form.filter.clear();
         form.layers.iter_mut().for_each(|l| l.filter.clear());
-        fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.cancelled }).map(|d| self.with_empty_filter_fields(d.features)).map_err(String::from)
+        let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.stop }).map_err(|fault| self.why(&fault))?;
+        match read.short.iter().find(|short| matches!(short, Short::Cancelled | Short::Failed { .. })) {
+            Some(Short::Cancelled) => Err(self.why(&Fault::Cancelled)),
+            Some(short) => Err(short.says()),
+            None => Ok(self.with_empty_filter_fields(read.features)),
+        }
     }
 
     fn with_empty_filter_fields(&self, mut rows: Vec<Json>) -> Vec<Json> {
@@ -767,14 +831,11 @@ impl Look<'_> {
                 answers.push(Beyond { what, claim, field, looked: Looked::ListOfTheSupplier, values, more: false, error: None, refused: false });
                 continue;
             }
-            if (self.cancelled)() {
-                break;
-            }
             let mut refused = false;
             let whole = match unanswered.last().filter(|_| unanswered.len() >= UNANSWERED) {
                 Some(error) => Err(error.clone()),
                 None => self.whole_layer(&question).map_err(|fault| {
-                    let error = fault.says();
+                    let error = self.why(&fault);
                     refused = fault.is_refusal();
                     if matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 429 | 500.., .. }) {
                         unanswered.push(error.clone());
@@ -783,7 +844,7 @@ impl Look<'_> {
                 }),
             };
             let (looked, outcome, error) = match whole {
-                Ok(Some(whole)) => (Looked::WholeLayer, Ok((whole.found, whole.unfinished)), whole.error.map(|e| e.says())),
+                Ok(Some(whole)) => (Looked::WholeLayer, Ok((whole.found, whole.unfinished)), whole.error.map(|e| self.why(&e))),
                 unasked => {
                     (Looked::AroundTheSample, self.nearby().map(|rows| (self.within(&question, rows), true)), unasked.err())
                 }
@@ -800,12 +861,18 @@ impl Look<'_> {
     }
 }
 
-pub fn not_checked(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
-    answers.iter().filter(|a| !a.refused).filter_map(|a| Some(format!("{} ({}): {}", a.claim, a.field, a.error.as_ref()?)))
+impl Beyond {
+    pub fn judged(&self) -> Judged {
+        match (&self.error, self.looked) {
+            (Some(why), _) if !self.refused => Judged::NotLookedAt(why.clone()),
+            (_, Looked::AroundTheSample) => Judged::OnlyAroundTheSample,
+            _ => Judged::Good,
+        }
+    }
 }
 
-pub fn only_around(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
-    answers.iter().filter(|a| a.looked == Looked::AroundTheSample && (a.refused || a.error.is_none())).map(|a| format!("{} ({})", a.claim, a.field))
+fn cannot_search_by_the_identifier() -> String {
+    tr("de dienst kan niet op het nummer zoeken", "the service cannot search by the identifier").into()
 }
 
 pub fn without_meaning(answers: &[Beyond]) -> impl Iterator<Item = &Beyond> {

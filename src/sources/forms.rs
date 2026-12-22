@@ -10,10 +10,11 @@ use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server, Together};
+use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
+use crate::sources::strict::Judged;
 use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::record::{Reason, Status};
@@ -617,117 +618,112 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
-    let (all_read, delivered_crs, updated) = {
-        fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled })
-            .map(|d| {
-                let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
-                (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
-            })
-            .unwrap_or_else(|e| (Vec::new(), String::new(), Err(e.message())))
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled }).map_err(Fault::message);
+    let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
+        Ok(d) => {
+            let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
+            (Ok(d.features), d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
+        }
+        Err(why) => (Err(why.clone()), String::new(), Err(why)),
     };
-    let sample_features = first_of(&all_read);
+    let sample_features = first_of(first_read.as_deref().unwrap_or_default());
     let mut evidence = Vec::new();
     let mut measured_here = Vec::new();
     let mut beyond_the_sample = Vec::new();
     let mut without_meaning = Vec::new();
-    let mut not_checked = Vec::new();
-    let mut only_around_the_sample = Vec::new();
     let mut left_out = Vec::new();
     let mut codes = Vec::new();
     let mut read_again = Vec::new();
     let mut copies = Vec::new();
     let clock = beyond::Clock::started();
-    let mut doubts = Vec::new();
+    let stop = || cancelled() || clock.is_over();
     let mut extents = Vec::new();
-    let mut failures: Vec<String> = verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect();
+    let mut findings = strict::Findings { failures: verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect(), ..Default::default() };
     for chosen in &form.alternatives {
         let known = form.alternative(&chosen.name).and_then(|other| {
             let server = Server::new(&other, &other.layers[0], key.as_deref(), cancelled).remembering(&together);
             server.describe().map(|_| ()).map_err(String::from)
         });
         if let Err(why) = known {
-            failures.push(format!("alternatives.{} · {why}", chosen.name));
+            findings.failures.push(format!("alternatives.{} · {why}", chosen.name));
         }
     }
     match (&form.updated, &updated) {
-        (Some(_), Err(why)) => failures.push(format!("updated · {why}")),
+        (Some(_), Err(why)) => findings.failures.push(format!("updated · {why}")),
         (Some(_), Ok(said)) => {
             if let Some((field, later)) = latest_past_date(&sample_features).filter(|(_, later)| later > said) {
-                failures.push(format!("updated · {said}: {} {field} {later}; {}", tr("het voorbeeld heeft in", "the sample holds in"), tr("de gegevens zijn dus later bijgewerkt dan de leverancier zegt", "so the data were updated later than the supplier says")));
+                findings.failures.push(format!("updated · {said}: {} {field} {later}; {}", tr("het voorbeeld heeft in", "the sample holds in"), tr("de gegevens zijn dus later bijgewerkt dan de leverancier zegt", "so the data were updated later than the supplier says")));
             }
         }
         _ => {}
     }
     for layer in &form.layers {
-        let Some(meaning) = form.meaning(&layer.name) else { continue };
-        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(Area { crs: sample.crs.clone(), bbox: sample.area })).sharing(&together);
+        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(area.clone())).sharing(&together);
         let described = server.describe().map_err(String::from);
-        extents.push(described.as_ref().ok().and_then(|d| d.extent));
+        extents.push((layer.name.as_str(), described.as_ref().map(|d| d.extent).map_err(String::clone)));
+        let Some(meaning) = form.meaning(&layer.name) else { continue };
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
-        let all_read = if layer.name == form.layers[0].name { all_read.clone() } else {
-            let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            fetch::fetch(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled }).map(|d| d.features).unwrap_or_default()
-        };
-        let sample_features = first_of(&all_read);
-        if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
-            let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let look = beyond::Look { form: &form, layer: &layer.name, offered, all_read: &all_read, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, kind, clock: &clock, around: Default::default() };
+        let read = if layer.name == form.layers[0].name { first_read.clone() } else { read_sample(&layer.name).map(|d| d.features) };
+        let sample_features = first_of(read.as_deref().unwrap_or_default());
+        let looked = described.as_ref().and_then(|offered| Ok((offered, read.as_ref()?))).map_err(String::clone);
+        let beyond = verdict.green && form.delivery == form::Delivery::Objects;
+        if let Some(why) = looked.as_ref().err().filter(|_| beyond) {
+            findings.take(&layer.name, Judged::NotLookedAt(why.clone()));
+        }
+        if let Some((offered, all_read)) = looked.ok().filter(|_| beyond) {
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, all_read, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, stop: &stop, kind, clock: &clock, around: Default::default() };
             let answers = look.answers(meaning);
-            only_around_the_sample.extend(beyond::only_around(&answers));
+            for answer in &answers {
+                findings.take(&format!("{} ({})", answer.claim, answer.field), answer.judged());
+            }
             match look.left_out() {
                 Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked, "with_an_empty": dropped.with_an_empty})),
-                Some(Err(why)) => not_checked.push(format!("filter: {why}")),
+                Some(Err(why)) => findings.take("filter", Judged::NotLookedAt(why)),
                 None => {}
             }
             let said = look.codes(meaning);
-            doubts.extend(look.read_otherwise(&said));
-            doubts.extend(look.standing_for_nothing(meaning));
-            doubts.extend(look.on_each_other());
-            if let Some(found) = look.copies(meaning) {
-                if found.are_too_many() {
-                    failures.push(format!("identifier · {}", found.says()));
-                }
-                copies.push(json!({"layer": layer.name, "found": found}));
+            findings.doubts.extend(look.read_otherwise(&said));
+            for (claim, judged) in look.standing_for_nothing(meaning) {
+                findings.take(&claim, judged);
             }
+            findings.take("position", look.on_each_other());
+            let (found, judged) = look.copies(meaning);
+            findings.take("identifier", judged);
+            copies.push(json!({"layer": layer.name, "found": found}));
             codes.push(json!({"layer": layer.name, "codes": said}));
             let one_object_each = meaning.identity == form::Identity::StableAcrossDeliveries || !kind.is_some_and(|k| k.text_only);
-            match look.repeats(meaning).filter(|_| one_object_each) {
-                Some(Ok(found)) if found.is_a_wrong_identifier() => failures.push(format!("identifier · {}: {}", tr("in de hele laag", "in the whole layer"), found.says())),
-                Some(Ok(found)) if found.too_many_objects > 0 => doubts.push(format!("identifier · {}: {}", tr("in de hele laag", "in the whole layer"), found.says())),
-                Some(Ok(_)) => {}
-                Some(Err(why)) => not_checked.push(format!("identifier: {why}")),
-                None => only_around_the_sample.push("identifier".to_owned()),
+            if one_object_each {
+                findings.take("identifier", look.repeats(meaning));
             }
             for (claim, measured) in meaning.evidence.iter().filter_map(|(claim, e)| Some((claim, e.measured.as_ref()?))) {
                 for m in [Some(&measured.first), measured.repeated.as_ref()].into_iter().flatten() {
                     match look.read_again(meaning, claim, m) {
                         Some(Ok(again)) => {
                             if !again.mostly_holds() {
-                                failures.push(format!("{claim} · {} {}: {} {}, {} {}, {} {}", again.rows, tr("gemeten rijen opnieuw gelezen", "measured rows read again"), again.gone, tr("weg", "gone"), again.another_value, tr("met een andere waarde", "with another value"),
+                                findings.failures.push(format!("{claim} · {} {}: {} {}, {} {}, {} {}", again.rows, tr("gemeten rijen opnieuw gelezen", "measured rows read again"), again.gone, tr("weg", "gone"), again.another_value, tr("met een andere waarde", "with another value"),
                                     again.left_out_by_the_filter, tr("die het eigen filter weglaat", "that the form's own filter leaves out")));
                             }
                             read_again.push(json!({"layer": layer.name, "claim": claim, "by": m.by, "rows": again}));
                         }
-                        Some(Err(why)) => not_checked.push(format!("{claim} ({}): {why}", tr("gemeten rijen", "measured rows"))),
+                        Some(Err(why)) => findings.take(&format!("{claim} ({})", tr("gemeten rijen", "measured rows")), Judged::NotLookedAt(why)),
                         None => {}
                     }
                 }
             }
             without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}{}", a.claim, a.field, a.values.join(", "), if a.more { tr(", en misschien meer", ", and maybe more") } else { "" })));
-            not_checked.extend(beyond::not_checked(&answers));
             beyond_the_sample.push(json!({"layer": layer.name, "answers": answers}));
         }
         let own = kind.map(|k| measure::own(meaning, k, &sample_features)).unwrap_or_default();
         for (claim, why) in &meaning.contradicted {
-            failures.push(format!("{claim} · {}: {why}; {}", tr("tegengesproken", "contradicted"), tr("verbeter de bewering of haal haar weg", "correct the claim or remove it")));
+            findings.failures.push(format!("{claim} · {}: {why}; {}", tr("tegengesproken", "contradicted"), tr("verbeter de bewering of haal haar weg", "correct the claim or remove it")));
         }
         let written_more_than_once = meaning.identity != form::Identity::StableAcrossDeliveries && kind.is_some_and(|k| k.text_only);
         if let Some(repeats) = repeated_identifiers(&form, &layer.name, meaning, &sample_features).filter(|_| !written_more_than_once) {
-            failures.push(format!("identifier · {repeats}"));
+            findings.failures.push(format!("identifier · {repeats}"));
         }
         for found in &own {
             if found.contradicts && meaning.evidence.get(&found.claim).is_some_and(|e| e.measured.is_none()) {
-                failures.push(format!("{} · {}: {}", found.claim, tr("het voorbeeld spreekt de woorden tegen", "the sample contradicts the words"), found.says));
+                findings.failures.push(format!("{} · {}: {}", found.claim, tr("het voorbeeld spreekt de woorden tegen", "the sample contradicts the words"), found.says));
             }
             measured_here.push(json!({"layer": layer.name, "claim": found.claim, "says": found.says, "contradicts": found.contradicts}));
         }
@@ -758,20 +754,20 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
                         }
                     }
                     if !repeated.holds {
-                        failures.push(format!("{claim} · {} {}", tr("gemeten, maar:", "measured, but:"), repeated.why));
+                        findings.failures.push(format!("{claim} · {} {}", tr("gemeten, maar:", "measured, but:"), repeated.why));
                     }
                     evidence.push(json!({"layer": layer.name, "claim": claim, "measured": true, "found": repeated.holds, "why": repeated.why}));
                 }
                 Some(e) => {
                     let (found, why) = evidence_verdict(&claim, e, meaning, &described, &sample_features, &mut pages);
                     if !found {
-                        failures.push(format!("{claim} · {why}"));
+                        findings.failures.push(format!("{claim} · {why}"));
                     }
                     let except = e.except.as_ref().map(|m| json!({"by": m.by, "on": m.on, "against": m.against.address, "objects": m.objects, "result": m.result}));
                     evidence.push(json!({"layer": layer.name, "claim": claim, "says": e.says, "at": e.at, "found": found, "why": why, "known_exception": except}));
                 }
                 None => {
-                    failures.push(format!("{claim} · {}", tr("zonder bewijs: geef de woorden van de leverancier, of haal de bewering weg", "without evidence: give the supplier's words, or remove the claim")));
+                    findings.failures.push(format!("{claim} · {}", tr("zonder bewijs: geef de woorden van de leverancier, of haal de bewering weg", "without evidence: give the supplier's words, or remove the claim")));
                     evidence.push(json!({"layer": layer.name, "claim": claim, "found": false, "why": "no evidence"}));
                 }
             }
@@ -779,25 +775,27 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         for (n, statement) in meaning.quality.iter().flat_map(|q| q.says.iter()).enumerate() {
             let (found, why) = evidence_verdict("quality", statement, meaning, &described, &sample_features, &mut pages);
             if !found {
-                failures.push(format!("quality.says[{n}] · {why}"));
+                findings.failures.push(format!("quality.says[{n}] · {why}"));
             }
             evidence.push(json!({"layer": layer.name, "claim": format!("quality.says[{n}]"), "says": statement.says, "at": statement.at, "found": found, "why": why}));
         }
         let expected_unknown: BTreeSet<&str> = form.check.as_ref().map(|c| c.expect.values.iter().filter(|v| matches!(v.equals, form::Expectation::Unknown { .. })).map(|v| v.property.as_str()).collect()).unwrap_or_default();
         for (name, n) in &verdict.known {
             if *n == 0 && verdict.count > 0 && !expected_unknown.contains(name.as_str()) {
-                failures.push(format!("properties.{name} · {} {}", tr("geen enkel object in het voorbeeld heeft een bekende waarde; het voorbeeld bevestigt de bewering niet uit", "no object in the sample has a known value; the sample does not confirm the claim out of"), verdict.count));
+                findings.failures.push(format!("properties.{name} · {} {}", tr("geen enkel object in het voorbeeld heeft een bekende waarde; het voorbeeld bevestigt de bewering niet uit", "no object in the sample has a known value; the sample does not confirm the claim out of"), verdict.count));
             }
         }
     }
-    let covers = form.coverage.as_ref().and_then(|c| strict::covers(c.bbox, &extents));
-    let sampled = Area { crs: sample.crs.clone(), bbox: sample.area }.lonlat();
-    failures.extend(form.coverage.as_ref().zip(sampled).and_then(|(c, sampled)| strict::sample_outside(c.bbox, sampled)));
-    failures.extend(covers.as_ref().and_then(strict::Covers::wrong));
-    doubts.extend(covers.as_ref().and_then(strict::Covers::doubtful));
-    if clock.is_over() {
-        not_checked.push(beyond::Clock::too_slow().to_owned());
+    let covers = form.coverage.as_ref().and_then(|promised| {
+        findings.take("coverage.box", strict::sample_inside(promised.bbox, area.lonlat()));
+        let (covers, judged) = strict::covers(promised.bbox, &extents);
+        findings.take("coverage.box", judged);
+        covers
+    });
+    if cancelled() {
+        return Err(failed(Fault::Cancelled.message()));
     }
+    let strict::Findings { failures, doubts, only_around_the_sample, not_checked } = findings;
     let passed = failures.is_empty() && verdict.green;
     let answer = json!({
         "form": form.id,
@@ -1572,7 +1570,7 @@ fn told(verb: &str, data: &Json) -> String {
                     data["without_meaning"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
             }
             + &if count("not_checked_beyond_the_sample") == 0 { String::new() } else {
-                format!(". {} {}", tr("Niet nagekeken in de hele laag, want de dienst gaf geen antwoord; hier kunnen woorden of waarden staan die het formulier niet kent:", "Not checked in the whole layer, because the service gave no answer; it may hold words or values the form does not know:"),
+                format!(". {} {}", tr("Niet nagekeken, met de reden; hier kunnen fouten zitten die deze controle niet zag:", "Not checked, with the reason; it may hold faults this check did not see:"),
                     data["not_checked_beyond_the_sample"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
             }
             + &if count("only_around_the_sample") == 0 { String::new() } else {

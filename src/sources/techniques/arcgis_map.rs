@@ -10,6 +10,7 @@ use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
 use crate::sources::form::Form;
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
+use super::arcgis_layer;
 
 pub struct Reader;
 
@@ -160,6 +161,7 @@ impl Technique for Reader {
         Ok(Offered {
             name: server.layer.name.clone(),
             title,
+            extent: arcgis_layer::lonlat_extent(&json, "fullExtent"),
             description: json["serviceDescription"].as_str().or(json["description"].as_str()).unwrap_or_default().to_owned(),
             said: [json["copyrightText"].as_str(), json["documentInfo"]["Title"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
             ..Offered::default()
