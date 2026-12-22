@@ -498,7 +498,7 @@ impl Session for Layer<'_> {
             if features.is_empty() {
                 return part;
             }
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }

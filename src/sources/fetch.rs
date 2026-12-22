@@ -505,6 +505,14 @@ impl<'a> Server<'a> {
         }
     }
 
+    pub fn told_by(feature: &Json) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut told = DefaultHasher::new();
+        feature["geometry"].to_string().hash(&mut told);
+        feature["properties"].to_string().hash(&mut told);
+        told.finish()
+    }
+
     fn known_as(&self, feature: &Json) -> String {
         let fields = self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default();
         let parts: Option<Vec<String>> = fields.iter().map(|f| meaning::text(&feature["properties"][f])).collect();
@@ -1009,6 +1017,7 @@ struct Run<'s> {
     told: BTreeMap<String, Vec<Option<String>>>,
     crowded: BTreeSet<String>,
     answers: usize,
+    sent_twice: bool,
     conflicts: BTreeSet<String>,
     duplicates: usize,
     joined: usize,
@@ -1031,7 +1040,7 @@ impl Run<'_> {
         self.short.push(why);
     }
 
-    fn take(&mut self, mut feature: Json) -> String {
+    fn read(&self, mut feature: Json) -> Json {
         self.server.without_key_in_addresses(&mut feature);
         if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
             *properties = flat(std::mem::take(properties));
@@ -1041,6 +1050,26 @@ impl Run<'_> {
                 swap(coordinates);
             }
         }
+        feature
+    }
+
+    fn notice_shared_numbers(&mut self, answer: &[Json]) {
+        let mut first: BTreeMap<String, &Json> = BTreeMap::new();
+        for feature in answer.iter().filter(|f| !f["id"].is_null()) {
+            let number = self.server.known_as(feature);
+            match first.get(&number) {
+                Some(other) if other["id"] != feature["id"] && (other["geometry"] != feature["geometry"] || other["properties"] != feature["properties"]) => {
+                    self.crowded.insert(number);
+                }
+                Some(_) => {}
+                None => {
+                    first.insert(number, feature);
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, feature: Json) -> String {
         let id = self.server.known_as(&feature);
         let Some(known) = self.seen.get_mut(&id) else {
             self.seen.insert(id.clone(), Held { at: self.features.len(), answer: self.answers });
@@ -1054,14 +1083,15 @@ impl Run<'_> {
             return id;
         }
         let own = meaning::text(&feature["id"]);
+        let told_as = own.clone().filter(|_| !self.sent_twice);
         let holds_this = held["geometry"] == feature["geometry"] && held["properties"] == feature["properties"];
         let piece = format!("{id}\u{1e}{}\u{1e}{}", feature["geometry"], feature["properties"]);
         let told = self.told.entry(piece.clone()).or_default();
         if holds_this && told.is_empty() && known.answer == self.answers {
-            told.push(meaning::text(&held["id"]));
+            told.push(meaning::text(&held["id"]).filter(|_| !self.sent_twice));
         }
-        let nth = told.iter().position(|o| *o == own).unwrap_or_else(|| {
-            told.push(own.clone());
+        let nth = told.iter().position(|o| *o == told_as).unwrap_or_else(|| {
+            told.push(told_as);
             told.len() - 1
         });
         let copies = self.copies.entry(piece.clone()).or_insert(usize::from(holds_this));
@@ -1074,7 +1104,8 @@ impl Run<'_> {
             self.duplicates += 1;
             return called;
         }
-        let another = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
+        let renumbered = own.is_some() && held["id"] != feature["id"] && !held["id"].is_null();
+        let another = renumbered && (self.crowded.contains(&id) || held["properties"] != feature["properties"] || parts(&feature["geometry"]).is_none());
         if nth > 0 || another {
             *copies += 1;
             self.crowded.insert(id);
@@ -1155,7 +1186,10 @@ impl Run<'_> {
         self.north_first = session.north_first();
         self.answers += 1;
         self.told.clear();
-        for feature in part.features {
+        self.sent_twice = part.matched.is_some_and(|counted| part.features.len() as u64 > counted);
+        let features: Vec<Json> = part.features.into_iter().map(|f| self.read(f)).collect();
+        self.notice_shared_numbers(&features);
+        for feature in features {
             ids.insert(self.take(feature));
         }
         let received = ids.len() as u64;
@@ -1242,6 +1276,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         told: BTreeMap::new(),
         crowded: BTreeSet::new(),
         answers: 0,
+        sent_twice: false,
         conflicts: BTreeSet::new(),
         duplicates: 0,
         joined: 0,

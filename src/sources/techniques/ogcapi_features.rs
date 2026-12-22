@@ -311,7 +311,7 @@ impl Session for Collection<'_> {
             };
             let returned = features.len() as u64;
             let cut_off = may_be_cut_off(returned, limit);
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if returned > 0 && fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }

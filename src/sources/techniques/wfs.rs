@@ -635,7 +635,7 @@ impl Session for Features<'_> {
                 self.counts = hits.is_some();
                 part.matched = hits.filter(|m| !(cut_off && *m <= returned));
             }
-            let fresh = features.iter().filter(|f| seen.insert(self.server.identity(f))).count();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if returned > 0 && fresh == 0 {
                 self.paging = false;
                 return Part { end: End::Repeated, ..part };
