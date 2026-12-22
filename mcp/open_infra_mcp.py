@@ -132,7 +132,7 @@ def _host_saves_safely(version):
 
 
 def _guard(ocs, op, body):
-    if not managed() or op == "state":
+    if not managed() or op in ("state", "operation"):
         return body
     root = work_folder()
     _no_links(root)
