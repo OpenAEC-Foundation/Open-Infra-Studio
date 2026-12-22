@@ -387,7 +387,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     if points.is_empty() {
         return Err(tr("geen punten (POINT) in de tekening of de selectie", "no points (POINT) in the drawing or the selection").into());
     }
-    let path = path.unwrap_or_else(|| crate::bridge::beside_drawing(tr("punten.csv", "points.csv")));
+    let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("punten.csv"));
     let format = if opt.format == Format::Auto { Format::Penzd } else { opt.format };
     let path = crate::output::write(&path, write(&points, format))?;
     super::api::note("punten", points.len());

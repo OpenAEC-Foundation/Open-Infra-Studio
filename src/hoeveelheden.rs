@@ -42,7 +42,7 @@ impl Row {
         !self.group.is_empty()
     }
     fn words(&self) -> bool {
-        matches!(self.element.as_str(), "T" | "M" | "L")
+        self.quantity_unit.is_empty() && matches!(self.element.as_str(), "T" | "M" | "L")
     }
     pub fn annotation(&self) -> bool {
         !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
