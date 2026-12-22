@@ -1893,7 +1893,7 @@ fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelez
     Err(t!("er zijn {} riolen ({}): selecteer er een of geef RIOOL=<naam>", "there are {} sewers ({}): select one or give RIOOL=<name>", names.len(), names.join(", ")))
 }
 
-pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let targeted = naam.is_some() || !w.is_empty();
@@ -1919,11 +1919,9 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         }
         let mut profile = Out::default();
         let old_profiles = if view.frames.is_empty() { Vec::new() } else { view.profiles };
-        for (at, van, naar) in view.frames {
-            let from = g.net.putten.iter().position(|p| p.naam == van);
-            let to = g.net.putten.iter().position(|p| p.naam == naar);
-            let path = g.net.pad(from, to).or_else(|_| g.net.pad(None, None))?;
-            draw_profile(&ctx, &g.net, &path, &mut ground, opt, Some(at), &mut profile)?;
+        for frame in view.frames {
+            let path = frame.path(&g.net, |name| g.net.putten.iter().position(|p| p.naam == name), &mut warnings)?;
+            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(frame.at), &mut profile)?;
         }
         let originals = original_layers(&doc, g.handles.iter().copied().chain(view.checks).chain(old_profiles))?;
         let tags = plan.tags_in_order();
@@ -1960,7 +1958,8 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     Ok(msg)
 }
 
-fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &super::CivielOptions, at: Option<XY>, out: &mut Out) -> Result<(XY, f64, f64), String> {
+fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exaggeration: Option<f64>, at: Option<XY>, out: &mut Out) -> Result<(XY, f64, f64), String> {
+    let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
     let naam = net.naam.clone();
     let mut puts = vec![net.leidingen[path[0]].van];
@@ -2006,7 +2005,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, opt: &
     if lo > hi {
         return Err(tr("geen hoogtes voor het lengteprofiel", "no heights for the length profile").into());
     }
-    let v = opt.exaggeration.max(1.0);
+    let v = exaggeration.unwrap_or(opt.exaggeration).max(1.0);
     let hstep = nice_step(((hi - lo) / 6.0).max(0.1));
     let base = (lo / hstep).floor() * hstep - hstep;
     let top = (hi / hstep).ceil() * hstep + hstep;
@@ -2159,11 +2158,35 @@ fn put_index(net: &Net, name: Option<&str>) -> Result<Option<usize>, String> {
     }
 }
 
+struct ProfileFrame {
+    at: XY,
+    van: String,
+    naar: String,
+    exaggeration: Option<f64>,
+}
+
+impl ProfileFrame {
+    fn path(&self, net: &Net, endpoint: impl Fn(&str) -> Option<usize>, warnings: &mut Vec<String>) -> Result<Vec<usize>, String> {
+        let (from, to) = (endpoint(&self.van), endpoint(&self.naar));
+        let path = net.pad(from, to).or_else(|_| net.pad(None, None))?;
+        let start = net.leidingen[path[0]].van;
+        let end = net.leidingen[*path.last().unwrap()].naar;
+        if (!self.van.is_empty() && from != Some(start)) || (!self.naar.is_empty() && to != Some(end)) {
+            warnings.push(t!(
+                "geen verbinding meer voor lengteprofiel {} – {}. Het profiel toont nu {} – {}",
+                "no connected path for length profile {} – {}. The profile now shows {} – {}",
+                self.van, self.naar, net.putten[start].naam, net.putten[end].naam
+            ));
+        }
+        Ok(path)
+    }
+}
+
 #[derive(Default)]
 struct SewerViews {
     checks: Vec<Handle>,
     profiles: Vec<Handle>,
-    frames: Vec<(XY, String, String)>,
+    frames: Vec<ProfileFrame>,
 }
 
 fn sewer_views(doc: &CadDocument) -> HashMap<String, SewerViews> {
@@ -2176,7 +2199,12 @@ fn sewer_views(doc: &CadDocument) -> HashMap<String, SewerViews> {
             view.profiles.push(e.common().handle);
             if data_value(e, "rol").as_deref() == Some("kader") {
                 if let (Some(x), Some(y)) = (num(e, "plaats_x"), num(e, "plaats_y")) {
-                    view.frames.push(([x, y], data_value(e, "van").unwrap_or_default(), data_value(e, "naar").unwrap_or_default()));
+                    view.frames.push(ProfileFrame {
+                        at: [x, y],
+                        van: data_value(e, "van").unwrap_or_default(),
+                        naar: data_value(e, "naar").unwrap_or_default(),
+                        exaggeration: num(e, "overhoging").filter(|v| *v >= 1.0),
+                    });
                 }
             }
         }
@@ -2184,7 +2212,7 @@ fn sewer_views(doc: &CadDocument) -> HashMap<String, SewerViews> {
     views
 }
 
-fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<(XY, String, String)>) {
+fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFrame>) {
     let mut view = sewer_views(doc).remove(naam).unwrap_or_default();
     (view.profiles, view.frames.pop())
 }
@@ -2202,10 +2230,10 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     let path = g.net.pad(from, to)?;
     progress(t!("Lengteprofiel {} …", "Length profile {} …", g.net.naam));
     let (old, place) = old_profile(&doc, &g.net.naam);
-    let at = at.or(place.map(|p| p.0));
+    let at = at.or(place.map(|p| p.at));
     let mut ground = Grond::new(&ctx, &doc, g.referentie)?;
     let mut out = Out::default();
-    let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, opt, at, &mut out)?;
+    let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, None, at, &mut out)?;
     let originals = original_layers(&doc, old)?;
     let hs = out.write_to(&t!("Lengteprofiel {}", "Length profile {}", g.net.naam), super::LayerWrite::Append(None, &originals))?;
     bridge::index_add("rioolprofiel", &g.net.naam, &hs, true);
@@ -3115,7 +3143,7 @@ fn turn_to_pipes(states: &mut [crate::compare::State]) {
 
 type Who = (uuid::Uuid, Option<String>);
 
-pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
@@ -3206,70 +3234,93 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         Raw(usize),
         Old(usize, usize),
     }
-    type PipeScope<'a> = (Stelsel, &'a str);
-    fn pipe_scope<'a>(system: Stelsel, network: Option<&'a str>, source: Option<&'a str>) -> Option<PipeScope<'a>> {
-        let uri = source?;
-        let scope = network.or_else(|| {
-            let separator = uri.find('#').or_else(|| uri.rfind('/'))?;
-            let base = &uri[..=separator];
-            (!base.ends_with("://")).then_some(base)
-        })?;
-        Some((system, scope))
+    fn namespace(uri: &str) -> Option<&str> {
+        let separator = uri.find('#').or_else(|| uri.rfind('/'))?;
+        let base = &uri[..=separator];
+        (!base.ends_with("://")).then_some(base)
+    }
+    #[derive(Clone, Copy)]
+    struct Origin<'a> {
+        system: Option<Stelsel>,
+        network: Option<&'a str>,
+        namespace: Option<&'a str>,
+    }
+    impl Origin<'_> {
+        fn is_known(&self) -> bool {
+            self.network.is_some() || self.namespace.is_some()
+        }
+
+        fn same_as(&self, other: &Origin<'_>) -> Option<bool> {
+            if let Some((a, b)) = self.network.zip(other.network) {
+                return Some(a == b);
+            }
+            let (a, b) = self.namespace.zip(other.namespace)?;
+            if a != b {
+                return (a.ends_with('#') && b.ends_with('#')).then_some(false);
+            }
+            self.system.zip(other.system).is_none_or(|(a, b)| a == b).then_some(true)
+        }
+    }
+    struct Manhole<'a> {
+        end: End,
+        name: Option<&'a str>,
+        xy: XY,
+        origin: Origin<'a>,
+        pipes: Vec<Origin<'a>>,
+    }
+    struct PipeEnd<'a> {
+        id: Option<uuid::Uuid>,
+        name: Option<&'a str>,
+        xy: XY,
+        origin: Origin<'a>,
+    }
+    impl PipeEnd<'_> {
+        fn votes_for(&self, m: &Manhole<'_>) -> i32 {
+            let vote = |verdict: Option<bool>| verdict.map_or(0, |yes| if yes { 1 } else { -1 });
+            let name = self.name.zip(m.name).map(|(a, b)| a == b);
+            if name == Some(false) {
+                return 0;
+            }
+            let place = Some(dist(m.xy, self.xy) < 1.0);
+            let origin = m.origin.same_as(&self.origin).or_else(|| m.pipes.iter().any(|p| p.same_as(&self.origin) == Some(true)).then_some(true));
+            vote(name) + vote(place) + vote(origin)
+        }
     }
     #[derive(Default)]
-    struct Places<'a> {
+    struct Manholes<'a> {
+        all: Vec<Manhole<'a>>,
         by_id: HashMap<uuid::Uuid, End>,
-        by_name: HashMap<(&'a str, Option<&'a str>), Vec<(End, Option<PipeScope<'a>>)>>,
-        cells: HashMap<(i64, i64), Vec<(End, XY, Option<&'a str>)>>,
+        by_name: HashMap<&'a str, Vec<usize>>,
+        cells: HashMap<(i64, i64), Vec<usize>>,
     }
-    impl<'a> Places<'a> {
-        fn add(&mut self, end: End, id: Option<uuid::Uuid>, name: &'a str, network: Option<&'a str>, xy: XY) {
-            if let Some(id) = id {
-                self.by_id.entry(id).or_insert(end);
+    impl<'a> Manholes<'a> {
+        fn add(&mut self, manhole: Manhole<'a>) {
+            let i = self.all.len();
+            if let Some(name) = manhole.name {
+                self.by_name.entry(name).or_default().push(i);
             }
-            self.by_name.entry((name, network)).or_default().push((end, None));
-            self.cells.entry((xy[0].floor() as i64, xy[1].floor() as i64)).or_default().push((end, xy, network));
+            self.cells.entry(manhole.xy.map(|v| v.floor() as i64).into()).or_default().push(i);
+            self.all.push(manhole);
         }
 
-        fn named(&self, name: &str, network: Option<&str>, pipe: Option<PipeScope<'_>>) -> Result<Option<End>, String> {
-            let mut found = None;
-            for &(end, scope) in self.by_name.get(&(name, network)).into_iter().flatten() {
-                if scope.is_some() && scope != pipe {
-                    continue;
-                }
-                if found.is_some_and(|other| other != end) {
-                    return Err(t!(
-                        "Meer dan één put heet {}. Geef in de bron aan op welke put de leiding aansluit.",
-                        "More than one manhole is named {}. Specify the connected manhole in the source.",
-                        name
-                    ));
-                }
-                found = Some(end);
-            }
-            Ok(found)
-        }
-
-        fn locate(&self, name: Option<&str>, id: Option<uuid::Uuid>, at: XY, network: Option<&str>, pipe: Option<PipeScope<'_>>) -> Result<Option<End>, String> {
-            if let Some(id) = id {
+        fn at(&self, pipe: &PipeEnd<'_>) -> Result<Option<End>, String> {
+            if let Some(id) = pipe.id {
                 return Ok(self.by_id.get(&id).copied());
             }
-            if let Some(name) = name {
-                return self.named(name, network, pipe);
+            let [x, y] = pipe.xy.map(|v| v.floor() as i64);
+            let around = (x - 1..=x + 1).flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y))).filter_map(|cell| self.cells.get(&cell)).flatten().filter(|&&i| pipe.name.is_none() || self.all[i].name.is_none());
+            let named = pipe.name.and_then(|name| self.by_name.get(name)).into_iter().flatten();
+            let candidates: Vec<(i32, &Manhole)> = around.chain(named).map(|&i| (pipe.votes_for(&self.all[i]), &self.all[i])).filter(|(votes, _)| *votes > 0).collect();
+            let most = candidates.iter().map(|(votes, _)| *votes).max();
+            let best: Vec<&Manhole> = candidates.into_iter().filter(|(votes, _)| Some(*votes) == most).map(|(_, m)| m).collect();
+            if let (Some(name), true) = (pipe.name, best.iter().filter(|m| m.name.is_some()).count() > 1) {
+                return Err(t!(
+                    "Meer dan één put heet {}. Geef in de bron aan op welke put de leiding aansluit.",
+                    "More than one manhole is named {}. Specify the connected manhole in the source.",
+                    name
+                ));
             }
-            let (cx, cy) = (at[0].floor() as i64, at[1].floor() as i64);
-            let mut best: Option<(f64, End)> = None;
-            for cell in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))) {
-                for (end, xy, home) in self.cells.get(&cell).into_iter().flatten() {
-                    if network.zip(*home).is_some_and(|(a, b)| a != b) {
-                        continue;
-                    }
-                    let d = dist(*xy, at);
-                    if d < 1.0 && best.is_none_or(|b| d < b.0) {
-                        best = Some((d, *end));
-                    }
-                }
-            }
-            Ok(best.map(|b| b.1))
+            Ok(best.into_iter().min_by(|a, b| dist(a.xy, pipe.xy).total_cmp(&dist(b.xy, pipe.xy))).map(|m| m.end))
         }
     }
     struct Taken {
@@ -3290,51 +3341,40 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     }
     let existing = lees(&doc, &ctx);
     let who_of = |h: Option<Handle>| h.map(|h| (ids.get(h).object, ids.source(h).map(str::to_string)));
-    let mut places = Places::default();
-    let mut networks_at: HashMap<End, HashSet<String>> = HashMap::new();
-    let mut connect = |end: End, network: &Option<String>| {
-        let Some(network) = network else { return };
-        let home = match end {
-            End::Raw(i) => &raw_puts[i].network,
-            End::Old(n, k) => &existing[n].net.putten[k].stelsel_iri,
-        };
-        if home.is_none() {
-            networks_at.entry(end).or_default().insert(network.clone());
-        }
-    };
+    let mut manholes = Manholes::default();
     for (i, p) in raw_puts.iter().enumerate() {
-        places.add(End::Raw(i), Some(p.who.0), &p.naam, p.network.as_deref(), p.xy);
+        manholes.by_id.entry(p.who.0).or_insert(End::Raw(i));
+        manholes.add(Manhole {
+            end: End::Raw(i),
+            name: Some(p.naam.as_str()).filter(|n| !n.is_empty()),
+            xy: p.xy,
+            origin: Origin { system: p.system, network: p.network.as_deref(), namespace: p.who.1.as_deref().and_then(namespace) },
+            pipes: Vec::new(),
+        });
     }
     for (n, g) in existing.iter().enumerate() {
-        for (k, p) in g.net.putten.iter().enumerate() {
-            let Some(h) = g.put_handles[k] else { continue };
-            let id = ids.get(h).object;
-            if p.stelsel_iri.is_some() || ids.source(h).is_some() {
-                places.add(End::Old(n, k), Some(id), p.gwsw_naam(), p.stelsel_iri.as_deref(), p.xy);
-            } else {
-                places.by_id.entry(id).or_insert(End::Old(n, k));
+        let mut pipes = vec![Vec::new(); g.net.putten.len()];
+        for (l, h) in g.net.leidingen.iter().zip(&g.leiding_handles) {
+            let origin = Origin { system: Some(l.stelsel), network: l.stelsel_iri.as_deref(), namespace: h.and_then(|h| ids.source(h)).and_then(namespace) };
+            for k in [l.van, l.naar] {
+                pipes[k].push(origin);
             }
         }
-        for (l, h) in g.net.leidingen.iter().zip(&g.leiding_handles) {
-            let network = l.stelsel_iri.as_deref();
-            let scope = pipe_scope(l.stelsel, network, h.and_then(|h| ids.source(h)));
-            for k in [l.van, l.naar] {
-                let end = End::Old(n, k);
-                connect(end, &l.stelsel_iri);
-                let p = &g.net.putten[k];
-                if p.stelsel_iri.is_none() && g.put_handles[k].and_then(|h| ids.source(h)).is_none() {
-                    if let (Some(name), Some(scope)) = (p.bron_naam.as_deref(), scope) {
-                        places.by_name.entry((name, network)).or_default().push((end, Some(scope)));
-                    }
-                }
+        for (k, (p, pipes)) in g.net.putten.iter().zip(pipes).enumerate() {
+            let Some(h) = g.put_handles[k] else { continue };
+            let end = End::Old(n, k);
+            manholes.by_id.entry(ids.get(h).object).or_insert(end);
+            let origin = Origin { system: Some(p.stelsel), network: p.stelsel_iri.as_deref(), namespace: ids.source(h).and_then(namespace) };
+            if ids.source(h).is_some() || origin.is_known() || pipes.iter().any(Origin::is_known) {
+                manholes.add(Manhole { end, name: Some(p.gwsw_naam()), xy: p.xy, origin, pipes });
             }
         }
     }
     let stelsel_of = |e: &EntityType| Stelsel::from_gwsw(&data_value(e, "type").unwrap_or_default(), &data_value(e, "stelseltype").unwrap_or_default());
     let end_id = |e: &EntityType, key: &str| data_value(e, key).and_then(|v| uuid::Uuid::parse_str(&v).ok());
-    let mut groups: Vec<(Stelsel, Option<String>)> = Vec::new();
-    let mut earlier_groups: Vec<(usize, usize)> = Vec::new();
-    let mut joined: Vec<usize> = Vec::new();
+    let mut groups = Vec::new();
+    let mut earlier_groups = HashMap::new();
+    let mut joined: Vec<usize> = (0..pipe_ents.len()).collect();
     fn root(joined: &mut [usize], mut i: usize) -> usize {
         while joined[i] != i {
             joined[i] = joined[joined[i]];
@@ -3348,29 +3388,20 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
     }
     let mut first_at: HashMap<(Option<End>, Option<uuid::Uuid>), usize> = HashMap::new();
     let mut pipe_ends: Vec<(usize, [Option<End>; 2], [Option<uuid::Uuid>; 2])> = Vec::new();
-    for e in &pipe_ents {
+    for (group, e) in pipe_ents.iter().enumerate() {
         let v = vertices(e);
-        let key = (stelsel_of(e), network(e));
-        let group = groups.iter().position(|g| *g == key).unwrap_or_else(|| {
-            joined.push(joined.len());
-            groups.push(key.clone());
-            groups.len() - 1
-        });
-        let scope = pipe_scope(key.0, key.1.as_deref(), ids.source(e.common().handle));
+        let system = stelsel_of(e);
+        let home = network(e);
+        let origin = Origin { system: Some(system), network: home.as_deref(), namespace: ids.source(e.common().handle).and_then(namespace) };
         let ids = [end_id(e, "beginpunt_id"), end_id(e, "eindpunt_id")];
-        let locate = |name, id, at| places.locate(data_value(e, name).as_deref(), id, ctx.from_drawing(at), key.1.as_deref(), scope);
-        let ends = [locate("beginpunt", ids[0], v[0].0)?, locate("eindpunt", ids[1], v[v.len() - 1].0)?];
-        for &end in ends.iter().flatten() {
-            connect(end, &key.1);
-        }
+        let end_at = |name: &str, id, at| manholes.at(&PipeEnd { id, name: data_value(e, name).as_deref(), xy: ctx.from_drawing(at), origin });
+        let ends = [end_at("beginpunt", ids[0], v[0].0)?, end_at("eindpunt", ids[1], v[v.len() - 1].0)?];
+        groups.push((system, origin.network.or(origin.namespace).map(str::to_string)));
         pipe_ends.push((group, ends, ids));
     }
-    for (group, ends, ids) in &mut pipe_ends {
+    for (group, ends, ids) in &pipe_ends {
         let group = *group;
-        for (end, id) in ends.iter_mut().zip(*ids) {
-            if id.is_none() && end.is_some_and(|e| networks_at.get(&e).is_some_and(|nets| nets.len() > 1)) {
-                *end = None;
-            }
+        for (end, id) in ends.iter().zip(*ids) {
             let node = match (*end, id) {
                 (Some(e), _) => (Some(e), None),
                 (None, Some(id)) => (None, Some(id)),
@@ -3379,15 +3410,19 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             let other = *first_at.entry(node).or_insert(group);
             join(&mut joined, group, other);
         }
-        for &end in ends.iter().flatten() {
-            if let End::Old(n, _) = end {
-                let other = earlier_groups.iter().find(|(m, _)| *m == n).map(|(_, g)| *g).unwrap_or_else(|| {
-                    joined.push(joined.len());
-                    earlier_groups.push((n, joined.len() - 1));
-                    joined.len() - 1
-                });
+        for end in ends.iter().flatten() {
+            if let End::Old(n, _) = *end {
+                let other = *earlier_groups.entry(n).or_insert(group);
                 join(&mut joined, group, other);
             }
+        }
+    }
+    let attached: HashSet<usize> = earlier_groups.values().map(|&g| root(&mut joined, g)).collect();
+    let mut fresh = HashMap::new();
+    for (group, key) in groups.into_iter().enumerate() {
+        if !attached.contains(&root(&mut joined, group)) {
+            let other = *fresh.entry(key).or_insert(group);
+            join(&mut joined, group, other);
         }
     }
     let mut nets: Vec<Taken> = Vec::new();
@@ -3416,7 +3451,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             None => {
                 let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), raw: Vec::new(), homes: Vec::new(), ends: Vec::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), estimated: Vec::new(), earlier: Vec::new(), at_earlier: HashMap::new() };
                 let mut merged: Vec<usize> = Vec::new();
-                for &(n, g) in &earlier_groups {
+                for (&n, &g) in &earlier_groups {
                     if root(&mut joined, g) == together {
                         merged.push(n);
                     }
@@ -3574,15 +3609,17 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
         used.insert(e.common().handle);
     }
     let put_of_label = |e: &EntityType| -> Option<&Raw> {
-        let id = ids.get(e.common().handle).object;
-        let end = places.by_id.get(&id).copied().or_else(|| {
-            let naam = data_value(e, "naam")?;
-            places.named(&naam, network(e).as_deref(), None).ok().flatten()
-        });
-        match end {
-            Some(End::Raw(i)) => Some(&raw_puts[i]),
-            _ => None,
+        if let Some(end) = manholes.by_id.get(&ids.get(e.common().handle).object) {
+            return match end {
+                End::Raw(i) => Some(&raw_puts[*i]),
+                End::Old(..) => None,
+            };
         }
+        let (naam, home) = (data_value(e, "naam")?, network(e));
+        let EntityType::Text(text) = e else { return None };
+        let at = ctx.from_drawing([text.insertion_point.x, text.insertion_point.y]);
+        let away = |p: &Raw| dist(p.xy, at);
+        raw_puts.iter().filter(|p| p.naam == naam && p.network == home).min_by(|p, q| away(p).total_cmp(&away(q)))
     };
     let old_labels: Vec<Handle> = doc
         .model_space_entities()
@@ -3672,11 +3709,10 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, progress: &dyn
             let endpoint = |name: &str| {
                 old.net.putten.iter().position(|p| p.naam == name)
                     .and_then(|k| at_earlier.get(&(n, k)).copied())
-                    .ok_or_else(|| t!("geen put {} in {}", "no manhole {} in {}", name, old.net.naam))
             };
-            for (at, van, naar) in view.frames {
-                let path = net.pad(Some(endpoint(&van)?), Some(endpoint(&naar)?))?;
-                draw_profile(&ctx, &net, &path, ground, opt, Some(at), &mut profile)?;
+            for frame in view.frames {
+                let path = frame.path(&net, endpoint, &mut warnings)?;
+                draw_profile(&ctx, &net, &path, ground, exaggeration.or(frame.exaggeration), Some(frame.at), &mut profile)?;
                 sources.extend(ground.attribution());
             }
             replaced.extend(view.profiles);
@@ -3856,7 +3892,7 @@ mod tests {
             let mut profile = Out::default();
             let mut ground = Grond::new(&ctx, &CadDocument::new(), g.referentie).unwrap();
             let at = [100.0, -100.0];
-            draw_profile(&ctx, &g.net, &[0], &mut ground, &opt, Some(at), &mut profile).unwrap();
+            draw_profile(&ctx, &g.net, &[0], &mut ground, None, Some(at), &mut profile).unwrap();
             let pipe_layer = plan.out.layers[0].0.name.clone();
             let old = {
                 let mut doc = drawing.doc.lock().unwrap();
@@ -3871,7 +3907,7 @@ mod tests {
                 }
                 old
             };
-            let result = bijwerken(&opt, Some(g.net.naam.clone()), Wijziging::default(), &|_| {});
+            let result = bijwerken(&opt, Some(g.net.naam.clone()), Wijziging::default(), None, &|_| {});
             let doc = drawing.doc.lock().unwrap();
             assert!(doc.layers.get(&pipe_layer).unwrap().is_locked());
             assert_eq!(result.is_err(), reject_profile, "{result:?}");
@@ -3879,7 +3915,7 @@ mod tests {
             assert_eq!(doc.model_space_entities().count(), old.len());
             let (profile_handles, place) = old_profile(&doc, &g.net.naam);
             assert!(!profile_handles.is_empty());
-            assert_eq!(place.unwrap().0, at);
+            assert_eq!(place.unwrap().at, at);
             let index = drawing.index.lock().unwrap();
             if reject_profile {
                 assert!(index.is_empty());
