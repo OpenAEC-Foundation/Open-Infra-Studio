@@ -2,7 +2,6 @@ use super::{host, Link, Placement};
 use crate::{
     bridge,
     civiel::api::{self, Args},
-    gis::site::Metric,
 };
 use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire};
 use std::collections::BTreeMap;
@@ -38,7 +37,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
         if !(2..=3).contains(&nums.len()) {
             return Err("AT=x,y[,z]".into());
         }
-        p.at = super::metric([nums[0], nums[1], *nums.get(2).unwrap_or(&0.)]);
+        p.at = [nums[0], nums[1], *nums.get(2).unwrap_or(&0.)];
         p.elevation_known = nums.len() == 3;
     }
     p.rotation = a.f64("ROTATION")?.unwrap_or(0.).to_radians();
@@ -70,15 +69,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
         }
     }
     if let Some(path) = a.points("PATH")? {
-        let (s, c) = p.rotation.sin_cos();
-        p.path = path
-            .into_iter()
-            .map(|v| {
-                let v = super::plane_metric(v);
-                let (x, y) = (v[0] - p.at[0], v[1] - p.at[1]);
-                [c * x + s * y, -s * x + c * y]
-            })
-            .collect();
+        p.path = p.local_path(path);
     }
     if let Some(instance) = a.str("CONNECT") {
         p.link = Some(Link {
@@ -102,8 +93,9 @@ fn worker(f: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static
         let _serial = MUTATIONS.lock().unwrap_or_else(|e| e.into_inner());
         bridge::with_command_context(target, site, reply, || match f() {
             Ok(v) => {
+                let redrawn = host::redrawn_notice(&v);
                 api::note("infra", v);
-                bridge::info("Infra-opdracht voltooid");
+                bridge::info(&["Infra-opdracht voltooid".to_string()].into_iter().chain(redrawn).collect::<Vec<_>>().join(". "));
             }
             Err(e) => bridge::error(&e),
         });
@@ -157,11 +149,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
                         .ok_or_else(|| format!("onbekende parameter {key}"))?;
                     values.insert(param.key.clone(), a.f64(key)?.ok_or("waarde")?);
                 }
-                let path = a.points("PATH")?;
-                if values.is_empty() && path.is_none() {
-                    return Err("geen gewijzigde parameters of pad".into());
-                }
-                host::update(instance, values, path)
+                host::update(instance, values, a.points("PATH")?)
             });
         }
         _ => match parse(text) {
@@ -207,7 +195,7 @@ impl Insert {
     fn project(&self, pt: [f64; 3]) -> [f64; 2] {
         let u = bridge::target().map(|t| t.unit_factor).unwrap_or(1.);
         bridge::site()
-            .map(|s| s.metric(s.from_drawing([pt[0], pt[1]], u)).metres())
+            .map(|s| s.from_drawing([pt[0], pt[1]], u))
             .unwrap_or([pt[0] / u, pt[1] / u])
     }
     fn finish(&self) -> CommandStep {
@@ -226,11 +214,7 @@ impl Insert {
             }
             p.at[0] = self.points[0][0];
             p.at[1] = self.points[0][1];
-            p.path = self
-                .points
-                .iter()
-                .map(|v| [v[0] - p.at[0], v[1] - p.at[1]])
-                .collect();
+            p.path = p.local_path(self.points.clone());
         } else {
             p.at[0] = self.points[0][0];
             p.at[1] = self.points[0][1];
@@ -282,7 +266,7 @@ impl InteractiveCommand for Insert {
             .map(|p| {
                 let v = site
                     .as_ref()
-                    .map(|s| s.to_drawing(s.coordinates(Metric::from_metres(*p)), u))
+                    .map(|s| s.to_drawing(*p, u))
                     .unwrap_or([p[0] * u, p[1] * u]);
                 [v[0], v[1], 0.]
             })

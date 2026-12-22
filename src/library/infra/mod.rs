@@ -3,7 +3,6 @@ pub mod connect;
 pub mod geometry;
 pub mod host;
 
-use crate::gis::site::Metric;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -145,28 +144,26 @@ pub struct Placement {
     pub item: String,
 }
 
-pub(crate) fn metric(at: [f64; 3]) -> [f64; 3] {
-    let [x, y] = plane_metric([at[0], at[1]]).metres();
-    [x, y, at[2]]
+pub(crate) fn metres_per_unit() -> f64 {
+    crate::bridge::site().map_or(1., |s| s.drawing_metres_per_unit())
 }
 
-pub(crate) fn plane_metric(coordinates: [f64; 2]) -> Metric {
-    crate::bridge::site().map_or(Metric::from_metres(coordinates), |s| s.metric(coordinates))
-}
-
-pub(crate) fn coordinates(at: [f64; 3]) -> [f64; 3] {
-    let place = Metric::from_metres([at[0], at[1]]);
-    let [x, y] = crate::bridge::site().map_or(place.metres(), |s| s.coordinates(place));
-    [x, y, at[2]]
+pub(crate) fn coordinates(metres: [f64; 3]) -> [f64; 3] {
+    let unit = metres_per_unit();
+    [metres[0] / unit, metres[1] / unit, metres[2]]
 }
 
 impl Placement {
-    pub(crate) fn stored(&self) -> Placement {
-        Placement { at: coordinates(self.at), ..self.clone() }
-    }
-
-    pub(crate) fn from_stored(self) -> Placement {
-        Placement { at: metric(self.at), ..self }
+    pub(crate) fn local_path(&self, coordinates: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+        let unit = metres_per_unit();
+        let (s, c) = self.rotation.sin_cos();
+        coordinates
+            .into_iter()
+            .map(|v| {
+                let (x, y) = ((v[0] - self.at[0]) * unit, (v[1] - self.at[1]) * unit);
+                [c * x + s * y, -s * x + c * y]
+            })
+            .collect()
     }
 }
 

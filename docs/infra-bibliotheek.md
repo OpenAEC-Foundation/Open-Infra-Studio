@@ -62,7 +62,7 @@ GIS_INFRA_PLACE ITEM=straatbaksteen-kf INSTANCE=vak AT=0,20,9 PATH=0,20;8,20;8,2
 GIS_INFRA_PLACE ITEM=opsluitband-150x250 INSTANCE=band CONNECT=vak PORT=edge-0 OWN=in
 ```
 
-Wanneer `PATH` is opgegeven bepaalt dat pad de vorm; `LENGTH`/`WIDTH` wijzigen dan niet het bestaande pad. Wijzig het tracé met `GIS_INFRA_UPDATE INSTANCE=... PATH=x,y;x,y;...` of `infra_update(instance=..., path=[[x,y],...])`, met absolute projectcoördinaten. Aangesloten kinderen worden herberekend. Voor een rechthoek die met lengte/breedte moet meegroeien laat je `PATH` weg. Bij een getekend pad is `SLOPE` wel wijzigbaar. Bij een gekoppelde vlakrand bepaalt de rand de lengte van de band; wijzig daarvoor het bovenliggende vlak.
+Wanneer `PATH` is opgegeven bepaalt dat pad de vorm; `LENGTH`/`WIDTH` wijzigen dan niet het bestaande pad. Wijzig het tracé met `GIS_INFRA_UPDATE INSTANCE=... PATH=x,y;x,y;...` of `infra_update(instance=..., path=[[x,y],...])`, met absolute projectcoördinaten. Aangesloten kinderen worden herberekend. Tekende een eerdere versie het object te klein in een project in voeten, dan tekent `GIS_INFRA_UPDATE` het opnieuw op ware grootte, ook zonder gewijzigde parameter, en meldt dat; aansluiten met `CONNECT` doet hetzelfde. Voor een rechthoek die met lengte/breedte moet meegroeien laat je `PATH` weg. Bij een getekend pad is `SLOPE` wel wijzigbaar. Bij een gekoppelde vlakrand bepaalt de rand de lengte van de band; wijzig daarvoor het bovenliggende vlak.
 
 ## Bronnen, hoogten en hoeveelheden
 
