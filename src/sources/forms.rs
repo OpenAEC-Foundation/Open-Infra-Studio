@@ -1359,6 +1359,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Some(why) = delivery.nothing_here() {
         return Err(Failed { message: format!("{why} {}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
     }
+    if let Some(short) = delivery.short.iter().find(|s| matches!(s, fetch::Short::Failed { error: fetch::Fault::Axes(_) })) {
+        form.questions.push(question("axis_order", short.says(), Vec::new()));
+    }
     if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
@@ -1375,7 +1378,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
             format!("{doubt:.2}"), tr("m, en zo onzeker blijft de ligging.", "m, and the position stays that uncertain.")),
             seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
-    let whole = !delivery.short.iter().any(|s| matches!(s, fetch::Short::Limit { .. }));
+    let whole = delivery.complete;
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
     propose_meaning(&mut d, &kind);
     let Drafted { mut form, described, sample, area, count } = d;

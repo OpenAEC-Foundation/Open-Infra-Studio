@@ -8,7 +8,7 @@ use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::envelope;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, askable, may_be_cut_off, with_one_for_any};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, askable, may_be_cut_off, with_one_for_any};
 use crate::sources::form::{self, AxisOrder, Filter, Op};
 use crate::sources::{gml, meaning};
 use crate::things::kinds::Shape;
@@ -69,7 +69,6 @@ struct Features<'a> {
     counts: bool,
     table: bool,
     settled: bool,
-    undecided: bool,
     own_order: Option<Option<bool>>,
     reach: Option<[f64; 4]>,
     listed: Vec<String>,
@@ -331,6 +330,8 @@ impl Fes {
 
 const JUDGED: u64 = 20;
 
+const WORLD: [f64; 4] = [-180.0, -90.0, 180.0, 90.0];
+
 fn swapped(b: [f64; 4]) -> [f64; 4] {
     [b[1], b[0], b[3], b[2]]
 }
@@ -350,14 +351,19 @@ fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
     read.all(|other| other == first).then_some(first)
 }
 
-fn overlap(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
-    file::meets(Some(a), b).then(|| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
-}
-
 fn reach(server: &Server, layer: Option<[f64; 4]>, code: &str) -> Option<[f64; 4]> {
     let form = server.form.coverage.as_ref().map(|c| c.bbox);
-    let lonlat = layer.zip(form).and_then(|(a, b)| overlap(a, b)).or(form).or(layer)?;
+    let lonlat = layer.zip(form).and_then(|(a, b)| file::overlap(a, b)).or(form).or(layer).or(crs::is_geographic(code).then_some(WORLD))?;
     envelope(lonlat, &Transformer::new("EPSG:4326", code).ok()?).ok()
+}
+
+fn lies_in_its_system(b: [f64; 4], code: &str) -> bool {
+    let centre = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+    Transformer::new(code, "EPSG:4326").and_then(|to_lonlat| to_lonlat.apply(centre)).is_ok_and(|[lon, lat]| crs::reaches(code, lon, lat))
+}
+
+fn order(north_first: bool) -> &'static str {
+    if north_first { "north-east" } else { "east-north" }
 }
 
 impl Features<'_> {
@@ -474,7 +480,7 @@ impl Features<'_> {
             return self.settle_as_stated(bbox);
         }
         let near = widened(bbox);
-        let mirrored = self.reach.is_none_or(|reach| file::meets(Some(swapped(near)), reach));
+        let mirrored = self.reach.is_none_or(|reach| file::meets(Some(swapped(near)), reach)) && lies_in_its_system(swapped(near), &self.answer.code);
         let own = match self.reach.filter(|_| mirrored) {
             Some(reach) => self.own_order(reach)?,
             None => None,
@@ -497,8 +503,7 @@ impl Features<'_> {
             elsewhere |= !turned.is_empty();
             read = in_area(&turned);
             if read.is_some() && mirrored && own.is_none() {
-                self.undecided = true;
-                read = None;
+                return Err(End::Failed(Fault::Axes(self.undecided())));
             }
         }
         if let (None, Err(refused)) = (read, as_declared) {
@@ -506,13 +511,21 @@ impl Features<'_> {
         }
         if read.is_none() {
             self.area_north_first = self.table;
-            if elsewhere && !self.undecided && !self.listed.contains(&self.answer.srs) {
+            if elsewhere && !self.listed.contains(&self.answer.srs) {
                 return Err(End::Failed(Fault::Failed(not_delivered(&self.answer.code, &self.listed))));
             }
         }
         self.answer.north_first = read.or(own).unwrap_or(self.table);
         self.settled = read.is_some();
         Ok(())
+    }
+
+    fn undecided(&self) -> String {
+        let (table, turned) = (order(self.table), order(!self.table));
+        format!("axis_order · {}", tr(
+            "{crs} noemt {table} als asvolgorde, en zo gevraagd geeft de server hier niets. Omgedraaid gevraagd geeft hij wel objecten, maar niet te zien is of ze hier liggen of op de gespiegelde plek. Zoek er één op bij de leverancier. Ligt het hier, zet dan axis_order op {turned}; anders op {table}.",
+            "{crs} names {table} as its axis order, and asked that way the server gives nothing here. Asked the other way round it does give objects, but whether they lie here or at the mirrored place cannot be told. Look one up at the supplier. If it lies here, set axis_order to {turned}; otherwise to {table}."))
+            .replace("{crs}", &self.answer.code).replace("{table}", table).replace("{turned}", turned)
     }
 
     fn settle_as_stated(&mut self, bbox: [f64; 4]) -> Result<(), End> {
@@ -522,7 +535,6 @@ impl Features<'_> {
         let found = self.first(Some(bbox))?;
         match read_north_first(&found, widened(bbox)) {
             Some(answers) if answers != said => {
-                let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
                 return Err(End::Failed(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(answers), self.answer.code))));
             }
             _ => self.settled = true,
@@ -619,7 +631,6 @@ impl Technique for Reader {
             counts: true,
             table,
             settled: false,
-            undecided: false,
             own_order: None,
             reach: reach(server, t.lonlat, &code),
             listed: t.crs.clone(),
@@ -640,16 +651,6 @@ impl Session for Features<'_> {
 
     fn north_first(&self) -> bool {
         self.answer.north_first
-    }
-
-    fn notes(&self) -> Vec<Note> {
-        let crs = self.answer.srs.clone();
-        if self.undecided && !self.settled {
-            return vec![Note::AxesUndecided { crs }];
-        }
-        let (asked_north_first, answered_north_first) = (self.area_north_first, self.answer.north_first);
-        let unlike = self.settled && self.server.form.axis_order == AxisOrder::Auto && names_axis_order(&crs) && (asked_north_first, answered_north_first) != (self.table, self.table);
-        unlike.then_some(Note::AxesUnlikeDeclared { crs, asked_north_first, answered_north_first }).into_iter().collect()
     }
 
     fn filtered_there(&self) -> Vec<&Filter> {

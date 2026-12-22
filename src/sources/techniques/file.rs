@@ -324,7 +324,7 @@ fn layers_called(copy: &Copy, name: &str) -> Result<(Vec<Layer>, String), String
     let (found, said) = layers(copy)?;
     let names: Vec<String> = found.iter().map(|l| l.name.clone()).collect();
     let alone = !matches!(suffix(&copy.about.file).as_deref(), Some("zip" | "gpkg"));
-    let mut called: Vec<Layer> = found.into_iter().filter(|l| alone || l.name == name || pattern(&l.name) == name).collect();
+    let mut called: Vec<Layer> = found.into_iter().filter(|l| alone || (name.is_empty() && names.len() == 1) || l.name == name || pattern(&l.name) == name).collect();
     if !name.contains('#') {
         called.truncate(1);
     }
@@ -385,6 +385,14 @@ fn feature_json(f: Feature) -> Json {
 
 pub(crate) fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
     e.is_some_and(|e| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
+}
+
+pub(super) fn overlap(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+    meets(Some(a), b).then(|| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
+}
+
+pub(super) fn around_both(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
@@ -741,15 +749,26 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     }).collect()
 }
 
-pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<PathBuf>, Fault> {
+pub(super) struct GridFile {
+    pub path: PathBuf,
+    pub ending: String,
+}
+
+fn grid_ending(name: &str) -> Option<String> {
+    suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
+}
+
+pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> {
     let copy = copy(server, url)?;
-    if suffix(&copy.about.file).as_deref() != Some("zip") {
-        return Ok(vec![copy.data()]);
+    let kind = suffix(&copy.about.file).unwrap_or_default();
+    if kind != "zip" {
+        let ending = grid_ending(&copy.about.file).or_else(|| [url, &copy.about.from].into_iter().find_map(|address| grid_ending(&path_of(address)))).unwrap_or(kind);
+        return Ok(vec![GridFile { path: copy.data(), ending }]);
     }
     let root = unpacked(&copy)?;
     let mut members = Vec::new();
     walk(&root, &root, &mut members);
-    let found: Vec<PathBuf> = members.into_iter().filter(|m| suffix(&m.to_string_lossy()).is_some_and(|e| GRIDS.contains(&e.as_str()))).map(|m| root.join(m)).collect();
+    let found: Vec<GridFile> = members.into_iter().filter_map(|m| suffix(&m.to_string_lossy()).filter(|e| GRIDS.contains(&e.as_str())).map(|ending| GridFile { path: root.join(m), ending })).collect();
     if found.is_empty() {
         return Err(format!("{} · {} {}", file_name(url), tr("bevat geen hoogteraster; lezen kunnen we", "holds no height grid; we can read"), GRIDS.join(", ")).into());
     }

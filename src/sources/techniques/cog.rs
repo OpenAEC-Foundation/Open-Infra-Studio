@@ -1,4 +1,4 @@
-use std::collections::{btree_map::Entry, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value as Json;
 
@@ -33,14 +33,15 @@ enum Grid {
 }
 
 impl Grid {
-    fn on_disk(path: &std::path::Path) -> Result<Grid, Fault> {
+    fn on_disk(file: &file::GridFile) -> Result<Grid, Fault> {
+        let path = &file.path;
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         let text = || std::fs::read(path).map(http::decode_text).map_err(|e| Fault::Failed(format!("{name} · {e}")));
-        if name.ends_with(".asc") {
+        if file.ending == "asc" {
             let grid = rasterbestand::read_asc(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?;
             return Ok(Grid::Whole(Raw { at: Lattice { x0: grid.x0, y1: grid.y1, dx: grid.cell, dy: grid.cell, w: grid.w, h: grid.h }, z: grid.z }));
         }
-        if name.ends_with(".xyz") {
+        if file.ending == "xyz" {
             return Ok(Grid::Whole(points_as_grid(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?));
         }
         Ok(Grid::Cog(Box::new(Cog::on_disk(path)?)))
@@ -58,8 +59,7 @@ impl Grid {
     }
 
     fn extent(&self) -> [f64; 4] {
-        let l = self.lattice();
-        [l.x0, l.y1 - l.h as f64 * l.dy, l.x0 + l.w as f64 * l.dx, l.y1]
+        self.lattice().bbox()
     }
 
     fn crs(&self) -> Option<&String> {
@@ -84,7 +84,7 @@ impl Grid {
 fn cut(raw: &Raw, b: [f64; 4]) -> Raw {
     let l = raw.at;
     let span = |from: f64, to: f64, most: usize| {
-        let first = from.floor().max(0.0) as usize;
+        let first = (from.floor().max(0.0) as usize).min(most);
         first..((to.floor() + 1.0).clamp(0.0, most as f64) as usize).max(first)
     };
     let columns = span((b[0] - l.x0) / l.dx, (b[2] - l.x0) / l.dx, l.w);
@@ -375,7 +375,7 @@ impl Files {
             let grids = if is_file(url) {
                 Cog::open(server.caller(), url).map(|cog| vec![Grid::Cog(Box::new(cog))]).map_err(|e| if e.is_missing() { None } else { Some(Fault::from(e)) })
             } else {
-                let kept = file::grids(server, url).and_then(|paths| paths.iter().map(|path| Grid::on_disk(path)).collect());
+                let kept = file::grids(server, url).and_then(|files| files.iter().map(Grid::on_disk).collect());
                 kept.map_err(|e| Some(e).filter(|e| !matches!(e, Fault::Answered { status: 404 | 410, .. })))
             };
             match grids {
@@ -417,7 +417,7 @@ impl Coverage for Files {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
-        let mut elsewhere: std::collections::BTreeMap<String, (Turned, Vec<Raw>)> = Default::default();
+        let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
         for url in self.urls(server, b)? {
             if server.cancelled() {
@@ -429,17 +429,17 @@ impl Coverage for Files {
                 if its.is_none() && sheet.as_ref().is_some_and(|sheet| !file::meets(Some(sheet.extent), grid.extent())) {
                     return Err(Fault::Failed(format!("{url} · {}", tr("dit blad ligt niet waar de index het aanwijst; noem het stelsel van de bladen in sheets.sheet_crs", "this sheet does not lie where the index points; name the system of the sheets in sheets.sheet_crs"))));
                 }
+                if let Some(before) = elsewhere.take_if(|turned| its.as_ref() != Some(&turned.its)) {
+                    pieces.extend(before.back(b, cell)?);
+                }
                 let (into, b, cell) = match its {
                     None => (&mut pieces, b, cell),
                     Some(its) => {
-                        let (turned, into) = match elsewhere.entry(its) {
-                            Entry::Occupied(known) => known.into_mut(),
-                            Entry::Vacant(new) => {
-                                let turned = Turned::between(&own, new.key(), b, cell)?;
-                                new.insert((turned, Vec::new()))
-                            }
+                        let turned = match &mut elsewhere {
+                            Some(going_on) => going_on,
+                            none => none.insert(Turned::between(&own, its, b, cell)?),
                         };
-                        (into, turned.b, turned.cell)
+                        (&mut turned.raws, turned.b, turned.cell)
                     }
                 };
                 let raw = grid.read(b, cell, band, &nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
@@ -448,36 +448,47 @@ impl Coverage for Files {
                 }
             }
         }
-        pieces.extend(elsewhere.into_values().filter(|(_, raws)| !raws.is_empty()).map(|(turned, raws)| turned.back(&raws, b, cell)));
+        if let Some(last) = elsewhere {
+            pieces.extend(last.back(b, cell)?);
+        }
         Ok(pieces)
     }
 }
 
 struct Turned {
+    its: String,
     to_sheet: Transformer,
+    from_sheet: Transformer,
     b: [f64; 4],
     cell: f64,
+    raws: Vec<Raw>,
 }
 
 impl Turned {
-    fn between(own: &str, its: &str, b: [f64; 4], cell: f64) -> Result<Turned, Fault> {
+    fn between(own: &str, its: String, b: [f64; 4], cell: f64) -> Result<Turned, Fault> {
         crs::ensure(own)?;
-        crs::ensure(its)?;
-        let to_sheet = Transformer::new(own, its)?;
+        crs::ensure(&its)?;
+        let (to_sheet, from_sheet) = (Transformer::new(own, &its)?, Transformer::new(&its, own)?);
         let around = envelope(b, &to_sheet)?;
         let [x, y] = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
         let (at, east, north) = (to_sheet.apply([x, y])?, to_sheet.apply([x + cell, y])?, to_sheet.apply([x, y + cell])?);
         let cell = (east[0] - at[0]).hypot(east[1] - at[1]).min((north[0] - at[0]).hypot(north[1] - at[1])) * 1.001;
         let margin = 2.0 * cell;
-        Ok(Turned { to_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell })
+        Ok(Turned { its, to_sheet, from_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell, raws: Vec::new() })
     }
 
-    fn back(&self, raws: &[Raw], b: [f64; 4], cell: f64) -> Raw {
+    fn back(&self, b: [f64; 4], cell: f64) -> Result<Option<Raw>, Fault> {
+        let mut filled = Vec::new();
+        for raw in &self.raws {
+            let [w, s, e, n] = envelope(raw.at.bbox(), &self.from_sheet)?;
+            filled.push([w - cell, s - cell, e + cell, n + cell]);
+        }
+        let Some(b) = filled.into_iter().reduce(file::around_both).and_then(|filled| file::overlap(filled, b)) else { return Ok(None) };
         let (x0, y1) = ((b[0] / cell).floor() * cell, (b[3] / cell).ceil() * cell);
         let at = Lattice { x0, y1, dx: cell, dy: cell, w: ((b[2] - x0) / cell).ceil() as usize, h: ((y1 - b[1]) / cell).ceil() as usize };
         let centre = |i: usize| [x0 + ((i % at.w) as f64 + 0.5) * cell, y1 - ((i / at.w) as f64 + 0.5) * cell];
-        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(raws, x, y, true));
-        Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect() }
+        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(&self.raws, x, y, true));
+        Ok(Some(Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect() }))
     }
 }
 

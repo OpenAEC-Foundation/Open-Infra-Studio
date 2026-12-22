@@ -127,7 +127,8 @@ impl Index {
             self.looked.push(wide);
         }
         let mut found: Vec<&Sheet> = self.sheets.iter().filter(|sheet| meets(Some(sheet.link.extent), b)).collect();
-        found.sort_by(|a, b| b.newest.cmp(&a.newest));
+        let system = |sheet: &Sheet| sheet.link.crs.as_deref().map(crs::normalize).filter(|its| *its != self.crs);
+        found.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| system(a).cmp(&system(b))));
         let mut links: Vec<Link> = Vec::new();
         for sheet in found {
             if !links.iter().any(|link| link.url == sheet.link.url) {
