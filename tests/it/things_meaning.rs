@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde_json::Value as Json;
 
+use open_infra::datum::Datum;
 use open_infra::sources::form::Form;
 use open_infra::sources::meaning::{self, Geometry, Outcome, Thing};
 use open_infra::things::record::{Elevation, Reason, Value};
@@ -59,9 +60,9 @@ fn step_one_sources_give_values_known_from_outside() {
     let building = kinds.get("building").unwrap();
     let tall = one(&buildings, "900101");
     assert!((metres(&tall.properties["roof_height"]) - 125.60).abs() < 0.005, "412.06 ft is 125.60 m");
-    assert_eq!(tall.properties["ground_level"], Value::Elevation(Elevation::new(53.0 * 0.3048, Some(5703))));
+    assert_eq!(tall.properties["ground_level"], Value::Elevation(Elevation::new(53.0 * 0.3048, Some(Datum::known(5703)))));
     let Value::Elevation(roof) = tall.value(building, "roof_level") else { panic!("roof level") };
-    assert!((roof.in_datum(5703).unwrap() - (53.0 + 412.06) * 0.3048).abs() < 1e-9);
+    assert!((roof.in_datum(Datum::known(5703)).unwrap() - (53.0 + 412.06) * 0.3048).abs() < 1e-9);
     assert_eq!(roof.without_reference(), None);
     let flat = one(&buildings, "900303");
     assert_eq!(flat.properties["roof_height"], Value::Unknown(Reason::Sentinel));
@@ -74,7 +75,7 @@ fn step_one_sources_give_values_known_from_outside() {
 
     let sewers = delivered("christchurch-wastewater-pipes", &kinds);
     let plastic = one(&sewers, "66030");
-    assert!(matches!(plastic.properties["invert_start"], Value::Elevation(e) if (e.in_datum(7839).unwrap() - 3.258).abs() < 0.0005));
+    assert!(matches!(plastic.properties["invert_start"], Value::Elevation(e) if (e.in_datum(Datum::known(7839)).unwrap() - 3.258).abs() < 0.0005));
     assert!((metres(&plastic.properties["diameter"]) - 0.150).abs() < 1e-9);
     assert!(plastic.properties.get("inside_diameter").is_none_or(|v| matches!(v, Value::Unknown(_))), "the bore of a relined pipe is not the old pipe's");
     assert_eq!(plastic.properties["flow"], Value::Term("gravity".into()));

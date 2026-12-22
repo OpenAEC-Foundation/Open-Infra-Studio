@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWrit
 use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
+use open_infra::datum::Datum;
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
@@ -60,7 +61,7 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.datum = Some(5709);
+    r.datum = Some(Datum::NAP);
     r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
     r.owner = Some((Uuid::new_v4(), 7));
     r.set("height", Layer::Supplied, Value::Number(6.0));
