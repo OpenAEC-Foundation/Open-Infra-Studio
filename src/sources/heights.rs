@@ -17,6 +17,8 @@ const READS: usize = 3;
 const EARTH: [f32; 2] = [-11_000.0, 9_000.0];
 const SAMPLER_CELLS: f64 = 500.0;
 const PIT_WALL_METRES: f32 = 50.0;
+const PIT_WALL_STEEPNESS: f64 = 10.0;
+const DEEPEST_STREET: f32 = -50.0;
 const MOST_PIT_SHARE: f64 = 0.05;
 
 fn impossible(z: f32) -> bool {
@@ -54,15 +56,24 @@ impl Raw {
         v.is_finite().then_some(f64::from(v))
     }
 
-    fn without_pits(mut self) -> Option<Raw> {
-        let (w, h) = (self.at.w, self.at.h);
+    fn beside(at: Lattice, cell: usize) -> impl Iterator<Item = usize> {
+        let (c, r) = (cell % at.w, cell / at.w);
+        (r.saturating_sub(1)..=(r + 1).min(at.h - 1)).flat_map(move |r| (c.saturating_sub(1)..=(c + 1).min(at.w - 1)).map(move |c| r * at.w + c))
+    }
+
+    fn pits(&self, metres_per_unit: f64) -> Vec<(usize, f32)> {
+        let wall = PIT_WALL_METRES.max((PIT_WALL_STEEPNESS * self.at.dx.max(self.at.dy) * metres_per_unit) as f32);
+        let walled_in = |cell: usize, z: f32| z < DEEPEST_STREET && Raw::beside(self.at, cell).any(|beside| self.z[beside] - z > wall);
+        self.z.iter().copied().enumerate().filter(|&(cell, z)| impossible(z) || walled_in(cell, z)).collect()
+    }
+
+    fn without_pits(mut self, metres_per_unit: f64) -> Option<Raw> {
         let known = self.z.iter().filter(|z| z.is_finite()).count();
-        let mut open: Vec<(usize, f32)> = self.z.iter().copied().enumerate().filter(|(_, z)| impossible(*z)).collect();
+        let mut open = self.pits(metres_per_unit);
         open.iter().for_each(|&(cell, _)| self.z[cell] = f32::NAN);
         let mut removed = open.len();
         while let Some((cell, depth)) = open.pop() {
-            let (c, r) = (cell % w, cell / w);
-            for beside in (r.saturating_sub(1)..=(r + 1).min(h - 1)).flat_map(|r| (c.saturating_sub(1)..=(c + 1).min(w - 1)).map(move |c| r * w + c)) {
+            for beside in Raw::beside(self.at, cell) {
                 let z = self.z[beside];
                 if (z - depth).abs() > PIT_WALL_METRES {
                     self.z[beside] = f32::NAN;
@@ -243,6 +254,7 @@ impl Ground {
     fn read(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
+        let metres_per_unit = crs::metres_per_unit(&self.crs).unwrap_or(f64::INFINITY);
         let mut left = READS;
         loop {
             left -= 1;
@@ -252,9 +264,9 @@ impl Ground {
                     piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
                 }
             }
-            let Some(wrong) = pieces.iter().flat_map(|p| &p.z).copied().find(|z| impossible(*z)) else { return Ok(pieces) };
+            let Some((_, wrong)) = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied()) else { return Ok(pieces) };
             if left == 0 {
-                return pieces.into_iter().map(Raw::without_pits).collect::<Option<_>>().ok_or_else(|| {
+                return pieces.into_iter().map(|p| p.without_pits(metres_per_unit)).collect::<Option<_>>().ok_or_else(|| {
                     format!("{} · {} {wrong} m", self.form.id, tr("de leverancier stuurde steeds een onmogelijke hoogte, zoals", "the supplier kept sending an impossible height, such as"))
                 });
             }
