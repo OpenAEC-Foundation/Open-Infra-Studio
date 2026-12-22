@@ -94,9 +94,18 @@ def latest_host():
     return {'release': release, **host_at(release)}
 
 
+def pinned_host(root):
+    revision = tomllib.loads((root / 'Cargo.toml').read_text())['dependencies']['ocs_plugin_api']['rev']
+    for release in gh('releases?per_page=100'):
+        tag = release['tag_name']
+        if not release['prerelease'] and gh(f'commits/{tag}')['sha'] == revision:
+            return {'release': tag, **host_at(tag)}
+    raise ValueError(f'Cargo.toml: {revision} is not a released host')
+
+
 def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
-    host = latest_host()
+    host = pinned_host(root)
     rustc = host_rustc(host['release'])
     check(root, host['revision'], host['host_lock'], host['api_version'], rustc)
     check_types(root, host_types(host['revision']))

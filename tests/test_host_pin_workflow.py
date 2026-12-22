@@ -72,7 +72,7 @@ class FlowTest(unittest.TestCase):
         self.assertIn("if: failure() && needs.build.outputs.release != ''", issue)
         self.assertIn('gh issue create', issue)
 
-    def test_failed_build_opens_a_draft(self):
+    def test_failed_build_shows_in_the_pull_request(self):
         with tempfile.TemporaryDirectory() as folder:
             root, out = Path(folder) / 'repo', Path(folder) / 'pin'
             (root / 'civiel').mkdir(parents=True)
@@ -91,13 +91,12 @@ class FlowTest(unittest.TestCase):
                 pin.ROOT, pin.run = saved
             result, files = pin.validate(out)
             self.assertEqual(sorted(files), ['Cargo.toml', 'civiel/plugin.toml'])
-            title, body, draft = pin.pr_text(result, 'https://run')
-            self.assertTrue(draft)
-            self.assertIn('so this pull request is a draft', body)
+            title, body = pin.pr_text(result, 'https://run')
             self.assertIn('error[E0308]: mismatched types', body)
             self.assertEqual(title, 'Pin both plugins to Open CAD Studio v2099.1 (API 99), version 2099.2.0')
-            result.update(build=True, tests=True)
-            self.assertFalse(pin.pr_text(result, 'https://run')[2])
+
+    def test_a_person_marks_the_pull_request_ready(self):
+        self.assertIn('--body-file "$RUNNER_TEMP/body.md" --draft\n', job('publish'))
 
 
 class TokenTest(unittest.TestCase):
