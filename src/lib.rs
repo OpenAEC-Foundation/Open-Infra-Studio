@@ -1275,10 +1275,15 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
         Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
         Some(word) if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
-            Ok(0) => bridge::info(lang::tr("In deze tekening staan geen mapnamen van een pc.", "This drawing holds no folder names of a PC.")),
+            Ok(0) => bridge::info(&lang::tr_format!(
+                "Open Infra vond in deze tekening geen mapnamen van geïmporteerde bestanden. {}",
+                "Open Infra found no folder names of imported files in this drawing. {}",
+                linked_files_note(),
+            )),
             Ok(n) => bridge::info(&lang::tr_format!(
-                "De mapnamen zijn weggehaald (imports en tekenbladen: {n}); de bestandsnamen staan er nog. Sla de tekening op.",
-                "The folder names were taken out (imports and sheets: {n}); the file names are still there. Save the drawing.",
+                "De mapnamen van geïmporteerde bestanden zijn weggehaald (plaatsen: {n}); de bestandsnamen staan er nog. {} Sla de tekening op.",
+                "The folder names of imported files were taken out (places: {n}); the file names are still there. {} Save the drawing.",
+                linked_files_note(),
             )),
             Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
         }),
@@ -1293,6 +1298,13 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
             }
         }),
     }
+}
+
+fn linked_files_note() -> &'static str {
+    lang::tr(
+        "Gekoppelde afbeeldingen, puntenwolken en tekeningen houden hun map; anders vindt Open CAD Studio ze niet.",
+        "Linked images, point clouds and drawings keep their folder; without it Open CAD Studio cannot find them.",
+    )
 }
 
 struct ImportPickCmd;
@@ -1325,7 +1337,8 @@ impl InteractiveCommand for ImportPickCmd {
 fn import_list() -> String {
     let all = bridge::ImportRecord::all();
     if all.is_empty() {
-        return lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").into();
+        return std::iter::once(lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").to_owned())
+            .chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
     }
     let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
     for import in &all {

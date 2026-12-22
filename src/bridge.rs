@@ -1945,9 +1945,33 @@ struct LeftBehind {
     handles: String,
 }
 
+impl LeftBehind {
+    fn holds_a_folder(&self) -> bool {
+        self.credits.iter().any(|credit| names_a_folder(credit))
+    }
+
+    fn drop_folders(&mut self) {
+        self.credits = by_file(&self.credits);
+    }
+}
+
+fn by_file(credits: &[String]) -> Vec<String> {
+    let mut named = Vec::new();
+    add_credits(&mut named, credits.iter().map(|credit| without_folder(credit).to_owned()));
+    named
+}
+
 impl OtherCredits {
     fn read() -> Self {
         json_record_read(CREDITS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    }
+
+    fn write(&self) -> Result<(), String> {
+        json_record_write(CREDITS_RECORD, &serde_json::to_string(self).map_err(|e| e.to_string())?)
+    }
+
+    fn holds_a_folder(&self) -> bool {
+        self.noted.iter().any(|credit| names_a_folder(credit)) || self.left_behind.iter().any(LeftBehind::holds_a_folder)
     }
 
     fn change(edit: impl FnOnce(&mut Self)) {
@@ -1957,8 +1981,7 @@ impl OtherCredits {
         if after == before {
             return;
         }
-        let written = serde_json::to_string(&after).map_err(|e| e.to_string()).and_then(|json| json_record_write(CREDITS_RECORD, &json));
-        if let Err(error) = written {
+        if let Err(error) = after.write() {
             push_info(&format!("{} {error}", crate::lang::tr(
                 "Open Infra kon de bronvermelding niet vastleggen; vul haar zelf in op het tekenblad:",
                 "Open Infra could not record the source credit; add it to the drawing sheet yourself:",
@@ -2045,9 +2068,7 @@ pub fn sources() -> Vec<String> {
     if let Err(e) = crate::survey::append_credits(&mut credits) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
-    let mut shown = Vec::new();
-    add_credits(&mut shown, credits.iter().map(|credit| without_folder(credit).to_owned()));
-    shown
+    by_file(&credits)
 }
 
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
@@ -2451,12 +2472,18 @@ fn remove_each(handles: &[Handle]) -> Vec<Handle> {
 
 pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
+    send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
+) -> Result<(), String> {
+    sized_batches(entities.into_iter().map(|entity| (estimated_size(&entity), entity)), send)
+}
+
+fn sized_batches(
+    entities: impl IntoIterator<Item = (usize, EntityType)>,
     mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut chunk = Vec::new();
     let mut bytes = 0;
-    for entity in entities {
-        let size = estimated_size(&entity);
+    for (size, entity) in entities {
         if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() >= 2000) {
             send(std::mem::take(&mut chunk))?;
             bytes = 0;
@@ -2836,45 +2863,22 @@ impl ImportRecord {
     }
 
     fn holds_a_folder(&self) -> bool {
-        self.name() != self.label || self.credits.iter().any(|credit| names_a_folder(credit)) || self.draws_a_folder()
+        self.name() != self.label || self.credits.iter().any(|credit| names_a_folder(credit))
     }
 
-    fn draws_a_folder(&self) -> bool {
-        let looked_at = if self.is_sheet() { usize::MAX } else { 1 };
-        let elements: Vec<(Handle, usize)> = self.elements().into_iter().take(looked_at).map(|(handle, print)| (handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
-        entities_bounded(&elements).is_ok_and(|found| found.iter().flatten().any(|entity| shows_a_folder(entity, self.is_sheet())))
-    }
-
-    fn is_sheet(&self) -> bool {
-        self.source == SHEET_SOURCE
-    }
-
-    fn name_by_file(mut self, label: &str) -> Result<(), String> {
+    fn follow(&mut self, renamed: &HashMap<Handle, Renamed>) {
         let mut elements = self.elements();
-        let sizes: Vec<(Handle, usize)> = elements.iter().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size))).collect();
-        let mut renamed = Vec::new();
-        for ((_, print), entity) in elements.iter_mut().zip(entities_bounded(&sizes)?) {
-            let Some(old) = entity.filter(|entity| shows_a_folder(entity, self.is_sheet())) else { continue };
-            let new = named_by_file(&old, self.is_sheet());
-            if print.is_some_and(|(print, _)| print == geometry_print(&old)) {
-                *print = Some((geometry_print(&new), estimated_size(&new)));
+        for (handle, print) in &mut elements {
+            if let (Some((expected, _)), Some(renamed)) = (*print, renamed.get(handle)) {
+                *print = Some((if expected == renamed.old_print { renamed.print } else { expected }, renamed.size));
             }
-            renamed.push(new);
         }
-        if !renamed.is_empty() {
-            with_layer_writes(label, false, Locks::Open, None, |layers| {
-                layers.unlock(renamed.iter().map(|entity| entity.common().layer.clone()))?;
-                update_in_place(label, renamed)
-            })?;
-        }
-        self.drop_folders();
         self.set_elements(&elements);
-        self.write()
     }
 
     fn drop_folders(&mut self) {
         self.label = self.name();
-        self.credits.iter_mut().for_each(|credit| *credit = without_folder(credit).to_owned());
+        self.credits = by_file(&self.credits);
     }
 
     pub(crate) fn handles(&self) -> Vec<Handle> {
@@ -2934,9 +2938,26 @@ pub(crate) struct Removal {
 }
 
 pub(crate) fn folders_still_inside() -> Option<String> {
-    let old: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(ImportRecord::holds_a_folder).collect();
-    let named = old.iter().map(|import| format!("{} ({})", import.name(), import.id)).collect::<Vec<_>>().join(", ");
-    (!old.is_empty()).then(|| crate::lang::tr_format!(
+    let imports = ImportRecord::all();
+    let first: Vec<(Handle, usize)> = imports.iter().filter_map(|import| import.elements().first().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size)))).collect();
+    let showing: HashSet<Handle> = entities_bounded(&first).unwrap_or_default().into_iter().flatten().filter(shows_a_folder).map(|entity| entity.common().handle).collect();
+    let mut places: Vec<String> = imports.iter()
+        .filter(|import| import.holds_a_folder() || import.handles().first().is_some_and(|handle| showing.contains(handle)))
+        .map(|import| format!("{} ({})", import.name(), import.id))
+        .collect();
+    let mut lines = 0;
+    let _ = visit_query_pages(serde_json::json!({ "type": "TEXT", "layer": format!("*{TITLE_BLOCK}*") }), 10_000, |text| {
+        lines += usize::from(shows_a_folder(&text));
+        Ok(())
+    });
+    if lines > 0 {
+        places.push(crate::lang::tr_format!("bronregels op tekenbladen: {lines}", "source lines on sheets: {lines}"));
+    }
+    if OtherCredits::read().holds_a_folder() {
+        places.push(crate::lang::tr("de bronvermelding", "the source credits").into());
+    }
+    let named = places.join(", ");
+    (!places.is_empty()).then(|| crate::lang::tr_format!(
         "In deze tekening staat nog in welke map op de pc een bestand stond: {named}. GIS_IMPORT_REMOVE MAPPEN haalt alleen die mapnamen weg; de rest van de tekening blijft zoals hij is.",
         "This drawing still says in which folder on the PC a file was: {named}. GIS_IMPORT_REMOVE FOLDERS takes out only those folder names; the rest of the drawing stays as it is.",
     ))
@@ -2945,12 +2966,56 @@ pub(crate) fn folders_still_inside() -> Option<String> {
 pub(crate) fn take_folders_out() -> Result<usize, String> {
     let label = crate::lang::tr("Mapnamen weghalen", "Take out folder names");
     with_import_undo(label, || {
-        let old: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(ImportRecord::holds_a_folder).collect();
-        for import in &old {
-            import.clone().name_by_file(label)?;
+        let unread = || crate::lang::tr("Open CAD Studio gaf de tekening niet; er is niets gewijzigd.", "Open CAD Studio did not give the drawing; nothing was changed.");
+        let reader = document_reader().ok_or_else(unread)?;
+        let written: Vec<&[u8]> = reader.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
+        let marks = [format!("{}=", crate::plannen::SOURCE), crate::plannen::PART.to_owned(), TITLE_BLOCK.to_owned()];
+        let ours = |bytes: &[u8]| marks.iter().any(|mark| bytes.windows(mark.len()).any(|window| window == mark.as_bytes()));
+        let found = printed_where(&written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
+        let renamed = name_by_file(label, found)?;
+        let mut places = renamed.len();
+        for before in ImportRecord::all() {
+            let mut import = before.clone();
+            import.follow(&renamed);
+            import.drop_folders();
+            if import != before {
+                import.write()?;
+                places += usize::from(before.holds_a_folder());
+            }
         }
-        Ok(old.len())
+        let mut credits = OtherCredits::read();
+        if credits.holds_a_folder() {
+            credits.noted = by_file(&credits.noted);
+            credits.left_behind.iter_mut().for_each(LeftBehind::drop_folders);
+            credits.write()?;
+            places += 1;
+        }
+        Ok(places)
     })
+}
+
+struct Renamed {
+    old_print: u64,
+    print: u64,
+    size: usize,
+}
+
+fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, Renamed>, String> {
+    let mut renamed = HashMap::new();
+    if found.is_empty() {
+        return Ok(renamed);
+    }
+    let sized: Vec<(usize, EntityType)> = found.iter().map(|old| {
+        let new = named_by_file(old);
+        let size = bincode::serialized_size(&new).map_or(UNKNOWN_SIZE, |size| size as usize);
+        renamed.insert(old.common().handle, Renamed { old_print: geometry_print(old), print: geometry_print(&new), size });
+        (size, new)
+    }).collect();
+    with_layer_writes(label, false, Locks::Open, None, |layers| {
+        layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
+        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+    })?;
+    Ok(renamed)
 }
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
@@ -2976,6 +3041,14 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
             let left = LeftBehind { credits: import.credits.clone(), handles: listed(removal.changed.iter()) };
             OtherCredits::change(|other| other.left_behind.push(left));
         }
+        let mut credits = OtherCredits::read();
+        let left_before = credits.left_behind.iter().filter(|left| left.holds_a_folder()).flat_map(|left| handles_of(&left.handles));
+        let staying: Vec<(Handle, usize)> = removal.changed.iter().chain(&removal.linked).chain(&removal.refused).copied().chain(left_before).collect::<BTreeSet<_>>().into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+        let renamed = name_by_file(&label, entities_bounded(&staying)?.into_iter().flatten().filter(shows_a_folder).collect())?;
+        if credits.left_behind.iter().any(LeftBehind::holds_a_folder) {
+            credits.left_behind.iter_mut().for_each(LeftBehind::drop_folders);
+            credits.write()?;
+        }
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
@@ -2984,6 +3057,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         } else {
             let mut rest = import.clone();
             rest.set_elements(&left);
+            rest.follow(&renamed);
             rest.write()?;
         }
         Ok(removal)
@@ -3441,8 +3515,6 @@ pub(crate) fn layer_group_name(raw: &str) -> String {
     if name.chars().count() <= GROUP_NAME_LEN { name } else { coded(&name, raw, GROUP_NAME_LEN) }
 }
 
-pub(crate) const SHEET_SOURCE: &str = "Tekenblad";
-
 pub(crate) fn file_name(path: &std::path::Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -3455,34 +3527,36 @@ fn names_a_folder(source: &str) -> bool {
     without_folder(source) != source
 }
 
-fn source_held(value: &XDataValue) -> Option<&str> {
-    match value {
-        XDataValue::String(pair) => pair.strip_prefix(crate::plannen::SOURCE)?.strip_prefix('='),
+const TITLE_BLOCK: &str = "TEKENBLAD_TITELBLOK";
+
+fn source_line(entity: &EntityType) -> Option<&str> {
+    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::Left, TextVerticalAlignment::Middle};
+    match entity {
+        EntityType::Text(text) if text.common.layer.contains(TITLE_BLOCK) && (text.horizontal_alignment, text.vertical_alignment) == (Left, Middle) => Some(&text.value),
         _ => None,
     }
 }
 
-fn shows_a_folder(entity: &EntityType, on_sheet: bool) -> bool {
-    let written = match entity {
-        EntityType::Text(text) if on_sheet => text.value.split(" · ").any(names_a_folder),
-        _ => false,
-    };
-    let held = entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| record.values.iter().filter_map(source_held).any(names_a_folder));
-    written || held
+fn line_by_file(line: &str) -> String {
+    line.split(" · ").map(|source| match without_folder(source) {
+        named if named != source && source.ends_with('…') => "…",
+        named => named,
+    }).collect::<Vec<_>>().join(" · ")
 }
 
-fn named_by_file(entity: &EntityType, on_sheet: bool) -> EntityType {
+fn shows_a_folder(entity: &EntityType) -> bool {
+    source_line(entity).is_some_and(|line| line_by_file(line) != line)
+        || entity.common().extended_data.get_record(XDATA_APP).is_some_and(|record| crate::plannen::sources(&record.values).iter().any(|source| names_a_folder(source)))
+}
+
+fn named_by_file(entity: &EntityType) -> EntityType {
     let mut named = entity.clone();
-    if let (EntityType::Text(text), true) = (&mut named, on_sheet) {
-        text.value = text.value.split(" · ").map(without_folder).collect::<Vec<_>>().join(" · ");
+    let line = source_line(entity).map(line_by_file);
+    if let (EntityType::Text(text), Some(line)) = (&mut named, line) {
+        text.value = line;
     }
     if let Some(mut record) = entity.common().extended_data.get_record(XDATA_APP).cloned() {
         crate::plannen::rename_source(&mut record.values, without_folder);
-        for value in &mut record.values {
-            if let Some(named) = source_held(value).map(|held| format!("{}={}", crate::plannen::SOURCE, without_folder(held))) {
-                *value = XDataValue::String(named);
-            }
-        }
         named.common_mut().extended_data.upsert_record(record);
     }
     named

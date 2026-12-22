@@ -90,7 +90,7 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
     Ok(record)
 }
 
-const PART: &str = "imro_json_";
+pub(crate) const PART: &str = "imro_json_";
 pub(crate) const SOURCE: &str = "imro_bron";
 
 fn in_parts(text: &str) -> Vec<XDataValue> {
@@ -112,17 +112,43 @@ fn in_parts(text: &str) -> Vec<XDataValue> {
     parts
 }
 
-pub(crate) fn rename_source(values: &mut Vec<XDataValue>, rename: fn(&str) -> &str) {
-    let part = |value: &XDataValue| match value {
-        XDataValue::String(pair) => pair.strip_prefix(PART).and_then(|rest| rest.split_once('=')).map(|(_, text)| text.to_owned()),
-        _ => None,
-    };
+fn object_of(values: &[XDataValue]) -> Option<serde_json::Value> {
     let text: String = values.iter().filter_map(part).collect();
-    let Ok(mut object) = serde_json::from_str::<serde_json::Value>(&text) else { return };
-    let Some(named) = object["source"].as_str().map(|source| rename(source).to_owned()) else { return };
-    object["source"] = named.into();
-    values.retain(|value| part(value).is_none());
-    values.extend(in_parts(&object.to_string()));
+    serde_json::from_str(&text).ok()
+}
+
+fn part(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => Some(pair.strip_prefix(PART)?.split_once('=')?.1),
+        _ => None,
+    }
+}
+
+fn held(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => pair.strip_prefix(SOURCE)?.strip_prefix('='),
+        _ => None,
+    }
+}
+
+pub(crate) fn sources(values: &[XDataValue]) -> Vec<String> {
+    let whole = object_of(values).and_then(|object| object["source"].as_str().map(str::to_owned));
+    values.iter().filter_map(held).map(str::to_owned).chain(whole).collect()
+}
+
+pub(crate) fn rename_source(values: &mut Vec<XDataValue>, rename: fn(&str) -> &str) {
+    let object = object_of(values);
+    let whole = object.as_ref().and_then(|object| object["source"].as_str()).map(|source| rename(source).to_owned());
+    for value in values.iter_mut() {
+        if let Some(named) = held(value).map(|source| format!("{SOURCE}={}", whole.as_deref().unwrap_or_else(|| rename(source)))) {
+            *value = XDataValue::String(named);
+        }
+    }
+    if let (Some(mut object), Some(whole)) = (object, whole) {
+        object["source"] = whole.into();
+        values.retain(|value| part(value).is_none());
+        values.extend(in_parts(&object.to_string()));
+    }
 }
 
 fn styled(

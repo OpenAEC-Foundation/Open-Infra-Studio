@@ -565,7 +565,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::append_entities(label, Some(bridge::SHEET_SOURCE), entities, &[]).map(|handles| handles.len())
+        bridge::append_entities(label, Some("Tekenblad"), entities, &[]).map(|handles| handles.len())
     })?;
     let mut msg = if shown < total {
         format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", opt.scale)
