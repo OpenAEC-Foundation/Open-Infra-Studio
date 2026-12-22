@@ -570,7 +570,7 @@ fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut
         move |n: usize| -> Result<Vec<Sample>, String> {
             let reader = reader.as_mut().map_err(|e| e.clone())?;
             reader.seek(n as u64 * block).map_err(|e| e.to_string())?;
-            Ok((0..block).map_while(|_| reader.read_point().transpose()).flatten().map(|p| las_sample(p, height_unit)).collect())
+            (0..block).map_while(|_| reader.read_point().transpose()).map(|p| p.map(|p| las_sample(p, height_unit)).map_err(|e| e.to_string())).collect()
         }
     };
     cores::in_order(total.div_ceil(block) as usize, cores::count(), worker, |samples: Result<Vec<Sample>, String>| match samples {
@@ -623,10 +623,15 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
             read_nodes(index, &nodes, area.as_ref(), height_unit, cores::count(), || part_of_file(path), each).map_err(|e| format!("{name}: {e}"))?;
             return Ok(pass);
         }
+        let damaged = |e: String| crate::lang::tr_format!("{name}: het bestand is beschadigd of niet compleet ({e})", "{name}: the file is damaged or incomplete ({e})");
         match separate_block(&mut reader) {
-            Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(|e| format!("{name}: {e}"))?,
+            Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(damaged)?,
             None => {
-                reader.points().flatten().all(|p| each(las_sample(p, height_unit)));
+                for point in reader.points() {
+                    if !each(las_sample(point.map_err(|e| damaged(e.to_string()))?, height_unit)) {
+                        break;
+                    }
+                }
             }
         }
         return Ok(pass);
@@ -1187,6 +1192,36 @@ mod tests {
         let ply = collect(&data.join("brug.ply"));
         assert_eq!(ply.len(), 20_648);
         assert!(ply.iter().all(|s| s.xyz[2] >= 0.0 && s.xyz[2] <= 4.6 + 1e-9));
+    }
+
+    #[test]
+    fn a_compressed_grid_keeps_every_point_in_its_place() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/puntenwolk");
+        let place = |i: usize, side: usize| {
+            let (column, row) = ((i % side) as f64, (i / side) as f64);
+            [150_000.0 + column, 440_000.0 + row, 0.25 * column - 0.5 * row]
+        };
+        let laz: Vec<[f64; 3]> = collect(&data.join("raster-twee-blokken.laz")).iter().map(|s| s.xyz).collect();
+        assert_eq!(laz, (0..224 * 224).map(|i| place(i, 224)).collect::<Vec<_>>());
+
+        let copc = data.join("raster.copc.laz");
+        assert!(is_copc(&copc));
+        let read = |area: Option<[f64; 4]>, spacing: f64| {
+            let mut found = Vec::new();
+            stream_file(&copc, area, spacing, &|_| {}, &mut |s| {
+                found.push(s.xyz);
+                true
+            })
+            .unwrap();
+            found.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+            found
+        };
+        let all: Vec<[f64; 3]> = (0..64 * 64).map(|i| place(i, 64)).collect();
+        let inside = |p: &&[f64; 3]| (150_010.0..=150_020.0).contains(&p[0]) && (440_030.0..=440_035.0).contains(&p[1]);
+        assert_eq!(read(None, 0.0), all);
+        assert_eq!(read(Some([150_010.0, 440_030.0, 150_020.0, 440_035.0]), 0.0), all.iter().filter(inside).copied().collect::<Vec<_>>());
+        let coarse = read(None, 1000.0);
+        assert!(!coarse.is_empty() && coarse.len() < all.len() && coarse.iter().all(|p| all.contains(p)));
     }
 
     #[test]
