@@ -193,7 +193,7 @@ fn answer(outcome: Result<(Json, String), String>) {
     }
 }
 
-fn yes(a: &Args, key: &str) -> bool {
+pub(crate) fn yes(a: &Args, key: &str) -> bool {
     a.str(key).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"))
 }
 

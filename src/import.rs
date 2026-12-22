@@ -119,10 +119,12 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let name = form.lasting_name().to_owned();
     let span = images.iter().fold(first.bbox, |b, i| [b[0].min(i.bbox[0]), b[1].min(i.bbox[1]), b[2].max(i.bbox[2]), b[3].max(i.bbox[3])]);
     let pixel = ((first.bbox[2] - first.bbox[0]) / f64::from(first.px[0])).max(site.height / 800.0);
+    let legend_rows: u32 = legends.iter().map(|(_, px)| px[1]).sum();
+    let legend_pixel = pixel.min((span[3] - span[1]) / f64::from(legend_rows.max(1)));
     let gap = (span[2] - span[0]) * 0.02;
     let mut top = span[3];
     let legend_images: Vec<raster::PlacedImage> = legends.iter().map(|(path, px)| {
-        let bbox = [span[2] + gap, top - f64::from(px[1]) * pixel, span[2] + gap + f64::from(px[0]) * pixel, top];
+        let bbox = [span[2] + gap, top - f64::from(px[1]) * legend_pixel, span[2] + gap + f64::from(px[0]) * legend_pixel, top];
         top = bbox[1] - gap;
         raster::PlacedImage { path: path.clone(), bbox, px: *px }
     }).collect();

@@ -6,7 +6,7 @@ use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
 use crate::lang::tr;
 use crate::sources::fetch::{Area, Fault, Server};
-use crate::sources::form::{Delivery, Form};
+use crate::sources::form::{Delivery, Form, Subject};
 use crate::sources::techniques;
 
 pub struct Asked<'a> {
@@ -158,10 +158,11 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             Some(f) => f.parse::<u8>().ok().filter(|f| *f <= 90).ok_or_else(|| format!("FADE={f}: {}", tr("0 tot 90 procent", "0 to 90 percent")))?,
             None => 0,
         };
+        let legend = crate::things::yes(a, "LEGEND") && form.subject != Some(Subject::Aerial);
         let within = site.cut_to(crate::things::area(a, &site)?.within(&site.crs)?)?;
-        Ok((form, within, resolution, fade, a.str("KEY").map(str::to_owned)))
+        Ok((form, within, resolution, fade, legend, a.str("KEY").map(str::to_owned)))
     })();
-    let (form, within, resolution, fade, key) = match asked {
+    let (form, within, resolution, fade, legend, key) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
@@ -184,7 +185,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
                 if !chosen {
                     pictured.notes.retain(|note| *note != Note::TileLimit);
                 }
-                let legends = legends(server.caller(), &pictured.legends, &out_dir);
+                let legends = if legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
                 let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
                 crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
                 Ok(std::iter::once(says).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
