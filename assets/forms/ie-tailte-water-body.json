@@ -1,0 +1,123 @@
+{
+  "attribution": "© Tailte Éireann, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-ie",
+    "checked": "2026-12-22T18:57:10.457866733+01:00",
+    "digest": "a730e4145cb9d891",
+    "expect": {
+      "values": [
+        {
+          "equals": "716044.697 734440.311000001",
+          "id": "daed5ba2-c8bc-4126-9364-f4df0be5577e",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "715360.413 734199.987",
+          "id": "559076a7-3e2f-4945-ac04-451522959b72",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "7 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        715600,
+        734000,
+        716200,
+        734600
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "countries": [
+    "IE"
+  ],
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ie-tailte-water-body",
+  "label": {
+    "nl": "Rivieren, meren en sloten als vlak (Ierland)"
+  },
+  "layers": [
+    {
+      "name": "6"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GUID",
+        "says": "GUID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Water objects describe all water bodies currently captured by Tailte Éireann."
+      },
+      "status": {
+        "at": "layer",
+        "says": "Water objects describe all water bodies currently captured by Tailte Éireann."
+      }
+    },
+    "identifier": [
+      "GUID"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Rivers, lakes and drains as areas (Ireland)"
+  },
+  "provider": "Tailte Éireann",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/5413bb80f2ec4e0db21ddcf2d8eb5348?f=json",
+        "says": "Tailte Éireann content published as open data is licenced under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/5413bb80f2ec4e0db21ddcf2d8eb5348?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Water/FeatureServer"
+}

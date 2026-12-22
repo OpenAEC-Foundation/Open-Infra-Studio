@@ -835,6 +835,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "codepage"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdff162541cd8b79de82e2edcc7eff3a8c2a6dc3d75152636028f96d93de3b26"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1027,6 +1036,8 @@ checksum = "abde818b4b82df61e01348c2b4610c221bcecb97cb7f567da086edf295d8d126"
 dependencies = [
  "bufrw",
  "byteorder",
+ "codepage",
+ "encoding_rs",
  "time",
 ]
 
@@ -3021,6 +3032,7 @@ dependencies = [
  "lerc-rs",
  "nlcspp",
  "ocs_plugin_api",
+ "oem_cp",
  "pdf-extract",
  "pointcloud-core",
  "proj4rs",

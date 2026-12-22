@@ -1,0 +1,137 @@
+{
+  "attribution": "City of Boston, Fire Hydrants (PDDL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na10",
+    "checked": "2026-12-22T20:33:56.639635668+01:00",
+    "digest": "52c27833b489db25",
+    "expect": {
+      "count": [
+        44,
+        44
+      ],
+      "values": [
+        {
+          "equals": "772029.874 2952751.121",
+          "id": "23JH74",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "771321.942 2954069.037",
+          "id": "23JH102",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "772203.715 2953363.377",
+          "id": "23JH120",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "771918.577 2953068.023",
+          "id": "23JH114",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "44 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        771300,
+        2952700,
+        772900,
+        2954500
+      ],
+      "crs": "EPSG:2249"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -71.2,
+      42.22,
+      -70.98,
+      42.41
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-boston-hydrant",
+  "label": {
+    "en": "Fire hydrants (Boston)",
+    "nl": "Brandkranen (Boston)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field facility_i",
+        "says": "facility_i"
+      },
+      "kind": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=fire-hydrants",
+        "says": "City of Boston fire hydrants. Maintained and updated by Boston Water and Sewer Commission (BWSC)."
+      }
+    },
+    "identifier": [
+      "facility_i"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "owner_code",
+      "hydrant_mo"
+    ],
+    "kind": "hydrant",
+    "position": null
+  },
+  "name": {
+    "en": "Fire hydrants, January 2019, Boston"
+  },
+  "provider": "City of Boston; Boston Water and Sewer Commission",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=fire-hydrants",
+        "says": "Open Data Commons Public Domain Dedication and License (PDDL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "Recipients may use this work commercially"
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.boston.gov/api/3/action/package_show?id=fire-hydrants",
+      "https://opendatacommons.org/licenses/pddl/1-0/"
+    ]
+  },
+  "url": "https://gisportal.boston.gov/arcgis/rest/services/PublicSafety/OpenData/MapServer"
+}

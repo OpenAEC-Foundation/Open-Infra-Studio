@@ -51,8 +51,9 @@ lerc-rs = "0.8"
 # laz 0.12, which pointcloud-core needs (fixed upstream, not yet released).
 copc-rs = { git = "https://github.com/pka/copc-rs", rev = "1cff2a6be1f4d9a421610c22268af2a920cee1c8" }
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
-shapefile = "0.9"
+shapefile = { version = "0.9", features = ["encoding_rs"] }
 encoding_rs = "0.8"
+oem_cp = "2.1"
 unicode-width = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

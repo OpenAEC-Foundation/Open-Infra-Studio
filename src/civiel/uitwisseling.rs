@@ -472,7 +472,7 @@ pub fn gather_from(
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
     if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
-        model.height_references.unspecified();
+        model.height_references.add(super::heights::HeightReference::as_ground());
     }
 
     Ok(model)

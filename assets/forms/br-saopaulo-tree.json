@@ -1,0 +1,131 @@
+{
+  "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:36:26.515333923+01:00",
+    "digest": "358dd0aee2f30667",
+    "expect": {
+      "count": [
+        184,
+        277
+      ],
+      "values": [
+        {
+          "equals": "332410.844 7391971.317",
+          "id": "231872",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "332420.571 7391915.605",
+          "id": "234570",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "212 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        332150.0,
+        7391850.0,
+        332550.0,
+        7392250.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -46.8269,
+      -24.0086,
+      -46.3626,
+      -23.3564
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-saopaulo-tree",
+  "label": {
+    "en": "Street trees (São Paulo)",
+    "nl": "Straatbomen (São Paulo)"
+  },
+  "layers": [
+    {
+      "name": "geoportal:arvore"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cd_identificador",
+        "says": "cd_identificador"
+      },
+      "kind": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=6c4db956-6522-4630-bbb1-631bc3def5ea&elementSetName=full",
+        "says": "Indivíduos arbóreos localizados no sistema viário do Município de São Paulo"
+      },
+      "status": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=6c4db956-6522-4630-bbb1-631bc3def5ea&elementSetName=full",
+        "says": "Indivíduos arbóreos localizados no sistema viário do Município de São Paulo"
+      }
+    },
+    "identifier": [
+      "cd_identificador"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street trees, São Paulo",
+    "pt": "Arborização viária, São Paulo"
+  },
+  "provider": "Prefeitura do Município de São Paulo, GeoSampa",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      },
+      "public_sample": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=6c4db956-6522-4630-bbb1-631bc3def5ea&elementSetName=full",
+      "https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+      "https://creativecommons.org/licenses/by-sa/4.0/"
+    ]
+  },
+  "url": "http://wms.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wfs?SERVICE=WFS"
+}
