@@ -1,4 +1,3 @@
-#![cfg_attr(not(feature = "plugin"), allow(dead_code))]
 
 pub mod agent;
 pub mod bridge;
@@ -42,6 +41,8 @@ pub mod ui;
 pub mod sources;
 pub(crate) mod memory;
 mod panel;
+
+pub use ocs_plugin_api;
 
 use std::sync::OnceLock;
 
@@ -599,7 +600,7 @@ pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     format!("{} {msg}", lang::tr("interne fout:", "internal error:"))
 }
 
-struct OpenInfra;
+pub struct OpenInfra;
 
 fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     if require_site(host).is_none() {
@@ -1701,38 +1702,6 @@ impl OpenInfra {
             },
         }
         true
-    }
-}
-
-#[cfg(all(feature = "plugin", not(target_os = "macos")))]
-ocs_plugin_api::export_plugin!(OpenInfra);
-
-#[cfg(all(feature = "plugin", target_os = "macos"))]
-mod macos_plugin {
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_api_version() -> u32 {
-        ocs_plugin_api::API_VERSION
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_run(socket: *const std::os::raw::c_char) -> i32 {
-        if socket.is_null() {
-            return 2;
-        }
-        let socket = unsafe { std::ffi::CStr::from_ptr(socket) }.to_string_lossy().into_owned();
-        match std::panic::catch_unwind(|| crate::ui::run_macos_plugin(socket)) {
-            Ok(Ok(())) => 0,
-            Ok(Err(e)) => {
-                eprintln!("[plugin] {e}");
-                1
-            }
-            Err(_) => 2,
-        }
-    }
-
-    #[no_mangle]
-    pub extern "C" fn ocs_plugin_register() -> *mut Box<dyn ocs_plugin_api::host::BuiltinPlugin> {
-        Box::into_raw(Box::new(Box::new(super::OpenInfra)))
     }
 }
 

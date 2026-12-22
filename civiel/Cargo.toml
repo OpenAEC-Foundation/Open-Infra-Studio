@@ -13,8 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # Same released host API as GIS; API 81 checks the codec wire schema.
 ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "a9f1cba740f1cf0665d356f4d4ab710a8258600b", features = ["host"] }
-# The engine, without the GIS plugin's entry points.
-open-infra = { path = "..", default-features = false }
+open-infra = { path = ".." }
 serde_json = "1"
 
 [features]

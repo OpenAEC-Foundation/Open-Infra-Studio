@@ -7,10 +7,10 @@ naar `cargo build` en de exitcode van Cargo blijft de exitcode van het script.
 Dezelfde cachekeuze geldt ook voor builds met `--release`.
 
 ```sh
-./scripts/build.sh --locked -p open-infra
+./scripts/build.sh --locked -p open-infra-gis
 ./scripts/build.sh --locked -p open-infra-civiel
-RUSTC_WRAPPER= ./scripts/build.sh --locked -p open-infra
-./scripts/build.sh --release -p open-infra
+RUSTC_WRAPPER= ./scripts/build.sh --locked -p open-infra-gis
+./scripts/build.sh --release -p open-infra-gis
 RUSTC_WRAPPER= ./scripts/build.sh --release
 ```
 
