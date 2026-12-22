@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
+use crate::lang::tr;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +27,8 @@ pub struct Site {
     pub crs_frame: String,
     pub origin_e: f64,
     pub origin_n: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub origin_given: bool,
     pub width: f64,
     pub height: f64,
     pub absolute: bool,
@@ -51,6 +54,7 @@ impl Default for Site {
             crs_frame: String::new(),
             origin_e: 0.0,
             origin_n: 0.0,
+            origin_given: false,
             width: 500.0,
             height: 500.0,
             absolute: true,
@@ -93,11 +97,29 @@ impl Site {
         self.crs_frame = crs::known_frame(&self.crs).unwrap_or_default();
         self.origin_e = (e * 1000.0).round() / 1000.0;
         self.origin_n = (n * 1000.0).round() / 1000.0;
+        self.origin_given = false;
         Ok(())
     }
 
+    pub fn position_caution(&self) -> Option<String> {
+        let reason = match crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n])? {
+            crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
+            crs::ShiftLeftOut::GridMissing => tr("het correctiegrid ontbrak. Maak verbinding met internet en kies het stelsel opnieuw", "the correction grid was missing. Connect to the internet and choose the CRS again"),
+        };
+        Some(format!("{} {} {}: {reason}. {}",
+            tr("Het verschil tussen WGS 84 en", "The shift between WGS 84 and"), self.crs, tr("is niet verrekend", "is not applied"),
+            tr("Hoe ver de ligging daardoor afwijkt is onbekend; bij een ouder landelijk stelsel kan dat honderden meters zijn. Controleer het basispunt.",
+               "How far off the position is as a result is unknown; with an older national system it can be hundreds of metres. Check the origin.")))
+    }
+
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {
-        let mut next = Site { crs: code.to_string(), ..self.clone() };
+        let code = crs::ensure(code)?.code;
+        let mut next = self.clone();
+        if self.origin_given && next.set_origin(self.origin_e, self.origin_n).is_ok() && code == self.crs {
+            *self = next;
+            return Ok(());
+        }
+        next.crs = code;
         next.reproject_origin()?;
         if self.crs_unit_in_metres() != next.crs_unit_in_metres() {
             let [width, height] = self.size_in_metres();
@@ -118,6 +140,7 @@ impl Site {
         let [lon, lat] = crs::transform(&self.crs, "EPSG:4326", [e, n])?;
         self.origin_e = e;
         self.origin_n = n;
+        self.origin_given = true;
         self.lon = lon;
         self.lat = lat;
         Ok(())

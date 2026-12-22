@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod citygml;
 pub mod cityjson;
 pub mod crs;
+pub(crate) mod downloads;
 pub mod files;
 pub mod foto;
 pub mod geocode;

@@ -2109,8 +2109,7 @@ def survey_frames(root, online=False):
         geocentric["openinfra"]["crs"] = "EPSG:4978"
         (root / "pier-geocentric.geojson").write_text(json.dumps(geocentric))
         with drawing(root) as (send, run):
-            run("GIS_SITE 0 0 100 100 EPSG:4978", "site", warned=True)
-            assert reply("site")["data"]["projectlocatie"]["crs"] == "EPSG:4978", reply("site")
+            run(f"GIS_SITE {lon} {lat} 200 200 EPSG:3857 Pier", "site")
             refused(send, run, f'GIS_FILE_IMPORT "{root}/pier-geocentric.geojson"', "piergeocentric", "EPSG:4978", "X, Y, Z")
     print("Survey points landed within a millimetre of NSGI's and PROJ's values, or were refused with the missing transformation.")
 

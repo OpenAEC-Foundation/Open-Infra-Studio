@@ -97,6 +97,13 @@ impl PluginRequestSender for Drawing {
                 self.linetypes.lock().unwrap().push((name, pattern));
                 PluginResponse::TableResult(Ok(Handle::from(1001u64)))
             }
+            PluginRequest::TableOperation { operation: TableOperation::LayerRename { from, to } } if from == to => {
+                PluginResponse::TableResult(Err(if self.has_layer(&from) {
+                    "the new layer name is the same as the current one".into()
+                } else {
+                    format!("layer {from:?} does not exist")
+                }))
+            }
             PluginRequest::BeginUndoGroup { label } => {
                 *self.group.lock().unwrap() = true;
                 self.undo.lock().unwrap().push(label);

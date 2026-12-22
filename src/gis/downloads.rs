@@ -1,0 +1,49 @@
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex, PoisonError};
+
+pub(crate) const CONNECTIONS: usize = 6;
+
+pub(crate) fn side_by_side<Job: Send, Answer: Send, Error>(
+    connections: usize,
+    first: Vec<Job>,
+    fetch: impl Fn(&Job) -> Answer + Sync,
+    mut settle: impl FnMut(Job, Answer) -> Result<Vec<Job>, Error>,
+) -> Result<(), Error> {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let queue = Mutex::new(queue);
+    let abandoned = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let jobs = jobs;
+        let (answers, answered) = mpsc::sync_channel(connections);
+        for _ in 0..connections {
+            let (answers, queue, fetch, abandoned) = (answers.clone(), &queue, &fetch, &abandoned);
+            scope.spawn(move || loop {
+                let next = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                let Some(job) = next.ok().filter(|_| !abandoned.load(Ordering::Relaxed)) else { break };
+                let answer = catch_unwind(AssertUnwindSafe(|| fetch(&job)));
+                if answers.send((job, answer)).is_err() {
+                    break;
+                }
+            });
+        }
+        let mut open = 0;
+        let mut follow_ups = first;
+        loop {
+            for job in follow_ups {
+                open += 1;
+                let _ = jobs.send(job);
+            }
+            if open == 0 {
+                return Ok(());
+            }
+            let Ok((job, answer)) = answered.recv() else { return Ok(()) };
+            open -= 1;
+            let settled = answer.map(|answer| settle(job, answer));
+            if !matches!(settled, Ok(Ok(_))) {
+                abandoned.store(true, Ordering::Relaxed);
+            }
+            follow_ups = settled.unwrap_or_else(|panic| resume_unwind(panic))?;
+        }
+    })
+}

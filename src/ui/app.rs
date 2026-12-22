@@ -1916,6 +1916,12 @@ impl App {
                 });
                 ui.end_row();
 
+                if let Some(caution) = self.draft.position_caution() {
+                    ui.label("");
+                    ui.colored_label(WARN, caution);
+                    ui.end_row();
+                }
+
                 ui.label(tr("Breedtegraad / lengtegraad", "Latitude / longitude"));
                 ui.horizontal(|ui| {
                     let (mut lat, mut lon) = (self.draft.lat, self.draft.lon);
@@ -2085,7 +2091,7 @@ impl App {
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
         let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, ..self.draft.clone() };
+        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
         match next.use_crs(&code) {
             Ok(()) => self.draft = next,
             Err(e) => self.err(e),
@@ -2493,12 +2499,17 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
-                Ok(info) => {
-                    if let Ok(q) = crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
-                        self.coords.xy = q;
-                    }
+                Ok(info) if crs::is_geographic(&self.coords.crs) && self.coords.xy.iter().all(|v| v.is_finite()) && !crs::within_degrees(&self.coords.crs, self.coords.xy) => {
+                    self.ok(tr_format!("De getallen zijn geen lengte- en breedtegraad in {}. Ze blijven staan en gelden nu in {}.", "The numbers are not a longitude and latitude in {}. They stay as typed and now count in {}.", self.coords.crs, info.code));
                     self.coords.crs = info.code;
                 }
+                Ok(info) => match crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
+                    Ok(q) => {
+                        self.coords.xy = q;
+                        self.coords.crs = info.code;
+                    }
+                    Err(e) => self.err(e),
+                },
                 Err(e) => self.err(e),
             }
         }

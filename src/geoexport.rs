@@ -892,7 +892,8 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
     let tmp = path.with_extension("gpkg.tmp");
     let _ = std::fs::remove_file(&tmp);
     {
-        let db = rusqlite::Connection::open(&tmp).map_err(err)?;
+        let mut file = rusqlite::Connection::open(&tmp).map_err(err)?;
+        let db = file.transaction().map_err(err)?;
         db.execute_batch(
             "PRAGMA application_id = 1196444487; PRAGMA user_version = 10300;
              CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL, srs_id INTEGER PRIMARY KEY, organization TEXT NOT NULL, organization_coordsys_id INTEGER NOT NULL, definition TEXT NOT NULL, description TEXT);
@@ -974,6 +975,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
         )
         .map_err(err)?;
         db.execute("INSERT INTO gpkg_metadata_reference (reference_scope, md_file_id) VALUES ('geopackage', 1)", []).map_err(err)?;
+        db.commit().map_err(err)?;
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
