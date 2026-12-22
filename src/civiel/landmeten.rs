@@ -600,7 +600,7 @@ impl CodeTable {
     }
 
     pub fn user_path() -> std::path::PathBuf {
-        crate::gis::servers::config_dir().join("landmeten").join("codes.json")
+        crate::settings::path().with_file_name("landmeten").join("codes.json")
     }
 
     pub fn load(path: Option<&std::path::Path>) -> Result<CodeTable, String> {
@@ -1093,7 +1093,7 @@ fn apply_codes_from(
             Vec::new()
         };
         let mut index = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
-        let replaced = if replace { crate::bridge::remove_recorded(&label, &old) } else { Ok(crate::bridge::Replaced::default()) };
+        let replaced = if replace { crate::bridge::remove_recorded(&label, &old, &index) } else { Ok(crate::bridge::Replaced::default()) };
         match &replaced {
             Ok(replaced) => index.extend(&replaced.kept),
             Err(_) => index.extend(&old),

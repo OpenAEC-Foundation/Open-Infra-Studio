@@ -2722,6 +2722,8 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     Ok(erased)
 }
 
+const UNKNOWN_SIZE: usize = 20_000;
+
 #[derive(Debug, Default)]
 pub(crate) struct Replaced {
     pub(crate) removed: usize,
@@ -2729,7 +2731,7 @@ pub(crate) struct Replaced {
     pub(crate) kept: Vec<Handle>,
 }
 
-pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replaced, String> {
+pub(crate) fn remove_recorded(label: &str, handles: &[Handle], redrawn: &[Handle]) -> Result<Replaced, String> {
     with_import_undo(label, || {
         let wanted: HashSet<Handle> = handles.iter().copied().collect();
         let imports = ImportRecord::all();
@@ -2743,12 +2745,16 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle]) -> Result<Replace
         }
         let mut seen = HashSet::new();
         let unique: Vec<Handle> = handles.iter().copied().filter(|handle| seen.insert(*handle)).collect();
-        let older: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, 20_000)).collect();
-        let now = entities_bounded(&older)?;
-        for ((handle, _), entity) in older.iter().zip(now) {
-            if let Some(entity) = entity {
-                let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
-                prints.insert(*handle, Some((geometry_print(&entity), size)));
+        let unrecorded: Vec<(Handle, usize)> = unique.iter().filter(|handle| !prints.contains_key(handle)).map(|handle| (*handle, UNKNOWN_SIZE)).collect();
+        if !unrecorded.is_empty() {
+            let redrawn: Vec<(Handle, usize)> = redrawn.iter().map(|handle| (*handle, UNKNOWN_SIZE)).collect();
+            let as_drawn: HashSet<u64> = entities_bounded(&redrawn)?.iter().flatten().map(geometry_print).collect();
+            for ((handle, _), entity) in unrecorded.iter().zip(entities_bounded(&unrecorded)?) {
+                if let Some(entity) = entity {
+                    let size = bincode::serialized_size(&entity).map_or(0, |size| size as usize);
+                    let print = geometry_print(&entity);
+                    prints.insert(*handle, as_drawn.contains(&print).then_some((print, size)));
+                }
             }
         }
         let elements: Vec<(Handle, Option<(u64, usize)>)> = unique.iter().filter_map(|handle| Some((*handle, *prints.get(handle)?))).collect();
