@@ -1773,6 +1773,10 @@ pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
     Transformer::new(from, to)?.apply(p)
 }
 
+pub fn datum_shift_unknown(from: &str, to: &str) -> bool {
+    best(from, to) == Some(Accuracy::Unknown) && Transformer::build(from, to).is_ok_and(|t| t.paths.is_empty())
+}
+
 pub fn best(from: &str, to: &str) -> Option<Accuracy> {
     static BEST: OnceLock<Mutex<HashMap<(String, String), Option<Accuracy>>>> = OnceLock::new();
     let key = (normalize(from), normalize(to));

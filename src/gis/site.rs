@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
+use crate::lang::tr;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +95,13 @@ impl Site {
         self.origin_e = (e * 1000.0).round() / 1000.0;
         self.origin_n = (n * 1000.0).round() / 1000.0;
         Ok(())
+    }
+
+    pub fn position_caution(&self) -> Option<String> {
+        crs::datum_shift_unknown("EPSG:4326", &self.crs).then(|| format!("{} {}: {}",
+            tr("Geen omzetting bekend tussen WGS 84 en", "No conversion is known between WGS 84 and"), self.crs,
+            tr("het verschil tussen de twee datums is niet verrekend, dus de ligging kan honderden meters afwijken. Controleer het basispunt, of kies een ander stelsel.",
+               "the shift between the two datums is not applied, so the position can be off by hundreds of metres. Check the origin, or choose another CRS.")))
     }
 
     pub fn use_crs(&mut self, code: &str) -> Result<(), String> {

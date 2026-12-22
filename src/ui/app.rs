@@ -1916,6 +1916,12 @@ impl App {
                 });
                 ui.end_row();
 
+                if let Some(caution) = self.draft.position_caution() {
+                    ui.label("");
+                    ui.colored_label(WARN, caution);
+                    ui.end_row();
+                }
+
                 ui.label(tr("Breedtegraad / lengtegraad", "Latitude / longitude"));
                 ui.horizontal(|ui| {
                     let (mut lat, mut lon) = (self.draft.lat, self.draft.lon);
@@ -2493,12 +2499,13 @@ impl App {
     fn coords(&mut self, ui: &mut egui::Ui) {
         if let Some(r) = poll(&mut self.coords.job) {
             match r {
-                Ok(info) => {
-                    if let Ok(q) = crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
+                Ok(info) => match crs::transform(&self.coords.crs, &info.code, self.coords.xy) {
+                    Ok(q) => {
                         self.coords.xy = q;
+                        self.coords.crs = info.code;
                     }
-                    self.coords.crs = info.code;
-                }
+                    Err(e) => self.err(e),
+                },
                 Err(e) => self.err(e),
             }
         }
