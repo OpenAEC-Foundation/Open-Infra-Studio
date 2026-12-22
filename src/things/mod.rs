@@ -43,8 +43,10 @@ use kinds::{Kind, Kinds};
 
 use reconcile::Binding;
 
+pub const VERBS: &[&str] = &["GIS_SOURCE", "GIS_UPDATE", "GIS_THING", "GIS_CHANGES", "GIS_ISSUE", "GIS_THINGS_INSPECT", "GIS_THINGS_EDIT", "GIS_THINGS_SECTION", "GIS_THINGS_QUANTITIES", "GIS_THINGS_VIEW"];
+
 pub fn handles(verb: &str) -> bool {
-    (verb.starts_with("GIS_THINGS_") || matches!(verb, "GIS_SOURCE" | "GIS_THING" | "GIS_CHANGES" | "GIS_ISSUE" | "GIS_UPDATE")) && crate::settings::things()
+    VERBS.contains(&verb) && crate::settings::things()
 }
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -197,12 +199,11 @@ fn yes(a: &Args, key: &str) -> bool {
 }
 
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
-    let Some(text) = a.str("AREA") else { return Ok(Area { crs: site.crs.clone(), bbox: site.bbox() }) };
-    let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
-    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
-    let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
-    let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-    Ok(Area { crs: parts.get(4).map_or_else(|| site.crs.clone(), |c| c.to_ascii_uppercase()), bbox: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)] })
+    let here = Area { crs: site.crs.clone(), bbox: site.bbox() };
+    match a.str("AREA") {
+        Some(text) => Area::given(text, Some(&here)),
+        None => Ok(here),
+    }
 }
 
 fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {

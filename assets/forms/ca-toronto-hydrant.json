@@ -1,0 +1,162 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Toronto.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-w2-images-east",
+    "checked": "2026-12-22T13:54:03.914113055+01:00",
+    "digest": "692546f06722cfb9",
+    "expect": {
+      "values": [
+        {
+          "equals": "312642.744 4838206.617",
+          "id": "HY1359119",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312838.208 4838157.099",
+          "id": "HY1360029",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312922.825 4838308.209",
+          "id": "HY1359465",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312752.867 4838424.549",
+          "id": "HY1359291",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312809.647 4838255.067",
+          "id": "HY1359135",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312783.316 4838031.624",
+          "id": "HY1360016",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "23 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        312600,
+        4838000,
+        313100,
+        4838500
+      ],
+      "crs": "EPSG:2952"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.65,
+      43.57,
+      -79.11,
+      43.86
+    ]
+  },
+  "crs": "EPSG:2952",
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-toronto-hydrant",
+  "label": {
+    "en": "Hydrants",
+    "nl": "Brandkranen"
+  },
+  "layers": [
+    {
+      "name": "Water Hydrant - 2952"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=1331a165-0605-44f1-b1c1-ce8e814c3e1e&limit=0",
+        "says": "Identification number assigned by the City of Toronto"
+      },
+      "kind": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=water-hydrants",
+        "says": "general location of water system hydrants"
+      },
+      "properties.owner": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=1331a165-0605-44f1-b1c1-ce8e814c3e1e&limit=0",
+        "says": "Ownership group of the hydrant"
+      }
+    },
+    "identifier": [
+      "Asset Identification"
+    ],
+    "identity": "unknown",
+    "kind": "hydrant",
+    "properties": {
+      "owner": {
+        "from": "Hydrant Owned By"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=water-hydrants",
+          "says": "may be manually transcribed and include transcription errors"
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Fire hydrants, Toronto"
+  },
+  "provider": "City of Toronto, Toronto Water",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=water-hydrants",
+        "says": "open-government-licence-toronto"
+      },
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=water-hydrants",
+        "says": "cannot be presented as part of a development, infrastructure or engineering planning or design application"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=water-hydrants",
+      "https://open.toronto.ca/open-data-licence/"
+    ]
+  },
+  "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/27541197-21d8-4577-94ea-a391c44f68a6/resource/128d1ae3-13fd-4913-94f2-6404ce1e302b/download/water-hydrant-2952.gpkg"
+}

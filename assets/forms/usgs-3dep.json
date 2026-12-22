@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "usgs-3dep",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 1,
   "name": {
     "en": "USGS 3DEP bare earth elevation (conterminous US)",

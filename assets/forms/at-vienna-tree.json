@@ -154,7 +154,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Bomen (Wenen)"},
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "name": {
     "de": "Baumkataster Wien",
     "en": "Trees (Vienna)"

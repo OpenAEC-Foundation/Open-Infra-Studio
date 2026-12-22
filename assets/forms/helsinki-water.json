@@ -108,7 +108,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Open water (Helsinki)"},
+  "label": {
+    "en": "Open water",
+    "nl": "Open water"
+  },
   "name": {
     "en": "Avouomat"
   },

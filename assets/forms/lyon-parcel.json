@@ -106,7 +106,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Lyon)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "en": "Parcelles cadastrales de la Métropole de Lyon"
   },

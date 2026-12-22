@@ -160,7 +160,8 @@
   "form": 1,
   "id": "lyon-trees",
   "label": {
-    "nl": "Straatbomen (Lyon)"
+    "en": "Street trees",
+    "nl": "Straatbomen"
   },
   "layers": [
     {

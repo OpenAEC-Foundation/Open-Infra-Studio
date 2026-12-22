@@ -61,7 +61,8 @@
   "form": 1,
   "id": "lisbon-parish",
   "label": {
-    "nl": "Deelgemeenten, freguesias (Lissabon)"
+    "en": "Parishes",
+    "nl": "Deelgemeenten"
   },
   "layers": [
     {

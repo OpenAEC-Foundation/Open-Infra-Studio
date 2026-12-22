@@ -2,7 +2,10 @@
   "form": 1,
   "id": "bkg-topplusopen-utm32",
   "revision": 1,
-  "label": {"en": "TopPlusOpen map", "nl": "TopPlusOpen-kaart (Duitsland)"},
+  "label": {
+    "en": "Topographic map",
+    "nl": "Topografische kaart"
+  },
   "name": {
     "en": "BKG TopPlusOpen map (Germany, ETRS89 / UTM 32N)"
   },

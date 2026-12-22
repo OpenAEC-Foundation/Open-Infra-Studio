@@ -328,7 +328,10 @@
     },
     "version": "UPDATE_DATE"
   },
-  "label": {"nl": "Ronde vuilwaterriolen (Kitchener)"},
+  "label": {
+    "en": "Foul sewers, round",
+    "nl": "Vuilwaterriolen, rond"
+  },
   "countries": ["CA"],
   "name": {
     "en": "Round sanitary sewer pipes, Kitchener"

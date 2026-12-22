@@ -14,6 +14,9 @@ const USER_AGENT: &str = concat!(
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
 
+const CONNECT_LIMIT: Duration = Duration::from_secs(12);
+const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(40);
+
 fn agent(timeout_s: u64) -> Agent {
     Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_s)))
@@ -45,28 +48,42 @@ pub struct Error {
     pub status: Option<u16>,
     pub withheld: bool,
     pub unanswered: bool,
-    pub markup: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
+    without_markup: Option<String>,
 }
 
 impl Error {
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, unanswered: true, markup: false, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, unanswered: true, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
-        let detail = service_error(body).unwrap_or_else(|| body.chars().take(160).collect());
-        let said = match detail.trim() {
+        let says = |detail: String| match detail.trim() {
             "" => format!("HTTP {status} van {}", host_of(url)),
             detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
         };
-        Error { status: Some(status), withheld: false, unanswered: false, markup: detail.trim_start().starts_with('<'), retry_after: None, silence: Duration::ZERO, said }
+        let start = |text: &str| text.chars().take(160).collect::<String>();
+        let explained = service_error(body);
+        let markup = explained.is_none() && body.trim_start().starts_with('<');
+        Error {
+            status: Some(status),
+            withheld: false,
+            unanswered: false,
+            retry_after: None,
+            silence: Duration::ZERO,
+            without_markup: markup.then(|| says(start(&without_tags(body)))),
+            said: says(explained.unwrap_or_else(|| start(body))),
+        }
     }
 
-    pub fn told(self, change: impl FnOnce(&str) -> String) -> Error {
-        Error { said: change(&self.said), ..self }
+    pub fn told(self, change: impl Fn(&str) -> String) -> Error {
+        Error { said: change(&self.said), without_markup: self.without_markup.as_deref().map(&change), ..self }
+    }
+
+    pub fn in_plain_words(self) -> String {
+        self.without_markup.unwrap_or(self.said)
     }
 
     pub fn is_locked(&self) -> bool {
@@ -74,7 +91,7 @@ impl Error {
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.status == Some(403) && self.markup
+        self.status == Some(403) && self.without_markup.is_some()
     }
 
     pub fn is_refused(&self) -> bool {
@@ -100,7 +117,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, unanswered: false, markup: false, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, unanswered: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -227,17 +244,16 @@ impl Caller {
     }
 
     fn cleaned(&self, error: Error) -> Error {
-        Error { said: self.clean(&error.said), ..error }
+        error.told(|said| self.clean(said))
     }
 
     fn refused(&self, status: u16, url: &str, body: &str) -> Error {
         let error = Error::answered(status, url, &self.clean(body));
         let withheld = error.is_locked() && self.credential.as_ref().is_some_and(|c| !c.reaches(url));
-        let said = match withheld {
-            true => format!("{} · {} {}", error.said, tr("de sleutel is niet meegestuurd, want key.origins noemt deze host niet:", "the key was not sent, because key.origins does not name this host:"), host_of(url)),
-            false => error.said,
-        };
-        self.cleaned(Error { withheld, said, ..error })
+        self.cleaned(Error { withheld, ..error }).told(|said| match withheld {
+            true => format!("{said} · {} {}", tr("de sleutel is niet meegestuurd, want key.origins noemt deze host niet:", "the key was not sent, because key.origins does not name this host:"), host_of(url)),
+            false => said.to_owned(),
+        })
     }
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
@@ -330,7 +346,11 @@ impl Caller {
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        self.read(url, self.ask(url, headers)?, Some(most))
+        let response = self.call(url, |at| {
+            let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+            request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
+        })?;
+        self.read(url, response, Some(most))
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -563,6 +583,21 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
     let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
     Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
+}
+
+fn without_tags(html: &str) -> String {
+    let mut words = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        words.push_str(&rest[..open]);
+        words.push(' ');
+        let tag = &rest[open..];
+        let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
+        let end = ["<style", "<script"].iter().find(|t| lower.starts_with(*t)).map_or(">", |t| if *t == "<style" { "</style>" } else { "</script>" });
+        rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
+    }
+    words.push_str(rest);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn service_error(text: &str) -> Option<String> {

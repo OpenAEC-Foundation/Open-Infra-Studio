@@ -100,6 +100,10 @@
   "filled_by": "forms-nl",
   "form": 1,
   "id": "nl-bro-groundwater-well",
+  "label": {
+    "en": "Groundwater wells",
+    "nl": "Grondwaterputten"
+  },
   "layers": [
     {
       "name": "gm_gmw"

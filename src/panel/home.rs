@@ -106,7 +106,11 @@ fn layers_of(form: &Form) -> Vec<String> {
 }
 
 fn left_out(form: &Form) -> Vec<String> {
-    form.layers.iter().flat_map(|l| l.filter.iter()).filter(|f| f.op == Op::NotEqual).filter_map(|f| f.value.as_ref().and_then(crate::sources::meaning::text)).map(|v| format!("«{v}»")).collect()
+    form.layers.iter().flat_map(|l| l.filter.iter()).flat_map(|f| match f.op {
+        Op::NotEqual => f.value.as_ref().and_then(crate::sources::meaning::text).map(|v| format!("«{v}»")).into_iter().collect(),
+        Op::NotStartsWith => f.beginnings().into_iter().map(|b| format!("«{b}…»")).collect(),
+        _ => Vec::new(),
+    }).collect()
 }
 
 fn words(form: &Form) -> Words {
@@ -452,6 +456,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
             lines.extend(already.map(|a| (TextStyle::Normal, a)));
         }
     }
+    lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
     lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::companions_refused(report)).map(|why| (TextStyle::Warning, why)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
@@ -460,7 +465,8 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Warning, format!("{says}.")));
     }
     let layers = report["layers"].as_array().cloned().unwrap_or_default();
-    let left: u64 = layers.iter().filter_map(|l| l["left_out"].as_u64()).sum();
+    let counts_untold: Vec<&Json> = layers.iter().filter(|l| l["nothing_here"].is_null()).collect();
+    let left: u64 = counts_untold.iter().filter_map(|l| l["left_out"].as_u64()).sum();
     if left > 0 {
         let what = words.kind.as_ref().map(|k| k.name.get(draft::language()).or_else(|| k.name.get("en")).cloned().unwrap_or_else(|| k.kind.clone()).to_lowercase());
         let why = match (what, words.left_out.is_empty()) {
@@ -469,9 +475,11 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         };
         lines.push((TextStyle::Normal, format!("{left} {} {why}.", tr("weggelaten,", "left out,"))));
     }
-    let noted = |which: &str| -> u64 { layers.iter().flat_map(|l| l["notes"].as_array().into_iter().flatten()).filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
-    if noted("outside") > 0 {
-        lines.push((TextStyle::Normal, format!("{} {}", noted("outside"), tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
+    let dropped = |layer: &Json, which: &str| -> u64 { layer["notes"].as_array().into_iter().flatten().filter(|n| n["note"] == which).filter_map(|n| n["dropped"].as_u64()).sum() };
+    let noted = |which: &str| -> u64 { layers.iter().map(|l| dropped(l, which)).sum() };
+    let outside: u64 = counts_untold.iter().map(|l| dropped(l, "outside")).sum();
+    if outside > 0 {
+        lines.push((TextStyle::Normal, format!("{outside} {}", tr("objecten vielen buiten het gebied; de leverancier stuurde ze mee, ze zijn niet geplaatst.", "objects fell outside the area; the supplier sent them along, they were not placed."))));
     }
     if noted("duplicates") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("duplicates"), tr("objecten kwamen dubbel binnen en staan er één keer in.", "objects arrived twice and are placed once."))));
@@ -482,6 +490,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));
     }
+    lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
     let refusals: Vec<&Json> = layers.iter().flat_map(|l| l["refusals"].as_array().into_iter().flatten()).collect();
     if n("refused") > 0 {
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
@@ -510,7 +519,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Muted, format!("{} {}", tr("Onbekend gelaten:", "Left unknown:"), said.join("; "))));
     }
     for layer in &layers {
-        for said in ["use_answered_by", "status_unstated"].into_iter().filter_map(|k| layer[k].as_str()) {
+        for said in ["reading", "use_answered_by", "status_unstated"].into_iter().filter_map(|k| layer[k].as_str()) {
             lines.push((TextStyle::Warning, said.to_owned()));
         }
         if let Some(terms) = layer["terms"].as_str() {

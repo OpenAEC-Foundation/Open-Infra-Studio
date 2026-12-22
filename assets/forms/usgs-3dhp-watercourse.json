@@ -108,7 +108,10 @@
       }
     }
   },
-  "label": {"nl": "Waterlopen, zonder de lijnen door brede rivieren en meren (VS, 3DHP)"},
+  "label": {
+    "en": "Streams and canals",
+    "nl": "Beken en kanalen"
+  },
   "countries": ["US"],
   "name": {
     "en": "Streams, canals and drainageways, without the lines through wide rivers and lakes, USGS 3D Hydrography Program"

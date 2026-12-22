@@ -39,6 +39,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-furniture",
+  "label": {
+    "en": "Street furniture",
+    "nl": "Straatmeubilair"
+  },
   "layers": [
     {
       "filter": [

@@ -28,6 +28,7 @@ pub struct Kept {
     pub provider: String,
     pub words: String,
     pub terms: Option<String>,
+    pub note: Option<String>,
 }
 
 impl Kept {
@@ -43,6 +44,7 @@ impl Kept {
             coverage: form.coverage.as_ref().map(|c| c.bbox),
             key: form.key.as_ref().map(|k| k.name.clone()),
             terms: form.terms_note(),
+            note: form.reading_note().map(str::to_owned),
             provider,
             finished,
             own,

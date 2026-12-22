@@ -76,7 +76,8 @@
   "form": 1,
   "id": "hk-lamppost",
   "label": {
-    "nl": "Lichtmasten (Hongkong)"
+    "en": "Lamp posts",
+    "nl": "Lichtmasten"
   },
   "layers": [
     {

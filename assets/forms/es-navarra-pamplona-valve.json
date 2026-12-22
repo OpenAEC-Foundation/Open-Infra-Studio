@@ -1,0 +1,1272 @@
+{
+  "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:17:31.085319309+01:00",
+    "digest": "eba0748f04dd954c",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.15,
+          "id": "AVAC0010207",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.15,
+          "id": "AVAC0010208",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.1,
+          "id": "AVAC0010302",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.15,
+          "id": "AVAC0010303",
+          "property": "diameter",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "5 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        613100,
+        4741600,
+        613400,
+        4741900
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.93,
+      42.64,
+      -1.36,
+      43.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-pamplona-valve",
+  "label": {
+    "en": "Water valves",
+    "nl": "Afsluiters"
+  },
+  "layers": [
+    {
+      "name": "IDENA:REDABA_Sym_ValvulaCo"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field IDVALVCORT",
+        "says": "IDVALVCORT"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_ValvulaCo.xml",
+        "says": "Válvula de seccionamiento parcial o total de una tubería, regulando el paso de flujo."
+      },
+      "properties.diameter": {
+        "at": "field DIAMETRO",
+        "says": "DIAMETRO"
+      },
+      "properties.diameter.defined": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in millimetres in the state rules for water supply pipes (tables of the 1974 gazette, by material) minus DIAMETRO, for 40 valves drawn at random: 40 are exactly such a size. Of all 941, 99.9 % are. The series 63, 75, 90, 110 and 125, 150, 200 exists in millimetres only.",
+            "rows": [
+              {
+                "id": "AVAC0005955",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0010188",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0010400",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006166",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0001758",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0218084",
+                "reference": 0.032,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0003228",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001783",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001644",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0005989",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0000264",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0219987",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0218609",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001762",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006082",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010300",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0003543",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0006071",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0001773",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0010839",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0004286",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006094",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0001772",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001865",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0011415",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010367",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0003513",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010261",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0216893",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010371",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0006927",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0010482",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0217309",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0006015",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010874",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001745",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0005926",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0000231",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010819",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0006955",
+                "reference": 0.25,
+                "value": 250.0
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 58,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in the tables of the gazette, read anew from its pages (all tables together), minus DIAMETRO, for 58 valves drawn at random outside the area of the first measurement (2 more were drawn and carry no diameter): 56 are exactly such a size in millimetres. The misses are sizes the tables do not hold, such as 32 and 1400. Of all 11553 with a diameter 97.1 % are such a size in millimetres; read in centimetres 49.1 % would be, and thousands of village valves would be 1 to 2.5 m wide. The tables call these numbers the nominal diameter (DN), for plastics the outside diameter.",
+            "rows": [
+              {
+                "id": "AVAC0008926",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0220056",
+                "reference": 0.025,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0001876",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0220256",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0008822",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0220249",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0220858",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008457",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009465",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008997",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0146827",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0218441",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0016964",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0003084",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001570",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009374",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0029795",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009865",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0000871",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0001591",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0008277",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0218193",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0016576",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009329",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0002048",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009705",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007868",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0007955",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008241",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0217730",
+                "reference": 0.3,
+                "value": 300.0
+              },
+              {
+                "id": "AVAC0217686",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0009830",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0220628",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0008838",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0217345",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0008148",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0105627",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0002209",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008628",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008040",
+                "reference": 0.025,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0006225",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009476",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0220565",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007432",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0217810",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0009255",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008761",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0006719",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0217871",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0009881",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0008131",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0220719",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0220048",
+                "reference": 0.025,
+                "value": 25.0
+              },
+              {
+                "id": "AVAC0009050",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0003111",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008292",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0100026",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007323",
+                "reference": 0.15,
+                "value": 150.0
+              }
+            ],
+            "sample": {
+              "area": [
+                595886,
+                4723786,
+                622097,
+                4754347
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.diameter.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in millimetres in the state rules for water supply pipes (tables of the 1974 gazette, by material) minus DIAMETRO, for 40 valves drawn at random: 40 are exactly such a size. Of all 941, 99.9 % are. The series 63, 75, 90, 110 and 125, 150, 200 exists in millimetres only.",
+            "rows": [
+              {
+                "id": "AVAC0005955",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0010188",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0010400",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006166",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0001758",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0218084",
+                "reference": 0.032,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0003228",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001783",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001644",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0005989",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0000264",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0219987",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0218609",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001762",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006082",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010300",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0003543",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0006071",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0001773",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0010839",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0004286",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0006094",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0001772",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001865",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0011415",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010367",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0003513",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0010261",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0216893",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010371",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0006927",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0010482",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0217309",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0006015",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010874",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0001745",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0005926",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0000231",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0010819",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0006955",
+                "reference": 0.25,
+                "value": 250.0
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 58,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in the tables of the gazette, read anew from its pages (all tables together), minus DIAMETRO, for 58 valves drawn at random outside the area of the first measurement (2 more were drawn and carry no diameter): 56 are exactly such a size in millimetres. The misses are sizes the tables do not hold, such as 32 and 1400. Of all 11553 with a diameter 97.1 % are such a size in millimetres; read in centimetres 49.1 % would be, and thousands of village valves would be 1 to 2.5 m wide. The tables call these numbers the nominal diameter (DN), for plastics the outside diameter.",
+            "rows": [
+              {
+                "id": "AVAC0008926",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0220056",
+                "reference": 0.025,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0001876",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0220256",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0008822",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0220249",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0220858",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008457",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009465",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008997",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0146827",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0218441",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0016964",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0003084",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0001570",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009374",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0029795",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009865",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0000871",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0001591",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0008277",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0218193",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0016576",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009329",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0002048",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0009705",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007868",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0007955",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008241",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0217730",
+                "reference": 0.3,
+                "value": 300.0
+              },
+              {
+                "id": "AVAC0217686",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0009830",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0220628",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0008838",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0217345",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "AVAC0008148",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "AVAC0105627",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0002209",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008628",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0008040",
+                "reference": 0.025,
+                "value": 32.0
+              },
+              {
+                "id": "AVAC0006225",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0009476",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0220565",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007432",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0217810",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0009255",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008761",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "AVAC0006719",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "AVAC0217871",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0009881",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0008131",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0220719",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "AVAC0220048",
+                "reference": 0.025,
+                "value": 25.0
+              },
+              {
+                "id": "AVAC0009050",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "AVAC0003111",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0008292",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0100026",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "AVAC0007323",
+                "reference": 0.15,
+                "value": 150.0
+              }
+            ],
+            "sample": {
+              "area": [
+                595886,
+                4723786,
+                622097,
+                4754347
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.network": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_ValvulaCo.xml",
+        "says": "Red de abastecimiento de la MCP"
+      },
+      "properties.valve_type": {
+        "at": "field TIPO",
+        "says": "De compuerta"
+      },
+      "status": {
+        "at": "field ESTADOSERV",
+        "says": "En servicio"
+      }
+    },
+    "identifier": [
+      "IDVALVCORT"
+    ],
+    "identity": "unknown",
+    "kind": "valve",
+    "position": null,
+    "properties": {
+      "diameter": {
+        "from": "DIAMETRO",
+        "range": [
+          0.015,
+          2.0
+        ],
+        "unit": "mm"
+      },
+      "network": {
+        "value": "water"
+      },
+      "valve_type": {
+        "from": "TIPO",
+        "map": {
+          "De compuerta": "gate",
+          "De esfera": "ball",
+          "De mariposa": "butterfly"
+        }
+      }
+    },
+    "status": {
+      "field": "ESTADOSERV",
+      "map": {
+        "Anulada": "disused",
+        "En proyecto": "planned",
+        "En servicio": "existing",
+        "Fuera de servicio": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Water valves of Pamplona and around",
+    "es": "Válvulas de corte de abastecimiento, Comarca de Pamplona"
+  },
+  "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_ValvulaCo.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_ValvulaCo.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

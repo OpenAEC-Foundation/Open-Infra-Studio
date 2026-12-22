@@ -45,7 +45,10 @@
     }
   ],
   "limits": {},
-  "label": {"en": "GSI standard map", "nl": "GSI-standaardkaart (Japan)"},
+  "label": {
+    "en": "Topographic map",
+    "nl": "Topografische kaart"
+  },
   "name": {
     "en": "GSI standard map (Japan)"
   },
