@@ -1,0 +1,133 @@
+{
+  "attribution": "Ville de Paris, Direction de la Voirie et des Déplacements (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west32",
+    "checked": "2026-12-22T20:27:03.127929631+01:00",
+    "digest": "99a47d8ba7efca2a",
+    "expect": {
+      "values": [
+        {
+          "equals": "2.33587797 48.85796494",
+          "id": "5185050",
+          "property": "position",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "2.33620496 48.85759723",
+          "id": "4812365",
+          "property": "position",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "229 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        2.3345,
+        48.8573,
+        2.3365,
+        48.8585
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      2.2,
+      48.8,
+      2.48,
+      48.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-paris-kerb",
+  "label": {
+    "en": "Kerbs (Paris)",
+    "nl": "Trottoirbanden (Parijs)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "lib_level",
+          "op": "=",
+          "value": "TROTTOIR"
+        }
+      ],
+      "name": "plan-de-voirie-trottoirs"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "objectid"
+      },
+      "kind": {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
+        "says": "Bordures de trottoirs, d'escaliers et pistes, bordurettes, socles de balise, quais"
+      },
+      "status": {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
+        "says": "Bordures de trottoirs, d'escaliers et pistes, bordurettes, socles de balise, quais"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "kerb",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Kerbs of the street plan of Paris",
+    "fr": "Plan de voirie de Paris, bordures de trottoirs"
+  },
+  "provider": "Ville de Paris",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
+        "says": "Open Database License (ODbL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://opendata.paris.fr"
+}

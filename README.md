@@ -665,9 +665,8 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - GWSW-HydX column codes as in the test set of `nens/hydxlib` (Stichting RIONED, GWSW-Hyd).
 - 3D BAG: 3D geoinformation group, TU Delft, CC BY 4.0 (api.3dbag.nl).
 - Aerial photos: Beeldmateriaal.nl via PDOK, CC BY 4.0.
-- The spot heights kept as proof in [`br-saopaulo-spot-height.json`](assets/forms/br-saopaulo-spot-height.json): Prefeitura do Município de São Paulo, GeoSampa. They stay under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- Every source form in [`assets/forms`](assets/forms) keeps a few of the supplier's own values as proof that it reads them right. Those values stay the supplier's and under the supplier's licence, which the form records under `terms` with the page it stands on. For some that is a share-alike licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) for São Paulo (GeoSampa), Córdoba in Argentina (IDECOR), the Dutch water authorities and Sopó in Colombia (Alcaldía de Sopó, Cundinamarca); [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) for Paris, Rennes Métropole and the benches of Métropole de Lyon.
 - The parish corners kept as proof in [`lisbon-parish.json`](assets/forms/lisbon-parish.json): Fonte: Direção-Geral do Território (DGT), CAOP, a selection of 60 corners, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- The tree positions kept as proof in [`co-sopo-tree.json`](assets/forms/co-sopo-tree.json): Alcaldía de Sopó, Cundinamarca. They stay under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - BRO cone penetration tests and boreholes (Basisregistratie Ondergrond, TNO): open data (CC0), via publiek.broservices.nl.
 
 Licence: GPL-3.0-only ([LICENSE](LICENSE)), the same as the Open CAD Studio plugin API.

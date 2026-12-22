@@ -15,6 +15,7 @@ pub(crate) enum Service {
 pub(crate) struct Delivery {
     pub(crate) service: Service,
     pub(crate) asked: Vec<String>,
+    pub(crate) only_labelled: Option<String>,
     pub(crate) complete: bool,
     pub(crate) labels: bool,
     pub(crate) area: Option<Rect>,
@@ -24,7 +25,7 @@ pub(crate) struct Delivery {
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), complete: true, labels: true, area: None, clipped: false, one_object_around: None }
+        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None }
     }
 }
 
@@ -893,6 +894,9 @@ impl Judged {
         let source = source.trim();
         let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
         let mut earlier = Earlier::all(&imports)?;
+        if let Some(label) = &delivery.only_labelled {
+            earlier.retain(|old| value_of(&old.now, &["bron", "source"]).as_ref() == Some(label));
+        }
         let arriving = crate::parallel::map(entities, Piece::of);
         claim_older_looks(&mut earlier, &arriving, delivery);
         let relations = relations(&imports, &earlier, &arriving, delivery);

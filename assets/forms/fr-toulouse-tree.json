@@ -1,0 +1,191 @@
+{
+  "attribution": "Toulouse Métropole, arbres urbains (Licence Ouverte 2.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:14.864648311+01:00",
+    "digest": "9c01e725f021cd4d",
+    "expect": {
+      "count": [
+        108,
+        108
+      ],
+      "values": [
+        {
+          "equals": "Acer",
+          "id": "92857",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraxinus",
+          "id": "92569",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Salix",
+          "id": "92582",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ulmus",
+          "id": "92894",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Platanus x.hispanica",
+          "id": "16783",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Platanus x.hispanica",
+          "id": "16784",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "108 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        1.4395,
+        43.5908,
+        1.4411,
+        43.5927
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      1.13,
+      43.44,
+      1.66,
+      43.78
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-toulouse-tree",
+  "label": {
+    "en": "Trees (Toulouse)",
+    "nl": "Bomen (Toulouse)"
+  },
+  "layers": [
+    {
+      "name": "arbres-urbains"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      },
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      },
+      "properties.species": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "properties.species.otherwise": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "status": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "missing": [
+          {
+            "field": "genre",
+            "values": [
+              "0_Genre.inconnu"
+            ]
+          },
+          {
+            "field": "espece",
+            "values": [
+              "0_sp.",
+              "0_espece_hors_liste"
+            ]
+          }
+        ],
+        "otherwise": {
+          "from": "genre",
+          "missing": [
+            "0_Genre.inconnu"
+          ]
+        },
+        "template": "{genre} {espece}"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Toulouse Métropole",
+    "fr": "Arbres urbains de Toulouse Métropole"
+  },
+  "provider": "Toulouse Métropole",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+        "says": "Licence Ouverte v2.0 (Etalab)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.toulouse-metropole.fr"
+}

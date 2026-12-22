@@ -1,0 +1,176 @@
+{
+  "attribution": "© Australian Capital Territory, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-one",
+    "checked": "2026-12-22T18:56:37.953839642+01:00",
+    "digest": "f4221b1bdce289cd",
+    "expect": {
+      "count": [
+        40,
+        61
+      ],
+      "values": [
+        {
+          "equals": "existing",
+          "id": "183969",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "694344.762 6096134.914",
+          "id": "183969",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "existing",
+          "id": "183431",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "694141.177 6096188.462",
+          "id": "183431",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "existing",
+          "id": "188112",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "694293.189 6096096.591",
+          "id": "188112",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "existing",
+          "id": "190779",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "694395.658 6096337.031",
+          "id": "190779",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "50 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        694000,
+        6096000,
+        694400,
+        6096400
+      ],
+      "crs": "EPSG:7855"
+    }
+  },
+  "coverage": {
+    "box": [
+      148.76,
+      -35.93,
+      149.4,
+      -35.12
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-act-building",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ID",
+        "says": "ID"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/ec6743ed841841ec83dc6c69c9b80dd9?f=json",
+        "says": "Areas which are covered by buildings"
+      },
+      "status": {
+        "at": "field CURRENT_LIFECYCLE_STAGE",
+        "says": "CONSTRUCTED"
+      }
+    },
+    "identifier": [
+      "ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "ID",
+      "USE_DESCRIPTION",
+      "BUILDING_TYPE",
+      "CURRENT_LIFECYCLE_STAGE"
+    ],
+    "kind": "building",
+    "quality": {
+      "says": [
+        {
+          "at": "page https://www.arcgis.com/sharing/rest/content/items/ec6743ed841841ec83dc6c69c9b80dd9?f=json",
+          "says": "This dataset contains building footprints derived from a number of different sources including LiDAR. This dataset is static and no longer being updated."
+        }
+      ]
+    },
+    "status": {
+      "field": "CURRENT_LIFECYCLE_STAGE",
+      "map": {
+        "APPROVED": "planned",
+        "CONSTRUCTED": "existing",
+        "OPERATIONAL": "existing",
+        "PROPOSED": "planned"
+      }
+    }
+  },
+  "name": {
+    "en": "Building footprints of Canberra (ACT Government)"
+  },
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/ec6743ed841841ec83dc6c69c9b80dd9?f=json",
+        "says": "Creative Commons By Attribution 4.0 (Australian Capital Territory)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/ec6743ed841841ec83dc6c69c9b80dd9?f=json",
+      "https://www.actmapi.act.gov.au/terms-and-conditions",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_BUILDING_FOOTPRINTS/FeatureServer"
+}

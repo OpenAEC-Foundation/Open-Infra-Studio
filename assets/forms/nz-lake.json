@@ -1,0 +1,165 @@
+{
+  "attribution": "Sourced from the LINZ Data Service, Toitū Te Whenua Land Information New Zealand, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-six",
+    "checked": "2026-12-22T19:57:22.063399142+01:00",
+    "digest": "60337353d19305c2",
+    "expect": {
+      "count": [
+        12,
+        19
+      ],
+      "values": [
+        {
+          "equals": "Tomahawk Lagoon",
+          "id": "5003476",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ross Creek Reservoir",
+          "id": "5004345",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Southern Reservoir",
+          "id": "5006675",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "reservoir",
+          "id": "5004345",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "reservoir",
+          "id": "5006675",
+          "property": "water_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "15 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1400000,
+        4910000,
+        1412000,
+        4922000
+      ],
+      "crs": "EPSG:2193"
+    }
+  },
+  "coverage": {
+    "box": [
+      166.3,
+      -47.4,
+      178.7,
+      -34.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "nz-lake",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field t50_fid",
+        "says": "t50_fid"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/f7e67340a0d442d1b71b1ad9374262a2?f=json",
+        "says": "Any standing body of fresh inland water."
+      },
+      "properties.name": {
+        "at": "page https://docs.topo.linz.govt.nz/data-dictionary/tdd-class-lake_poly.html",
+        "says": "Name of the lake, where known"
+      },
+      "properties.water_type": {
+        "at": "field lake_use",
+        "says": "reservoir"
+      },
+      "status": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/f7e67340a0d442d1b71b1ad9374262a2?f=json",
+        "says": "NZ Lakes (Current) represents standing bodies of fresh inland water across New Zealand"
+      }
+    },
+    "identifier": [
+      "t50_fid"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "t50_fid",
+      "name",
+      "elevation",
+      "lake_use",
+      "perennial",
+      "temperatur",
+      "grp_name"
+    ],
+    "kind": "water_body",
+    "properties": {
+      "name": {
+        "from": "name"
+      },
+      "water_type": {
+        "from": "lake_use",
+        "map": {
+          "reservoir": "reservoir"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Lakes of New Zealand 1:50,000 (LINZ)"
+  },
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/f7e67340a0d442d1b71b1ad9374262a2?f=json",
+        "says": "Creative Commons Attribution 4.0 International"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/f7e67340a0d442d1b71b1ad9374262a2?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/NZ_Lake_Polygons_Topo_1_50k/FeatureServer"
+}

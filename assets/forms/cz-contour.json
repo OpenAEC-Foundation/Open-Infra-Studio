@@ -1,0 +1,181 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-pipes7",
+    "checked": "2026-12-22T18:59:51.128748758+01:00",
+    "digest": "5037bc88bff830fc",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:8357",
+          "equals": 182,
+          "id": "11064463",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "minor",
+          "id": "11064463",
+          "property": "interval",
+          "tolerance": 0
+        },
+        {
+          "datum": "EPSG:8357",
+          "equals": 185,
+          "id": "11066782",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "major",
+          "id": "11066782",
+          "property": "interval",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "13 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        -698400,
+        -1038700,
+        -698200,
+        -1038500
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.0,
+      48.5,
+      18.9,
+      51.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-pipes",
+  "form": 1,
+  "id": "cz-contour",
+  "label": {
+    "cs": "Vrstevnice (ZABAGED)",
+    "en": "Contour lines, 1 m",
+    "nl": "Hoogtelijnen per meter (Tsjechië)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYP_K",
+          "op": "in",
+          "value": [
+            "010",
+            "011"
+          ]
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {
+    "max_area": 25000000
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "The contour lines were derived from the Digital Terrain Model of the Czech Republic"
+      },
+      "properties.elevation": {
+        "at": "field VYSKA",
+        "says": "VYSKA"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "The altitude H in the Baltic Vertical Datum – After Adjustment (Bpv)"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "The basic interval is 1 m"
+      },
+      "properties.interval": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "with an attribute distinguishing index contour lines at an interval of 5 m"
+      },
+      "status": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "The contour lines were derived from the Digital Terrain Model of the Czech Republic"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "contour",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:8357",
+        "from": "VYSKA",
+        "unit": "m"
+      },
+      "interval": {
+        "from": "TYP_K",
+        "map": {
+          "010": "minor",
+          "011": "major"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Contour lines per metre, Czechia (ZABAGED)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+        "says": "Creative Commons CC BY 4.0 License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/ZABAGED_VRSTEVNICE/MapServer"
+}

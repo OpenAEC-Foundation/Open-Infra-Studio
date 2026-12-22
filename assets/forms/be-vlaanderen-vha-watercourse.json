@@ -1,0 +1,152 @@
+{
+  "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west22",
+    "checked": "2026-12-22T19:19:39.951054999+01:00",
+    "digest": "dbbd21306da60157",
+    "expect": {
+      "values": [
+        {
+          "equals": "Molenbeek",
+          "id": "65406",
+          "layer": "GRB:WLAS",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Grote Molenbeek",
+          "id": "96006",
+          "layer": "GRB:WLAS",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "68 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        142500,
+        189700,
+        144500,
+        191300
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      2.53,
+      50.67,
+      5.92,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-vlaanderen-vha-watercourse",
+  "label": {
+    "en": "Watercourses VHA (Flanders)",
+    "nl": "Waterlopen VHA (Vlaanderen)"
+  },
+  "layers": [
+    {
+      "name": "GRB:WLAS"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "layer",
+        "says": "is de aslijn van een segment van het VHA waterlopennetwerk"
+      },
+      "identifier": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "een unieke objectID"
+      },
+      "identity": {
+        "at": "page https://assets.vlaanderen.be/image/upload/v1711701848/Data_GRBgis_7.1.0_DigitaalVlaanderen_xn7eta.pdf",
+        "says": "De waarde voor deze ID blijft steeds dezelfde tussen verschillende productversies."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "is de aslijn van een segment van het VHA waterlopennetwerk van de Vlaamse Hydrografische Atlas"
+      },
+      "properties.name": {
+        "at": "field NAAM",
+        "says": "NAAM"
+      },
+      "properties.name.missing": {
+        "at": "field NAAM",
+        "says": "Geen Naam"
+      },
+      "status": {
+        "at": "layer",
+        "says": "is de aslijn van een segment van het VHA waterlopennetwerk van de Vlaamse Hydrografische Atlas"
+      }
+    },
+    "identifier": [
+      "OIDN"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "NAAM",
+        "missing": [
+          "Geen Naam"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Watercourses of the Flemish Hydrographic Atlas (VHA)",
+    "nl": "Waterlopen van de Vlaamse Hydrografische Atlas (VHA)"
+  },
+  "provider": "Digitaal Vlaanderen",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+        "says": "Modellicentie voor gratis hergebruik"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "public_sample": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=7C823055-7BBF-4D62-B55E-F85C30D53162&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
+    ]
+  },
+  "url": "https://geo.api.vlaanderen.be/GRB/wfs?service=WFS"
+}

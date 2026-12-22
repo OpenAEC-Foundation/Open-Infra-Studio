@@ -1,0 +1,553 @@
+{
+  "attribution": "IGN MNT LiDAR HD, Licence Ouverte Etalab 2.0, https://cartes.gouv.fr/rechercher-une-donnee/dataset/IGNF_MNT-LIDAR-HD",
+  "axis_order": "auto",
+  "cell": 0.5,
+  "check": {
+    "by": "checker-west19",
+    "checked": "2026-12-22T18:57:59.897151683+01:00",
+    "digest": "b57c2a274c7d4f39",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5720",
+          "equals": 166.55,
+          "id": "842040.25 6519060.25",
+          "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 166.747,
+          "id": "842100.25 6519150.25",
+          "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 166.984,
+          "id": "842180.25 6519020.25",
+          "layer": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
+          "property": "height",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "40000 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        842000,
+        6519000,
+        842200,
+        6519200
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -5.2,
+      42.3,
+      8.3,
+      51.1
+    ]
+  },
+  "crs": "EPSG:2154",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-ign-lidar-hd-dtm",
+  "label": {
+    "en": "Ground LiDAR HD 0.5 m (France)",
+    "nl": "Maaiveld LiDAR HD 0,5 m (Frankrijk)"
+  },
+  "layers": [
+    {
+      "meaning": {
+        "complete": "unknown",
+        "evidence": {
+          "model": {
+            "at": "page https://data.geopf.fr/annexes/ressources/documentation/DC_LiDAR_HD_1-0.pdf",
+            "says": "ayant pour vocation la représentation du terrain au niveau du sol"
+          },
+          "properties.height": {
+            "at": "layer",
+            "says": "MNT issu de LiDAR HD"
+          },
+          "properties.height.datum": {
+            "at": "page https://data.geopf.fr/annexes/ressources/documentation/DC_LiDAR_HD_1-0.pdf",
+            "says": "5720 IGN69"
+          },
+          "properties.height.unit": {
+            "measured": {
+              "first": {
+                "against": {
+                  "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+                  "datum": "EPSG:5720",
+                  "said": {
+                    "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI",
+                    "says": "RGF93 Lambert 93 et NGF-IGN 1969"
+                  },
+                  "unit": "m"
+                },
+                "by": "agent-west",
+                "expect": [
+                  -1.5,
+                  1.5
+                ],
+                "objects": 32,
+                "on": "2026-12-22",
+                "result": "IGN's older ground model RGE ALTI (metres, IGN69), asked per point, minus this model at the same point: 32 points at random around Lyon and in the Vosges, none left out for its value: 26 within 1.5 m, median -0.05 m. In the high Alps near Bourg-Saint-Maurice the older model is up to 12 m off; it was not used there.",
+                "rows": [
+                  {
+                    "id": "840305.25 6514471.25",
+                    "reference": 187.82,
+                    "value": 188.308
+                  },
+                  {
+                    "id": "841468.25 6522664.25",
+                    "reference": 166.2,
+                    "value": 166.267
+                  },
+                  {
+                    "id": "835791.25 6513186.25",
+                    "reference": 309.55,
+                    "value": 310.197
+                  },
+                  {
+                    "id": "848455.25 6520779.25",
+                    "reference": 170.89,
+                    "value": 170.912
+                  },
+                  {
+                    "id": "836542.25 6517991.25",
+                    "reference": 241.88,
+                    "value": 242.01
+                  },
+                  {
+                    "id": "844548.25 6512950.25",
+                    "reference": 211.45,
+                    "value": 211.502
+                  },
+                  {
+                    "id": "849904.25 6520313.25",
+                    "reference": 184.15,
+                    "value": 184.155
+                  },
+                  {
+                    "id": "838517.25 6512614.25",
+                    "reference": 283.54,
+                    "value": 283.53
+                  },
+                  {
+                    "id": "836408.25 6519104.25",
+                    "reference": 200.34,
+                    "value": 200.975
+                  },
+                  {
+                    "id": "841851.25 6513144.25",
+                    "reference": 165.3,
+                    "value": 165.474
+                  },
+                  {
+                    "id": "838943.25 6513486.25",
+                    "reference": 278.22,
+                    "value": 278.29
+                  },
+                  {
+                    "id": "844028.25 6518955.25",
+                    "reference": 167.17,
+                    "value": 167.155
+                  },
+                  {
+                    "id": "835968.25 6521264.25",
+                    "reference": 271.08,
+                    "value": 271.605
+                  },
+                  {
+                    "id": "837028.25 6515657.25",
+                    "reference": 298.43,
+                    "value": 298.461
+                  },
+                  {
+                    "id": "845332.25 6522279.25",
+                    "reference": 168.9,
+                    "value": 168.911
+                  },
+                  {
+                    "id": "844551.25 6513013.25",
+                    "reference": 211.71,
+                    "value": 211.836
+                  },
+                  {
+                    "id": "994455.25 6774593.25",
+                    "reference": 1042.56,
+                    "value": 1042.554
+                  },
+                  {
+                    "id": "991499.25 6765812.25",
+                    "reference": 877.15,
+                    "value": 875.832
+                  },
+                  {
+                    "id": "988622.25 6765763.25",
+                    "reference": 797.61,
+                    "value": 799.394
+                  },
+                  {
+                    "id": "994120.25 6767181.25",
+                    "reference": 686.43,
+                    "value": 686.333
+                  },
+                  {
+                    "id": "989744.25 6771867.25",
+                    "reference": 824.83,
+                    "value": 819.228
+                  },
+                  {
+                    "id": "987363.25 6773858.25",
+                    "reference": 821.27,
+                    "value": 821.015
+                  },
+                  {
+                    "id": "986929.25 6774353.25",
+                    "reference": 888.8,
+                    "value": 888.004
+                  },
+                  {
+                    "id": "990054.25 6774179.25",
+                    "reference": 659.86,
+                    "value": 659.94
+                  },
+                  {
+                    "id": "987961.25 6766688.25",
+                    "reference": 757.15,
+                    "value": 761.288
+                  },
+                  {
+                    "id": "994528.25 6774358.25",
+                    "reference": 1087.55,
+                    "value": 1087.819
+                  },
+                  {
+                    "id": "988078.25 6771101.25",
+                    "reference": 782.05,
+                    "value": 780.879
+                  },
+                  {
+                    "id": "986596.25 6773974.25",
+                    "reference": 952.75,
+                    "value": 967.257
+                  },
+                  {
+                    "id": "986028.25 6774246.25",
+                    "reference": 1038.56,
+                    "value": 1036.208
+                  },
+                  {
+                    "id": "985976.25 6768374.25",
+                    "reference": 665.11,
+                    "value": 664.878
+                  },
+                  {
+                    "id": "993133.25 6773711.25",
+                    "reference": 819.88,
+                    "value": 819.935
+                  },
+                  {
+                    "id": "992005.25 6770146.25",
+                    "reference": 972.8,
+                    "value": 981.148
+                  }
+                ],
+                "sample": {
+                  "area": [
+                    835000,
+                    6512000,
+                    995000,
+                    6775000
+                  ],
+                  "crs": "EPSG:2154"
+                }
+              },
+              "repeated": {
+                "against": {
+                  "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+                  "datum": "EPSG:5720",
+                  "said": {
+                    "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI",
+                    "says": "RGF93 Lambert 93 et NGF-IGN 1969"
+                  },
+                  "unit": "m"
+                },
+                "by": "checker-west19",
+                "expect": [
+                  -1.5,
+                  1.5
+                ],
+                "objects": 35,
+                "on": "2026-12-22",
+                "result": "IGN's older ground model RGE ALTI (metres, IGN69) minus this model at the same point. One random place in each of 49 blocks of 115 by 120 km over mainland France; 35 gave a height in this model, the others lie in the sea, abroad or where this model has no data yet. None left out for its value: 31 of 35 within 1.5 m, median -0.02 m; the largest differences are on hills and in the Pyrenees, up to 14.6 m. Each place was asked in its own request: when one request holds places far apart, the altimetry service answers from a coarse version of its model and is off by tens of metres.",
+                "rows": [
+                  {
+                    "id": "282072.25 6835789.25",
+                    "reference": 32.37,
+                    "value": 32.446
+                  },
+                  {
+                    "id": "395450.25 6216402.25",
+                    "reference": 1608.18,
+                    "value": 1612.156
+                  },
+                  {
+                    "id": "409976.25 6590909.25",
+                    "reference": 2.0,
+                    "value": 2.256
+                  },
+                  {
+                    "id": "365520.25 6711397.25",
+                    "reference": 16.38,
+                    "value": 16.329
+                  },
+                  {
+                    "id": "514962.25 6263729.25",
+                    "reference": 250.5,
+                    "value": 250.86
+                  },
+                  {
+                    "id": "544703.25 6357603.25",
+                    "reference": 241.55,
+                    "value": 241.806
+                  },
+                  {
+                    "id": "522600.25 6489216.25",
+                    "reference": 132.71,
+                    "value": 132.685
+                  },
+                  {
+                    "id": "505301.25 6570886.25",
+                    "reference": 158.36,
+                    "value": 158.464
+                  },
+                  {
+                    "id": "490726.25 6687316.25",
+                    "reference": 33.78,
+                    "value": 33.794
+                  },
+                  {
+                    "id": "447294.25 6838509.25",
+                    "reference": 240.61,
+                    "value": 237.929
+                  },
+                  {
+                    "id": "584454.25 6214348.25",
+                    "reference": 534.18,
+                    "value": 519.569
+                  },
+                  {
+                    "id": "576488.25 6340340.25",
+                    "reference": 140.57,
+                    "value": 140.842
+                  },
+                  {
+                    "id": "583708.25 6506464.25",
+                    "reference": 427.6,
+                    "value": 427.716
+                  },
+                  {
+                    "id": "638608.25 6662150.25",
+                    "reference": 133.21,
+                    "value": 132.752
+                  },
+                  {
+                    "id": "558211.25 6795277.25",
+                    "reference": 208.11,
+                    "value": 208.205
+                  },
+                  {
+                    "id": "549951.25 6888590.25",
+                    "reference": 138.79,
+                    "value": 139.047
+                  },
+                  {
+                    "id": "571943.25 6979377.25",
+                    "reference": 41.07,
+                    "value": 41.353
+                  },
+                  {
+                    "id": "685945.25 6381942.25",
+                    "reference": 597.57,
+                    "value": 597.589
+                  },
+                  {
+                    "id": "687174.25 6488617.25",
+                    "reference": 1309.56,
+                    "value": 1310.198
+                  },
+                  {
+                    "id": "719331.25 6631392.25",
+                    "reference": 225.19,
+                    "value": 226.28
+                  },
+                  {
+                    "id": "661382.25 6716634.25",
+                    "reference": 167.76,
+                    "value": 167.646
+                  },
+                  {
+                    "id": "766848.25 6880971.25",
+                    "reference": 197.43,
+                    "value": 194.071
+                  },
+                  {
+                    "id": "679450.25 7017333.25",
+                    "reference": 102.55,
+                    "value": 102.554
+                  },
+                  {
+                    "id": "830859.25 6260991.25",
+                    "reference": 0.25,
+                    "value": 0.209
+                  },
+                  {
+                    "id": "864495.25 6379292.25",
+                    "reference": 619.34,
+                    "value": 619.468
+                  },
+                  {
+                    "id": "787737.25 6484545.25",
+                    "reference": 654.07,
+                    "value": 654.338
+                  },
+                  {
+                    "id": "815136.25 6663117.25",
+                    "reference": 345.96,
+                    "value": 345.85
+                  },
+                  {
+                    "id": "844123.25 6741900.25",
+                    "reference": 358.03,
+                    "value": 357.957
+                  },
+                  {
+                    "id": "822168.25 6829935.25",
+                    "reference": 124.22,
+                    "value": 124.193
+                  },
+                  {
+                    "id": "939624.25 6242597.25",
+                    "reference": 610.97,
+                    "value": 610.842
+                  },
+                  {
+                    "id": "902117.25 6393229.25",
+                    "reference": 1475.75,
+                    "value": 1475.705
+                  },
+                  {
+                    "id": "955991.25 6479691.25",
+                    "reference": 702.27,
+                    "value": 701.492
+                  },
+                  {
+                    "id": "910041.25 6659975.25",
+                    "reference": 232.12,
+                    "value": 232.041
+                  },
+                  {
+                    "id": "918840.25 6784986.25",
+                    "reference": 355.66,
+                    "value": 355.744
+                  },
+                  {
+                    "id": "893743.25 6800545.25",
+                    "reference": 410.27,
+                    "value": 410.286
+                  }
+                ],
+                "sample": {
+                  "area": [
+                    282072,
+                    6214348,
+                    955992,
+                    7017334
+                  ],
+                  "crs": "EPSG:2154"
+                }
+              }
+            }
+          }
+        },
+        "identity": "unknown",
+        "model": "ground",
+        "position": null,
+        "properties": {
+          "height": {
+            "band": 1,
+            "datum": "EPSG:5720",
+            "unit": "m"
+          }
+        }
+      },
+      "name": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
+    }
+  ],
+  "limits": {
+    "max_pixels": 25100100
+  },
+  "name": {
+    "en": "IGN LiDAR HD ground model 0.5 m (mainland France)",
+    "fr": "IGN MNT LiDAR HD 0,5 m (France continentale)",
+    "nl": "IGN LiDAR HD maaiveld 0,5 m (Frankrijk zonder Corsica)"
+  },
+  "provider": "Institut national de l'information géographique et forestière (IGN)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_MNT-LIDAR-HD&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "Licence Ouverte / Open License (compatible ODC-BY, CC-BY 2.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_MNT-LIDAR-HD&outputSchema=http://www.isotc211.org/2005/gmd",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "tiles": {
+    "format": "image/geotiff"
+  },
+  "url": "https://data.geopf.fr/wms-r/wms"
+}

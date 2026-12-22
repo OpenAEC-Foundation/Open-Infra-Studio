@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -1470,6 +1470,13 @@ impl Placement {
         missed_a_grid.then(|| self.note(site_crs)).flatten()
     }
 
+    pub fn routes(&self) -> BTreeSet<String> {
+        let tallies = self.0.tallies.lock().unwrap();
+        tallies.iter()
+            .flat_map(|t| t.routes.iter().zip(&t.points).filter(|(_, n)| n.load(Ordering::Relaxed) > 0).map(|(route, _)| format!("{} {} {} {}", t.from, t.to, route.accuracy.metres(), route.grids.join(" "))))
+            .collect()
+    }
+
     pub fn note(&self, site_crs: &str) -> Option<String> {
         let to = normalize(site_crs);
         let all: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().clone();
@@ -1539,25 +1546,29 @@ impl Placement {
         if let Some(note) = &ensemble {
             text += &format!("; {note}");
         }
-        let mut grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
-        grids.sort_unstable();
-        grids.dedup();
+        let named = |mut grids: Vec<&str>| {
+            grids.sort_unstable();
+            grids.dedup();
+            grids.iter().map(|g| without_extension(g)).collect::<Vec<_>>().join(", ")
+        };
+        let grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
         if !grids.is_empty() {
-            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), grids.iter().map(|g| without_extension(g)).collect::<Vec<_>>().join(", "));
+            text += &format!("; {} {}", tr("met correctiegrid", "with correction grid"), named(grids));
         }
         let later = tallies.iter().filter_map(|t| t.routes.get(t.waiting.load(Ordering::Relaxed)))
             .filter(|r| r.accuracy.metres() < worst.metres())
             .min_by(|a, b| a.accuracy.metres().total_cmp(&b.accuracy.metres()));
         if let Some(route) = later {
+            let arriving: Vec<&str> = route.grids.iter().copied().filter(|g| !matches!(grid_news(g), GridNews::Arrived)).collect();
             let news = route.grids.iter().map(|g| grid_news(g)).fold(GridNews::Arrived, |held, news| match (held, news) {
                 (GridNews::Failed(e), _) | (_, GridNews::Failed(e)) => GridNews::Failed(e),
                 (GridNews::Running, _) | (_, GridNews::Running) => GridNews::Running,
                 _ => GridNews::Arrived,
             });
-            text += &format!("; {}", match news {
-                GridNews::Arrived => tr("het correctiegrid is inmiddels opgehaald", "the correction grid has arrived meanwhile").to_string(),
-                GridNews::Running => tr("het correctiegrid wordt opgehaald", "the correction grid is being downloaded").to_string(),
-                GridNews::Failed(e) => format!("{} ({e}); {}", tr("het correctiegrid kon niet worden opgehaald", "the correction grid could not be downloaded"), tr("een volgende import probeert het opnieuw", "a next import tries again")),
+            text += &format!("; {} {} {}", tr("het correctiegrid", "the correction grid"), named(if arriving.is_empty() { route.grids.clone() } else { arriving }), match news {
+                GridNews::Arrived => tr("is inmiddels opgehaald", "has arrived meanwhile").to_string(),
+                GridNews::Running => tr("wordt opgehaald", "is being downloaded").to_string(),
+                GridNews::Failed(e) => format!("{} ({e}); {}", tr("kon niet worden opgehaald", "could not be downloaded"), tr("een volgende import probeert het opnieuw", "a next import tries again")),
             });
             text += &format!("; {} {}", tr("bij een volgende import", "with a next import"), route.accuracy.describe());
             if worst.metres().is_finite() {

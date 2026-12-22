@@ -1,0 +1,152 @@
+{
+  "attribution": "UrbIS, Paradigm, Brussels-Capital Region (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west27",
+    "checked": "2026-12-22T20:20:20.438400695+01:00",
+    "digest": "993746d075c82b29",
+    "expect": {
+      "values": [
+        {
+          "equals": "tram",
+          "id": "https://databrussels.be/id/rail/21981",
+          "property": "rail_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "149261.870 169126.610",
+          "id": "https://databrussels.be/id/rail/21846",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "24 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        148800,
+        168800,
+        149300,
+        169300
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      4.24,
+      50.76,
+      4.49,
+      50.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-brussels-rail",
+  "label": {
+    "en": "Train, tram and open-air metro tracks (Brussels)",
+    "nl": "Trein-, tram- en bovengrondse metrosporen (Brussel)"
+  },
+  "layers": [
+    {
+      "name": "urbisvector:Railways"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Voies du réseau ferroviaire"
+      },
+      "identifier": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Identifiant unique et stable de la voie du réseau"
+      },
+      "identity": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Identifiant unique et stable de la voie du réseau"
+      },
+      "kind": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Voies du réseau ferroviaire"
+      },
+      "properties.rail_type": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Segment de voie de chemin de fer pour le tram."
+      },
+      "status": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
+        "says": "Voies du réseau ferroviaire"
+      }
+    },
+    "identifier": [
+      "INSPIRE_ID"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "rail_track",
+    "position": null,
+    "properties": {
+      "rail_type": {
+        "from": "TYPE",
+        "map": {
+          "RW": "train",
+          "TW": "tram"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "UrbIS train, tram and open-air metro tracks, Brussels",
+    "fr": "UrbIS voies de train, de tram et de métro à ciel ouvert, Bruxelles",
+    "nl": "UrbIS trein-, tram- en bovengrondse metrosporen, Brussel"
+  },
+  "provider": "Paradigm (UrbIS)",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "rail",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Creative Commons (CC-0) - no conditions for reuse"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS&version=2.0.0&request=GetCapabilities",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+    ]
+  },
+  "url": "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS"
+}

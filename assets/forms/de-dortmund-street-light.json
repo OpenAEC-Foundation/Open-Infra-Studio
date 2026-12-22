@@ -1,0 +1,124 @@
+{
+  "attribution": "Stadt Dortmund, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east14",
+    "checked": "2026-12-22T20:15:15.179214589+01:00",
+    "digest": "8972141690de318e",
+    "expect": {
+      "values": [
+        {
+          "equals": "7.46692327 51.51453266",
+          "id": "73205",
+          "property": "position",
+          "tolerance": 1e-7
+        },
+        {
+          "equals": "7.46618225 51.51362067",
+          "id": "40893",
+          "property": "position",
+          "tolerance": 1e-7
+        }
+      ]
+    },
+    "result": "269 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        7.4628,
+        51.511,
+        7.4672,
+        51.515
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.3,
+      51.41,
+      7.64,
+      51.61
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-dortmund-street-light",
+  "label": {
+    "nl": "Straatverlichting (Dortmund)"
+  },
+  "layers": [
+    {
+      "name": "leuchtstellen"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field leu_nr",
+        "says": "leu_nr"
+      },
+      "kind": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/leuchtstellen",
+        "says": "Standorte der aktuellen Leuchtstellen/Straßenlaternen in Dortmund."
+      },
+      "status": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/leuchtstellen",
+        "says": "Standorte der aktuellen Leuchtstellen/Straßenlaternen in Dortmund."
+      }
+    },
+    "identifier": [
+      "leu_nr"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Leuchtstellen (Dortmund)",
+    "en": "Street lights (Dortmund)"
+  },
+  "provider": "Stadt Dortmund",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/leuchtstellen",
+        "says": "Datenlizenz Deutschland - Zero- Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/leuchtstellen",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://open-data.dortmund.de"
+}

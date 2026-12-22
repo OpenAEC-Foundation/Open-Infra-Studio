@@ -1,0 +1,164 @@
+{
+  "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-argentina",
+    "checked": "2026-12-22T19:00:46.655567240+01:00",
+    "digest": "680fc36e88da0e25",
+    "expect": {
+      "count": [
+        20,
+        31
+      ],
+      "values": [
+        {
+          "equals": "Arroyo Ñireco",
+          "id": "841164",
+          "property": "name",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "stream",
+          "id": "841164",
+          "property": "water_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Arroyo Challhuaco",
+          "id": "867751",
+          "property": "name",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "stream",
+          "id": "867751",
+          "property": "water_type",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "24 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1546564.0,
+        5436531.0,
+        1562564.0,
+        5452531.0
+      ],
+      "crs": "EPSG:5343"
+    }
+  },
+  "countries": [
+    "AR"
+  ],
+  "coverage": {
+    "box": [
+      -73.7,
+      -55.2,
+      -53.5,
+      -21.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "ar-ign-watercourse",
+  "label": {
+    "en": "Rivers and streams (Argentina)",
+    "nl": "Rivieren en beken (Argentinië)"
+  },
+  "layers": [
+    {
+      "name": "ign:lineas_de_aguas_continentales_perenne"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Flujo natural de agua continua que sigue los desniveles del terreno y desemboca en otra corriente de agua, en un espejo de agua o en el mar."
+      },
+      "properties.name": {
+        "at": "field fna",
+        "says": "fna"
+      },
+      "properties.water_type": {
+        "at": "field gna",
+        "says": "Arroyo"
+      },
+      "status": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Flujo natural de agua continua que sigue los desniveles del terreno y desemboca en otra corriente de agua, en un espejo de agua o en el mar."
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "fna"
+      },
+      "water_type": {
+        "from": "gna",
+        "map": {
+          "Arroyo": "stream",
+          "Río": "river"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Rivers and streams that always carry water, Argentina",
+    "es": "Corrientes de agua perennes del IGN"
+  },
+  "provider": "Instituto Geográfico Nacional de la República Argentina",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "commercial": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "copies": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "public_sample": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities"
+    ]
+  },
+  "url": "https://wms.ign.gob.ar/geoserver/ows?service=WFS"
+}

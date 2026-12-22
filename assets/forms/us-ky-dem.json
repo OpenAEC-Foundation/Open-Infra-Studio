@@ -1,0 +1,153 @@
+{
+  "attribution": "KyFromAbove Partners",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-na6",
+    "checked": "2026-12-22T20:05:09.128154538+01:00",
+    "digest": "3ef0c8766115b091",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5703",
+          "equals": 152.845,
+          "id": "5.17435e+06 3.96194e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 154.573,
+          "id": "5.17457e+06 3.96225e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        },
+        {
+          "datum": "EPSG:5703",
+          "equals": 152.423,
+          "id": "5.1748e+06 3.96207e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        5174120,
+        3961711,
+        5175020,
+        3962611
+      ],
+      "crs": "EPSG:3089"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -89.7,
+      36.45,
+      -81.9,
+      39.2
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": [
+        0.0,
+        -999999.0
+      ],
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-ky-dem",
+  "label": {
+    "en": "Terrain model (Kentucky)",
+    "nl": "Hoogtemodel 0,6 m, fase 3 (Kentucky, deel)"
+  },
+  "layers": [
+    {
+      "name": "image"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/891daf6eef084c48abd8c816a3f2f9cf?f=json",
+        "says": "derived from the ground class within KyFromAbove point cloud data"
+      },
+      "properties.height": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/891daf6eef084c48abd8c816a3f2f9cf?f=json",
+        "says": "2 Foot Digital Elevation Model (DEM) for Kentucky"
+      },
+      "properties.height.datum": {
+        "at": "page https://kyraster.ky.gov/arcgis/rest/services/ElevationServices/Ky_DEM_KYAPED_2FT_Phase3/ImageServer/info/metadata",
+        "says": "vertical datum of NAVD88 Geoid 12b, Foot US"
+      },
+      "properties.height.unit": {
+        "at": "page https://kyraster.ky.gov/arcgis/rest/services/ElevationServices/Ky_DEM_KYAPED_2FT_Phase3/ImageServer/info/metadata",
+        "says": "vertical datum of NAVD88 Geoid 12b, Foot US"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:5703",
+        "unit": "us-ft"
+      }
+    }
+  },
+  "name": {
+    "en": "Terrain model 2 ft, phase 3 from 2023, Kentucky (part of the state)"
+  },
+  "provider": "Kentucky Division of Geographic Information",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_image",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/891daf6eef084c48abd8c816a3f2f9cf?f=json",
+        "says": "LIMITATION OF LIABILITY: The Kentucky Division of Geographic Information (DGI) has no indication or reason to believe that there are any inaccuracies"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      },
+      "copies": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      },
+      "public_sample": {
+        "at": "page https://registry.opendata.aws/kyfromabove/",
+        "says": "All basemap data acquired through this effort is made available in the public domain"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/891daf6eef084c48abd8c816a3f2f9cf?f=json",
+      "https://registry.opendata.aws/kyfromabove/"
+    ]
+  },
+  "url": "https://kyraster.ky.gov/arcgis/rest/services/ElevationServices/Ky_DEM_KYAPED_2FT_Phase3/ImageServer"
+}
