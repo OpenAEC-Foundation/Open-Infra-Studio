@@ -79,26 +79,25 @@ impl std::ops::Index<usize> for Metric {
 
 impl Default for Site {
     fn default() -> Self {
-        let mut s = Site {
+        let rd = crs::ensure("EPSG:28992").expect("RD New is built in");
+        Site {
             region: crate::localisation::Region::Netherlands,
             region_chosen: false,
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
-            crs: "EPSG:28992".into(),
-            crs_proj4: String::new(),
-            crs_name: String::new(),
-            crs_frame: String::new(),
-            origin_e: 0.0,
-            origin_n: 0.0,
+            crs_frame: crs::known_frame(&rd.code).unwrap_or_default(),
+            crs: rd.code,
+            crs_proj4: rd.proj4,
+            crs_name: rd.name,
+            origin_e: 104_897.46,
+            origin_n: 425_309.77,
             origin_given: false,
             width: 500.0,
             height: 500.0,
             absolute: true,
             drawing_scale: Some(DrawingScale::Crs),
-        };
-        s.reproject_origin().expect("RD New is built in");
-        s
+        }
     }
 }
 
@@ -355,7 +354,8 @@ mod tests {
     fn default_site_is_dordrecht_grote_kerk() {
         let s = Site::default();
         assert_eq!(s.crs, "EPSG:28992");
-        assert!((s.origin_e - 104_897.5).abs() < 1.0 && (s.origin_n - 425_309.8).abs() < 1.0, "{} {}", s.origin_e, s.origin_n);
+        let [e, n] = crs::transform("EPSG:4326", &s.crs, [s.lon, s.lat]).unwrap();
+        assert!((s.origin_e - e).abs() < 1.0 && (s.origin_n - n).abs() < 1.0, "{} {} is not {e} {n}", s.origin_e, s.origin_n);
     }
 
     #[test]

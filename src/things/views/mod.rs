@@ -646,24 +646,43 @@ pub fn replace<'a>(view: &Stored, before: impl IntoIterator<Item = &'a EntityTyp
     for e in left {
         reusable.entry(slot(e)).or_insert_with(Vec::new).push(e);
     }
+    let mut unplaced = Vec::new();
     for (layer, made) in changed {
-        if let Some(old) = reusable.get_mut(&slot(&made)).and_then(Vec::pop) {
-            if !old.common().layer.eq_ignore_ascii_case(&made.common().layer) {
+        match reusable.get_mut(&slot(&made)).and_then(Vec::pop) {
+            Some(old) => reuse(layer, made, old, out),
+            None => unplaced.push((layer, made)),
+        }
+    }
+    let role = |e: &EntityType| (crate::identity::view_of(e), std::mem::discriminant(e));
+    let mut moved: HashMap<_, Vec<&EntityType>> = HashMap::new();
+    let mut rest: Vec<&EntityType> = reusable.into_values().flatten().collect();
+    rest.sort_by_key(|e| std::cmp::Reverse(e.common().handle));
+    for e in rest {
+        moved.entry(role(e)).or_default().push(e);
+    }
+    for (layer, made) in unplaced {
+        match moved.get_mut(&role(&made)).and_then(Vec::pop) {
+            Some(old) => reuse(layer, made, old, out),
+            None => {
                 out.layers.push(layer);
+                out.add.push(made);
             }
-            out.update.push(plan::dressed(&made, old));
-        } else {
-            out.layers.push(layer);
-            out.add.push(made);
         }
     }
     let removed = out.remove.len();
-    out.remove.extend(reusable.into_values().flatten().map(|e| e.common().handle));
+    out.remove.extend(moved.into_values().flatten().map(|e| e.common().handle));
     out.views += 1;
     let mut report = drawn.report;
     report["view"] = json!(view.name());
     report["removed"] = json!(out.remove.len() - removed);
     out.reports.push(report);
+}
+
+fn reuse(layer: LayerSpec, made: EntityType, old: &EntityType, out: &mut Redraw) {
+    if !old.common().layer.eq_ignore_ascii_case(&made.common().layer) {
+        out.layers.push(layer);
+    }
+    out.update.push(plan::dressed(&made, old));
 }
 
 fn extent(shown: &[Shown]) -> Option<[f64; 4]> {

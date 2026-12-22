@@ -1,7 +1,8 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::tables::{Layer, LineType, Table};
+use ocs_plugin_api::host::codec::entities::EntityCommon;
 use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight};
 
 use crate::bridge;
@@ -61,7 +62,7 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
                 return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
             }
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-            return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
+            return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
@@ -72,7 +73,7 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
-    let message = place(site, &data, &opt, &path.display().to_string(), progress)?;
+    let message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
     let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
     Ok(match fitting.as_slice() {
         [] => message,
@@ -114,6 +115,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let table_layers = if opt.per_table { table_layers(&opt.layer, &data.layers) } else { HashMap::new() };
+    let table_value_layers = table_value_layers(data, opt.split_by.as_deref(), &table_layers);
+    let overlong = overlong_value_layers(typed, &old_base, data.features.iter().filter_map(|feat| value_of(feat, opt.split_by.as_deref())).collect());
     let mut layers: Vec<String> = Vec::new();
     let mut chosen: Vec<(String, String)> = Vec::new();
     let mut out: Vec<EntityType> = Vec::new();
@@ -129,12 +132,13 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             continue;
         }
         n_features += 1;
-        let layer = match table_layer(feat, opt.split_by.as_deref(), &table_layers) {
+        let layer = match table_layer(feat, opt.split_by.as_deref(), &table_layers, &table_value_layers) {
             Some(layer) => layer,
             None => {
-                let value = opt.split_by.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text);
+                let value = value_of(feat, opt.split_by.as_deref());
                 let old = value.as_deref().map_or_else(|| old_base.clone(), |v| emit::spaced_layer_name(&old_base, v));
                 match chosen.iter().find(|(o, _)| *o == old) {
+                    _ if value.as_ref().is_some_and(|v| overlong.contains_key(v)) => overlong[&value.unwrap_or_default()].clone(),
                     Some((_, layer)) => layer.clone(),
                     None if spaced_base || (!generated && value.is_none()) => {
                         chosen.push((old.clone(), old.clone()));
@@ -198,12 +202,59 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     Ok(data.report(crate::import::with_note(summary, &placement, site)))
 }
 
-fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> Option<String> {
+fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {
+    split_by.and_then(|k| feat.props.get(k)).and_then(emit::attribute_text)
+}
+
+fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &HashMap<String, String>, value_layers: &HashMap<(String, String), String>) -> Option<String> {
     let base = table_layers.get(feat.table.as_ref()?)?;
-    Some(match split_by.and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
-        Some(v) => emit::value_layer_name(base, &v),
+    Some(match value_of(feat, split_by) {
+        Some(v) => value_layers.get(&(base.clone(), v))?.clone(),
         None => base.clone(),
     })
+}
+
+fn table_value_layers(data: &FileData, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> HashMap<(String, String), String> {
+    let mut values: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
+    for feat in &data.features {
+        if let (Some(base), Some(value)) = (feat.table.as_ref().and_then(|t| table_layers.get(t)), value_of(feat, split_by)) {
+            values.entry(base).or_default().insert(value);
+        }
+    }
+    let owner = |base: &str, value: &str| format!("{base}\u{1f}{value}");
+    let mut out = HashMap::new();
+    let mut fitting = Vec::new();
+    for (base, values) in values {
+        let overlong = overlong_value_layers(base, base, values.clone());
+        for value in values {
+            match overlong.get(&value) {
+                Some(layer) => {
+                    out.insert((base.clone(), value), layer.clone());
+                }
+                None => fitting.push((base.clone(), value)),
+            }
+        }
+    }
+    let layers = bridge::value_layers(fitting.iter().map(|(base, value)| (emit::value_layer_name(base, value), owner(base, value), false)));
+    out.extend(fitting.into_iter().filter_map(|(base, value)| Some((layers.get(&owner(&base, &value))?.clone(), base, value))).map(|(layer, base, value)| ((base, value), layer)));
+    out
+}
+
+fn overlong_value_layers(base: &str, old_base: &str, values: BTreeSet<String>) -> HashMap<String, String> {
+    let mut sharing: HashMap<String, usize> = HashMap::new();
+    for v in &values {
+        *sharing.entry(emit::value_layer_name(base, v)).or_default() += 1;
+    }
+    values
+        .into_iter()
+        .filter_map(|v| {
+            let name = emit::overlong_value_layer(base, &v)?;
+            let short = emit::value_layer_name(base, &v);
+            let shared = sharing[&short] > 1;
+            let drawn = || [&short, &emit::spaced_layer_name(old_base, &v)].into_iter().any(|l| bridge::layer_exists(l));
+            (shared || !drawn()).then_some((v, name))
+        })
+        .collect()
 }
 
 fn table_layers(base: &str, tables: &[String]) -> HashMap<String, String> {
@@ -265,13 +316,13 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             rebuilt = rebuild(&made)?;
         }
         let mut layers: Vec<String> = Vec::new();
-        for e in &rebuilt.entities {
-            if !layers.contains(&e.common().layer) {
-                layers.push(e.common().layer.clone());
+        for c in rebuilt.entities.iter().flat_map(commons) {
+            if !layers.contains(&c.layer) {
+                layers.push(c.layer.clone());
             }
         }
         let mut linetypes: BTreeSet<String> = layers.iter().filter_map(|l| export.layers.get(l)).map(|s| s.linetype.clone()).collect();
-        linetypes.extend(rebuilt.entities.iter().map(|e| e.common().linetype.clone()));
+        linetypes.extend(rebuilt.entities.iter().flat_map(commons).map(|c| c.linetype.clone()));
         let mut renamed: HashMap<String, String> = HashMap::new();
         let mut taken: HashMap<String, Vec<f64>> = HashMap::new();
         let own: HashSet<String> = export.linetypes.keys().chain(linetypes.iter()).map(|n| n.to_ascii_uppercase()).collect();
@@ -318,8 +369,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             }
         }
         let linetype = |name: &str| renamed.get(&name.to_ascii_uppercase()).cloned();
-        for e in rebuilt.entities.iter_mut() {
-            let c = e.common_mut();
+        for c in rebuilt.entities.iter_mut().flat_map(commons_mut) {
             if let Some(n) = linetype(&c.linetype) {
                 c.linetype = n;
             }
@@ -365,9 +415,9 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 }
             }
         }
-        for e in rebuilt.entities.iter_mut() {
-            if let Some(r) = restyle.get(&e.common().layer) {
-                r.apply(e);
+        for c in rebuilt.entities.iter_mut().flat_map(commons_mut) {
+            if let Some(r) = restyle.get(&c.layer) {
+                r.apply(c);
             }
         }
         let handles = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities))?;
@@ -388,7 +438,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         message.push_str(&format!(
             " {} {}",
             rebuilt.without_block,
-            tr("symbolen zonder blokdefinitie in deze tekening staan als cirkel (de bloknaam staat in de objectgegevens).", "symbols without a block definition in this drawing are drawn as circles (the block name is in the object data).")
+            tr("symbolen zonder blokdefinitie in deze tekening staan als cirkel (de bloknaam en de attribuutwaarden staan in de objectgegevens).", "symbols without a block definition in this drawing are drawn as circles (the block name and the attribute values are in the object data).")
         ));
     }
     if rebuilt.approximated > 0 {
@@ -399,8 +449,8 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
             export.shape_crs.as_deref().unwrap_or("?"),
             site.crs,
             tr(
-                "bogen en cirkels gaan door hun omgerekende punten, ellipsen werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
-                "arcs and circles pass through their transformed points, ellipses became polylines, sizes and angles follow the local scale and rotation."
+                "bogen en cirkels gaan door hun omgerekende punten, ellipsen en splines werden polylijnen, maten en hoeken volgen de plaatselijke schaal en draaiing.",
+                "arcs and circles pass through their transformed points, ellipses and splines became polylines, sizes and angles follow the local scale and rotation."
             )
         ));
     }
@@ -418,6 +468,18 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     warnings.extend(export.warnings.iter().cloned());
     warnings.extend(rebuilt.warnings.iter().cloned());
     Ok(report(message, &warnings))
+}
+
+fn commons(e: &EntityType) -> Vec<&EntityCommon> {
+    let attributes = if let EntityType::Insert(i) = e { i.attributes.as_slice() } else { &[] };
+    std::iter::once(e.common()).chain(attributes.iter().map(|a| &a.common)).collect()
+}
+
+fn commons_mut(e: &mut EntityType) -> Vec<&mut EntityCommon> {
+    match e {
+        EntityType::Insert(i) => std::iter::once(&mut i.common).chain(i.attributes.iter_mut().map(|a| &mut a.common)).collect(),
+        e => vec![e.common_mut()],
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -459,8 +521,7 @@ impl Restyle {
         parts.join(", ")
     }
 
-    fn apply(&self, e: &mut EntityType) {
-        let c = e.common_mut();
+    fn apply(&self, c: &mut EntityCommon) {
         if let Some(color) = self.color.filter(|_| c.color == Color::ByLayer) {
             c.color = color;
         }
@@ -848,17 +909,27 @@ mod tests {
     }
 
     #[test]
-    fn layer_per_value_stays_within_the_layer_per_table() {
-        let layers = table_layers("GIS", &["lijnen".to_string(), "punten".to_string()]);
-        let feat = |table: &str| vector::Feature {
-            props: serde_json::json!({"laag": "WEG"}).as_object().unwrap().clone(),
-            table: Some(table.into()),
-            ..Default::default()
-        };
-        let (line, point) = (table_layer(&feat("lijnen"), Some("laag"), &layers), table_layer(&feat("punten"), Some("laag"), &layers));
-        assert_eq!((line.as_deref(), point.as_deref()), (Some("GIS-LIJNEN-WEG"), Some("GIS-PUNTEN-WEG")));
-        assert_eq!(table_layer(&feat("lijnen"), None, &layers).as_deref(), Some("GIS-LIJNEN"));
-        assert_eq!(table_layer(&feat("lijnen"), Some("laag"), &HashMap::new()), None);
+    fn every_value_of_every_table_gets_its_own_layer_whatever_the_file_is_called() {
+        let mut data = FileData { layers: vec!["lijnen".into(), "punten".into()], ..one_feature(&[]) };
+        let rows = [("lijnen", "WEG"), ("lijnen", "WATER"), ("punten", "WEG"), ("punten", "A/B"), ("punten", "A-B")];
+        data.features = rows
+            .iter()
+            .flat_map(|(table, value)| one_feature(&[("laag", *value)]).features.into_iter().map(|f| vector::Feature { table: Some((*table).into()), ..f }))
+            .collect();
+        for (tab_id, file, plain) in [
+            (143_210, "net.gpkg", ["GIS-NET-LIJNEN-WEG", "GIS-NET-LIJNEN-WATER", "GIS-NET-PUNTEN-WEG"].as_slice()),
+            (143_211, "Project Reconstruction Main Street Phase Two Final Design.gpkg", &[]),
+        ] {
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let mut before = None;
+            for _ in 0..2 {
+                import(&drawing, tab_id, file, &data, |opt| opt.split_by = Some("laag".into()));
+                let layers: BTreeSet<String> = drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().layer.to_uppercase()).collect();
+                assert_eq!(layers.len(), rows.len(), "{layers:?}");
+                assert!(layers.iter().all(|l| l.len() <= 60) && plain.iter().all(|l| layers.contains(*l)), "{layers:?}");
+                assert!(before.replace(layers.clone()).is_none_or(|b| b == layers), "a second import draws elsewhere: {layers:?}");
+            }
+        }
     }
 
     #[test]
@@ -876,11 +947,11 @@ mod tests {
         let r = Restyle::between(&style, &layer);
         assert_eq!(r, Restyle { color: Some(Color::Index(1)), ..Restyle::default() });
         let mut line = EntityType::Line(ocs_plugin_api::host::codec::Line::default());
-        r.apply(&mut line);
+        r.apply(line.common_mut());
         assert_eq!(line.common().color, Color::Index(1));
         let mut own = EntityType::Line(ocs_plugin_api::host::codec::Line::default());
         own.common_mut().color = Color::Index(3);
-        r.apply(&mut own);
+        r.apply(own.common_mut());
         assert_eq!(own.common().color, Color::Index(3), "an element's own colour stays");
         assert!(Restyle::between(&LayerStyle { color: "7".into(), linetype: String::new(), lineweight: None }, &layer).is_empty());
     }

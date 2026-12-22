@@ -3345,11 +3345,9 @@ impl App {
             unit_factor: bridge::target().map(|t| t.unit_factor).unwrap_or(1.0),
             text_heights: self.controle.text_heights,
             empty_layers: self.controle.empty_layers,
-            layer_props: true,
         };
         self.controle.job = Some(Job::spawn(tr("Tekening controleren…", "Checking drawing…"), move |_| {
-            let (doc, partial) = bridge::snapshot_with_partial()?;
-            let opt = nlcs_check::Options { layer_props: !partial, ..opt };
+            let doc = bridge::snapshot()?;
             Ok(nlcs_check::check(&doc, &opt))
         }));
     }

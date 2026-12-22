@@ -101,12 +101,11 @@ pub struct Options {
     pub unit_factor: f64,
     pub text_heights: bool,
     pub empty_layers: bool,
-    pub layer_props: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { scale: 500.0, unit_factor: 1.0, text_heights: true, empty_layers: true, layer_props: true }
+        Self { scale: 500.0, unit_factor: 1.0, text_heights: true, empty_layers: true }
     }
 }
 
@@ -118,7 +117,6 @@ pub struct Report {
     pub entities: usize,
     pub conform_entities: usize,
     pub pictures: Vec<String>,
-    pub layer_props: bool,
 }
 
 pub fn applies() -> bool {
@@ -193,7 +191,7 @@ fn text_height(e: &EntityType) -> Option<f64> {
 const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
-    let mut report = Report { layers: doc.layers.iter().count(), layer_props: opt.layer_props, ..Default::default() };
+    let mut report = Report { layers: doc.layers.iter().count(), ..Default::default() };
     let mut per_layer: HashMap<String, Vec<&EntityType>> = HashMap::new();
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_)) {
@@ -256,7 +254,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         }
         let spec = nlcs::layer_of(obj, &parsed, &name);
         let mut style = Vec::new();
-        if opt.layer_props && color_index(&layer.color) != Some(spec.color.max(1)) {
+        if color_index(&layer.color) != Some(spec.color.max(1)) {
             style.push(Rule::LayerColor);
             report.findings.push(Finding {
                 rule: Rule::LayerColor,
@@ -266,7 +264,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 repair: None,
             });
         }
-        if let Some(lw) = spec.lineweight.filter(|_| opt.layer_props) {
+        if let Some(lw) = spec.lineweight {
             if lineweight_value(&layer.line_weight) != Some(lw) {
                 style.push(Rule::LayerLineweight);
                 report.findings.push(Finding {
@@ -278,7 +276,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 });
             }
         }
-        if opt.layer_props && !layer.line_type.eq_ignore_ascii_case(&spec.linetype) {
+        if !layer.line_type.eq_ignore_ascii_case(&spec.linetype) {
             style.push(Rule::LayerLinetype);
             report.findings.push(Finding {
                 rule: Rule::LayerLinetype,
@@ -425,12 +423,6 @@ pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
     );
     if let Some(pictures) = r.left_out() {
         md.push_str(&format!("{pictures}\n\n"));
-    }
-    if !r.layer_props {
-        md.push_str(tr(
-            "_Laagkleur, -lijndikte en -lijntype zijn niet gecontroleerd: deze grote tekening is via de gedeelde weergave van Open CAD Studio gelezen, die alleen laagnamen bevat._\n\n",
-            "_Layer colour, line weight and line type were not checked: this large drawing was read through the shared view of Open CAD Studio, which holds layer names only._\n\n",
-        ));
     }
     for (rule, list) in r.by_rule() {
         md.push_str(&format!("## {} {} ({}, {}×)\n\n| {} | {} |\n|---|---|\n", rule.code(), rule.title(), rule.severity().label(), list.len(), tr("laag", "layer"), tr("melding", "finding")));
