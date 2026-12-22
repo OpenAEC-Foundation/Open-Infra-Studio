@@ -1,4 +1,6 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value as Json};
@@ -8,6 +10,7 @@ use super::form::{Filter, Form, Meaning, Op, PropertySource};
 use super::meaning;
 use crate::gis::crs::Transformer;
 use crate::gis::site::envelope;
+use crate::lang::tr;
 
 const ROOM: u64 = 200;
 const ROUNDS: usize = 4;
@@ -17,6 +20,7 @@ const UNANSWERED: usize = 2;
 const WORLD: [f64; 4] = [-180.0, -85.0, 180.0, 85.0];
 const NEARBY_SIDES: f64 = 5.0;
 const NEARBY_OBJECTS: u64 = 2000;
+const LONGEST: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -59,6 +63,24 @@ struct Question {
     past_the_filter: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LeftOut {
+    pub objects: u64,
+    pub of: u64,
+    pub looked: Looked,
+}
+
+struct Rows {
+    features: Vec<Json>,
+    error: Option<Fault>,
+}
+
+struct Whole {
+    found: Found,
+    unfinished: bool,
+    error: Option<Fault>,
+}
+
 type Found = BTreeMap<String, (Json, usize)>;
 
 pub struct Look<'a> {
@@ -70,6 +92,7 @@ pub struct Look<'a> {
     pub key: Option<&'a str>,
     pub together: &'a Together,
     pub cancelled: &'a dyn Fn() -> bool,
+    pub around: OnceCell<Result<Vec<Json>, String>>,
 }
 
 fn found(rows: &[Json], field: &str) -> Found {
@@ -186,7 +209,7 @@ impl Look<'_> {
         once
     }
 
-    fn everywhere(&self, question: &Question, more: Vec<Filter>) -> Result<Option<Vec<Json>>, Fault> {
+    fn everywhere(&self, question: &Question, more: Vec<Filter>) -> Result<Option<Rows>, Fault> {
         let mut form = self.form.clone();
         if question.past_the_filter {
             form.filter.retain(|f| f.field != question.field);
@@ -195,19 +218,52 @@ impl Look<'_> {
         form.filter.push(Filter { field: question.field.clone(), op: Op::NotNull, value: None });
         form.filter.extend(more);
         let layer = form.layer(self.layer).ok_or(self.layer)?;
-        let server = Server::new(&form, layer, self.key, self.cancelled);
+        let server = Server::new(&form, layer, self.key, self.cancelled).remembering(self.together);
         let mut session = server.open()?;
         if session.filtered_there().is_empty() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
         }
-        let extent = self.offered.extent.or(form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);
-        let Ok(bbox) = Transformer::new("EPSG:4326", session.area_crs()).and_then(|t| envelope(extent, &t)) else { return Ok(None) };
+        let Some(bbox) = self.whole_box(session.area_crs()) else { return Ok(None) };
         let part = session.fetch(bbox, ROOM);
         match part.end {
             End::Failed(fault) if part.features.is_empty() => Err(fault.told(|says| server.clean(says))),
             End::Cancelled => Err(Fault::Cancelled),
-            _ => Ok(Some(part.features)),
+            End::Failed(fault) => Ok(Some(Rows { features: part.features, error: Some(fault.told(|says| server.clean(says))) })),
+            _ => Ok(Some(Rows { features: part.features, error: None })),
         }
+    }
+
+    fn whole_box(&self, crs: &str) -> Option<[f64; 4]> {
+        let extent = self.offered.extent.or(self.form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);
+        Transformer::new("EPSG:4326", crs).and_then(|t| envelope(extent, &t)).ok()
+    }
+
+    fn left_out_of_the_layer(&self) -> Option<LeftOut> {
+        let layer = self.form.layer(self.layer)?;
+        let server = Server::new(self.form, layer, self.key, self.cancelled).remembering(self.together);
+        let session = server.open().ok()?;
+        let filters = server.filters();
+        if !filters.iter().all(|f| session.filtered_there().contains(f)) || self.form.limits.max_area.is_some() {
+            return None;
+        }
+        let bbox = self.whole_box(session.area_crs())?;
+        let (of, kept) = (session.count_where(bbox, &[])?, session.count_where(bbox, &filters)?);
+        Some(LeftOut { objects: of.checked_sub(kept)?, of, looked: Looked::WholeLayer })
+    }
+
+    pub fn left_out(&self) -> Option<Result<LeftOut, String>> {
+        if self.form.filter.is_empty() && self.form.layer(self.layer)?.filter.is_empty() {
+            return None;
+        }
+        Some(self.left_out_of_the_layer().map_or_else(|| self.nearby().map(|rows| LeftOut {
+            objects: rows.iter().filter(|row| !fetch::kept(self.form, self.layer, row)).count() as u64,
+            of: rows.len() as u64,
+            looked: Looked::AroundTheSample,
+        }), Ok))
+    }
+
+    fn nearby(&self) -> Result<&Vec<Json>, String> {
+        self.around.get_or_init(|| self.around()).as_ref().map_err(String::clone)
     }
 
     fn around(&self) -> Result<Vec<Json>, String> {
@@ -231,7 +287,7 @@ impl Look<'_> {
         rows
     }
 
-    fn whole_layer(&self, question: &Question) -> Result<Option<(Found, bool)>, Fault> {
+    fn whole_layer(&self, question: &Question) -> Result<Option<Whole>, Fault> {
         let filter = |op: Op, value: &Json| Filter { field: question.field.clone(), op, value: Some(value.clone()) };
         match &question.wanted {
             Wanted::Words(known) => {
@@ -240,26 +296,29 @@ impl Look<'_> {
                 for _ in 0..ROUNDS {
                     let rows = match self.everywhere(question, excluded.iter().map(|word| filter(Op::NotEqual, word)).collect()) {
                         Ok(Some(rows)) => rows,
-                        Err(_) if !all.is_empty() => break,
+                        Err(error) if !all.is_empty() => return Ok(Some(Whole { found: all, unfinished: true, error: Some(error) })),
                         other => return other.map(|_| None),
                     };
-                    let fresh: Found = found(&rows, &question.field).into_iter().filter(|(word, (raw, _))| !all.contains_key(word) && !excluded.iter().any(|known| meaning::same(known, raw))).collect();
-                    if fresh.is_empty() {
-                        return Ok(Some((all, false)));
-                    }
+                    let fresh: Found = found(&rows.features, &question.field).into_iter().filter(|(word, (raw, _))| !all.contains_key(word) && !excluded.iter().any(|known| meaning::same(known, raw))).collect();
+                    let last = fresh.is_empty();
                     excluded.extend(fresh.values().map(|(raw, _)| raw.clone()));
                     all.extend(fresh);
+                    if last || rows.error.is_some() {
+                        return Ok(Some(Whole { found: all, unfinished: rows.error.is_some(), error: rows.error }));
+                    }
                 }
-                Ok(Some((all, true)))
+                Ok(Some(Whole { found: all, unfinished: true, error: None }))
             }
             Wanted::Outermost { markers, lowest, highest } => {
                 let mut all = Found::new();
+                let mut error = None;
                 for (op, end) in [(Op::Less, lowest), (Op::Greater, highest)] {
                     let limits = markers.iter().map(|m| filter(Op::NotEqual, m)).chain([filter(op, end)]).collect();
                     let Some(rows) = self.everywhere(question, limits)? else { return Ok(None) };
-                    all.extend(found(&rows, &question.field));
+                    all.extend(found(&rows.features, &question.field));
+                    error = error.or(rows.error);
                 }
-                Ok(Some((all, true)))
+                Ok(Some(Whole { found: all, unfinished: true, error }))
             }
         }
     }
@@ -281,7 +340,7 @@ impl Look<'_> {
     }
 
     pub fn answers(&self, meaning: &Meaning) -> Vec<Beyond> {
-        let mut around: Option<Result<Vec<Json>, String>> = None;
+        let started = Instant::now();
         let mut unanswered: Vec<String> = Vec::new();
         let mut answers = Vec::new();
         for question in self.questions(meaning) {
@@ -295,19 +354,19 @@ impl Look<'_> {
             }
             let whole = match unanswered.last().filter(|_| unanswered.len() >= UNANSWERED) {
                 Some(error) => Err(error.clone()),
+                None if started.elapsed() > LONGEST => Err(tr("de dienst is te traag; niet meer gevraagd", "the service is too slow; not asked any more").to_owned()),
                 None => self.whole_layer(&question).map_err(|fault| {
                     let error = fault.says();
-                    if matches!(fault, Fault::Unreachable(_)) {
+                    if matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 429 | 500.., .. }) {
                         unanswered.push(error.clone());
                     }
                     error
                 }),
             };
             let (looked, outcome, error) = match whole {
-                Ok(Some(found)) => (Looked::WholeLayer, Ok(found), None),
+                Ok(Some(whole)) => (Looked::WholeLayer, Ok((whole.found, whole.unfinished)), whole.error.map(|e| e.says())),
                 unasked => {
-                    let rows = around.get_or_insert_with(|| self.around()).as_ref();
-                    (Looked::AroundTheSample, rows.map(|rows| (self.within(&question, rows), true)).map_err(String::clone), unasked.err())
+                    (Looked::AroundTheSample, self.nearby().map(|rows| (self.within(&question, rows), true)), unasked.err())
                 }
             };
             answers.push(match outcome {
@@ -320,6 +379,14 @@ impl Look<'_> {
         }
         answers
     }
+}
+
+pub fn not_checked(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
+    answers.iter().filter_map(|a| Some(format!("{} ({}): {}", a.claim, a.field, a.error.as_ref()?)))
+}
+
+pub fn only_around(answers: &[Beyond]) -> impl Iterator<Item = String> + use<'_> {
+    answers.iter().filter(|a| a.looked == Looked::AroundTheSample && a.error.is_none()).map(|a| format!("{} ({})", a.claim, a.field))
 }
 
 pub fn without_meaning(answers: &[Beyond]) -> impl Iterator<Item = &Beyond> {

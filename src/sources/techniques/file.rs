@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +10,8 @@ use crate::gis::files;
 use crate::gis::http;
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
+use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
+use crate::sources::form::Filter;
 use crate::sources::{gml, recognise};
 
 pub struct Reader;
@@ -127,6 +129,9 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let about_path = folder.join("about.json");
     let known: Option<About> = std::fs::read(&about_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
+    if let Some(about) = known.clone().filter(|_| server.has_file(&url)) {
+        return Ok(Copy { folder, about, fresh: false });
+    }
     let mut headers = Vec::new();
     if let Some(about) = &known {
         if let Some(etag) = &about.etag {
@@ -139,6 +144,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let partial = folder.join("download.part");
     let got = server.download(&url, &headers, &partial)?;
     if let (true, Some(about)) = (got.unchanged, known.clone()) {
+        server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
     }
     let mut head = [0u8; 4096];
@@ -191,6 +197,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         content_type: got.content_type,
     };
     std::fs::write(&about_path, serde_json::to_vec_pretty(&about).map_err(fault)?).map_err(fault)?;
+    server.keep_file(&url);
     Ok(Copy { folder, about, fresh: true })
 }
 
@@ -783,6 +790,18 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     })
 }
 
+impl Download<'_> {
+    fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), String> {
+        read(&self.opening.opened.source, bbox, &mut |mut feature| {
+            let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+            if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
+                each(properties);
+            }
+            true
+        })
+    }
+}
+
 impl Session for Download<'_> {
     fn crs(&self) -> &str {
         &self.crs
@@ -808,6 +827,29 @@ impl Session for Download<'_> {
             Ok(()) => End::All,
         };
         Part { features, matched: Some(matched), end }
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
+        let mut counted = 0;
+        self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        Some(counted)
+    }
+
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        let mut groups: BTreeMap<String, (Map<String, Json>, u64)> = BTreeMap::new();
+        let read = self.each_passing(None, filters, &mut |properties| {
+            let row: Map<String, Json> = fields.iter().map(|f| ((*f).to_owned(), properties.get(*f).cloned().unwrap_or_default())).collect();
+            groups.entry(Json::Object(row.clone()).to_string()).or_insert((row, 0)).1 += 1;
+        });
+        if let Err(error) = read {
+            return Some(Err(error.into()));
+        }
+        let mut rows: Vec<_> = groups.into_values().map(|(row, n)| (row, Some(n))).collect();
+        rows.sort_by(|a, b| b.1.cmp(&a.1));
+        let whole = rows.len() as u64 <= most;
+        rows.truncate(usize::try_from(most).unwrap_or(usize::MAX));
+        Some(Ok(Tally { rows, whole }))
     }
 
     fn notes(&self) -> Vec<Note> {

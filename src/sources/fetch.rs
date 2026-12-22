@@ -64,11 +64,24 @@ impl Area {
 pub struct Together {
     layers: Vec<String>,
     answers: RefCell<BTreeMap<String, Result<Rc<Json>, Fault>>>,
+    kept: Option<Kept>,
 }
+
+#[derive(Default)]
+struct Kept {
+    answers: RefCell<BTreeMap<String, http::Fetched>>,
+    files: RefCell<BTreeSet<String>>,
+}
+
+const LARGEST_KEPT_ANSWER: usize = 4 << 20;
 
 impl Together {
     pub fn of<'l>(layers: impl IntoIterator<Item = &'l String>) -> Together {
         Together { layers: layers.into_iter().cloned().collect(), ..Together::default() }
+    }
+
+    pub fn asking_once<'l>(layers: impl IntoIterator<Item = &'l String>) -> Together {
+        Together { kept: Some(Kept::default()), ..Together::of(layers) }
     }
 }
 
@@ -178,7 +191,14 @@ pub struct Field {
     pub description: Option<String>,
     pub number: bool,
     pub values: Vec<String>,
+    pub labels: BTreeMap<String, String>,
     pub date: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub rows: Vec<(Map<String, Json>, Option<u64>)>,
+    pub whole: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -283,6 +303,9 @@ pub trait Session {
         Vec::new()
     }
     fn count_where(&self, _bbox: [f64; 4], _filters: &[&Filter]) -> Option<u64> {
+        None
+    }
+    fn tally(&self, _fields: &[&str], _filters: &[&Filter], _most: u64) -> Option<Result<Tally, Fault>> {
         None
     }
     fn divisible(&self) -> bool {
@@ -452,6 +475,7 @@ pub struct Server<'a> {
     pub layer: &'a Layer,
     pub area: Option<Area>,
     together: Option<&'a Together>,
+    kept: Option<&'a Kept>,
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     gap: Duration,
@@ -483,6 +507,7 @@ impl<'a> Server<'a> {
             layer,
             area: None,
             together: None,
+            kept: None,
             caller: caller(form, key),
             cancelled,
             gap: form.limits.requests_per_minute.filter(|r| *r > 0).map_or(Duration::ZERO, |r| Duration::from_secs_f64(60.0 / r as f64)),
@@ -506,7 +531,11 @@ impl<'a> Server<'a> {
     }
 
     pub fn sharing(self, together: &'a Together) -> Self {
-        Server { together: Some(together), ..self }
+        Server { together: Some(together), ..self.remembering(together) }
+    }
+
+    pub fn remembering(self, together: &'a Together) -> Self {
+        Server { kept: together.kept.as_ref(), ..self }
     }
 
     pub fn layers_together(&self) -> Vec<&'a Layer> {
@@ -523,6 +552,16 @@ impl<'a> Server<'a> {
         let answer = ask().map(Rc::new);
         together.answers.borrow_mut().insert(url.to_owned(), answer.clone());
         answer
+    }
+
+    pub fn has_file(&self, url: &str) -> bool {
+        self.kept.is_some_and(|kept| kept.files.borrow().contains(url))
+    }
+
+    pub fn keep_file(&self, url: &str) {
+        if let Some(kept) = self.kept {
+            kept.files.borrow_mut().insert(url.to_owned());
+        }
     }
 
     pub fn filters(&self) -> Vec<&'a Filter> {
@@ -695,10 +734,18 @@ impl<'a> Server<'a> {
 
     pub fn get(&self, url: &str) -> Result<http::Fetched, Fault> {
         const WANTED: &str = "application/geo+json, application/json;q=0.9, */*;q=0.1";
+        if let Some(known) = self.kept.and_then(|kept| kept.answers.borrow().get(url).cloned()) {
+            return Ok(known);
+        }
         let answer = self.asked(url, ATTEMPTS, || match self.caller.get(url, &[("Accept", WANTED)]) {
             Err(e) if matches!(e.status, Some(404 | 406)) => self.caller.get(url, &[("Accept", "application/json")]).map_err(|_| e),
             other => other,
         });
+        if let (Some(kept), Ok(fetched)) = (self.kept, &answer) {
+            if fetched.body.len() <= LARGEST_KEPT_ANSWER {
+                kept.answers.borrow_mut().insert(url.to_owned(), fetched.clone());
+            }
+        }
         answer.map_err(|fault| match fault {
             Fault::Answered { status, says, wait } if status < 500 && status != 429 => Fault::Answered { status, says: format!("{says} · {}", self.clean(url)), wait },
             fault => fault,

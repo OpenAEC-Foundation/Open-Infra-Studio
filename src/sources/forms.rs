@@ -14,7 +14,7 @@ use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Serv
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
-use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, techniques};
+use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::record::{Reason, Status};
 
@@ -149,7 +149,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
         lines.push((TextStyle::Danger, tr("Hier kwam geen enkel object; controleer de laag en het gebied.", "No object came here; check the layer and the area.").into()));
     }
     if let Some(check) = &form.check {
-        for failure in meaning::check(form, kinds, check, &outcomes).into_iter().chain(misplaced(form, check, &outcomes, &delivered)) {
+        for failure in meaning::check(form, kinds, check, &outcomes).into_iter().chain(misplaced(form, kinds, check, &outcomes, &delivered)) {
             green = false;
             lines.push((TextStyle::Danger, failure));
         }
@@ -160,7 +160,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     Verdict { green, lines, things, count, known }
 }
 
-fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
+fn misplaced(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<String, meaning::Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
     let Some(sample) = &check.sample else { return Vec::new() };
     check.expect.values.iter().filter(|e| e.property == meaning::POSITION).filter_map(|expected| {
         let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
@@ -172,10 +172,46 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
             Ok(transformer) => transformer,
             Err(why) => return at(why),
         };
-        let [x, y] = expected.position()?;
-        let away = thing.vertices().filter_map(|v| to_sample.probe([v.x, v.y]).ok()).map(|p| (p[0] - x).hypot(p[1] - y)).min_by(f64::total_cmp).unwrap_or(f64::INFINITY);
-        if away <= expected.tolerance { None } else { at(format!("{away:.2} m {}", tr("van de verwachte plek", "from the expected place"))) }
+        let place = expected.position()?;
+        let Some(ruler) = Ruler::at(place, &sample.crs) else {
+            return at(format!("{} · {}", sample.crs, tr("onbekende eenheid", "unknown unit")));
+        };
+        let away: Vec<f64> = thing.vertices().map(|v| to_sample.probe([v.x, v.y]).map_or(f64::INFINITY, |p| ruler.metres(p, place))).collect();
+        let allowed = expected.tolerance + ruler.rounding_of(&expected.equals);
+        let nearest = away.iter().copied().fold(f64::INFINITY, f64::min);
+        let directed = form.meaning(layer).is_some_and(|m| m.start.is_some()) && kinds.get(&thing.kind).is_some_and(Kind::has_ends);
+        match (away.first(), away.last()) {
+            _ if nearest > allowed => at(format!("{nearest:.3} m {} ({} {} m)", tr("van de verwachte plek", "from the expected place"), tr("toegestaan", "allowed"), expected.tolerance)),
+            (Some(first), Some(last)) if directed && *first > allowed && *last <= allowed => at(tr(
+                "hier eindigt de lijn volgens het formulier; de verwachte plek van een lijn met een begin is haar begin. De lijn is omgedraaid of start is fout",
+                "the line ends here by the form; the expected place of a line that has a start is its start. The line is reversed or start is wrong").into()),
+            _ => None,
+        }
     }).collect()
+}
+
+struct Ruler {
+    metres_per_unit: [f64; 2],
+}
+
+const MOST_ROUNDING_IN_METRES: f64 = 0.01;
+
+impl Ruler {
+    fn at(place: [f64; 2], crs: &str) -> Option<Ruler> {
+        let metres = crs::metres_per_unit(crs)?;
+        let across = if crs::is_geographic(crs) { place[1].to_radians().cos() } else { 1.0 };
+        Some(Ruler { metres_per_unit: [metres * across, metres] })
+    }
+
+    fn metres(&self, a: [f64; 2], b: [f64; 2]) -> f64 {
+        ((a[0] - b[0]) * self.metres_per_unit[0]).hypot((a[1] - b[1]) * self.metres_per_unit[1])
+    }
+
+    fn rounding_of(&self, place: &form::Expectation) -> f64 {
+        let form::Expectation::Text(place) = place else { return 0.0 };
+        let decimals = place.split([' ', ',']).filter(|n| !n.is_empty()).map(|n| n.split_once('.').map_or(0, |(_, d)| d.len() as i32)).min().unwrap_or(0);
+        (0.5 * 10f64.powi(-decimals) * self.metres_per_unit[0].hypot(self.metres_per_unit[1])).min(MOST_ROUNDING_IN_METRES)
+    }
 }
 
 fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area) -> Result<Accuracy, String> {
@@ -437,8 +473,9 @@ fn strings_of(json: &Json) -> Vec<String> {
 }
 
 fn quote(said: &str, says: &str) -> bool {
-    let says = normal(says);
-    !says.is_empty() && normal(said).contains(&says)
+    let letters = |text: &str| normal(text).replace(' ', "");
+    let says = letters(says);
+    !says.is_empty() && letters(said).contains(&says)
 }
 
 fn field_words(field: &Field) -> String {
@@ -567,13 +604,13 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }
     let key = store::key_for(&form).released();
     let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()), read: BTreeMap::new() };
+    let together = Together::asking_once(form.layers.iter().map(|l| &l.name));
     let titles: Vec<String> = form.layers.iter().filter_map(|layer| {
-        let server = Server::new(&form, layer, key.as_deref(), cancelled);
+        let server = Server::new(&form, layer, key.as_deref(), cancelled).sharing(&together);
         server.describe().ok().map(|d| d.title)
     }).collect();
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-    let together = Together::of(form.layers.iter().map(|l| &l.name));
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
     let (sample_features, delivered_crs, updated) = {
         let layer = form.layers[0].name.clone();
@@ -588,10 +625,14 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let mut measured_here = Vec::new();
     let mut beyond_the_sample = Vec::new();
     let mut without_meaning = Vec::new();
+    let mut not_checked = Vec::new();
+    let mut only_around_the_sample = Vec::new();
+    let mut left_out = Vec::new();
+    let mut extents = Vec::new();
     let mut failures: Vec<String> = verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect();
     for chosen in &form.alternatives {
         let known = form.alternative(&chosen.name).and_then(|other| {
-            let server = Server::new(&other, &other.layers[0], key.as_deref(), cancelled);
+            let server = Server::new(&other, &other.layers[0], key.as_deref(), cancelled).remembering(&together);
             server.describe().map(|_| ()).map_err(String::from)
         });
         if let Err(why) = known {
@@ -609,8 +650,9 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }
     for layer in &form.layers {
         let Some(meaning) = form.meaning(&layer.name) else { continue };
-        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(Area { crs: sample.crs.clone(), bbox: sample.area }));
+        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(Area { crs: sample.crs.clone(), bbox: sample.area })).sharing(&together);
         let described = server.describe().map_err(String::from);
+        extents.push(described.as_ref().ok().and_then(|d| d.extent));
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
         let sample_features = if layer.name == form.layers[0].name { sample_features.clone() } else {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
@@ -618,8 +660,16 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         };
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let answers = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled }.answers(meaning);
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled, around: Default::default() };
+            let answers = look.answers(meaning);
+            only_around_the_sample.extend(beyond::only_around(&answers));
+            match look.left_out() {
+                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked})),
+                Some(Err(why)) => not_checked.push(format!("filter: {why}")),
+                None => {}
+            }
             without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}", a.claim, a.field, a.values.join(", "))));
+            not_checked.extend(beyond::not_checked(&answers));
             beyond_the_sample.push(json!({"layer": layer.name, "answers": answers}));
         }
         let own = kind.map(|k| measure::own(meaning, k, &sample_features)).unwrap_or_default();
@@ -695,6 +745,9 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
             }
         }
     }
+    let covers = form.coverage.as_ref().and_then(|c| strict::covers(c.bbox, &extents));
+    failures.extend(covers.as_ref().and_then(strict::Covers::wrong));
+    let doubts: Vec<String> = covers.as_ref().and_then(strict::Covers::doubtful).into_iter().collect();
     let passed = failures.is_empty() && verdict.green;
     let answer = json!({
         "form": form.id,
@@ -710,6 +763,11 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         "measured_by_the_check": measured_here,
         "beyond_the_sample": beyond_the_sample,
         "without_meaning": without_meaning,
+        "not_checked_beyond_the_sample": not_checked,
+        "only_around_the_sample": only_around_the_sample,
+        "left_out_by_the_filter": left_out,
+        "coverage": covers,
+        "doubts": doubts,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
         "failures": failures,
     });
@@ -791,6 +849,7 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
     };
     let linked = match before.map(|b| (b, b.place())) {
         None => None,
+        Some((_, Some(Place::Page(previous)))) if same_page(previous, url) => Some(true),
         Some((b, Some(Place::Page(previous)))) => Some(match pages.read_with_links(previous) {
             Ok((_, found)) => found.iter().any(|l| same_page(l, url)) || links(&b.says).iter().any(|l| same_page(l, url)),
             Err(_) => false,
@@ -805,7 +864,7 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
         return (false, tr("staat niet op de pagina zoals die nu is", "does not stand on the page as it is now").to_owned());
     }
     match linked {
-        Some(true) => (true, tr("staat op de pagina, waarnaar de vorige stap verwijst", "stands on the page, which the step before links to").to_owned()),
+        Some(true) => (true, tr("staat op de pagina waarop de vorige stap staat of waarnaar hij verwijst", "stands on the page the step before stands on or links to").to_owned()),
         Some(false) => (false, tr("de vorige stap verwijst niet naar deze pagina", "the step before does not link to this page").to_owned()),
         None if same_page(url, &form.url) => (true, tr("staat in de dienst zelf", "stands in the service itself").to_owned()),
         None => match dataset_named(&pages.caller, form, titles, url, &text) {
@@ -1458,7 +1517,18 @@ fn told(verb: &str, data: &Json) -> String {
             + &if count("without_meaning") == 0 { String::new() } else {
                 format!(". {} {}", tr("Bij de leverancier staan ook woorden die het formulier niet kent en die onbekend blijven:", "The supplier also has words the form does not know and that stay unknown:"),
                     data["without_meaning"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
-            },
+            }
+            + &if count("not_checked_beyond_the_sample") == 0 { String::new() } else {
+                format!(". {} {}", tr("Niet nagekeken in de hele laag, want de dienst gaf geen antwoord; hier kunnen woorden of waarden staan die het formulier niet kent:", "Not checked in the whole layer, because the service gave no answer; it may hold words or values the form does not know:"),
+                    data["not_checked_beyond_the_sample"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
+            }
+            + &if count("only_around_the_sample") == 0 { String::new() } else {
+                format!(". {} {}", tr("Alleen rond het voorbeeld nagekeken, want deze dienst kan de hele laag niet doorzoeken:", "Checked only around the sample, because this service cannot search the whole layer:"),
+                    data["only_around_the_sample"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", "))
+            }
+            + &data["left_out_by_the_filter"].as_array().into_iter().flatten().map(|l| format!(". {} {} {} {}{}", tr("Het filter laat weg:", "The filter leaves out"), l["objects"], tr("van de", "of"), l["of"],
+                if l["looked"] == "around-the-sample" { tr(" objecten rond het voorbeeld", " objects around the sample") } else { tr(" objecten in de hele laag", " objects in the whole layer") })).collect::<String>()
+            + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),

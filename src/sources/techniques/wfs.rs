@@ -216,6 +216,8 @@ fn parse_schema(text: &str, name: &str) -> Result<Schema, String> {
             alias: None,
             description: element.descendants().find(|d| d.tag_name().name() == "documentation").map(words).filter(|d| !d.is_empty()),
             number: numeric(base),
+            labels: restriction.into_iter().flat_map(|r| children(r, "enumeration"))
+                .filter_map(|e| Some((e.attribute("value")?.to_owned(), e.descendants().find(|d| d.tag_name().name() == "documentation").map(words).filter(|d| !d.is_empty())?))).collect(),
             values: restriction.into_iter().flat_map(|r| children(r, "enumeration")).filter_map(|e| e.attribute("value")).map(str::to_owned).collect(),
             date: matches!(local(base), "date" | "dateTime"),
         });

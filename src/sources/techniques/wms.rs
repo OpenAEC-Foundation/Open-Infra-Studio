@@ -196,6 +196,7 @@ impl Technique for Reader {
             description: entry.description,
             crs: layer.map(|l| l.crs.clone()).unwrap_or_default(),
             storage: server.form.crs.clone(),
+            extent: layer.and_then(|l| l.bbox),
             said: entry.said,
             ..Offered::default()
         })

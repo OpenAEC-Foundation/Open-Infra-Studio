@@ -2,7 +2,8 @@ use serde_json::Value as Json;
 
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Tally, Technique};
+use crate::sources::form::{Filter, Op};
 
 pub struct Reader;
 
@@ -55,6 +56,7 @@ fn offered(dataset: &Json) -> Option<Offered> {
             number: NUMBERS.contains(&of),
             date: DATES.contains(&of),
             values: Vec::new(),
+            labels: Default::default(),
         }).collect(),
         count: meta["records_count"].as_u64(),
         said: said(dataset),
@@ -108,6 +110,30 @@ fn unplaced(dataset: &str) -> String {
     format!("{dataset} · {}", tr("deze dataset heeft geen veld met een ligging", "this dataset has no field with a position"))
 }
 
+fn condition(filters: &[&Filter]) -> Option<Vec<String>> {
+    let literal = |value: &Json| match value {
+        Json::String(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+        other => other.to_string(),
+    };
+    filters.iter().map(|f| {
+        let field = &f.field;
+        let value = f.value.as_ref().map(literal);
+        Some(match f.op {
+            Op::Equal => format!("{field} = {}", value?),
+            Op::NotEqual => format!("(NOT {field} = {} OR {field} IS NULL)", value?),
+            Op::Less => format!("{field} < {}", value?),
+            Op::Greater => format!("{field} > {}", value?),
+            Op::In => {
+                let either = f.accepted().map(|v| format!("{field} = {}", literal(v))).chain(f.accepts_null().then(|| format!("{field} IS NULL")));
+                format!("({})", either.collect::<Vec<_>>().join(" OR "))
+            }
+            Op::Null => format!("{field} IS NULL"),
+            Op::NotNull => format!("{field} IS NOT NULL"),
+            Op::StartsWith | Op::NotStartsWith => return None,
+        })
+    }).collect()
+}
+
 impl Session for Dataset<'_> {
     fn crs(&self) -> &str {
         LONLAT
@@ -115,6 +141,26 @@ impl Session for Dataset<'_> {
 
     fn north_first(&self) -> bool {
         false
+    }
+
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        const COUNTED: &str = "ois_n";
+        let mut params = vec![
+            ("select", format!("count(*) as {COUNTED}")),
+            ("group_by", fields.join(",")),
+            ("order_by", format!("{COUNTED} desc")),
+            ("limit", most.to_string()),
+        ];
+        params.extend(Some(condition(filters)?).filter(|c| !c.is_empty()).map(|c| ("where", c.join(" AND "))));
+        Some(self.server.json(&http::with_params(&format!("{}/records", self.at), &params)).map(|answer| {
+            let rows: Vec<_> = answer["results"].as_array().into_iter().flatten().filter_map(Json::as_object).map(|given| {
+                let mut row = given.clone();
+                let counted = row.remove(COUNTED).and_then(|n| n.as_u64());
+                (row, counted)
+            }).collect();
+            let whole = (rows.len() as u64) < most;
+            Tally { rows, whole }
+        }))
     }
 
     fn fetch(&mut self, [west, south, east, north]: [f64; 4], room: u64) -> Part {
