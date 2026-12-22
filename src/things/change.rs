@@ -462,9 +462,22 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place, &removes)?.map(super::follow::Planned::layered),
             false => None,
         };
+        for w in &writes {
+            match &w.record {
+                Some(r) => j.checkpoint.set(w.id, r.rev, &r.kind),
+                None => {
+                    j.checkpoint.things.remove(&w.id);
+                }
+            }
+        }
+        let things = writes.iter().map(|w| ThingChange { id: w.id, base_rev: w.base_rev, rev: w.record.as_ref().map_or(w.base_rev + 1, |r| r.rev), patch: w.patch.clone() }).collect::<Vec<_>>();
+        let change = Change { seq: j.next, time: super::now(), person, cause, count: things.len() as u32, things };
+        let mut records = journal::buckets(&j.checkpoint, &ids);
+        records.push(journal::kinds(&j.checkpoint));
+        records.push(journal::change_record(&change)?);
+        records.push(journal::head(change.seq + 1));
         let written = (|| {
             super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
-            bridge::entity_batches(in_place, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
             let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
                 .into_iter()
                 .zip(adds)
@@ -475,28 +488,17 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
                 .collect();
             super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
             bridge::remove_entities(label, &removes)?;
+            let mut update = in_place;
+            update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
+            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            let view_added = match &views {
+                Some(v) => bridge::replace_view_parts(label, &v.remove, v.add.clone())?,
+                None => Vec::new(),
+            };
             also()?;
-            for w in &writes {
-                match &w.record {
-                    Some(r) => j.checkpoint.set(w.id, r.rev, &r.kind),
-                    None => {
-                        j.checkpoint.things.remove(&w.id);
-                    }
-                }
-            }
-            let things = writes.iter().map(|w| ThingChange { id: w.id, base_rev: w.base_rev, rev: w.record.as_ref().map_or(w.base_rev + 1, |r| r.rev), patch: w.patch.clone() }).collect::<Vec<_>>();
-            let change = Change { seq: j.next, time: super::now(), person, cause, count: things.len() as u32, things };
-            let mut records = journal::buckets(&j.checkpoint, &ids);
-            records.push(journal::kinds(&j.checkpoint));
-            records.push(journal::change_record(&change)?);
-            records.push(journal::head(change.seq + 1));
             bridge::xrecords_write(&path(journal::PATH), records)?;
             let followed = match views {
-                Some(v) => {
-                    bridge::entity_batches(v.update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
-                    let added = bridge::replace_view_parts(label, &v.remove, v.add.clone())?;
-                    v.written(&added)
-                }
+                Some(v) => v.written(&view_added),
                 None if added.is_empty() => Vec::new(),
                 None => {
                     let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
