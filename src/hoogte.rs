@@ -82,23 +82,13 @@ fn heights_record(src: &Source, pairs: &[(&str, String)]) -> ExtendedDataRecord 
     record(&pairs.iter().cloned().chain(model).collect::<Vec<_>>())
 }
 
-const SURFACE_LAYER: &str = "GIS-OPPERVLAKHOOGTE";
-
-fn spots_asked(src: &Source, step: f64) -> (String, bridge::Formerly) {
-    let (model, drawn_on): (_, fn(&str) -> bool) = match src.claim() {
-        GroundClaim::MoreThanGround => ("dsm", |layer| layer.starts_with(SURFACE_LAYER)),
-        _ => ("dtm", |layer| !layer.starts_with(SURFACE_LAYER)),
-    };
-    (format!("hoogtepunten {model} {step}"), bridge::Formerly { asked: format!("hoogtepunten {step}"), drawn_on })
-}
-
 fn spot_layer(src: &Source, opt: &NlcsOptions, el: Element) -> Result<LayerSpec, String> {
     let spec = layer("OG", "HOOGTEPUNT", opt, el)?;
     if src.claim() != GroundClaim::MoreThanGround {
         return Ok(spec);
     }
-    let name = if el == Element::T { format!("{SURFACE_LAYER}-TEKST") } else { SURFACE_LAYER.into() };
-    Ok(LayerSpec { name, object_id: 0, ..spec })
+    let name = if el == Element::T { "GIS-OPPERVLAKHOOGTE-TEKST" } else { "GIS-OPPERVLAKHOOGTE" };
+    Ok(LayerSpec { name: name.into(), object_id: 0, ..spec })
 }
 
 fn at_z(mut e: EntityType, z: f64) -> EntityType {
@@ -138,14 +128,14 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn refresh(self, label: &str, group: &str, credit: &str, (asked, formerly): (String, Option<bridge::Formerly>), o: &NlcsOptions, area: vector::Rect) -> Result<bridge::Refreshed, bridge::ImportError> {
+    fn refresh(self, label: &str, group: &str, credit: &str, asked: String, only_labelled: Option<String>, o: &NlcsOptions, area: vector::Rect) -> Result<bridge::Refreshed, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             for (spec, e) in self.layers {
                 ensure_layer(&spec);
                 all.extend(e);
             }
-            bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], formerly, labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
+            bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], only_labelled, labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
@@ -253,8 +243,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     if n == 0 {
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
-    let (asked, formerly) = spots_asked(&src, step);
-    let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), (asked, Some(formerly)), o, rect)?;
+    let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), Some(src.label()), o, rect)?;
     Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name))))
 }
 
@@ -326,7 +315,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     if count == 0 {
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
-    let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), (format!("hoogtelijnen {interval}"), None), o, rect)?;
+    let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), format!("hoogtelijnen {interval}"), None, o, rect)?;
     Ok(with_notes(written.tell(format!(
         "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {} {}.",
         tr("hoogtelijnen", "contour lines"),
@@ -711,7 +700,7 @@ mod tests {
         out.put(&spec, crosses);
         let host = Arc::new(Host::default());
         let target = bridge::Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        let result = bridge::with_command_context(target, None, None, || out.refresh("Hoogtepunten", "AHN", "AHN", (String::new(), None), &NlcsOptions::default(), [0.0; 4]));
+        let result = bridge::with_command_context(target, None, None, || out.refresh("Hoogtepunten", "AHN", "AHN", String::new(), None, &NlcsOptions::default(), [0.0; 4]));
         let error: bridge::ImportError = result.unwrap_err().into();
         assert_eq!(host.batches.lock().unwrap().len(), 2, "the first batch was accepted before the error");
         assert!(error.left_output, "a writer error is taken as having left output: {}", error.message);

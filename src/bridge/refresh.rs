@@ -12,16 +12,10 @@ pub(crate) enum Service {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Formerly {
-    pub(crate) asked: String,
-    pub(crate) drawn_on: fn(&str) -> bool,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct Delivery {
     pub(crate) service: Service,
     pub(crate) asked: Vec<String>,
-    pub(crate) formerly: Option<Formerly>,
+    pub(crate) only_labelled: Option<String>,
     pub(crate) complete: bool,
     pub(crate) labels: bool,
     pub(crate) area: Option<Rect>,
@@ -31,7 +25,7 @@ pub(crate) struct Delivery {
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), formerly: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None }
+        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None }
     }
 }
 
@@ -312,18 +306,6 @@ impl Earlier {
             0 if !everything(before) => Some(false),
             n if n == before.len() => Some(true),
             _ => None,
-        }
-    }
-}
-
-fn claim_former_question(earlier: &mut [Earlier], delivery: &Delivery) {
-    let Some(formerly) = &delivery.formerly else { return };
-    for old in earlier {
-        let layer = old.drawn_on.as_ref().unwrap_or(&old.piece.layer);
-        if !(formerly.drawn_on)(layer) {
-            old.drawn_on = Some(layer.clone());
-        } else if old.asked.as_ref().is_some_and(|asked| *asked == [formerly.asked.as_str()]) {
-            old.asked = Some(delivery.asked.clone());
         }
     }
 }
@@ -876,9 +858,11 @@ impl Judged {
         let source = source.trim();
         let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == source).collect();
         let mut earlier = Earlier::all(&imports)?;
+        if let Some(label) = &delivery.only_labelled {
+            earlier.retain(|old| value_of(&old.now, &["bron", "source"]).as_ref() == Some(label));
+        }
         let arriving = crate::parallel::map(entities, Piece::of);
         claim_older_looks(&mut earlier, &arriving, delivery);
-        claim_former_question(&mut earlier, delivery);
         let relations = relations(&imports, &earlier, &arriving, delivery);
         let mut decision = Rule::decide(&mut earlier, &relations, source, entities, &arriving, delivery);
         let leaving: Vec<_> = earlier.iter().zip(&decision.old).filter(|(_, fate)| fate.leaves()).map(|(old, _)| ((old.handle(), (old.print, 0)), Links::of(&old.now))).collect();
