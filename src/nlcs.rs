@@ -29,13 +29,22 @@ impl Status {
         self as usize
     }
     pub const ALL: [Status; 4] = [Status::B, Status::N, Status::T, Status::V];
-    pub fn label(self) -> &'static str {
+    pub fn nlcs_label(self) -> &'static str {
         match self {
-            Status::B => crate::lang::tr("B — bestaand", "B — existing"),
-            Status::N => crate::lang::tr("N — nieuw", "N — new"),
-            Status::T => crate::lang::tr("T — tijdelijk", "T — temporary"),
-            Status::V => crate::lang::tr("V — te verwijderen", "V — to be removed"),
+            Status::B => "B — bestaand",
+            Status::N => "N — nieuw",
+            Status::T => "T — tijdelijk",
+            Status::V => "V — te verwijderen",
         }
+    }
+    pub fn label(self) -> &'static str {
+        let english = match self {
+            Status::B => "B — existing",
+            Status::N => "N — new",
+            Status::T => "T — temporary",
+            Status::V => "V — to be removed",
+        };
+        crate::lang::tr(self.nlcs_label(), english)
     }
 }
 

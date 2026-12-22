@@ -1022,7 +1022,7 @@ impl<'a, W: Write> Exporter<'a, W> {
     fn psets(&mut self, object: Uuid, prefix: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
         let mut nlcs_props: Data = vec![("Laag".into(), layer.to_string())];
         if let Some(ln) = ln {
-            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.label())));
+            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.nlcs_label())));
             nlcs_props.push(("Discipline".into(), ln.discipline.clone()));
             nlcs_props.push(("Hoofdgroep".into(), format!("{} ({})", ln.group, nlcs::group_name(&ln.group))));
             nlcs_props.push(("Object".into(), ln.object.clone()));
