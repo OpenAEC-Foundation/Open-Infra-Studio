@@ -17,12 +17,12 @@ use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
-use crate::gis::crs::{self, Placement};
+use crate::gis::crs::{self, Placement, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area, Fault};
-use crate::sources::form::Form;
+use crate::sources::form::{Form, Identity};
 use crate::sources::meaning;
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
@@ -88,6 +88,16 @@ impl Group {
     fn bounds_of(&self, thing: Uuid) -> &[Area] {
         self.bounds.get(&thing).map_or(&self.areas, Vec::as_slice)
     }
+}
+
+struct Compared {
+    kept: Vec<Json>,
+    left: Vec<Json>,
+    outcome: meaning::Outcome,
+    placement: Placement,
+    transform: Transformer,
+    news: Vec<Supplied>,
+    found: compare::Comparison,
 }
 
 struct Look {
@@ -247,6 +257,7 @@ fn tolerance(old_crs: &str, new_crs: &str) -> f64 {
 
 struct Old {
     index: usize,
+    feature: Json,
     supplied: Supplied,
 }
 
@@ -276,14 +287,14 @@ fn olds(here: &Here, members: &[usize], layer: &str, site: &Site, fallback_crs: 
         let Some(form) = header.and_then(|h| here.form(&h.form)) else { continue };
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
         let transform = form.placing(layer, &Placement::default(), crs, &site.crs)?;
-        let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
+        let mut features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
         let outcome = meaning::objects(form, layer, &here.kinds, &features)?;
         for thing in outcome.things {
             let (i, _) = list[thing.row].0;
             let r = here.things[i].record.as_ref().ok_or("record")?;
             let (status, properties) = supplied(r);
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-            out.push(Old { index: i, supplied: Supplied { kind: r.kind.clone(), identifier: r.origin.as_ref().and_then(|o| o.source.clone()), quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
+            out.push(Old { index: i, feature: features[thing.row].take(), supplied: Supplied { kind: r.kind.clone(), identifier: r.origin.as_ref().and_then(|o| o.source.clone()), quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
         }
     }
     Ok(out)
@@ -420,10 +431,71 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                 }
             }
-            let (kept_features, left): (Vec<Json>, Vec<Json>) = features.into_iter().partition(|f| fetch::kept(&form, layer, f));
             let clock = Instant::now();
-            let outcome = meaning::objects(&form, layer, &here.kinds, &kept_features)?;
-            *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
+            let old_list = olds(&here, list, layer, &site, &crs_new)?;
+            *timings.entry("delivery_ms").or_default() += clock.elapsed().as_millis() as u64;
+            let borders = Borders::new(&site, here.unit_factor);
+            let narrowed = a.str("AREA").is_some();
+            let asked_about = |i: usize| -> Result<bool, String> { Ok(!narrowed || borders.meets_any(&areas, &placed_of(&old_list[i].supplied.shape, borders.site, borders.unit))?) };
+            let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
+            let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
+            let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
+            let stable = meaning_of.proven_stable();
+            let olds_supplied: Vec<Supplied> = old_list.iter().map(|o| o.supplied.clone()).collect();
+            let compared = |features: Vec<Json>, timings: &mut BTreeMap<&str, u64>| -> Result<Compared, String> {
+                let clock = Instant::now();
+                let (kept, left): (Vec<Json>, Vec<Json>) = features.into_iter().partition(|f| fetch::kept(&form, layer, f));
+                let outcome = meaning::objects(&form, layer, &here.kinds, &kept)?;
+                *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
+                let placement = Placement::start();
+                let transform = form.placing(layer, &placement, &crs_new, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
+                transform.rounded_to(fetch::rounding(&kept, &crs_new));
+                let mut news = Vec::with_capacity(outcome.things.len());
+                for t in &outcome.things {
+                    let shape = compare::shape_of(t, &|x, y| transform.apply([x, y]))?;
+                    placement.end_object(true);
+                    news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape });
+                }
+                let clock = Instant::now();
+                let found = compare::compare(&olds_supplied, &news, stable, tol);
+                *timings.entry("compare_ms").or_default() += clock.elapsed().as_millis() as u64;
+                Ok(Compared { kept, left, outcome, placement, transform, news, found })
+            };
+            let mut looked = compared(features, &mut timings)?;
+            let mut sought = Vec::new();
+            for &i in looked.found.missing.iter().chain(&looked.found.unmatched_old) {
+                if asked_about(i)? {
+                    sought.push(&old_list[i].feature);
+                }
+            }
+            let mut looked_only_around = false;
+            let mut untraced = None;
+            let mut traced_ids: HashSet<String> = HashSet::new();
+            if !sought.is_empty() && looked.outcome.absent_fields.is_empty() && meaning_of.identity != Identity::UniqueInDelivery {
+                progress(format!("{form_id} · {layer} · {}", tr("zoeken wat niet meer in het gebied ligt…", "looking for what is no longer in the area…")));
+                let clock = Instant::now();
+                let delivered = looked.kept.iter().chain(&looked.left).find(|f| meaning::identifier_of(&form, layer, f).is_some());
+                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled };
+                let traced = fetch::trace(&request, &areas, &sought, delivered);
+                *timings.entry("trace_ms").or_default() += clock.elapsed().as_millis() as u64;
+                if cancelled() {
+                    return Err(place::cancelled_text());
+                }
+                match traced {
+                    Ok(traced) => {
+                        looked_only_around = !traced.anywhere;
+                        let beyond: Vec<Json> = traced.features.into_iter().filter(|f| seen_text.insert(f.to_string())).collect();
+                        if !beyond.is_empty() {
+                            traced_ids = beyond.iter().filter_map(|f| meaning::identifier_of(&form, layer, f)).collect();
+                            looked = compared(looked.kept.into_iter().chain(looked.left).chain(beyond).collect(), &mut timings)?;
+                        }
+                    }
+                    Err(fault) => untraced = Some(fault.says()),
+                }
+            }
+            let Compared { kept: kept_features, left, outcome, placement, transform, news, found: mut c } = looked;
+            c.added.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
+            c.unmatched_new.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
             if !outcome.absent_fields.is_empty() {
                 let fields: Vec<&str> = outcome.absent_fields.iter().map(String::as_str).collect();
                 return Err(format!("{form_id} · {} {}. {}", tr("de bron levert deze velden niet meer:", "the source no longer delivers these fields:"), fields.join(", "), tr("Het formulier moet worden aangepast aan de bron.", "The form must be adapted to the source.")));
@@ -436,40 +508,17 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
             let left_ids: HashSet<String> = left_ids.into_iter().flatten().collect();
-            let placement = Placement::start();
-            let transform = form.placing(layer, &placement, &crs_new, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
-            transform.rounded_to(fetch::rounding(&kept_features, &crs_new));
-            let mut shapes = Vec::with_capacity(outcome.things.len());
-            let mut news = Vec::with_capacity(outcome.things.len());
-            for t in &outcome.things {
-                let shape = compare::shape_of(t, &|x, y| transform.apply([x, y]))?;
-                placement.end_object(true);
-                shapes.push(shape.clone());
-                news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape });
-            }
-            let clock = Instant::now();
-            let old_list = olds(&here, list, layer, &site, &crs_new)?;
-            *timings.entry("delivery_ms").or_default() += clock.elapsed().as_millis() as u64;
-            let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
-            let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
-            let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
-            let stable = meaning_of.proven_stable();
-            let olds_supplied: Vec<Supplied> = old_list.iter().map(|o| o.supplied.clone()).collect();
-            let clock = Instant::now();
-            let mut c = compare::compare(&olds_supplied, &news, stable, tol);
+            let shapes: Vec<Shape> = news.iter().map(|n| n.shape.clone()).collect();
             for (_, _, d) in &mut c.pairs {
                 d.moved = d.moved.take().map(|m| match m {
                     Moved::By(u) => Moved::By(u * metres_per_unit),
                     Moved::Reshaped(u) => Moved::Reshaped(u * metres_per_unit),
                 });
             }
-            *timings.entry("compare_ms").or_default() += clock.elapsed().as_millis() as u64;
             let far: Vec<f64> = c.pairs.iter().filter_map(|(_, _, d)| match d.moved { Some(Moved::By(m)) | Some(Moved::Reshaped(m)) => Some(m), None => None }).collect();
             if !c.pairs.is_empty() && far.iter().filter(|m| **m > 100.0).count() * 2 > c.pairs.len() {
                 return Err(format!("{form_id} · {} {crs_new}. {}", tr("de bron levert nu coördinaten die alle objecten honderden meters verschuiven; waarschijnlijk in een ander stelsel dan het formulier zegt:", "the source now delivers coordinates that shift every object by hundreds of metres; probably in another coordinate system than the form says:"), tr("Pas het stelsel in het formulier aan.", "Correct the coordinate system in the form.")));
             }
-            let borders = Borders::new(&site, here.unit_factor);
-            let in_the_area = |shape: &Shape| borders.meets_any(&areas, &placed_of(shape, borders.site, borders.unit));
             let promise = meaning_of.proven_complete();
             let mut items = Vec::new();
             for (i, j, d) in &c.pairs {
@@ -496,16 +545,19 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if unnamed > 0 {
                 why_not.push(tr("de bron leverde objecten die niet te lezen zijn en geen kenmerk hebben", "the source delivered objects that cannot be read and have no identifier"));
             }
+            if untraced.is_some() {
+                why_not.push(tr("de bron zei niet of ze verderop nog bestaan", "the source did not say whether they still exist further away"));
+            }
             let mut unread: Vec<String> = Vec::new();
             let mut absent = 0;
             for &i in &c.unmatched_old {
-                absent += usize::from(in_the_area(&old_list[i].supplied.shape)?);
+                absent += usize::from(asked_about(i)?);
             }
             for &i in &c.missing {
                 let t = &here.things[old_list[i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let source = r.origin.as_ref().and_then(|o| o.source.clone());
-                if !in_the_area(&old_list[i].supplied.shape)? {
+                if !asked_about(i)? {
                     continue;
                 }
                 if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
@@ -517,6 +569,13 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 } else {
                     absent += 1;
                 }
+            }
+            if let Some(why) = untraced {
+                notes.push(format!("{form_id}: {}: {why}", tr("zoeken buiten het gebied lukte niet", "looking outside the area failed")));
+            }
+            let gone = items.iter().filter(|it| it.what == What::Gone).count();
+            if looked_only_around && gone > 0 {
+                notes.push(format!("{form_id}: {}: {} {} {}", tr("weg bij de bron", "gone at the source"), objects(gone), tr("Deze bron is niet naar één object te vragen; gezocht is in het gebied en eromheen, tot", "This source cannot be asked for one object; looked for in the area and around it, up to"), metres(fetch::LOOKED_AROUND_METRES)));
             }
             let erased_sources: HashMap<String, Uuid> = gone_here.get(form_id).into_iter().flatten().filter_map(|&i| Some((erased_source(&here, &here.things[i].id)?, here.things[i].id))).collect();
             for &j in &c.added {

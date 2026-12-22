@@ -59,6 +59,14 @@ impl Area {
         }
         crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, to)?)
     }
+
+    fn grown(&self, metres: f64) -> Area {
+        let Some(metres_per_unit) = crs::metres_per_unit(&self.crs) else { return self.clone() };
+        let [w, s, e, n] = self.bbox;
+        let up = metres / metres_per_unit;
+        let across = if crs::is_geographic(&self.crs) { up / ((s + n) / 2.0).to_radians().cos().max(0.01) } else { up };
+        Area { crs: self.crs.clone(), bbox: [w - across, s - up, e + across, n + up] }
+    }
 }
 
 #[derive(Default)]
@@ -1022,9 +1030,7 @@ fn reach(request: &Request, delivered: &str) -> Area {
     let published = request.form.placing(request.layer, &Placement::default(), delivered, &area.crs)
         .and_then(|t| t.probe(at))
         .map_or(0.0, |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) * metres_per_unit);
-    let margin = doubt.max(published) / metres_per_unit;
-    let across = if crs::is_geographic(&area.crs) { margin / centre[1].to_radians().cos().max(0.01) } else { margin };
-    Area { crs: area.crs.clone(), bbox: [w - across, s - margin, e + across, n + margin] }
+    area.grown(doubt.max(published))
 }
 
 fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
@@ -1462,6 +1468,82 @@ impl Counted {
     pub fn with(self, other: Counted) -> Counted {
         Counted { objects: self.objects.zip(other.objects).map(|(a, b)| a + b), before_filter: self.before_filter || other.before_filter }
     }
+}
+
+pub const LOOKED_AROUND_METRES: f64 = 100.0;
+
+#[derive(Default)]
+pub struct Traced {
+    pub features: Vec<Json>,
+    pub anywhere: bool,
+}
+
+pub fn trace(request: &Request, areas: &[Area], sought: &[&Json], delivered: Option<&Json>) -> Result<Traced, Fault> {
+    let named = |f: &Json| meaning::identifier_of(request.form, request.layer, f);
+    let wanted: BTreeSet<String> = sought.iter().filter_map(|f| named(f)).collect();
+    if wanted.is_empty() {
+        return Ok(Traced::default());
+    }
+    let is_wanted = |f: &Json| named(f).is_some_and(|id| wanted.contains(&id));
+    let by_identifier = match asked_by_identifier(request, sought, delivered) {
+        Err(Fault::Cancelled) => return Err(Fault::Cancelled),
+        answer => answer.ok().flatten(),
+    };
+    if let Some(mut features) = by_identifier {
+        features.retain(is_wanted);
+        return Ok(Traced { features, anywhere: true });
+    }
+    let mut features = Vec::new();
+    for area in areas {
+        let around = fetch(Request { area: area.grown(LOOKED_AROUND_METRES), ..*request })?;
+        if let Some(short) = around.short.first() {
+            return Err(short.says().into());
+        }
+        features.extend(around.features.into_iter().filter(is_wanted));
+    }
+    Ok(Traced { features, anywhere: false })
+}
+
+fn filters_there(request: &Request, fields: &[String]) -> Result<bool, Fault> {
+    let server = server(request)?;
+    let session = server.open()?;
+    let there = session.filtered_there();
+    Ok(session.divisible() && fields.iter().all(|field| there.iter().any(|f| f.field == *field)))
+}
+
+fn asked_by_identifier(request: &Request, sought: &[&Json], delivered: Option<&Json>) -> Result<Option<Vec<Json>>, Fault> {
+    const FAR_METRES: f64 = 100_000.0;
+    const AT_ONCE: usize = 50;
+    const MOST: usize = 1000;
+    let named = |f: &Json| meaning::identifier_of(request.form, request.layer, f);
+    let fields = request.form.meaning(request.layer).map(|m| m.identifier.clone()).unwrap_or_default();
+    let Some((control, expected)) = delivered.and_then(|f| Some((f, named(f)?))) else { return Ok(None) };
+    if sought.len() > MOST || request.form.limits.max_area.is_some() || fields.iter().any(|field| field == form::OWN_ID) {
+        return Ok(None);
+    }
+    let mut found = Vec::new();
+    for (nth, some) in sought.chunks(AT_ONCE).enumerate() {
+        let mut form = request.form.clone();
+        form.filter.extend(fields.iter().map(|field| {
+            let mut values: Vec<Json> = Vec::new();
+            for value in some.iter().copied().chain([control]).map(|f| &f["properties"][field]).filter(|v| !v.is_null()) {
+                if !values.contains(value) {
+                    values.push(value.clone());
+                }
+            }
+            Filter { field: field.clone(), op: Op::In, value: Some(Json::Array(values)) }
+        }));
+        let asking = Request { form: &form, area: request.area.grown(FAR_METRES), ..*request };
+        if nth == 0 && !filters_there(&asking, &fields)? {
+            return Ok(None);
+        }
+        let answer = fetch(asking)?;
+        if !answer.complete || !answer.features.iter().any(|f| named(f).as_ref() == Some(&expected)) {
+            return Ok(None);
+        }
+        found.extend(answer.features);
+    }
+    Ok(Some(found))
 }
 
 pub fn count(request: Request) -> Result<Counted, Fault> {

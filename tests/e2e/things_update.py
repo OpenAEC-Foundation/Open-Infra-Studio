@@ -561,6 +561,50 @@ def a_property_taken_while_the_shape_stays(root):
         replay.close()
 
 
+def trees_moved_over_the_edge_are_followed(root):
+    things_on()
+    settings(root)
+    served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+    recorded = promised(json.loads((FORMS / "lyon-trees.json").read_text()), identity="stable_across_deliveries", complete="yes")
+    asked_by_place = (recorded, lambda trees: Ogc(trees, recorded["request_crs"]), 60.0)
+    asked_by_identifier = ({**recorded, "technique": "arcgis_layer", "layers": [{"name": "0"}]}, lambda trees: Arcgis.of(trees, 2154), 3000.0)
+    for name, (form, source, metres) in {"place": asked_by_place, "identifier": asked_by_identifier}.items():
+        replay = Replay()
+        try:
+            saved = root / f"{name}.dwg"
+            with drawing(root) as (send, command):
+                site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+                place(command, replay.form(form, "lyon", source(served), root / name))
+                trees = originals_by_source(inspect_things(command, "placed"))
+                moved, gone, beside = sorted(trees)[:3]
+                later = copy.deepcopy(served)
+                by = {str(f["properties"]["identifiant"]): f for f in later["features"]}
+                planted = copy.deepcopy(by[beside])
+                planted["id"], planted["properties"]["identifiant"] = "abr_arbres_alignement.abrarbre.999999", 999999
+                later["features"] = [f for f in later["features"] if f is not by[gone]] + [planted]
+                for tree, beyond in ((by[moved], metres), (planted, 30.0)):
+                    x, y = tree["geometry"]["coordinates"]
+                    lon, lat = served["lonlat"][by[beside]["id"] if tree is planted else tree["id"]]
+                    east = site["x"] + 100 + beyond
+                    tree["geometry"]["coordinates"] = [east, y]
+                    later["lonlat"][tree["id"]] = [lon + (east - x) / (111320 * math.cos(math.radians(45.75))), lat]
+                replay.sources["lyon"] = source(later)
+                looked = command("GIS_UPDATE", "look", part="things", wait=120)
+                items = {i["source"]: i["what"] for g in looked["forms"] for i in g["items"]}
+                assert items == {moved: "changed", gone: "gone"}, (name, "a tree that moved out of the area is changed, only the one the supplier no longer has is gone, and a new one outside is not offered", items, looked["says"])
+                command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+                send("save", path=str(saved))
+            with drawing(root, saved) as (send, command):
+                now = originals_by_source(inspect_things(command, "reopened"))
+                assert set(now) == set(trees) - {gone}, (name, set(now) ^ set(trees))
+                at = center(send, now[moved])
+                assert math.dist(at, by[moved]["geometry"]["coordinates"]) < 0.002, (name, "the tree stands where the supplier has it now", at)
+                again = command("GIS_UPDATE", "again", part="things", wait=120)
+                assert (again["new"], again["changed"], again["gone"]) == (0, 0, 0), (name, "a tree outside its area stays followed", again["says"])
+        finally:
+            replay.close()
+
+
 def table_count(send):
     said = localized("things counted from the drawing", "objecten geteld uit de tekening")
     counts = [int(t.split()[0]) for e in drawn(send, all_handles(send)) if e["layer"] == "QUANTITIES" for t in [str(e.get("text") or e.get("value") or "")] if said in t]
@@ -672,7 +716,7 @@ def pipe_links_updated_from_the_source(root):
 
 
 SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
-             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, trees_moved_over_the_edge_are_followed, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
              a_drawn_table_counts_a_tree_gone_at_the_source)
 
 
