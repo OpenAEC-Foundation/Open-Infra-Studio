@@ -410,18 +410,14 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 super::as_profiel::revise_in_place(&ctx, name, axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
                 revised_so_far.push(old.clone());
             }
+            let mesh_places: Vec<(usize, String)> = out.entities().enumerate()
+                .filter(|(_, e)| matches!(e, EntityType::Mesh(_)))
+                .filter_map(|(at, e)| Some((at, crate::object_data::value(e, super::terrein::TERRAIN_ID)?.to_string())))
+                .collect();
             let handles = out.write_import(&label, "LandXML")?;
             super::landmeten::index_points(&handles, n_points);
             if !surfaces.is_empty() {
-                let found = crate::bridge::entities(&handles).unwrap_or_default();
-                let meshes: Vec<(Handle, &str)> = handles
-                    .iter()
-                    .zip(&found)
-                    .filter_map(|(h, e)| match e {
-                        Some(e @ ocs_plugin_api::host::codec::EntityType::Mesh(_)) => crate::object_data::value(e, super::terrein::TERRAIN_ID).map(|id| (*h, id)),
-                        _ => None,
-                    })
-                    .collect();
+                let meshes: Vec<(Handle, &str)> = mesh_places.iter().filter_map(|(at, id)| Some((*handles.get(*at)?, id.as_str()))).collect();
                 for (status, id) in &surfaces {
                     let mine: Vec<Handle> = meshes.iter().filter(|(_, m)| m == id).map(|(h, _)| *h).collect();
                     crate::bridge::index_add("tin", status, &mine, false);

@@ -2823,45 +2823,86 @@ struct Erased {
     refused: Vec<(Handle, Option<(u64, usize)>)>,
 }
 
+const HELD_AT_ONCE: usize = 20_000;
+
+type Recorded = (Handle, (u64, usize));
+
+enum Compared<T> {
+    Gone,
+    Same(T),
+    Changed,
+}
+
+fn compared<T: Send>(elements: &[Recorded], keep: impl Fn(&EntityType) -> T + Sync) -> Result<Vec<Compared<T>>, String> {
+    let mut out = Vec::with_capacity(elements.len());
+    for group in elements.chunks(HELD_AT_ONCE) {
+        let sized: Vec<(Handle, usize)> = group.iter().map(|(handle, (_, size))| (*handle, *size)).collect();
+        let now: Vec<(&Recorded, Option<EntityType>)> = group.iter().zip(entities_bounded(&sized)?).collect();
+        out.extend(crate::parallel::map(&now, |((_, (print, _)), entity)| match entity {
+            None => Compared::Gone,
+            Some(entity) if geometry_print(entity) == *print => Compared::Same(keep(entity)),
+            Some(_) => Compared::Changed,
+        }));
+    }
+    Ok(out)
+}
+
+struct Links {
+    layer: String,
+    reactors: Vec<Handle>,
+    annotation: Option<Handle>,
+}
+
+impl Links {
+    fn of(entity: &EntityType) -> Self {
+        let annotation = match entity {
+            EntityType::Leader(leader) if !leader.annotation_handle.is_null() => Some(leader.annotation_handle),
+            _ => None,
+        };
+        let common = entity.common();
+        Links { layer: common.layer.clone(), reactors: common.reactors.iter().copied().filter(|r| !r.is_null()).collect(), annotation }
+    }
+}
+
 fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Option<(u64, usize)>)]) -> Result<Erased, String> {
-    let recorded: Vec<(Handle, usize)> = elements.iter().filter_map(|(handle, print)| print.map(|(_, size)| (*handle, size))).collect();
-    let read = entities_bounded(&recorded).map_err(|error| crate::lang::tr_format!(
+    let recorded: Vec<Recorded> = elements.iter().filter_map(|(handle, print)| Some((*handle, (*print)?))).collect();
+    let read = compared(&recorded, Links::of).map_err(|error| crate::lang::tr_format!(
         "OCS gaf de elementen niet terug ({error}); er is niets verwijderd.",
         "OCS did not give back the elements ({error}); nothing was removed.",
     ))?;
     let mut read = read.into_iter();
     let mut erased = Erased::default();
-    let mut found: Vec<(Handle, Option<(u64, usize)>, EntityType)> = Vec::new();
+    let mut found: Vec<(Recorded, Links)> = Vec::new();
     for (handle, print) in elements {
-        let Some((expected, _)) = print else {
+        let Some(print) = print else {
             erased.changed.push(*handle);
             continue;
         };
-        match read.next().flatten() {
-            None => {}
-            Some(entity) if geometry_print(&entity) == *expected => found.push((*handle, *print, entity)),
-            Some(_) => erased.changed.push(*handle),
+        match read.next().unwrap_or(Compared::Gone) {
+            Compared::Gone => {}
+            Compared::Same(links) => found.push(((*handle, *print), links)),
+            Compared::Changed => erased.changed.push(*handle),
         }
     }
     let linked = linked_elements(&found)?;
-    let (linked, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|(handle, ..)| linked.contains(handle));
-    erased.linked = linked.into_iter().map(|(handle, print, _)| (handle, print)).collect();
+    let (linked, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|((handle, _), _)| linked.contains(handle));
+    erased.linked = linked.into_iter().map(|((handle, print), _)| (handle, Some(print))).collect();
     if let Some(layers) = layers {
-        layers.unlock(found.iter().map(|(_, _, entity)| entity.common().layer.clone()))?;
+        layers.unlock(found.iter().map(|(_, links)| links.layer.clone()))?;
     }
-    let sized: Vec<(Handle, usize)> = found.iter().map(|(handle, print, _)| (*handle, print.map_or(0, |(_, size)| size))).collect();
+    let found: Vec<Recorded> = found.into_iter().map(|(element, _)| element).collect();
     let mut doomed: Vec<(Handle, Option<(u64, usize)>, String)> = Vec::new();
-    match entities_bounded(&sized) {
+    match compared(&found, |entity| entity.common().layer.clone()) {
         Ok(now) => {
-            for ((handle, print, _), now) in found.into_iter().zip(now) {
+            for ((handle, print), now) in found.into_iter().zip(now) {
                 match now {
-                    None => {}
-                    Some(now) if print.map(|(expected, _)| expected) != Some(geometry_print(&now)) => erased.changed.push(handle),
-                    Some(now) => doomed.push((handle, print, now.common().layer.clone())),
+                    Compared::Gone => {}
+                    Compared::Same(layer) => doomed.push((handle, Some(print), layer)),
+                    Compared::Changed => erased.changed.push(handle),
                 }
             }
         }
-        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print, _)| (handle, print))),
+        Err(_) => erased.refused.extend(found.into_iter().map(|(handle, print)| (handle, Some(print)))),
     }
     let handles: Vec<Handle> = doomed.iter().map(|(handle, ..)| *handle).collect();
     let retiring = crate::identity::Retiring::read(&handles);
@@ -2945,11 +2986,11 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
     })
 }
 
-fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> Result<HashSet<Handle>, String> {
-    let ours: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
+fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, String> {
+    let ours: HashSet<Handle> = elements.iter().map(|((handle, _), _)| *handle).collect();
     let mut linked = HashSet::new();
     let reactors: std::collections::BTreeSet<String> = elements.iter()
-        .flat_map(|(_, _, entity)| entity.common().reactors.iter().filter(|r| !r.is_null() && !ours.contains(r)))
+        .flat_map(|(_, links)| links.reactors.iter().filter(|r| !ours.contains(r)))
         .map(|r| format!("{:X}", u64::from(*r)))
         .collect();
     if !reactors.is_empty() {
@@ -2961,13 +3002,7 @@ fn linked_elements(elements: &[(Handle, Option<(u64, usize)>, EntityType)]) -> R
             }
         }
     }
-    for (handle, _, entity) in elements {
-        if let EntityType::Leader(leader) = entity {
-            if !leader.annotation_handle.is_null() && !ours.contains(&leader.annotation_handle) {
-                linked.insert(*handle);
-            }
-        }
-    }
+    linked.extend(elements.iter().filter(|(_, links)| links.annotation.is_some_and(|a| !ours.contains(&a))).map(|((handle, _), _)| *handle));
     if !elements.is_empty() {
         for leader in query(serde_json::json!({ "type": "LEADER" }))? {
             if let EntityType::Leader(leader) = leader {
@@ -3144,12 +3179,14 @@ impl StepImports {
 }
 
 fn drawn_prints(drawn: &[(Handle, usize)]) -> Vec<(Handle, Option<(u64, usize)>)> {
-    let read = entities_bounded(drawn).unwrap_or_default();
-    let prints = crate::parallel::map(&read, |entity| {
-        let entity = entity.as_ref()?;
-        Some((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)))
-    });
-    drawn.iter().zip(prints.into_iter().chain(std::iter::repeat(None))).map(|((handle, _), print)| (*handle, print)).collect()
+    drawn.chunks(HELD_AT_ONCE).flat_map(|group| {
+        let read = entities_bounded(group).unwrap_or_default();
+        let prints = crate::parallel::map(&read, |entity| {
+            let entity = entity.as_ref()?;
+            Some((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)))
+        });
+        group.iter().zip(prints.into_iter().chain(std::iter::repeat(None))).map(|((handle, _), print)| (*handle, print)).collect::<Vec<_>>()
+    }).collect()
 }
 
 const GROUP_NAME_LEN: usize = 60;

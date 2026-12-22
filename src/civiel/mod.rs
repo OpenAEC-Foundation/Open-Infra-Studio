@@ -267,6 +267,10 @@ impl Out {
         self.layers.iter().all(|(_, e)| e.is_empty())
     }
 
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {
+        self.layers.iter().flat_map(|(_, e)| e)
+    }
+
     pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
     }

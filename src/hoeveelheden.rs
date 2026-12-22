@@ -333,7 +333,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut rows = BTreeMap::new();
     let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
     let f = unit_factor.max(1e-9);
-    let mut seen: std::collections::HashMap<(String, Vec<i64>, u64), Handle> = std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<(&str, Vec<i64>), Vec<&EntityType>> = std::collections::HashMap::new();
     let library_part = host::output_parts(doc, f);
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
@@ -378,23 +378,14 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             _ => shape_key(e, f),
         };
         if let Some(key) = key {
-            let data = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                format!("{:?}", c.extended_data).hash(&mut h);
-                h.finish()
-            };
-            match seen.entry((c.layer.clone(), key, data)) {
-                std::collections::hash_map::Entry::Occupied(first) => {
-                    row.duplicates += 1;
-                    row.duplicate_length += len / f;
-                    q.duplicates.push((c.layer.clone(), *first.get(), c.handle));
-                    continue;
-                }
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(c.handle);
-                }
+            let alike = seen.entry((c.layer.as_str(), key)).or_default();
+            if let Some(first) = alike.iter().find(|other| other.common().extended_data == c.extended_data) {
+                row.duplicates += 1;
+                row.duplicate_length += len / f;
+                q.duplicates.push((c.layer.clone(), first.common().handle, c.handle));
+                continue;
             }
+            alike.push(e);
         }
         if let Some(p) = primary {
             let quantity = p.measured(e, f, len, area);
