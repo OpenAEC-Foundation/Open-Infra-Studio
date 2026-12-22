@@ -1841,7 +1841,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
     with_import_undo(label, || {
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
-        retiring.done(removed.iter().copied())?;
+        retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
         Ok(removed)
@@ -2044,23 +2044,6 @@ pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
     let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
-
-pub(crate) fn register_each(records: Vec<(Handle, ExtendedDataRecord)>) -> Result<(), String> {
-    if records.is_empty() {
-        return Ok(());
-    }
-    let last_for_each: HashMap<Handle, ExtendedDataRecord> = records.into_iter().collect();
-    let records: Vec<(Handle, ExtendedDataRecord)> = last_for_each.into_iter().collect();
-    in_step(|| {
-        for some in records.chunks(WRITES_BEFORE_A_CHECK) {
-            let writes = some.iter().map(|(handle, record)| PluginRequest::WriteRecord { handle: *handle, record: record.clone() });
-            requests_together(writes)?.into_iter().collect::<Result<Vec<_>, _>>()?;
-        }
-        Ok(())
-    })
-}
-
-const WRITES_BEFORE_A_CHECK: usize = 1024;
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
@@ -2332,7 +2315,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
         let retiring = crate::identity::Retiring::read(if retire { &handles } else { &[] });
         let mut removed = remove_each(&handles);
         if removed.len() == handles.len() {
-            retiring.done(removed.iter().copied())?;
+            retiring.done(removed.iter().copied());
         } else {
             let done: HashSet<Handle> = removed.iter().copied().collect();
             let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
@@ -2340,7 +2323,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 layers.unlock(refused.iter().map(|(_, layer)| layer.clone()))?;
                 let open: Vec<Handle> = refused.iter().filter(|(_, layer)| layers.writable.contains(&normalize_name(layer))).map(|(h, _)| *h).collect();
                 removed.extend(remove_each(&open));
-                retiring.done(removed.iter().copied())?;
+                retiring.done(removed.iter().copied());
                 Ok(removed)
             })?;
         }
@@ -2897,7 +2880,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
             erased.refused.push((handle, print));
         }
     }
-    retiring.done(erased.removed.iter().map(|(handle, _)| *handle))?;
+    retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
         let _ = request(PluginRequest::SetDirty);
         let _ = request(PluginRequest::BumpGeometry);
@@ -3530,9 +3513,8 @@ impl ImportLayers {
             }
             Ok(added)
         })();
-        let settled = retiring.done(removed);
+        retiring.done(removed);
         let added = result?;
-        settled?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
             let _ = request(PluginRequest::BumpGeometry);

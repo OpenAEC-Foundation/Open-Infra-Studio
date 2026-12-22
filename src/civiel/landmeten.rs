@@ -1119,7 +1119,7 @@ fn apply_codes_from(
         let mut index = match written {
             Ok(written) => written,
             Err(e) => {
-                let _ = leaving.done(None);
+                leaving.done(None);
                 return Err(e);
             }
         };
@@ -1130,11 +1130,11 @@ fn apply_codes_from(
         match &replaced {
             Ok(replaced) => {
                 let stays: HashSet<Handle> = replaced.kept.iter().chain(&replaced.unsure).chain(&replaced.changed).copied().collect();
-                leaving.done(old.iter().copied().filter(|h| !stays.contains(h)))?;
+                leaving.done(old.iter().copied().filter(|h| !stays.contains(h)));
                 index.extend(replaced.kept.iter().chain(&replaced.unsure));
             }
             Err(_) => {
-                let _ = leaving.done(None);
+                leaving.done(None);
                 index.extend(&old);
             }
         }
