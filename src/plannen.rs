@@ -82,10 +82,19 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         }
     }
     if let Some(source) = source {
-        pairs.push(("imro_bron".into(), source.into()));
+        pairs.push((SOURCE.into(), source.into()));
     }
     let text=serde_json::to_string(&json!({"id":object.id,"kind":object.kind,"group":object.group,"name":object.name,"properties":object.properties,"source":source})).map_err(|e|e.to_string())?;
     let mut record = bridge::object_data(pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    record.values.extend(in_parts(&text));
+    Ok(record)
+}
+
+pub(crate) const PART: &str = "imro_json_";
+pub(crate) const SOURCE: &str = "imro_bron";
+
+fn in_parts(text: &str) -> Vec<XDataValue> {
+    let mut parts = Vec::new();
     let mut start = 0;
     let mut index = 0;
     while start < text.len() {
@@ -93,14 +102,53 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        record.values.push(XDataValue::String(format!(
-            "imro_json_{index:05}={}",
+        parts.push(XDataValue::String(format!(
+            "{PART}{index:05}={}",
             &text[start..end]
         )));
         start = end;
         index += 1;
     }
-    Ok(record)
+    parts
+}
+
+fn object_of(values: &[XDataValue]) -> Option<serde_json::Value> {
+    let text: String = values.iter().filter_map(part).collect();
+    serde_json::from_str(&text).ok()
+}
+
+fn part(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => Some(pair.strip_prefix(PART)?.split_once('=')?.1),
+        _ => None,
+    }
+}
+
+fn held(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => pair.strip_prefix(SOURCE)?.strip_prefix('='),
+        _ => None,
+    }
+}
+
+pub(crate) fn sources(values: &[XDataValue]) -> Vec<String> {
+    let whole = object_of(values).and_then(|object| object["source"].as_str().map(str::to_owned));
+    values.iter().filter_map(held).map(str::to_owned).chain(whole).collect()
+}
+
+pub(crate) fn rename_source(values: &mut Vec<XDataValue>, rename: fn(&str) -> &str) {
+    let object = object_of(values);
+    let whole = object.as_ref().and_then(|object| object["source"].as_str()).map(|source| rename(source).to_owned());
+    for value in values.iter_mut() {
+        if let Some(named) = held(value).map(|source| format!("{SOURCE}={}", whole.as_deref().unwrap_or_else(|| rename(source)))) {
+            *value = XDataValue::String(named);
+        }
+    }
+    if let (Some(mut object), Some(whole)) = (object, whole) {
+        object["source"] = whole.into();
+        values.retain(|value| part(value).is_none());
+        values.extend(in_parts(&object.to_string()));
+    }
 }
 
 fn styled(
@@ -444,7 +492,7 @@ pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Resul
     place_with_text(
         site,
         &Data::from_file_data(&file)?,
-        &path.display().to_string(),
+        &bridge::file_name(path),
         &bridge::file_source(path),
         1.,
         progress,

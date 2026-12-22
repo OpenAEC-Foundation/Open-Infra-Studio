@@ -62,7 +62,7 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
                 return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
             }
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-            return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &path.display().to_string(), progress);
+            return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
@@ -73,7 +73,7 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
-    let message = place(site, &data, &opt, &path.display().to_string(), progress)?;
+    let message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
     let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
     Ok(match fitting.as_slice() {
         [] => message,
