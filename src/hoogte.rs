@@ -6,8 +6,10 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::{rd_bbox, NlcsOptions};
 use crate::bridge;
+use crate::civiel::api::with_notes;
 use crate::emit;
 use crate::gis::crs::{self, XY};
+use crate::gis::ground_claim::GroundClaim;
 use crate::gis::pointcloud;
 use crate::gis::site::Site;
 use crate::gis::terrain::{self, Model, Source, Station};
@@ -74,6 +76,21 @@ fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
+fn heights_record(src: &Source, pairs: &[(&str, String)]) -> ExtendedDataRecord {
+    let key = if pairs.iter().any(|(k, _)| *k == "bron") { "hoogtemodel" } else { "height_model" };
+    let model = src.claim().caveat().map(|_| (key, src.model_said()));
+    record(&pairs.iter().cloned().chain(model).collect::<Vec<_>>())
+}
+
+fn spot_layer(src: &Source, opt: &NlcsOptions, el: Element) -> Result<LayerSpec, String> {
+    let spec = layer("OG", "HOOGTEPUNT", opt, el)?;
+    if src.claim() != GroundClaim::MoreThanGround {
+        return Ok(spec);
+    }
+    let name = if el == Element::T { "GIS-OPPERVLAKHOOGTE-TEKST" } else { "GIS-OPPERVLAKHOOGTE" };
+    Ok(LayerSpec { name: name.into(), object_id: 0, ..spec })
+}
+
 fn at_z(mut e: EntityType, z: f64) -> EntityType {
     match &mut e {
         EntityType::Text(t) => {
@@ -87,6 +104,14 @@ fn at_z(mut e: EntityType, z: f64) -> EntityType {
         _ => {}
     }
     e
+}
+
+fn ensure_layer(spec: &LayerSpec) {
+    if spec.object_id == 0 {
+        bridge::ensure_styled_layer(spec);
+    } else {
+        bridge::ensure_nlcs_layer(spec);
+    }
 }
 
 struct Out {
@@ -107,7 +132,7 @@ impl Out {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             for (spec, e) in self.layers {
-                bridge::ensure_nlcs_layer(&spec);
+                ensure_layer(&spec);
                 all.extend(e);
             }
             bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
@@ -119,7 +144,7 @@ impl Out {
             let mut all = Vec::new();
             let mut first_data = None;
             for (spec, e) in self.layers {
-                bridge::ensure_nlcs_layer(&spec);
+                ensure_layer(&spec);
                 if first_data.is_none() {
                     first_data = e.iter().find_map(|x| x.common().extended_data.get_record(bridge::XDATA_APP).cloned());
                 }
@@ -174,7 +199,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     let to = grid_to_drawing(site, &src.crs, f)?;
     let o = &opt.nlcs;
     let k = o.scale / 1000.0 * f;
-    let (s_spec, t_spec) = (layer("OG", "HOOGTEPUNT", o, Element::S)?, layer("OG", "HOOGTEPUNT", o, Element::T)?);
+    let (s_spec, t_spec) = (spot_layer(&src, o, Element::S)?, spot_layer(&src, o, Element::T)?);
     let rect = site.drawing_rect(f);
     let mut out = Out::new();
     let step = opt.spot_spacing.max(1.0);
@@ -186,9 +211,9 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
             if let (Some(z), Some(p)) = (grid.sample(x, y), to([x, y])) {
                 if vector::inside(p, rect) {
                     let d = if src.on_rd() {
-                        record(&[("bron", src.label()), ("hoogte_nap", format!("{z:.3}")), ("x_rd", format!("{x:.2}")), ("y_rd", format!("{y:.2}"))])
+                        heights_record(&src, &[("bron", src.label()), ("hoogte_nap", format!("{z:.3}")), ("x_rd", format!("{x:.2}")), ("y_rd", format!("{y:.2}"))])
                     } else {
-                        record(&[("source", src.label()), ("height_m", format!("{z:.3}")), ("datum", src.datum()), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", src.crs.clone())])
+                        heights_record(&src, &[("source", src.label()), ("height_m", format!("{z:.3}")), ("datum", src.datum()), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", src.crs.clone())])
                     };
                     let zz = z * f;
                     let arm = 0.8 * k;
@@ -219,7 +244,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), o, rect)?;
-    Ok(written.tell(format!("{n} {} ({} m {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name)))
+    Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name))))
 }
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
@@ -251,9 +276,9 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         let big = is_major(*level);
         let spec = if big { &major } else { &minor };
         let d = if src.in_nap() {
-            record(&[("bron", src.label()), ("hoogte_nap", format!("{level:.3}")), ("interval", format!("{interval}"))])
+            heights_record(&src, &[("bron", src.label()), ("hoogte_nap", format!("{level:.3}")), ("interval", format!("{interval}"))])
         } else {
-            record(&[("source", src.label()), ("height_m", format!("{level:.3}")), ("datum", src.datum()), ("interval", format!("{interval}"))])
+            heights_record(&src, &[("source", src.label()), ("height_m", format!("{level:.3}")), ("datum", src.datum()), ("interval", format!("{interval}"))])
         };
         for (pts, closed) in polys {
             let dpts: Vec<XY> = pts.iter().filter_map(|p| to(*p)).collect();
@@ -291,7 +316,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         return Err(format!("{} {interval} m ({} {:.2} m)", tr("geen hoogtelijnen met interval", "no contour lines at an interval of"), tr("hoogteverschil", "height range"), range.1 - range.0).into());
     }
     let written = out.refresh(tr("Hoogtelijnen", "Contour lines"), src.short(), src.attribution(), format!("hoogtelijnen {interval}"), o, rect)?;
-    Ok(written.tell(format!(
+    Ok(with_notes(written.tell(format!(
         "{count} {}, {} – {} m {} {} {} m ({} m {}, {}{}) — {} {}.",
         tr("hoogtelijnen", "contour lines"),
         height_text(range.0, 2, &src),
@@ -301,11 +326,11 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         height_text(interval, 2, &src).trim_start_matches('+'),
         grid.cell,
         tr("raster", "grid"),
-        src.label(),
+        src.claim().after(src.label()),
         if opt.smooth { tr(", gladgestreken", ", smoothed") } else { "" },
         written.in_drawing(),
         tr("elementen", "entities")
-    )))
+    ))))
 }
 
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
@@ -503,10 +528,13 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         src.datum(),
         tr("elementen", "entities")
     );
+    if let Some(caveat) = src.claim().caveat() {
+        msg.push_str(&format!(" {}: {caveat}.", src.label()));
+    }
     if missing > 0 {
         msg.push_str(&format!(" {missing} {}", tr("stations zonder maaiveldhoogte (gebouwen, water).", "stations without a ground height (buildings, water).")));
     }
-    Ok(msg)
+    Ok(with_notes(msg))
 }
 
 fn nice_step(v: f64) -> f64 {

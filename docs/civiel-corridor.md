@@ -93,7 +93,7 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
 - **Earthwork** per section, by average end areas:
   - cut and fill against the top (as before; this matches a TIN-to-TIN volume of the design surface);
   - cut and fill against the subgrade: the earthwork for the build-up (`afgraven_onderkant_m3`, `ophogen_onderkant_m3`).
-  The list `corridor_<axis>.csv` beside the drawing has both (`corridor_<axis>_<axis handle>.csv` when another axis has the same name). The drawing keeps the section volumes too, by the axis (NOD XRecord `OPENINFRA/SECTIONS`), in the corridor's undo step: `CIV_MASS_HAUL` reads them there. Corridors over station ranges (`VAN=`, `TOT=`) of one axis are joined one after the other; where two of them overlap, which one holds there cannot be known and the earthwork would count twice, so `CIV_MASS_HAUL` refuses and names both ranges. Draw them again so they meet without overlap, or one corridor over the whole axis.
+  The list `corridor_<axis>.csv` beside the drawing has both (`corridor_<axis>_<axis handle>.csv` when another axis has the same name). A corridor over part of the axis gets its stations in the name (`corridor_<axis>_0-108.55.csv`), so stretches of one street keep their own list. A new range that covers at least half of an earlier one replaces that corridor, and the message says so and names any part left without a corridor; a smaller overlap leaves both and is named. The drawing keeps the section volumes too, by the axis (NOD XRecord `OPENINFRA/SECTIONS`), in the corridor's undo step: `CIV_MASS_HAUL` reads them there. Corridors over station ranges (`VAN=`, `TOT=`) of one axis are joined one after the other; where two of them overlap, which one holds there cannot be known and the earthwork would count twice, so `CIV_MASS_HAUL` refuses and names both ranges. Draw them again so they meet without overlap, or one corridor over the whole axis.
 - **Material quantities** in `corridor_<axis>_materialen.csv` and in the JSON result:
   - per layer material its volume (m³);
   - per surface its area (m²);
@@ -174,6 +174,8 @@ Put a file `<name>.json` in `<config>/OpenCADStudio/open-infra/assemblies/`. On 
 | `2x2-middenberm` | a 4,00 m central reserve, 2 × 2 lanes of 3,50 m and shoulders |
 
 ## Junctions (`CIV_JUNCTION`)
+
+Made again on the same axes, a junction or roundabout replaces the earlier one. A line along a corner on the same layer that may be your own stays, and the message counts it.
 
 Input: a main road and a side road, each an axis with a design profile, and an assembly per road. Without `PROFIELTYPE`, the assembly comes from the road's newest corridor, else `weg`.
 

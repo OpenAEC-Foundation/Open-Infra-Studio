@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
 
 use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LwPolyline, Vector2};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi};
 use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly};
 use super::model3d::MeshBuilder;
@@ -412,6 +414,10 @@ fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, Stri
     Ok(Road { al, asm, pvis })
 }
 
+fn drawn_from<'a>(axes: &[Handle], roads: &'a [Road]) -> Vec<Source<'a>> {
+    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.asm))).collect()
+}
+
 fn axis_label(al: &Alignment) -> String {
     if al.name.is_empty() { tr("as", "axis").to_string() } else { al.name.clone() }
 }
@@ -429,6 +435,97 @@ pub struct JunctionRequest {
 }
 
 pub const CORNER_RADIUS: f64 = 8.0;
+
+fn clear_of(mouth: f64, dir: f64) -> f64 {
+    let hundredths = mouth * 100.0;
+    (if dir > 0.0 { (hundredths - 1e-4).ceil() } else { (hundredths + 1e-4).floor() }) / 100.0
+}
+
+struct Place {
+    run: String,
+    drawn_here: Vec<Handle>,
+    drawn_elsewhere: HashSet<Handle>,
+}
+
+fn place(tool: &str, axes: &[Handle], centre: XY, outline: &Vec<XY>, f: f64) -> Place {
+    let mut axes: Vec<String> = axes.iter().map(|h| super::api::handle_text(*h)).collect();
+    axes.sort();
+    let of_these_axes = super::rerun::key(tool, &format!("{} ", axes.join(" ")));
+    let mut found = Place { run: format!("{of_these_axes}{:.2},{:.2}", centre[0] / f, centre[1] / f), drawn_here: Vec::new(), drawn_elsewhere: HashSet::new() };
+    for (run, handles) in super::rerun::runs(tool) {
+        let at = run.strip_prefix(&of_these_axes).and_then(|at| at.split_once(',')).and_then(|(x, y)| Some([x.parse::<f64>().ok()? * f, y.parse::<f64>().ok()? * f]));
+        match at {
+            Some(at) if inside(std::slice::from_ref(outline), at) => found.drawn_here.extend(handles),
+            Some(_) => found.drawn_elsewhere.extend(handles),
+            None => {}
+        }
+    }
+    found
+}
+
+struct Earlier {
+    drawn: Vec<Handle>,
+    origin_unknown: Vec<Handle>,
+}
+
+fn earlier_at(outline: &[XY], elsewhere: &HashSet<Handle>, same: &dyn Fn(&EntityType) -> bool) -> Result<Earlier, String> {
+    let area = outline.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    let mut there = Vec::new();
+    crate::bridge::visit_query_pages(serde_json::json!({ "bounds": area }), 500, |e| {
+        if !elsewhere.contains(&e.common().handle) {
+            there.push(e);
+        }
+        Ok(())
+    })?;
+    let mine: Vec<&EntityType> = there.iter().filter(|e| same(e)).collect();
+    let arcs: Vec<&EntityType> = mine.iter().copied().filter(|e| crate::hoeveelheden::corner(e).is_some()).collect();
+    let loose: Vec<&EntityType> = there.iter().filter(|e| crate::object_data::data(e).is_empty()).collect();
+    let lines = crate::hoeveelheden::return_lines(&arcs, &loose, 1e-3);
+    Ok(Earlier { drawn: mine.iter().map(|e| e.common().handle).chain(lines.drawn).collect(), origin_unknown: lines.origin_unknown })
+}
+
+fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<Vec<Handle>, String>) -> Result<(Vec<Handle>, usize), String> {
+    let mut had = 0;
+    let (handles, _, left) = super::rerun::replace(
+        label,
+        Some(run),
+        |mut last| {
+            last.extend(earlier);
+            last.sort();
+            last.dedup();
+            had = last.len();
+            Ok(last)
+        },
+        draw,
+    )?;
+    Ok((handles, had - left.len()))
+}
+
+fn left_note(origin_unknown: &[Handle], ours: &[Handle]) -> String {
+    let left = origin_unknown.iter().filter(|h| !ours.contains(h)).count();
+    if left == 0 {
+        return String::new();
+    }
+    trf!(
+        " {} lijn(en) langs de hoeken zijn blijven staan: niet te zeggen is of die van de eerder getekende versie zijn of van jezelf.",
+        " {} line(s) along the corners were left in place: whether they belong to the version drawn earlier or are your own cannot be told.",
+        left
+    )
+}
+
+fn replaced_note(replaced: usize, unsure: bool) -> String {
+    if unsure {
+        return tr(
+            " Op deze plek ligt nog een eerder getekende versie; bij welke assen die hoort is niet te weten, want er zijn assen met dezelfde naam. Wis hem zelf als hij niet meer geldt.",
+            " An earlier version still lies here; which alignments it belongs to cannot be known, because there are alignments with the same name. Erase it yourself if it no longer holds.",
+        )
+        .into();
+    }
+    if replaced == 0 {
+        return String::new();
+    }
+    trf!(" De eerder getekende versie is vervangen ({} elementen).", " The version drawn earlier has been replaced ({} entities).", replaced)
+}
 
 pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
@@ -512,7 +609,17 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         return Err(tr("het kruispuntvlak is leeg", "the junction surface is empty").into());
     }
     let name = req.name.unwrap_or_else(|| format!("{} {} / {}", tr("Kruispunt", "Junction"), axis_label(&roads[0].al), axis_label(&roads[1].al)));
+    let lane = |road: &Road, sign: f64| road.asm.sides[if sign < 0.0 { 0 } else { 1 }].iter().rev().find(|p| p.kind.carriageway()).map(|p| p.surface);
+    let asphalt = nlcs_id("VH", "GESLOTENVERHARDING_ASFALT");
     let data = record(&[("kruispunt", name.clone()), ("hoofdweg", roads[0].al.name.clone()), ("zijweg", roads[1].al.name.clone()), ("type", plan.kind.into())]);
+    let paving = nlcs_layer(&ctx, lane(&roads[0], 1.0).or(lane(&roads[0], -1.0)).unwrap_or(asphalt), Element::G)?;
+    let surface_data = record(&[
+        ("kruispunt", name.clone()),
+        ("hoofdweg", roads[0].al.name.clone()),
+        ("zijweg", roads[1].al.name.clone()),
+        ("type", plan.kind.into()),
+        ("verharding", paving.name.clone()),
+    ]);
     let mut out = Out::default();
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut mesh = MeshBuilder::default();
@@ -520,16 +627,13 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         mesh.tri(t[0], t[1], t[2]);
     }
     let face_count = mesh.faces();
-    let meshes = mesh.finish(&faces.name, natural(req.natural, "GESLOTENVERHARDING_ASFALT"), Some(&data));
+    let meshes = mesh.finish(&faces.name, natural(req.natural, "GESLOTENVERHARDING_ASFALT"), Some(&surface_data));
     let mesh_count = meshes.len();
     out.put(&faces, meshes);
     let edge_layer = |road: &Road, sign: f64| -> Result<LayerSpec, String> {
         match road.kerb(sign) {
             Some(kb) => nlcs_layer(&ctx, kb.surface, Element::G),
-            None => {
-                let id = road.asm.sides[if sign < 0.0 { 0 } else { 1 }].iter().rev().find(|p| p.kind.carriageway()).map(|p| p.surface).unwrap_or(nlcs_id("VH", "GESLOTENVERHARDING_ASFALT"));
-                nlcs_layer(&ctx, id, Element::G)
-            }
+            None => nlcs_layer(&ctx, lane(road, sign).unwrap_or(asphalt), Element::G),
         }
     };
     let mut corner_data = Vec::new();
@@ -588,9 +692,25 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
             teeth += 1;
         }
     }
-    let handles = out.write_handles(&name)?;
-    crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-    crate::bridge::index_add("kruispunt", &name, &handles[..1.min(handles.len())], true);
+    let names = [roads[0].al.name.as_str(), roads[1].al.name.as_str()];
+    let same_roads = |e: &EntityType| {
+        let of = |k: &str| super::data_value(e, k);
+        let theirs = [of("hoofdweg"), of("zijweg")];
+        let theirs = [theirs[0].as_deref(), theirs[1].as_deref()];
+        theirs == names.map(Some) || theirs == [Some(names[1]), Some(names[0])]
+    };
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("kruispunt", &[req.main, req.side], plan.x, &plan.boundary, f);
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &drawn_elsewhere, &same_roads)?;
+    let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
+    let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
+    let sources = afgeleid::sources(&doc, &drawn_from(&[req.main, req.side], &roads));
+    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
+        let handles = out.write_handles(&name)?;
+        crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
+        crate::bridge::index_add("kruispunt", &name, &handles[..1.min(handles.len())], true);
+        afgeleid::register(afgeleid::JUNCTION, &name, handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
+        Ok(handles)
+    })?;
     let xp = ctx.from_drawing(plan.x);
     let arms: Vec<serde_json::Value> = plan
         .arms
@@ -598,9 +718,10 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         .map(|a| {
             let road = &roads[a.road];
             let sm = road.al.start + (plan.s[a.road] + a.dir * a.mouth) / f;
+            let at = clear_of(sm, a.dir);
             serde_json::json!({
                 "as": road.al.name, "weg": if a.road == 0 { "hoofdweg" } else { "zijweg" }, "richting": if a.dir > 0.0 { "+" } else { "-" },
-                "station_mond": sm, "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, sm),
+                "station_mond": sm, "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, at),
             })
         })
         .collect();
@@ -616,10 +737,11 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
-    let mouths: Vec<String> = plan.arms.iter().map(|a| station(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f)).collect();
+    let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
     Ok(trf!(
-        "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.",
-        "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.",
+        "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
+        "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
         name,
         plan.kind,
         n,
@@ -628,7 +750,8 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         face_count,
         num(zx, 2),
         mouths.join(", "),
-        handles.len()
+        handles.len(),
+        again
     ))
 }
 
@@ -947,7 +1070,12 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     rings_poly.extend(plan.splitters.iter().cloned());
     let tris = patch(&pts, &rings_poly)?;
     let name = req.name.unwrap_or_else(|| format!("{} {}", tr("Rotonde", "Roundabout"), roads.iter().map(|r| axis_label(&r.al)).collect::<Vec<_>>().join(" / ")));
-    let data = record(&[("rotonde", name.clone()), ("diameter_m", format!("{:.2}", dims.r_out * 2.0)), ("assen", roads.iter().map(|r| r.al.name.clone()).collect::<Vec<_>>().join(";"))]);
+    let arms_of = roads.iter().map(|r| r.al.name.clone()).collect::<Vec<_>>().join(";");
+    let paved = |object: &str| -> Result<ExtendedDataRecord, String> {
+        let layer = ctx.layer("VH", object, Element::G)?.name;
+        Ok(record(&[("rotonde", name.clone()), ("diameter_m", format!("{:.2}", dims.r_out * 2.0)), ("assen", arms_of.clone()), ("verharding", layer)]))
+    };
+    let data = record(&[("rotonde", name.clone()), ("diameter_m", format!("{:.2}", dims.r_out * 2.0)), ("assen", arms_of.clone())]);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut mesh = MeshBuilder::default();
     for t in &tris {
@@ -968,8 +1096,8 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     band(&mut apron, &apron_rings[0], &apron_rings[1]);
     band(&mut apron, &apron_rings[1], &apron_rings[2]);
     let face_count = mesh.faces() + apron.faces();
-    let mut meshes = mesh.finish(&faces.name, natural(req.natural, "GESLOTENVERHARDING_ASFALT"), Some(&data));
-    meshes.extend(apron.finish(&faces.name, natural(req.natural, "OPENVERHARDING_STRAATBAKSTEEN"), Some(&data)));
+    let mut meshes = mesh.finish(&faces.name, natural(req.natural, "GESLOTENVERHARDING_ASFALT"), Some(&paved("GESLOTENVERHARDING_ASFALT")?));
+    meshes.extend(apron.finish(&faces.name, natural(req.natural, "OPENVERHARDING_STRAATBAKSTEEN"), Some(&paved("OPENVERHARDING_STRAATBAKSTEEN")?)));
     let mesh_count = meshes.len();
     let mut out = Out::default();
     out.put(&faces, meshes);
@@ -1035,9 +1163,18 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
             teeth += 1;
         }
     }
-    let handles = out.write_handles(&name)?;
-    crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
-    crate::bridge::index_add("rotonde", &name, &handles[..1.min(handles.len())], true);
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("rotonde", &req.axes, c, &plan.outline, f);
+    let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &drawn_elsewhere, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
+    let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
+    let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
+    let sources = afgeleid::sources(&doc, &drawn_from(&req.axes, &roads));
+    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
+        let handles = out.write_handles(&name)?;
+        crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
+        crate::bridge::index_add("rotonde", &name, &handles[..1.min(handles.len())], true);
+        afgeleid::register(afgeleid::ROUNDABOUT, &name, handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
+        Ok(handles)
+    })?;
     let cp = ctx.from_drawing(c);
     let arms: Vec<serde_json::Value> = plan
         .arms
@@ -1045,10 +1182,11 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
         .map(|a| {
             let road = &roads[a.road];
             let sm = road.al.start + (a.s_c + a.dir * a.d_m) / f;
+            let at = clear_of(sm, a.dir);
             serde_json::json!({
                 "as": road.al.name, "richting": if a.dir > 0.0 { "+" } else { "-" }, "hoek_graden": a.angle.to_degrees(),
                 "station_midden": road.al.start + a.s_c / f, "station_mond": sm,
-                "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, sm),
+                "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, at),
                 "uitgangsboog_m": a.exit.r / f, "ingangsboog_m": a.entry.r / f,
             })
         })
@@ -1064,10 +1202,11 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("armen", arms);
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
-    let mouths: Vec<String> = plan.arms.iter().map(|a| station(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f)).collect();
+    let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
     Ok(trf!(
-        "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.",
-        "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.",
+        "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
+        "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",
         name,
         num(dims.r_out * 2.0, 2),
         num(dims.r_out - dims.r_in, 2),
@@ -1078,7 +1217,8 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
         num(surf.ring(dims.r_out), 2),
         num(dims.slope * 100.0, 1),
         mouths.join(", "),
-        handles.len()
+        handles.len(),
+        again
     ))
 }
 
