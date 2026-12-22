@@ -491,14 +491,16 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
             bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
-            let view_added = match &views {
-                Some(v) => bridge::replace_view_parts(label, &v.remove, v.add.clone())?,
-                None => Vec::new(),
-            };
+            let view_added = views.as_ref().map(|v| bridge::replace_view_parts(label, &v.remove, v.add.clone()));
             also()?;
             bridge::xrecords_write(&path(journal::PATH), records)?;
-            let followed = match views {
-                Some(v) => v.written(&view_added),
+            let followed = match views.zip(view_added) {
+                Some((v, Ok(view_added))) => v.written(&view_added),
+                Some((_, Err(_))) => {
+                    super::follow::unsure_here();
+                    super::follow::later(&due);
+                    Vec::new()
+                }
                 None if added.is_empty() => Vec::new(),
                 None => {
                     let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
