@@ -899,6 +899,10 @@ impl Kind {
 #[derive(Clone, Debug, Default)]
 pub struct Kinds(Vec<Kind>);
 
+pub fn without_revision(kind: &str) -> &str {
+    kind.split('@').next().unwrap_or(kind)
+}
+
 impl Kinds {
     pub fn shipped() -> Result<Kinds, String> {
         let mut kinds = Vec::new();

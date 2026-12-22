@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
-use super::kinds::{Kind, Kinds, Quantity};
+use super::kinds::{without_revision, Kind, Kinds, Quantity};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
@@ -463,7 +463,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind: r.kind.clone(), source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
+                let read_now = &news[*j].kind;
+                let kind = if without_revision(read_now) == without_revision(&r.kind) { read_now } else { &r.kind };
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind: kind.clone(), source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -1031,6 +1033,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let id = it.thing.ok_or("thing")?;
     let t = here.things.iter().find(|t| t.id == id).ok_or_else(|| format!("{id} · {}", tr("staat niet meer in de tekening", "is no longer in the drawing")))?;
     let mut r = t.record.clone().ok_or("record")?;
+    r.kind = it.kind.clone();
     let kind = here.kinds.get(&r.kind).cloned().ok_or_else(|| format!("{} · {}", r.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let j = it.new.ok_or("new")?;
     let base_rev = r.rev;
@@ -1308,6 +1311,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     for f in new_form {
         puts.push((path(copies::FORM_PATH), copies::form(f)?));
     }
+    let written: BTreeSet<&str> = writes.iter().filter_map(|w| w.record.as_ref()).map(|r| r.kind.as_str()).collect();
+    for kind in written.into_iter().filter_map(|k| here.kinds.get(k)) {
+        puts.push((path(copies::KIND_PATH), copies::kind(kind)?));
+    }
     let mut referenced: HashSet<Uuid> = HashSet::new();
     let touched: HashMap<Uuid, &Write> = writes.iter().map(|w| (w.id, w)).collect();
     for t in &here.things {
@@ -1406,7 +1413,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             None => {
                 let mut fitting = Vec::new();
                 for layer in form.layers.iter().map(|l| &l.name).filter(|l| form.meaning(l).is_some()) {
-                    if let Some(thing) = read(layer)?.filter(|thing| thing.kind == t.kind) {
+                    if let Some(thing) = read(layer)?.filter(|thing| without_revision(&thing.kind) == without_revision(&t.kind)) {
                         fitting.push((layer.clone(), thing));
                     }
                 }

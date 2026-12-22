@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
-use super::kinds::{Kind, Kinds};
+use super::kinds::{without_revision, Kind, Kinds};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
@@ -186,14 +186,10 @@ struct Here {
     contents: HashMap<(String, String, u64), Uuid>,
 }
 
-fn kind_name(kind: &str) -> String {
-    kind.split('@').next().unwrap_or(kind).to_string()
-}
-
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
         let o = t.record.origin.as_ref()?;
-        let kind = kind_name(&t.kind);
+        let kind = without_revision(&t.kind).to_string();
         match (&o.source, t.stable) {
             (Some(source), true) => self.ids.get(&(kind, o.layer.clone(), source.clone())).copied(),
             _ => self.contents.get(&(kind, o.layer.clone(), o.content)).copied(),
@@ -539,7 +535,7 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
     for e in doc.entities() {
         let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
         if let Read::Thing(r) = Record::decode(data) {
-            let kind = kind_name(&r.kind);
+            let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {
