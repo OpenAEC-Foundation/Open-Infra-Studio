@@ -18,7 +18,7 @@ use crate::gis::geocode::{self, Hit};
 use crate::gis::osm::THEMES;
 use crate::gis::raster::{self, Preview, MAX_TOTAL_PX};
 use crate::gis::servers::{self, MapServer, ServerKind};
-use crate::gis::site::Site;
+use crate::gis::site::{Place, Site};
 use crate::gis::vector::{self, Feature};
 use crate::gis::wfs::WfsResult;
 use crate::basisdata::{self, Cadastre, KlicOptions, NlcsOptions};
@@ -1784,7 +1784,7 @@ impl App {
         if let Some(r) = poll(&mut self.loc.crs_job) {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
-                Ok(info) => self.place_draft(|site| site.use_crs(&info.code)),
+                Ok(info) => self.place_draft(|site| site.choose_crs(&info.code)),
                 Err(e) => self.err(e),
             }
         }
@@ -1805,14 +1805,15 @@ impl App {
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
             Some(MapEvent::Clicked(ll)) => self.place_draft(|site| {
-                site.place_at(ll[0], ll[1])?;
+                bridge::place(site, Place::Degrees { lon: ll[0], lat: ll[1], country: "" })?;
                 site.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
                 Ok(())
             }),
             Some(MapEvent::RectDrawn(a, b)) => {
-                let corners = crs::transform("EPSG:4326", &self.draft.crs, a).and_then(|pa| Ok((pa, crs::transform("EPSG:4326", &self.draft.crs, b)?)));
                 let mut next = self.draft.clone();
-                let drawn = corners.and_then(|(pa, pb)| {
+                let middle = Place::Degrees { lon: (a[0] + b[0]) / 2.0, lat: (a[1] + b[1]) / 2.0, country: "" };
+                let drawn = bridge::place(&mut next, middle).and_then(|()| {
+                    let [pa, pb] = [crs::transform("EPSG:4326", &next.crs, a)?, crs::transform("EPSG:4326", &next.crs, b)?];
                     next.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round())?;
                     let unit = next.crs_unit_in_metres();
                     let width = ((pa[0] - pb[0]).abs() * unit).round().max(10.0);
@@ -1907,7 +1908,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.place_draft(|site| site.use_crs(&c));
+                        self.place_draft(|site| site.choose_crs(&c));
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1929,7 +1930,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
                     let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        self.place_draft(|site| site.place_at(lon, lat));
+                        self.place_draft(|site| bridge::place(site, Place::Degrees { lon, lat, country: "" }));
                     }
                 });
                 ui.end_row();
@@ -1967,7 +1968,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        self.place_draft(|site| site.set_origin(e, n));
+                        self.place_draft(|site| bridge::place(site, Place::Coordinates([e, n])));
                     }
                 });
                 ui.end_row();
@@ -2087,15 +2088,11 @@ impl App {
 
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
-        let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
-        match next.use_crs(&code) {
-            Ok(()) => {
-                self.draft = next;
-                self.placed = true;
-            }
-            Err(e) => self.err(e),
-        }
+        self.place_draft(|site| {
+            bridge::place(site, Place::Degrees { lon: h.lon, lat: h.lat, country: &h.country })?;
+            site.label = h.label.clone();
+            Ok(())
+        });
         self.map.center = [h.lon, h.lat];
         self.fit_pending = true;
         self.loc.query = h.label.clone();
@@ -2103,6 +2100,7 @@ impl App {
         self.loc.popup = false;
         self.loc.highlight = None;
         self.loc.typed_at = None;
+        let code = &self.draft.crs;
         self.message = Some((true, tr_format!("Locatie: {} — stelsel {code}. Klik op OK om op te slaan.", "Location: {} · CRS {code}. Click OK to save.", h.label)));
     }
 
@@ -2604,6 +2602,7 @@ impl App {
             bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
+            out.extend(site.outside_caution());
             out.extend(site.position_caution(&crs::Placement::current()));
             if origin || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
@@ -2932,8 +2931,7 @@ impl App {
                         if let Some(b) = klic_extent(&lev) {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-                            let c = if s.crs == "EPSG:28992" { Ok(c) } else { crs::transform("EPSG:28992", &s.crs, c) };
-                            let placed = c.and_then(|c| s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0));
+                            let placed = crs::transform("EPSG:28992", "EPSG:4326", c).and_then(|[lon, lat]| bridge::place(&mut s, Place::Degrees { lon, lat, country: "nl" }));
                             if let Err(e) = placed {
                                 self.err(e);
                             } else {

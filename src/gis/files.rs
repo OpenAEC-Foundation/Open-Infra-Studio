@@ -287,7 +287,7 @@ pub(crate) fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
 }
 
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
-    use shapefile::Shape;
+    use shapefile::{PolygonRing, Shape};
     let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
     let (crs, unread_crs) = match prj_beside(path) {
         Ok(crs) => (crs, None),
@@ -315,9 +315,9 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
             Shape::Polyline(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
             Shape::PolylineM(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
             Shape::PolylineZ(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
-            Shape::Polygon(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
-            Shape::PolygonM(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
-            Shape::PolygonZ(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
+            Shape::Polygon(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
+            Shape::PolygonM(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
+            Shape::PolygonZ(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
             Shape::Multipatch(_) => {}
         }
         features.push(f);
@@ -583,6 +583,15 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         }
     }
     Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, ..Default::default() })
+}
+
+fn shapefile_areas(f: &mut Feature, rings: impl Iterator<Item = (bool, Vec<XY>)>) {
+    let (mut outlines, mut holes) = (Vec::new(), Vec::new());
+    for (is_outline, ring) in rings {
+        if is_outline { &mut outlines } else { &mut holes }.push(ring);
+    }
+    let wound_the_wrong_way = f.push_areas(outlines, holes);
+    wound_the_wrong_way.into_iter().for_each(|ring| f.push_area([ring]));
 }
 
 fn kml_coords(text: &str) -> Vec<XY> {

@@ -654,7 +654,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 
 ## Data sources and licences
 
-- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. Credit the source; the title block does this for the imports.
+- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. Credit the source; the title block does this for the imports.
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).

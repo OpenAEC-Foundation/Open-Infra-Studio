@@ -553,3 +553,41 @@ fn locaties_online() {
     println!("{} controles, {} fouten, {waarschuwingen} waarschuwingen (overbelaste diensten)", rapport.regels.len(), fouten.len());
     assert!(fouten.is_empty(), "\n{}", fouten.join("\n"));
 }
+
+#[test]
+fn a_place_decides_country_and_system_until_somebody_chooses_one() {
+    use open_infra::gis::site::Place;
+    use open_infra::localisation::Region::{self, International, Netherlands, UnitedStates};
+
+    let place = |site: &mut Site, lon, lat, still_open| site.place(Place::Degrees { lon, lat, country: "" }, still_open).unwrap();
+    for (name, lon, lat, region, crs) in [
+        ("Berlin", 13.40, 52.52, International, "EPSG:25833"),
+        ("Dordrecht", 4.669, 51.815, Netherlands, "EPSG:28992"),
+        ("Washington", -77.0365, 38.8977, UnitedStates, "EPSG:32618"),
+        ("Detroit", -83.0458, 42.3314, UnitedStates, "EPSG:32617"),
+        ("Windsor", -83.037, 42.304, International, "EPSG:32617"),
+        ("San Diego", -117.1611, 32.7157, UnitedStates, "EPSG:32611"),
+        ("Tijuana", -117.02, 32.51, International, "EPSG:32611"),
+        ("Vancouver", -123.12, 49.28, International, "EPSG:32610"),
+        ("Toronto", -79.38, 43.65, International, "EPSG:32617"),
+        ("Montreal", -73.57, 45.50, International, "EPSG:32618"),
+        ("Anchorage", -149.90, 61.22, UnitedStates, "EPSG:32606"),
+        ("Honolulu", -157.86, 21.31, UnitedStates, "EPSG:32604"),
+        ("San Juan", -66.10, 18.45, UnitedStates, "EPSG:32619"),
+    ] {
+        for own_country in [Region::Netherlands, Region::UnitedStates] {
+            let mut site = Site::for_region(own_country);
+            place(&mut site, lon, lat, true);
+            assert_eq!((site.region, site.crs.as_str()), (region, crs), "{name}");
+        }
+    }
+
+    let mut drawn_in = Site::default();
+    place(&mut drawn_in, 13.40, 52.52, false);
+    assert_eq!(drawn_in.crs, "EPSG:28992", "a drawing with something in it keeps its system");
+
+    let mut chosen = Site::default();
+    chosen.choose_crs("EPSG:3857").unwrap();
+    place(&mut chosen, 13.40, 52.52, true);
+    assert_eq!(chosen.crs, "EPSG:3857", "a system somebody chose stays");
+}

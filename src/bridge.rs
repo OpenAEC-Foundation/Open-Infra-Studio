@@ -12,7 +12,7 @@ use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
-use crate::gis::site::{unit_factor_for_insunits, Site};
+use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod refresh;
@@ -699,17 +699,13 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
-fn region_for(site: &Site) -> crate::localisation::Region {
-    match self::site() {
-        _ if site.region_chosen => site.region,
-        Some(stored) => stored.region,
-        None => crate::localisation::Region::at(site.lon, site.lat),
-    }
+pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
+    let still_open = self::site().is_none() || query_page(&serde_json::json!({"limit": 1})).is_ok_and(|page| page.entities.is_empty());
+    site.place(at, still_open)
 }
 
 pub fn save_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or("geen tekening actief")?;
-    let site = &Site { region: region_for(site), ..site.clone() };
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();

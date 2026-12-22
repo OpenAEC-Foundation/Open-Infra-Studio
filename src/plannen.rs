@@ -362,11 +362,12 @@ fn render_with_source(
             }
             let lines: Vec<_> = rings
                 .into_iter()
-                .map(|mut r| {
+                .enumerate()
+                .map(|(i, mut r)| {
                     if r.first() == r.last() {
                         r.pop();
                     }
-                    (r, true)
+                    (r, vector::Stroke::of_ring(i))
                 })
                 .collect();
             outlines.extend(

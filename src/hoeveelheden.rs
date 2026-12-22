@@ -7,6 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::lang::tr;
+use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Record};
 use crate::things::views::quantity::{rules, Rule};
@@ -46,6 +47,9 @@ impl Row {
     }
     pub fn annotation(&self) -> bool {
         !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
+    }
+    pub fn is_quantity(&self) -> bool {
+        !self.annotation() && !self.words()
     }
     pub fn object_label(&self) -> String {
         if self.is_thing() {
@@ -106,14 +110,14 @@ pub struct Quantities {
 
 impl Quantities {
     pub fn without_annotation(mut self) -> Quantities {
-        self.rows.retain(|r| !r.annotation());
+        self.rows.retain(Row::is_quantity);
         let layers: HashSet<&str> = self.rows.iter().map(|r| r.layer.as_str()).collect();
         self.duplicates.retain(|(layer, ..)| layers.contains(layer.as_str()));
         self
     }
 
     pub fn entities(&self) -> usize {
-        self.rows.iter().filter(|r| !r.annotation() && !r.words()).map(|r| r.count).sum()
+        self.rows.iter().filter(|r| r.is_quantity()).map(|r| r.count).sum()
     }
 
     pub fn looks(&self) -> Looks {
@@ -499,9 +503,38 @@ impl Outline {
     }
 }
 
-fn take_off_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
-    let mut objects: HashMap<(String, BTreeMap<String, String>), HashMap<Vec<i64>, Outline>> = HashMap::new();
+type Outlines = HashMap<Vec<i64>, Outline>;
+
+fn gather(outlines: &mut Outlines, handle: Handle, ring: Ring, f: f64) {
+    let extent = ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (p, _)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    let area = ring_measure(&ring, true).1;
+    outlines.entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(handle);
+}
+
+fn take_off_marked_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let mut layers: HashMap<&str, (Outlines, Outlines)> = HashMap::new();
     for e in entities {
+        let (Some(part @ (Part::Outline | Part::Hole)), Some(ring)) = (Part::of(e), closed_ring(e).filter(|r| r.len() > 2)) else { continue };
+        let (outlines, holes) = layers.entry(&e.common().layer).or_default();
+        gather(if part == Part::Hole { holes } else { outlines }, e.common().handle, ring, f);
+    }
+    for (outlines, holes) in layers.into_values().filter(|(_, holes)| !holes.is_empty()) {
+        let mut outlines: Vec<Outline> = outlines.into_values().collect();
+        outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
+        let filled: HashSet<Handle> = found.net.keys().copied().collect();
+        for hole in holes.into_values() {
+            let around = outlines.iter().find(|o| o.holds(&hole));
+            if let Some(outline) = around.filter(|o| !o.handles.iter().any(|h| filled.contains(h))) {
+                *found.net.entry(outline.handles[0]).or_insert(outline.area) -= hole.area;
+            }
+            found.holes.extend(hole.handles);
+        }
+    }
+}
+
+fn take_off_holes_of_older_imports<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let mut objects: HashMap<(String, BTreeMap<String, String>), Outlines> = HashMap::new();
+    for e in entities.filter(|e| Part::of(e).is_none()) {
         let c = e.common();
         if found.net.contains_key(&c.handle) || found.holes.contains(&c.handle) {
             continue;
@@ -511,9 +544,7 @@ fn take_off_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, fo
         if fields.is_empty() {
             continue;
         }
-        let extent = ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (p, _)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-        let area = ring_measure(&ring, true).1;
-        objects.entry((c.layer.clone(), fields)).or_default().entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(c.handle);
+        gather(objects.entry((c.layer.clone(), fields)).or_default(), c.handle, ring, f);
     }
     for outlines in objects.into_values().filter(|o| o.len() > 1) {
         let mut outlines: Vec<Outline> = outlines.into_values().collect();
@@ -574,8 +605,12 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
     found
 }
 
-fn is_symbol(e: &EntityType, element: &str, fields: &BTreeMap<String, String>) -> bool {
-    element == "S" || matches!(e, EntityType::Circle(_)) && !fields.is_empty() || fields.get("rol").is_some_and(|role| role == "put")
+fn is_symbol(e: &EntityType, element: &str, klic_detail: bool, fields: &BTreeMap<String, String>) -> bool {
+    element == "S" || Part::of(e) == Some(Part::Symbol) || klic_detail && matches!(e, EntityType::Circle(_)) || fields.get("rol").is_some_and(|role| role == "put")
+}
+
+fn labels_an_object(e: &EntityType, element: &str) -> bool {
+    matches!(e, EntityType::Text(_) | EntityType::MText(_)) && !matches!(element, "S" | "T" | "M" | "L")
 }
 
 fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
@@ -613,7 +648,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let things = things(doc, f, &q.looks(), selection);
     let loose = || doc.model_space_entities().filter(|e| !things.drawn.contains(&e.common().handle) && selection.is_none_or(|s| s.contains(&e.common().handle)));
     let mut fills = fills(loose(), f);
-    take_off_holes(loose(), f, &mut fills);
+    take_off_marked_holes(loose(), f, &mut fills);
+    take_off_holes_of_older_imports(loose(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
@@ -639,6 +675,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             },
             None => None,
         };
+        if primary.is_none() && labels_an_object(e, &nlcs::parse_layer(&c.layer).map_or(String::new(), |p| p.element)) {
+            continue;
+        }
         let (len, area, closed) = measure(e);
         let area = fills.net.get(&c.handle).copied().unwrap_or(area);
         let klic_detail = nlcs::is_klic_detail(&c.layer, &fields);
@@ -690,7 +729,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
             continue;
         }
-        if is_symbol(e, &row.element, &fields) {
+        if is_symbol(e, &row.element, klic_detail, &fields) {
             let pieces = usize::from(!symbols.continues(e, fields));
             row.count += pieces;
             row.symbols += pieces;
@@ -714,7 +753,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && !r.annotation() && !r.words()) {
+    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
         let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
@@ -767,7 +806,7 @@ pub fn csv(q: &Quantities) -> String {
         format!("{} ({m})", tr("Dubbel", "Drawn twice")),
     ];
     let mut out = header.join(sep) + "\n";
-    for r in q.rows.iter().filter(|r| !r.annotation()) {
+    for r in q.rows.iter().filter(|r| r.is_quantity()) {
         let cells = [
             field(&r.layer),
             field(&r.status),

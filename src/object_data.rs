@@ -1,4 +1,39 @@
-use ocs_plugin_api::host::{codec::EntityType, XDataValue};
+use ocs_plugin_api::host::{codec::EntityType, ExtendedDataRecord, XDataValue};
+
+pub const PART_APP: &str = "OPENINFRA_PART";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Outline,
+    Hole,
+    Symbol,
+}
+
+impl Part {
+    const ALL: [Part; 3] = [Part::Outline, Part::Hole, Part::Symbol];
+
+    fn word(self) -> &'static str {
+        match self {
+            Part::Outline => "outline",
+            Part::Hole => "hole",
+            Part::Symbol => "symbol",
+        }
+    }
+
+    pub fn of(e: &EntityType) -> Option<Part> {
+        let record = e.common().extended_data.get_record(PART_APP)?;
+        record.values.iter().find_map(|v| match v {
+            XDataValue::String(s) => Part::ALL.into_iter().find(|part| part.word() == s),
+            _ => None,
+        })
+    }
+
+    pub fn mark(self, e: &mut EntityType) {
+        let mut record = ExtendedDataRecord::new(PART_APP);
+        record.add_value(XDataValue::String(self.word().into()));
+        e.common_mut().extended_data.upsert_record(record);
+    }
+}
 
 pub(crate) fn fields(e: &EntityType) -> impl DoubleEndedIterator<Item = (&str, &str)> {
     e.common()

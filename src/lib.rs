@@ -51,7 +51,7 @@ use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, HostNotification
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
-use gis::site::Site;
+use gis::site::{Place, Site};
 
 static MANIFEST: PluginManifest = PluginManifest {
     id: "openaec.open-infra",
@@ -333,13 +333,12 @@ impl InteractiveCommand for AreaCmd {
             return CommandStep::Cancel;
         }
         let mut site = self.site.clone();
-        if let Err(e) = site.set_origin((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0) {
-            bridge::error(&format!("Gebied niet opgeslagen: {e}"));
-            return CommandStep::Cancel;
-        }
         let (w, h) = ((w * 10.0).round() / 10.0, (h * 10.0).round() / 10.0);
-        site.set_size_in_metres(w, h);
-        bridge::spawn_command(move || match bridge::save_site(&site) {
+        let centre = [(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0];
+        bridge::spawn_command(move || match bridge::place(&mut site, Place::Coordinates(centre)).and_then(|()| {
+            site.set_size_in_metres(w, h);
+            bridge::save_site(&site)
+        }) {
             Ok(()) => {
                 bridge::info(&format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
@@ -957,7 +956,6 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
     let stored = bridge::site();
-    let is_new = stored.is_none();
     let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
     let at = if rd { 1 } else { 0 };
@@ -977,11 +975,9 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let width = num(at + 2);
     let height = num(at + 3).or(width).unwrap_or(old_height);
     if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
-        site.crs = code.to_ascii_uppercase();
+        (site.crs, site.crs_chosen) = (code.to_ascii_uppercase(), true);
     } else if rd {
-        site.crs = RD_NEW.into();
-    } else if is_new && !gis::crs::in_netherlands(b, a) {
-        site.crs = gis::crs::suggest(a, b);
+        (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
     }
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
     if keyword("RELATIEF") {
@@ -1005,10 +1001,10 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let typed: Vec<String> = args.iter().map(|w| w.to_string()).collect();
     bridge::spawn_command(move || {
         let placed = if rd && site.crs == RD_NEW {
-            site.set_origin(a, b).and_then(|()| site.reproject_origin()).and_then(|()| site.set_origin(a, b))
+            bridge::place(&mut site, Place::Coordinates([a, b]))
         } else {
             let lon_lat = if rd { gis::crs::transform(RD_NEW, "EPSG:4326", [a, b]) } else { Ok([a, b]) };
-            lon_lat.and_then(|[lon, lat]| site.place_at(lon, lat))
+            lon_lat.and_then(|[lon, lat]| bridge::place(&mut site, Place::Degrees { lon, lat, country: "" }))
         };
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
@@ -1025,7 +1021,7 @@ fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool) ->
     let typed_in = if in_rd { RD_NEW } else { &site.crs };
     let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
     let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
-    let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]);
+    let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]) || !site.crs_chosen && gis::crs::in_netherlands(other_way[0], other_way[1]);
     let mut meant = typed.to_vec();
     let first = usize::from(in_rd);
     meant.swap(first, first + 1);
