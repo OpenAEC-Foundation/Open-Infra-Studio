@@ -4,6 +4,7 @@ use serde_json::Value as Json;
 
 use super::geotiff::Cog;
 use crate::gis::crs::{self, Transformer};
+use crate::gis::downloads;
 use crate::gis::http::{self, Caller};
 use crate::gis::site::envelope;
 use crate::lang::tr;
@@ -57,8 +58,6 @@ struct Item {
     href: String,
 }
 
-const FETCHERS: usize = 16;
-
 fn chosen<'a>(item: &'a Json, asset: &std::collections::BTreeMap<String, Json>) -> Option<&'a str> {
     let assets = item["assets"].as_object()?;
     let found = match asset.get("key").and_then(Json::as_str) {
@@ -86,34 +85,19 @@ fn catalogued(caller: &Caller, collection: &Json, url: &str, asset: &std::collec
     if let Some(kept) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Vec<Item>>(&b).ok()) {
         return Ok(kept);
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let found = std::sync::Mutex::new(Vec::new());
-    let failed = std::sync::Mutex::new(None);
-    std::thread::scope(|scope| {
-        for _ in 0..FETCHERS.min(links.len()) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(link) = links.get(i) else { break };
-                match caller.get_json(link) {
-                    Ok(item) => {
-                        let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>()).filter(|b| b.len() >= 4);
-                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset).and_then(|h| http::joined(link, h)).map(|h| caller.without_key(&h))) {
-                            let (west, south, east, north) = if b.len() >= 6 { (b[0], b[1], b[3], b[4]) } else { (b[0], b[1], b[2], b[3]) };
-                            found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Item { bbox: [west, south, east, north], when: when(&item), href });
-                        }
-                    }
-                    Err(e) => {
-                        failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(e.told(|says| format!("{link} · {says}")));
-                        break;
-                    }
-                }
-            });
-        }
-    });
-    if let Some(e) = failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        return Err(e.into());
-    }
-    let mut items = found.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut items = Vec::new();
+    downloads::side_by_side(downloads::CONNECTIONS, links, |link| caller.get_json(link), |link, answer| -> Result<Vec<String>, Fault> {
+        let item = answer.map_err(|e| e.told(|says| format!("{link} · {says}")))?;
+        let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>());
+        let bbox = match bbox.as_deref() {
+            Some([west, south, _, east, north, _, ..]) => Some([*west, *south, *east, *north]),
+            Some([west, south, east, north]) => Some([*west, *south, *east, *north]),
+            _ => None,
+        };
+        let href = chosen(&item, asset).and_then(|h| http::joined(&link, h)).map(|h| caller.without_key(&h));
+        items.extend(bbox.zip(href).map(|(bbox, href)| Item { bbox, when: when(&item), href }));
+        Ok(Vec::new())
+    })?;
     items.sort_by(|a, b| a.href.cmp(&b.href));
     if std::fs::create_dir_all(&store).is_ok() {
         let _ = std::fs::write(&file, serde_json::to_vec(&items).unwrap_or_default());

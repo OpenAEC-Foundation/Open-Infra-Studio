@@ -78,7 +78,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Gebouwen (Noordrijn-Westfalen, ALKIS)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "de": "Gebäude (Nordrhein-Westfalen, ALKIS)",
     "en": "Buildings (North Rhine-Westphalia, ALKIS)"

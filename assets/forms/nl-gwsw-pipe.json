@@ -51,6 +51,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-gwsw-pipe",
+  "label": {
+    "en": "Sewer pipes",
+    "nl": "Rioolleidingen"
+  },
   "layers": [
     {
       "filter": [

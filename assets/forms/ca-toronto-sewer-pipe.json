@@ -1,0 +1,348 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Toronto.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-w2-toronto-denver",
+    "checked": "2026-12-22T13:37:25.273334087+01:00",
+    "digest": "ec4b6c4bf2dcd185",
+    "expect": {
+      "values": [
+        {
+          "equals": 146.113,
+          "id": "SL1466952",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 145.751,
+          "id": "SL1466952",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.3,
+          "id": "SL1466952",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 145.671,
+          "id": "SL1466748",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 144.922,
+          "id": "SL1466748",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.375,
+          "id": "SL1466748",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 144.922,
+          "id": "SL1466749",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 144.141,
+          "id": "SL1466749",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.375,
+          "id": "SL1466749",
+          "property": "diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 146.214,
+          "id": "SL1466676",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 145.498,
+          "id": "SL1466676",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.75,
+          "id": "SL1466676",
+          "property": "diameter",
+          "tolerance": 1e-06
+        }
+      ]
+    },
+    "result": "95 objects, 16 pieces of evidence found",
+    "sample": {
+      "area": [
+        312600,
+        4838000,
+        313100,
+        4838500
+      ],
+      "crs": "EPSG:2952"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.65,
+      43.57,
+      -79.11,
+      43.86
+    ]
+  },
+  "crs": "EPSG:2952",
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-toronto-sewer-pipe",
+  "label": {
+    "en": "Sewers, round",
+    "nl": "Riolen, rond"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "Sewer Gravity Structure Type",
+          "op": "=",
+          "value": "SL"
+        },
+        {
+          "field": "Sewer Gravity Main Shape",
+          "op": "=",
+          "value": "Circular"
+        }
+      ],
+      "name": "Sewer Gravity Main - 2952"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "Identification number assigned by the City of Toronto"
+      },
+      "kind": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-gravity-mains",
+        "says": "location of gravity sewer system pipes (main and trunk)"
+      },
+      "properties.diameter": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "Pipe diameter (millimetres)"
+      },
+      "properties.diameter.unit": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "Pipe diameter (millimetres)"
+      },
+      "properties.flow": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "SL - gravity"
+      },
+      "properties.invert_end": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "The approximate elevation of the sewer at the downstream maintenance hole (metres)"
+      },
+      "properties.invert_end.missing": {
+        "at": "field Downstream Elevation",
+        "says": "None"
+      },
+      "properties.invert_end.unit": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "The approximate elevation of the sewer at the downstream maintenance hole (metres)"
+      },
+      "properties.invert_start": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "The approximate elevation of the sewer at the upstream maintenance hole (metres)"
+      },
+      "properties.invert_start.missing": {
+        "at": "field Upstream Elevation",
+        "says": "None"
+      },
+      "properties.invert_start.unit": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "The approximate elevation of the sewer at the upstream maintenance hole (metres)"
+      },
+      "properties.material": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "VCP - Vitrified Clay Pipe"
+      },
+      "properties.material.missing": {
+        "at": "field Sewer Gravity Material",
+        "says": "UNK"
+      },
+      "properties.system": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/datastore_search?resource_id=b774654a-d58d-47ec-95cb-2030c3621b1b&limit=0",
+        "says": "Type of medium flowing in the sewer (SAN - Sanitary, Storm - Stormwater, Combined - Combined"
+      },
+      "start": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/1cb13e9b-ab58-4263-97fa-b0311d43230e/resource/994fb16a-79c8-4080-83f6-72896f93795d/download/sewer-manholes-2952.gpkg"
+            },
+            "by": "agent-north-america",
+            "objects": 154956,
+            "on": "2026-12-22",
+            "result": "Over the whole file, 155,098 pipes have both named maintenance holes in the City's file of maintenance holes; for 154,939 the first vertex lies within 0.5 m of the upstream and the last within 0.5 m of the downstream one, for 17 the other way round, for 142 neither.",
+            "sample": {
+              "area": [
+                312600,
+                4838000,
+                313100,
+                4838500
+              ],
+              "crs": "EPSG:2952"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/1cb13e9b-ab58-4263-97fa-b0311d43230e/resource/994fb16a-79c8-4080-83f6-72896f93795d/download/sewer-manholes-2952.gpkg"
+            },
+            "by": "checker-w2-toronto-denver",
+            "objects": 303,
+            "on": "2026-12-22",
+            "result": "In the area 303 round SL pipes have both named maintenance holes in the City's file of maintenance holes; for all 303 the first vertex lies within 0.5 m of the upstream and the last within 0.5 m of the downstream one. Over the whole file, of 155,098 pipes with both, 154,940 agree, 17 lie the other way round and 141 match neither way.",
+            "sample": {
+              "area": [
+                318000,
+                4842000,
+                319500,
+                4843500
+              ],
+              "crs": "EPSG:2952"
+            }
+          }
+        }
+      }
+    },
+    "identifier": [
+      "Sewer Gravity Asset Identification"
+    ],
+    "identity": "unknown",
+    "kind": "sewer_pipe",
+    "properties": {
+      "diameter": {
+        "from": "Sewer Gravity Diameter",
+        "unit": "mm"
+      },
+      "flow": {
+        "value": "gravity"
+      },
+      "invert_end": {
+        "from": "Downstream Elevation",
+        "missing": [
+          "None"
+        ],
+        "range": [
+          30,
+          250
+        ],
+        "unit": "m"
+      },
+      "invert_start": {
+        "from": "Upstream Elevation",
+        "missing": [
+          "None"
+        ],
+        "range": [
+          30,
+          250
+        ],
+        "unit": "m"
+      },
+      "material": {
+        "from": "Sewer Gravity Material",
+        "map": {
+          "AC": "asbestos_cement",
+          "BR": "masonry",
+          "CP": "concrete",
+          "Concrete": "concrete",
+          "DIP": "ductile_iron",
+          "HDPE": "pe",
+          "PE": "pe",
+          "PVC": "pvc",
+          "SP": "steel",
+          "VCP": "vitrified_clay"
+        },
+        "missing": [
+          "UNK",
+          "None"
+        ]
+      },
+      "system": {
+        "from": "Sewer Gravity Flow Type",
+        "map": {
+          "Combined": "combined",
+          "SAN": "foul",
+          "Storm": "storm"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-gravity-mains",
+          "says": "may be manually transcribed and include transcription errors"
+        }
+      ]
+    },
+    "start": "first_vertex"
+  },
+  "name": {
+    "en": "Round gravity sewers, Toronto"
+  },
+  "provider": "City of Toronto, Toronto Water",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-gravity-mains",
+        "says": "open-government-licence-toronto"
+      },
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-gravity-mains",
+        "says": "cannot be presented as part of a development, infrastructure or engineering planning or design application"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-gravity-mains",
+      "https://open.toronto.ca/open-data-licence/"
+    ]
+  },
+  "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/71a2da32-2a26-4343-bcaf-8ca63a696060/resource/bf42b6f4-a8af-4ce9-8e42-bd66dbac608f/download/sewer-gravity-main-2952.gpkg"
+}

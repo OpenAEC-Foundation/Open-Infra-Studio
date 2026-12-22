@@ -118,7 +118,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Noordrijn-Westfalen, ALKIS)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "de": "Flurstücke (Nordrhein-Westfalen, ALKIS)",
     "en": "Cadastral parcels (North Rhine-Westphalia, ALKIS)"

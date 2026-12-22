@@ -44,6 +44,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-bridge",
+  "label": {
+    "en": "Bridge decks",
+    "nl": "Brugdekken"
+  },
   "layers": [
     {
       "filter": [

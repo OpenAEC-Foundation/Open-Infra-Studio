@@ -45,7 +45,10 @@
     }
   ],
   "limits": {},
-  "label": {"en": "Flanders orthophoto", "nl": "Orthofoto Vlaanderen, middenschalig"},
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "name": {
     "en": "Flanders orthophoto, medium scale (Belgian Lambert 72)"
   },

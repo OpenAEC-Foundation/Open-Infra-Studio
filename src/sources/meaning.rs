@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use serde_json::{json, Map, Value as Json};
 
@@ -58,6 +58,7 @@ pub struct Outcome {
     pub things: Vec<Thing>,
     pub refused: Vec<Refused>,
     pub absent_fields: BTreeSet<String>,
+    pub own_ids: bool,
     pub unmapped: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
@@ -91,6 +92,15 @@ impl NoStart {
 }
 
 impl Outcome {
+    pub fn without(&self, field: &str) -> String {
+        let why = match (field == super::form::OWN_ID, self.own_ids) {
+            (true, _) => tr("de dienst geeft zijn objecten geen blijvend eigen nummer: het ontbreekt, of het is bij elk verzoek nieuw", "the service gives its objects no lasting id of their own: it is missing, or new with every request").to_owned(),
+            (false, true) => format!("{} \"{}\"", tr("dit veld komt in geen enkel object voor. De objecten hebben wel een eigen nummer (id); is dat het nummer dat je bedoelt, schrijf dan als identifier:", "no object has this field. The objects do carry an id of their own; if that is the number you mean, write as identifier:"), super::form::OWN_ID),
+            (false, false) => tr("dit veld komt in geen enkel object voor", "no object has this field").to_owned(),
+        };
+        format!("{field} · {why}")
+    }
+
     pub fn without_start(&self) -> Vec<(NoStart, usize)> {
         NoStart::ALL.into_iter().map(|why| (why, self.no_start.values().filter(|w| **w == why).count())).filter(|(_, n)| *n > 0).collect()
     }
@@ -237,11 +247,10 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 None => return Value::Unknown(Reason::Unreadable),
             };
             if property.quantity == Some(Quantity::Angle) {
-                value = match (source.direction, source.zero) {
-                    (Some(Direction::Cw), Some(Zero::East)) => -value,
-                    (Some(Direction::Cw), Some(Zero::North)) => FRAC_PI_2 - value,
-                    (Some(Direction::Ccw), Some(Zero::North)) => FRAC_PI_2 + value,
-                    _ => value,
+                let zero = source.zero.map_or(0.0, Zero::from_east);
+                value = match source.direction {
+                    Some(Direction::Cw) => zero - value,
+                    _ => zero + value,
                 }
                 .rem_euclid(TAU);
             }
@@ -673,6 +682,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     }
     let present: BTreeSet<&String> = features.iter().filter_map(|f| f["properties"].as_object()).flat_map(|p| p.keys()).collect();
     outcome.absent_fields.retain(|f| !present.contains(f));
+    outcome.own_ids = crate::sources::fetch::numbered(features);
     Ok(outcome)
 }
 
@@ -702,7 +712,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     }
     for (layer, outcome) in outcomes {
         for field in &outcome.absent_fields {
-            failures.push(format!("{layer} · {field} · {}", tr("dit veld komt in geen enkel object voor", "no object has this field")));
+            failures.push(format!("{layer} · {}", outcome.without(field)));
         }
     }
     for expected in check.expect.values.iter().filter(|e| e.property != POSITION) {

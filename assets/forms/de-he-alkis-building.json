@@ -78,7 +78,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Gebouwen (Hessen, ALKIS)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "de": "Gebäude (Hessen, ALKIS)",
     "en": "Buildings (Hesse, ALKIS)"

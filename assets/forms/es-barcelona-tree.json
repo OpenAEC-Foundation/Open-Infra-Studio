@@ -90,7 +90,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Straatbomen (Barcelona)"},
+  "label": {
+    "en": "Street trees",
+    "nl": "Straatbomen"
+  },
   "name": {
     "ca": "Arbrat viari de la ciutat de Barcelona",
     "en": "Street trees of the city of Barcelona"

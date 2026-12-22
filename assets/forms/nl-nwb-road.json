@@ -1,0 +1,251 @@
+{
+  "form": 1,
+  "id": "nl-nwb-road",
+  "revision": 1,
+  "name": {
+    "en": "Road network of the Netherlands (NWB)",
+    "nl": "Nationaal Wegenbestand (NWB)"
+  },
+  "provider": "Rijkswaterstaat",
+  "subject": "roads",
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "attribution": "Rijkswaterstaat, Nationaal Wegenbestand (NWB-Wegen)",
+  "terms": {
+    "read": [
+      "https://data.overheid.nl/dataset/14767-nwb---wegen",
+      "https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+      "https://www.pdok.nl/pdc-afnemers-van-data"
+    ],
+    "commercial": "yes",
+    "automated": "yes",
+    "copies": "yes",
+    "public_sample": "yes",
+    "applies": [
+      {
+        "says": "CC-0 (1.0)",
+        "at": "page https://data.overheid.nl/dataset/14767-nwb---wegen"
+      }
+    ],
+    "evidence": {
+      "commercial": {
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission.",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      "automated": {
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK",
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data"
+      },
+      "copies": {
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission.",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      "public_sample": {
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission.",
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      }
+    }
+  },
+  "technique": "ogcapi_features",
+  "url": "https://api.pdok.nl/rws/nationaal-wegenbestand-wegen/ogc/v1",
+  "layers": [
+    {
+      "name": "wegvakken"
+    }
+  ],
+  "request_crs": "EPSG:28992",
+  "axis_order": "auto",
+  "limits": {},
+  "delivery": "objects",
+  "meaning": {
+    "kind": "road_centreline",
+    "identifier": [
+      "wvk_id"
+    ],
+    "identity": "unique_in_delivery",
+    "complete": "no",
+    "status": {
+      "all": "existing"
+    },
+    "properties": {
+      "name": {
+        "from": "stt_naam"
+      },
+      "road_class": {
+        "from": "bst_code",
+        "map": {
+          "ERF": "living_street",
+          "OPR": "slip_road",
+          "AFR": "slip_road",
+          "VBD": "slip_road",
+          "VBI": "slip_road",
+          "VBS": "slip_road",
+          "VBR": "slip_road",
+          "VBK": "slip_road",
+          "VBW": "slip_road",
+          "BUS": "bus_road",
+          "OVB": "bus_road",
+          "FP": "cycleway",
+          "VP": "footway",
+          "VZ": "pedestrian",
+          "RP": "bridleway",
+          "VDA": "ferry",
+          "VDF": "ferry",
+          "VDV": "ferry"
+        },
+        "missing": [
+          "HR",
+          "RB",
+          "PAR",
+          "PST",
+          "NRB",
+          "GRB",
+          "TRB",
+          "DST",
+          "CADO",
+          "WIS",
+          "PP",
+          "PKB",
+          "PKP",
+          "BVP",
+          "PC",
+          "PR",
+          "TN"
+        ],
+        "otherwise": {
+          "from": "frc",
+          "map": {
+            "0": "motorway",
+            "1": "trunk",
+            "2": "primary",
+            "3": "secondary",
+            "4": "tertiary",
+            "5": "local",
+            "6": "local",
+            "7": "path"
+          }
+        }
+      },
+      "traffic": {
+        "from": "rijrichtng",
+        "map": {
+          "H": "with_line",
+          "T": "against_line",
+          "B": "both"
+        },
+        "missing": [
+          "O"
+        ]
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "says": "De doelstelling is een maximale afwijking van 10 centimeter ten opzichte van het midden van de weg.",
+          "at": "page https://docs.ndw.nu/handleidingen/nwb/kwaliteit/"
+        }
+      ]
+    },
+    "evidence": {
+      "kind": {
+        "says": "wordt de hartlijn van een wegvak idealiter in het midden van het bijbehorende",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/kwaliteit/"
+      },
+      "identifier": {
+        "says": "De unieke identificatie van een wegvak",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-producten/nwb-wegen/"
+      },
+      "identity": {
+        "says": "De unieke identificatie van een wegvak",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-producten/nwb-wegen/"
+      },
+      "complete": {
+        "says": "alleen voor zover deze zijn voorzien van een straatnaam of nummer.",
+        "at": "page https://data.overheid.nl/dataset/14767-nwb---wegen"
+      },
+      "status": {
+        "says": "alle wegen die worden beheerd door wegbeheerders als het Rijk, provincies, gemeenten en waterschappen",
+        "at": "page https://data.overheid.nl/dataset/14767-nwb---wegen"
+      },
+      "properties.name": {
+        "says": "De straatnaam zoals in BAG wordt gehanteerd of is vastgesteld door de wegbeheerder",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-producten/nwb-wegen/"
+      },
+      "properties.road_class": {
+        "says": "ERF Woonerf HR Hoofdrijbaan PAR Parallelweg PST Puntstuk RB Rijbaan",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-basisstructuur/baansubsoort/"
+      },
+      "properties.road_class.missing": {
+        "says": "Deze BST code wordt toegepast als het wegvak niet tot een van de andere",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-basisstructuur/baansubsoort/"
+      },
+      "properties.road_class.otherwise": {
+        "says": "Alle hoofdrijbanen van A-wegen",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-basisstructuur/overige-attributen/"
+      },
+      "properties.traffic": {
+        "says": "wil zeggen dat verkeer alleen mag bewegen in de richting van de begin- naar de eindjunctie",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-basisstructuur/overige-attributen/"
+      },
+      "properties.traffic.missing": {
+        "says": "O = Onbekend",
+        "at": "page https://docs.ndw.nu/handleidingen/nwb/nwb-basisstructuur/overige-attributen/"
+      }
+    }
+  },
+  "filled_by": "agent-north-america",
+  "check": {
+    "by": "opus-check-osm",
+    "checked": "2026-12-22T19:21:44.781422054+01:00",
+    "digest": "17840d847e67eca4",
+    "expect": {
+      "values": [
+        {
+          "equals": "Wijnstraat",
+          "id": "210250019",
+          "property": "name"
+        },
+        {
+          "equals": "footway",
+          "id": "210250021",
+          "property": "road_class"
+        },
+        {
+          "equals": "local",
+          "id": "210250030",
+          "property": "road_class"
+        },
+        {
+          "equals": "both",
+          "id": "210251028",
+          "property": "traffic"
+        },
+        {
+          "equals": "105228.729 425565.090",
+          "id": "210251040",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "30 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        105200.0,
+        425400.0,
+        105400.0,
+        425600.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  }
+}

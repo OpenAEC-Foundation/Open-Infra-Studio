@@ -38,6 +38,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-open-ground",
+  "label": {
+    "en": "Yards and bare ground",
+    "nl": "Erf, terrein en kale grond"
+  },
   "layers": [
     {
       "filter": [

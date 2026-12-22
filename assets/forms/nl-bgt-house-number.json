@@ -38,6 +38,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-house-number",
+  "label": {
+    "en": "House numbers",
+    "nl": "Huisnummers"
+  },
   "layers": [
     {
       "filter": [

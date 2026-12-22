@@ -118,7 +118,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Kadastrale percelen (Hessen, ALKIS)"},
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "name": {
     "de": "Flurstücke (Hessen, ALKIS)",
     "en": "Cadastral parcels (Hesse, ALKIS)"

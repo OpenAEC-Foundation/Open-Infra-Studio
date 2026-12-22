@@ -1,0 +1,95 @@
+{
+  "attribution": "© Environment Agency copyright and/or database right 2025. All rights reserved.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west13",
+    "checked": "2026-12-22T13:58:41.155281927+01:00",
+    "digest": "4e2b3911957781c6",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://environment.data.gov.uk/spatialdata/flood-map-for-planning-flood-zones/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Flood_Zones_2_3_Rivers_and_Sea&STYLES=&CRS=EPSG:27700&BBOX=459000,451000,461048,453048&WIDTH=512&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE",
+          "id": "459000 451000 461048 453048",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        459000,
+        451000,
+        461048,
+        453048
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -6.5,
+      49.85,
+      1.8,
+      55.85
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "uk-ea-flood-zones",
+  "label": {
+    "en": "Flood zones (uncoloured is unknown)",
+    "nl": "Overstromingszones (kleurloos is onbekend)"
+  },
+  "layers": [
+    {
+      "name": "Flood_Zones_2_3_Rivers_and_Sea"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "England flood zones 2 and 3, rivers and sea"
+  },
+  "provider": "Environment Agency",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://environment.data.gov.uk/dataset/04532375-a198-476e-985e-0579a0a11b47",
+        "says": "All content is available under the Open Government Licence v3.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://environment.data.gov.uk/dataset/04532375-a198-476e-985e-0579a0a11b47",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://environment.data.gov.uk/spatialdata/flood-map-for-planning-flood-zones/wms"
+}

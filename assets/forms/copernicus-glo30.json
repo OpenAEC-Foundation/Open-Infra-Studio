@@ -35,6 +35,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "copernicus-glo30",
+  "label": {
+    "en": "Surface heights, 30 m",
+    "nl": "Oppervlaktehoogte, 30 m"
+  },
   "layers": [
     {
       "meaning": {

@@ -92,7 +92,10 @@
       }
     }
   },
-  "label": {"nl": "Parkmeubilair (Auckland)"},
+  "label": {
+    "en": "Park furniture",
+    "nl": "Parkmeubilair"
+  },
   "name": {
     "en": "Park furniture (Auckland Council)"
   },

@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "ahn4",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 1,
   "name": {
     "en": "AHN4 elevation model",

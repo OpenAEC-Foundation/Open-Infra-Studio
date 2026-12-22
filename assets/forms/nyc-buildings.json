@@ -129,7 +129,8 @@
   "form": 1,
   "id": "nyc-buildings",
   "label": {
-    "nl": "Gebouwen (New York)"
+    "en": "Buildings",
+    "nl": "Gebouwen"
   },
   "layers": [
     {

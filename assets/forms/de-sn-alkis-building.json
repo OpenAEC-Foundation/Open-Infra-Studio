@@ -78,7 +78,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Gebouwen (Saksen, ALKIS)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "de": "Gebäude (Sachsen, ALKIS)",
     "en": "Buildings (Saxony, ALKIS)"
