@@ -1393,6 +1393,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
             return Ok(None);
         }
         let Some(setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
+        t.met.retain(|view, _| !setup.views.iter().any(|v| v.frozen && v.id == *view));
         let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
         let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
         let ordinary = !(changed.is_empty() && deleted.is_empty() && t.lost.is_empty() && !t.everything && !t.terrain_changed);
