@@ -1,5 +1,6 @@
 pub mod change;
 pub mod check;
+mod border;
 pub mod copies;
 pub mod follow;
 pub mod ground;

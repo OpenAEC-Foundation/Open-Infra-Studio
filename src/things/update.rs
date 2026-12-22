@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
 use super::kinds::{Kind, Kinds, Quantity};
 use super::reconcile::{self, Finding, Thing};
@@ -16,9 +17,8 @@ use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
-use crate::gis::crs::{self, Placement, Transformer};
+use crate::gis::crs::{self, Placement};
 use crate::gis::site::Site;
-use crate::gis::vector::Rect;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area, Fault};
@@ -235,32 +235,6 @@ fn tolerance(old_crs: &str, new_crs: &str) -> f64 {
     if crs::is_geographic(new_crs) { base.max(0.02) } else { base }
 }
 
-fn in_any(e: [f64; 4], boxes: &[[f64; 4]]) -> bool {
-    boxes.iter().any(|b| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
-}
-
-fn boxes(areas: &[Area], site: &Site) -> Result<Vec<[f64; 4]>, String> {
-    areas
-        .iter()
-        .map(|a| {
-            let t = Transformer::new(&a.crs, &site.crs)?;
-            let [x0, y0, x1, y1] = a.bbox;
-            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].iter().map(|p| t.apply(*p)).collect::<Result<Vec<_>, _>>()?;
-            Ok(corners.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])]))
-        })
-        .collect()
-}
-
-fn drawing_rects(boxes: &[[f64; 4]], site: &Site, unit: f64) -> Vec<Rect> {
-    boxes
-        .iter()
-        .map(|[x0, y0, x1, y1]| {
-            let (a, b) = (site.to_drawing([*x0, *y0], unit), site.to_drawing([*x1, *y1], unit));
-            [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
-        })
-        .collect()
-}
-
 struct Old {
     index: usize,
     supplied: Supplied,
@@ -442,6 +416,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if outcome.things.is_empty() && left.is_empty() {
                 return Err(format!("{form_id} · {} {} {}", tr("de bron leverde niets in dit gebied, terwijl de tekening er", "the source delivered nothing in this area, while the drawing holds"), objects(list.len()), tr("van heeft. Dat wijst op een ander adres, stelsel of gebied, niet op verdwenen objecten; controleer het formulier.", "of it. That points to another address, coordinate system or area, not to things that are gone; check the form.")));
             }
+            if !outcome.unjoined.is_empty() {
+                notes.push(format!("{form_id}: {}", meaning::unjoined_says(outcome.unjoined.len())));
+            }
             let unreadable: HashMap<&str, &str> = outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str()))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
@@ -478,7 +455,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if !c.pairs.is_empty() && far.iter().filter(|m| **m > 100.0).count() * 2 > c.pairs.len() {
                 return Err(format!("{form_id} · {} {crs_new}. {}", tr("de bron levert nu coördinaten die alle objecten honderden meters verschuiven; waarschijnlijk in een ander stelsel dan het formulier zegt:", "the source now delivers coordinates that shift every object by hundreds of metres; probably in another coordinate system than the form says:"), tr("Pas het stelsel in het formulier aan.", "Correct the coordinate system in the form.")));
             }
-            let fetched = boxes(&areas, &site)?;
+            let borders = Borders::new(&site, here.unit_factor);
+            let in_the_area = |shape: &Shape| borders.meets_any(&areas, &placed_of(shape, borders.site, borders.unit));
             let promise = meaning_of.proven_complete();
             let mut items = Vec::new();
             for (i, j, d) in &c.pairs {
@@ -503,12 +481,15 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 why_not.push(tr("de bron leverde objecten die niet te lezen zijn en geen kenmerk hebben", "the source delivered objects that cannot be read and have no identifier"));
             }
             let mut unread: Vec<String> = Vec::new();
-            let mut absent = c.unmatched_old.iter().filter(|&&i| in_any(compare::extent(&old_list[i].supplied.shape), &fetched)).count();
+            let mut absent = 0;
+            for &i in &c.unmatched_old {
+                absent += usize::from(in_the_area(&old_list[i].supplied.shape)?);
+            }
             for &i in &c.missing {
                 let t = &here.things[old_list[i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let source = r.origin.as_ref().and_then(|o| o.source.clone());
-                if !in_any(compare::extent(&old_list[i].supplied.shape), &fetched) {
+                if !in_the_area(&old_list[i].supplied.shape)? {
                     continue;
                 }
                 if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
@@ -573,8 +554,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
                 let placed = placed_of(&shapes[j], &site, here.unit_factor);
                 let within = it.thing.and_then(|t| bounds.get(&t)).map_or(areas.as_slice(), Vec::as_slice);
-                let area = reached(&placed, &drawing_rects(&boxes(within, &site)?, &site, here.unit_factor));
-                if place::fitted(placed, area, true).is_ok() {
+                let border = borders.around(within, &placed)?;
+                if place::fitted(placed, border.as_deref(), true).is_ok() {
                     continue;
                 }
                 if it.what == What::New {
@@ -966,22 +947,11 @@ fn placed_of(shape: &Shape, site: &Site, unit: f64) -> Placed {
     }
 }
 
-fn reached(placed: &Placed, rects: &[Rect]) -> Option<Rect> {
-    let points: Vec<[f64; 2]> = match placed {
-        Placed::Point { at, .. } => vec![*at],
-        Placed::Lines(lines) => lines.iter().flatten().copied().collect(),
-        Placed::Areas(polygons) => polygons.iter().flatten().flatten().copied().collect(),
-    };
-    let e = points.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])]);
-    let union = |a: Rect, b: Rect| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
-    rects.iter().filter(|r| in_any(e, std::slice::from_ref(*r))).copied().reduce(union).or_else(|| rects.iter().copied().reduce(union))
-}
-
-fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, site: &Site, unit: f64) -> Result<place::Built, String> {
-    let placed = placed_of(&g.shapes[j], site, unit);
-    let area = reached(&placed, &drawing_rects(&boxes(g.bounds_of(id), site)?, site, unit));
-    let (geometry, placed, _) = place::fitted(placed, area, kind.cut_at_area)?;
-    place::build(kind, id, r, geometry, placed, looks, unit)
+fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, borders: &Borders) -> Result<place::Built, String> {
+    let placed = placed_of(&g.shapes[j], borders.site, borders.unit);
+    let border = if kind.cut_at_area { borders.around(g.bounds_of(id), &placed)? } else { None };
+    let (geometry, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area)?;
+    place::build(kind, id, r, geometry, placed, looks, borders.unit)
 }
 
 fn same_variant(a: &EntityType, b: &EntityType) -> bool {
@@ -1059,7 +1029,7 @@ impl Rows {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: &Wins, let_go: bool, looks: &Looks, site: &Site, view: Uuid, rows: &mut Rows) -> Result<Option<Write>, String> {
+fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: &Wins, let_go: bool, looks: &Looks, borders: &Borders, view: Uuid, rows: &mut Rows) -> Result<Option<Write>, String> {
     let id = it.thing.ok_or("thing")?;
     let t = here.things.iter().find(|t| t.id == id).ok_or_else(|| format!("{id} · {}", tr("staat niet meer in de tekening", "is no longer in the drawing")))?;
     let mut r = t.record.clone().ok_or("record")?;
@@ -1126,7 +1096,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let drawn: Vec<(u32, Option<Ring>, EntityType)> = t.parts.iter().filter_map(|p| here.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
     let (mut updates, mut adds, mut removes, mut layers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let placed = if reshape {
-        let built = build(&kind, id, &mut r, g, j, looks, site, here.unit_factor)?;
+        let built = build(&kind, id, &mut r, g, j, looks, borders)?;
         let fits = built.shapes.len() == drawn.len() && built.shapes.iter().zip(&drawn).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && same_variant(&a.2, &b.2));
         layers.push(built.layer.clone());
         if fits {
@@ -1197,11 +1167,11 @@ fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
     Some(old)
 }
 
-fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks: &Looks, site: &Site, view: (Uuid, bool)) -> Result<Write, String> {
+fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks: &Looks, borders: &Borders, view: (Uuid, bool)) -> Result<Write, String> {
     let t = &g.things[j];
     let kind = here.kinds.get(&t.kind).cloned().ok_or_else(|| format!("{} · {}", t.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let mut r = place::record_of(&kind, t, origin);
-    let built = build(&kind, id, &mut r, g, j, looks, site, here.unit_factor)?;
+    let built = build(&kind, id, &mut r, g, j, looks, borders)?;
     let mut layers = vec![built.layer];
     let mut adds: Vec<EntityType> = built.shapes.into_iter().map(|(_, _, e)| e).collect();
     if !view.1 {
@@ -1243,6 +1213,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         return Err(tr("De tekening is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The drawing changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
+    let borders = Borders::new(&site, here.unit_factor);
     if Frame::of(&site, here.unit_factor) != look.frame {
         return Err(tr("De projectlocatie, het coördinatenstelsel of de tekeneenheid is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The project location, coordinate system or drawing unit changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
     }
@@ -1261,10 +1232,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         for it in g.items.iter().filter(|it| choice.takes(&here.kinds, g, it)) {
             let before = rows.clone();
             let written = match it.what {
-                What::Changed => changed(&here, g, gi, it, &choice, &source_wins, let_go, &looks, &site, view.0, &mut rows),
+                What::Changed => changed(&here, g, gi, it, &choice, &source_wins, let_go, &looks, &borders, view.0, &mut rows),
                 What::New if !choice.aspects_only() || choice.all => it.new.ok_or_else(|| "new".to_string()).and_then(|j| {
                     let (delivery, row) = rows.row(gi, j, &g.areas);
-                    let mut w = placed_new(&here, g, j, Uuid::new_v4(), origin_of(g, j, delivery, row), &looks, &site, view)?;
+                    let mut w = placed_new(&here, g, j, Uuid::new_v4(), origin_of(g, j, delivery, row), &looks, &borders, view)?;
                     w.row = Some((gi, j));
                     Ok(Some(w))
                 }),
@@ -1459,7 +1430,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
-        let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &site, view)?;
+        let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &Borders::new(&site, here.unit_factor), view)?;
         let mut r = w.record.take().ok_or("record")?;
         let mut redo = Vec::new();
         for c in &here.journal.changes {
@@ -1494,7 +1465,7 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             }
         }
         r.rev = here.journal.checkpoint.things.get(&t.id).map_or(1, |(rev, _)| rev + 1);
-        let built = build(&kind, t.id, &mut r, &g, 0, &looks, &site, here.unit_factor)?;
+        let built = build(&kind, t.id, &mut r, &g, 0, &looks, &Borders::new(&site, here.unit_factor))?;
         w.adds = built.shapes.into_iter().map(|(_, _, e)| e).collect();
         w.layers = vec![built.layer];
         if !t.views.is_empty() {

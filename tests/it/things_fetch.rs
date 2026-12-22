@@ -9,7 +9,8 @@ use serde_json::{json, Value as Json};
 
 use open_infra::gis::crs::{self, CrsInfo};
 use open_infra::gis::http::{self, Credential};
-use open_infra::sources::fetch::{self, Area, Delivery, Request};
+use open_infra::gis::secret::Secret;
+use open_infra::sources::fetch::{self, Area, Delivery, Fault, Request};
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
 use open_infra::things::kinds::Kinds;
 
@@ -378,7 +379,7 @@ fn reasons<T: serde::Serialize>(items: &[T], tag: &str) -> Vec<String> {
     items.iter().map(|i| serde_json::to_value(i).unwrap()[tag].as_str().unwrap().to_owned()).collect()
 }
 
-fn run(case: &Case) -> (Result<Delivery, String>, Arc<Simulator>) {
+fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let (simulator, host) = serve(case.source, case.quirks);
     let mut form = form(case.source, &host);
     (case.change)(&mut form);
@@ -468,7 +469,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never });
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -485,7 +486,7 @@ fn a_form_field_is_followed_or_refused() {
     let refused = ask(&base, Some("not-the-key-9c1d")).unwrap_err();
     assert!(!refused.contains("not-the-key-9c1d"), "{refused}");
     let swapped = Case { name: "stated axis order is wrong", source: "lyon-trees", quirks: paged, change: |f| f.axis_order = AxisOrder::NorthEast, most: None, complete: false, short: &[], notes: &[] };
-    let refused = run(&swapped).0.unwrap_err();
+    let refused = run(&swapped).0.unwrap_err().to_string();
     assert!(refused.contains("axis_order"), "{refused}");
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
@@ -498,7 +499,7 @@ fn a_form_field_is_followed_or_refused() {
 #[test]
 fn a_key_follows_a_redirect_only_to_the_origin_it_was_given_for() {
     let given = "HTTPS://Data.Example.TEST:443/api/v1/roads";
-    let key = Credential { name: "X-Api-Key", value: "dummy", in_query: false, origins: http::origin(given).into_iter().collect() };
+    let key = Credential { name: "X-Api-Key".into(), secret: Secret::new("dummy"), in_query: false, origins: http::origin(given).into_iter().collect() };
     let from = "https://data.example.test/api/v1/roads?f=json#top";
     let cases = [
         ("/published/roads.geojson?format_uri=https://example.test/geojson", "https://data.example.test/published/roads.geojson?format_uri=https://example.test/geojson", true),

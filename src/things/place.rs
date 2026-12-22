@@ -13,10 +13,10 @@ use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{Look, Looks, View};
+use super::border::Border;
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
 use crate::gis::crs::{Placement, Transformer};
-use crate::gis::vector::{self, Rect};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
@@ -107,14 +107,7 @@ fn view_record(id: Uuid, looks: &Looks) -> Named {
     )
 }
 
-fn reach_of<'a>(mut points: impl Iterator<Item = &'a [f64; 2]>, area: Option<Rect>, cut: bool) -> Reach {
-    match area {
-        Some(r) if points.any(|p| !vector::inside(*p, r)) => if cut { Reach::Cut } else { Reach::Outside },
-        _ => Reach::Inside,
-    }
-}
-
-fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, area: Option<Rect>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
     use meaning::Geometry as G;
     let placed = match parts.first().map(|p| &p.geometry) {
         Some(G::Point(v)) => Placed::Point { at: to(v.x, v.y)?, radius: 0.0 },
@@ -145,34 +138,38 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, a
         }
         None => return Err(tr("geen geometrie", "no geometry").into()),
     };
-    fitted(placed, area, cut)
+    fitted(placed, border, cut)
 }
 
-pub(crate) fn fitted(placed: Placed, area: Option<Rect>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
-    let outside = || -> String { tr("ligt buiten het projectgebied", "lies outside the project area").into() };
+fn geometry_of(placed: &Placed) -> Geometry {
     match placed {
-        Placed::Point { at, radius } => Ok((Geometry::Point([at[0], at[1], 0.0]), Placed::Point { at, radius }, reach_of(std::iter::once(&at), area, cut))),
-        Placed::Lines(mut lines) => {
-            let reach = reach_of(lines.iter().flatten(), area, cut);
-            if let (Reach::Cut, Some(r)) = (reach, area) {
-                lines = lines.iter().flat_map(|l| vector::clip_line(l, r)).filter(|l| l.len() > 1).collect();
-                if lines.is_empty() {
-                    return Err(outside());
-                }
-            }
-            Ok((Geometry::Lines(lines.iter().map(|l| l.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect()), Placed::Lines(lines), reach))
-        }
-        Placed::Areas(mut polygons) => {
-            let reach = reach_of(polygons.iter().flatten().flatten(), area, cut);
-            if let (Reach::Cut, Some(r)) = (reach, area) {
-                polygons = polygons.iter().map(|rings| vector::clip_area(rings, r)).filter(|rings| !rings.is_empty()).collect();
-                if polygons.is_empty() {
-                    return Err(outside());
-                }
-            }
-            Ok((Geometry::Areas(polygons.clone()), Placed::Areas(polygons), reach))
-        }
+        Placed::Point { at, .. } => Geometry::Point([at[0], at[1], 0.0]),
+        Placed::Lines(lines) => Geometry::Lines(lines.iter().map(|l| l.iter().map(|p| [p[0], p[1], 0.0]).collect()).collect()),
+        Placed::Areas(polygons) => Geometry::Areas(polygons.clone()),
     }
+}
+
+pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+    let Some(border) = border else { return Ok((geometry_of(&placed), placed, Reach::Inside)) };
+    let reach = match border.holds(&placed)? {
+        true => Reach::Inside,
+        false if cut => Reach::Cut,
+        false => Reach::Outside,
+    };
+    let placed = match placed {
+        Placed::Lines(lines) if reach == Reach::Cut => Placed::Lines(border.cut_lines(&lines)?),
+        Placed::Areas(polygons) if reach == Reach::Cut => Placed::Areas(border.cut_areas(&polygons)?),
+        whole => whole,
+    };
+    let nothing_left = match &placed {
+        Placed::Point { .. } => false,
+        Placed::Lines(lines) => lines.is_empty(),
+        Placed::Areas(polygons) => polygons.is_empty(),
+    };
+    if nothing_left {
+        return Err(tr("ligt buiten het projectgebied", "lies outside the project area").into());
+    }
+    Ok((geometry_of(&placed), placed, reach))
 }
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
@@ -293,9 +290,9 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
-fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, area: Option<Rect>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<(Ready, Reach), String> {
+fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<(Ready, Reach), String> {
     let to = |x: f64, y: f64| -> Result<[f64; 2], String> { Ok(setting.site.to_drawing(transform.apply([x, y])?, setting.unit_factor)) };
-    let (geometry, placed, reach) = geometry(&thing.parts, &to, area, kind.cut_at_area)?;
+    let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind.cut_at_area)?;
     let id = Uuid::new_v4();
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
@@ -319,14 +316,6 @@ pub(crate) enum Reach {
     Inside,
     Cut,
     Outside,
-}
-
-fn area_in_drawing(area: &Area, setting: &Setting, placement: &Placement) -> Option<Rect> {
-    let transform = placement.transformer(&area.crs, &setting.site.crs).ok()?;
-    let [x0, y0, x1, y1] = area.bbox;
-    let corners: Vec<[f64; 2]> = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].into_iter().map(|c| transform.apply(c).map(|p| setting.site.to_drawing(p, setting.unit_factor))).collect::<Result<_, _>>().ok()?;
-    let fold = |pick: fn(f64, f64) -> f64, i: usize, start: f64| corners.iter().map(|c| c[i]).fold(start, pick);
-    Some([fold(f64::min, 0, f64::INFINITY), fold(f64::min, 1, f64::INFINITY), fold(f64::max, 0, f64::NEG_INFINITY), fold(f64::max, 1, f64::NEG_INFINITY)])
 }
 
 fn unknowns(things: &[Ready]) -> BTreeMap<String, BTreeMap<String, usize>> {
@@ -392,7 +381,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, &delivery.crs, &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
-        let area = area_in_drawing(&request.area, &setting, &placement);
+        let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
@@ -412,7 +401,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
         let mut datums: BTreeMap<String, usize> = BTreeMap::new();
-        let (mut missing, mut differs) = (0usize, 0usize);
+        let (mut missing, mut differs, mut unjoined) = (0usize, 0usize, 0usize);
         let built = Instant::now();
         for thing in &outcome.things {
             if cancelled() {
@@ -423,7 +412,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let source = source_of(thing, &feature);
             let original = feature.to_string();
             let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content: content(&original), source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone() };
-            let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, area, &mut layers);
+            let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
                 Ok((mut r, reach)) => {
@@ -444,6 +433,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     }
                     r.original = original;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
+                    unjoined += usize::from(outcome.unjoined.contains(&thing.row));
                     things.push(r);
                 }
                 Err(reason) => refused.push(json!({"row": thing.row, "source": source, "reason": reason})),
@@ -453,6 +443,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
         for (what, n) in reached {
             report[what] = json!(n);
+        }
+        if unjoined > 0 {
+            report["unjoined"] = json!(unjoined);
         }
         report["refused"] = json!(refused.len());
         refused.truncate(50);
@@ -815,6 +808,9 @@ pub fn says(report: &Json) -> String {
         }
         if let Some(n) = layer["copies"].as_u64() {
             parts.push(format!("{n} {}", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
+        }
+        if let Some(n) = layer["unjoined"].as_u64() {
+            parts.push(meaning::unjoined_says(n as usize));
         }
         if let Some(n) = layer["repeated_identifiers"].as_u64() {
             parts.push(format!("{n} {}", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));

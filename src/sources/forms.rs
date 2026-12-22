@@ -111,6 +111,9 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled:
             green = false;
             lines.push((TextStyle::Danger, at(format!("{field} · {}", tr("dit veld komt in geen enkel object voor", "no object has this field")))));
         }
+        if !outcome.unjoined.is_empty() {
+            lines.push((TextStyle::Warning, at(meaning::unjoined_says(outcome.unjoined.len()))));
+        }
         for (property, words) in &outcome.unmapped {
             let mut listed: Vec<(&String, &usize)> = words.iter().collect();
             listed.sort_by(|a, b| b.1.cmp(a.1));

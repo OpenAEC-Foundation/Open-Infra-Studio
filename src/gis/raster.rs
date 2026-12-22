@@ -955,9 +955,9 @@ mod map_resolution_tests {
     #[test]
     fn tiles_are_not_asked_finer_than_the_deepest_zoom_level() {
         let osm = MapServer { max_zoom: Some(19), ..super::super::servers::find("osm-tiles").unwrap() };
-        let res = xyz_map_resolution(&site(213.0, 278.0), &osm).unwrap();
+        let res = xyz_map_resolution(&Caller::ANONYMOUS, &site(213.0, 278.0), &osm).unwrap();
         assert!((res - 0.185).abs() < 1e-3, "{res}");
-        assert_eq!(xyz_map_resolution(&site(1000.0, 1000.0), &osm).unwrap(), 0.25);
+        assert_eq!(xyz_map_resolution(&Caller::ANONYMOUS, &site(1000.0, 1000.0), &osm).unwrap(), 0.25);
         assert_eq!(xyz_plan(&site(213.0, 278.0), &osm, res).unwrap().z, 19);
     }
 
@@ -1066,7 +1066,7 @@ mod map_resolution_tests {
     #[test]
     fn a_tile_cache_starts_at_its_own_finest_level() {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.21)], |_| true);
-        assert_eq!(xyz_map_resolution(&site(213.0, 278.0), &cache), Ok(0.21));
+        assert_eq!(xyz_map_resolution(&Caller::ANONYMOUS, &site(213.0, 278.0), &cache), Ok(0.21));
     }
 
     #[test]
@@ -1074,7 +1074,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [26, 34]);
@@ -1086,7 +1086,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.5)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.5, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [375, 375]);
@@ -1097,11 +1097,11 @@ mod map_resolution_tests {
     fn a_tile_cache_level_without_tiles_here_gives_way_to_a_coarser_one() {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |level| level == 1);
         let area = site(100.0, 100.0);
-        let res = xyz_map_resolution(&area, &cache).unwrap();
+        let res = xyz_map_resolution(&Caller::ANONYMOUS, &area, &cache).unwrap();
         assert_eq!(res, 0.125);
         let dir = import_dir();
         let opt = Options { resolution: res, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &area, &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1115,7 +1115,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1129,7 +1129,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1143,7 +1143,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [800, 800]);
     }
@@ -1157,7 +1157,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.1, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1168,7 +1168,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |_| false);
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let result = import_xyz(&Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
+        let result = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.is_err(), "{result:?}");
     }
@@ -1200,7 +1200,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(18);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap().images;
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
         assert_eq!(asked[0], 19);
@@ -1215,7 +1215,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(-1);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        assert!(import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
+        assert!(import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(*asked.lock().unwrap(), vec![19, 18, 17, 16]);
     }
@@ -1230,7 +1230,7 @@ mod map_resolution_tests {
         let (server, asked) = tiles_answered_by(move |z, x, y| if z == 19 && (x, y) == last { "404 Not Found" } else { "200 OK" });
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Placement::default(), &area, &server, &opt, &dir, &|_| {}).unwrap();
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &server, &opt, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
@@ -1246,9 +1246,9 @@ mod map_resolution_tests {
             let (server, asked) = tiles_answered_by(move |_, _, _| status);
             let dir = import_dir();
             let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-            let err = import_xyz(&Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
+            let err = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
             let _ = std::fs::remove_dir_all(&dir);
-            assert!(err.starts_with(&format!("HTTP {}", &status[..3])), "{err}");
+            assert!(err.to_string().starts_with(&format!("HTTP {}", &status[..3])), "{err}");
             assert_eq!(*asked.lock().unwrap(), vec![19], "{status}");
         }
     }
@@ -1639,7 +1639,7 @@ mod tests {
         caps.get_map_url = url;
         let opt = Options { resolution, format: format.into(), confirmed_large: false };
         let dir = std::env::temp_dir().join(format!("ois-wms-test-{}-{:?}-{}", std::process::id(), std::thread::current().id(), stamp()));
-        let result = import_wms(&Placement::default(), site, &caps, &caps.layers[0], &opt, &dir, &|_| {});
+        let result = import_wms(&Caller::ANONYMOUS, &Placement::default(), site, &caps, &caps.layers[0], &opt, &dir, &|_| {}).map_err(String::from);
         if worker.is_finished() {
             worker.join().unwrap();
         }

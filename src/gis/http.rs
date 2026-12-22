@@ -142,7 +142,7 @@ pub struct Credential {
 }
 
 impl Credential {
-    fn reaches(&self, url: &str) -> bool {
+    pub fn reaches(&self, url: &str) -> bool {
         origin(url).is_some_and(|o| self.origins.contains(&o))
     }
 
