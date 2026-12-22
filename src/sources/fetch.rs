@@ -18,6 +18,7 @@ use crate::things::kinds::Shape;
 const DEEPEST: u32 = 12;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const ATTEMPTS: u32 = 3;
+const LONGEST_WAIT_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
 
@@ -609,13 +610,15 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
+            let asked_at = Instant::now();
             let error = match ask() {
                 Ok(answer) => return Ok(answer),
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
             attempt += 1;
-            if attempt == attempts || !error.is_passing() {
+            let too_heavy = error.status.is_some_and(|status| status >= 500) && asked_at.elapsed() > LONGEST_WAIT_WORTH_REPEATING;
+            if attempt == attempts || too_heavy || !error.is_passing() {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
