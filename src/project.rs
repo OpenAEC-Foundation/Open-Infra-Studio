@@ -1,0 +1,163 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
+use ocs_plugin_api::host::TableOperation;
+use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+use uuid::Uuid;
+
+use crate::bridge;
+use crate::lang::tr;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Ifcx,
+    Dwg,
+    Dxf,
+}
+
+const IFCX: (Format, &str, &[&str]) = (Format::Ifcx, "IFCX", &["ifcx", "ifccad"]);
+const EXCHANGE: [(Format, &str, &[&str]); 2] = [(Format::Dwg, "DWG", &["dwg"]), (Format::Dxf, "DXF", &["dxf"])];
+
+fn readable() -> impl Iterator<Item = (Format, &'static str, &'static [&'static str])> {
+    crate::settings::things().then_some(IFCX).into_iter().chain(EXCHANGE)
+}
+
+pub fn names() -> String {
+    readable().map(|(_, name, _)| name).collect::<Vec<_>>().join(", ")
+}
+
+pub fn extensions() -> Vec<&'static str> {
+    readable().flat_map(|(_, _, extensions)| extensions).copied().collect()
+}
+
+pub fn format(path: &Path) -> Option<Format> {
+    let extension = path.extension()?.to_str()?;
+    readable().find(|(_, _, extensions)| extensions.iter().any(|e| e.eq_ignore_ascii_case(extension))).map(|(format, ..)| format)
+}
+
+pub fn file() -> Result<PathBuf, String> {
+    let path = bridge::target()
+        .ok_or_else(|| tr("geen tekening actief", "no active drawing").to_string())?
+        .doc_path
+        .ok_or_else(|| tr("Sla de tekening eerst op.", "Save the drawing first.").to_string())?;
+    match format(&path) {
+        Some(_) => Ok(path),
+        None => Err(unknown(&path)),
+    }
+}
+
+fn unknown(path: &Path) -> String {
+    format!("{}: {} {}", path.display(), tr("verwacht een tekening in", "expected a drawing in"), names())
+}
+
+fn host(operation: TableOperation) -> Result<(), String> {
+    match bridge::request(PluginRequest::TableOperation { operation })? {
+        PluginResponse::TableResult(done) => done.map(|_| ()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+pub fn save(path: &Path) -> Result<(), String> {
+    host(TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() }).map_err(|e| format!("{}: {}: {e}", path.display(), tr("niet opgeslagen", "not saved")))
+}
+
+pub fn read(path: &Path) -> Result<CadDocument, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    match format(path) {
+        Some(Format::Dwg) => DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e)),
+        Some(Format::Dxf) => DxfReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e)),
+        Some(Format::Ifcx) => {
+            let folder = Scratch::new().map_err(|e| fail(&e))?;
+            let copy = folder.0.join("project.dwg");
+            convert(path, &copy)?;
+            read(&copy)
+        }
+        None => Err(unknown(path)),
+    }
+}
+
+pub fn exchange_file(path: PathBuf) -> Result<PathBuf, String> {
+    let path = if path.extension().is_none() { path.with_extension("dwg") } else { path };
+    match format(&path) {
+        Some(Format::Dwg | Format::Dxf) => Ok(path),
+        _ => Err(format!("{}: {}", path.display(), tr("exporteren kan naar DWG of DXF", "exporting goes to DWG or DXF"))),
+    }
+}
+
+pub fn write(doc: &CadDocument, path: &Path) -> Result<Format, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let path = exchange_file(path.to_path_buf())?;
+    if format(&path) == Some(Format::Dxf) {
+        DxfWriter::new(doc).write_to_file(&path).map_err(|e| fail(&e))?;
+        Ok(Format::Dxf)
+    } else {
+        DwgWriter::write_to_file(&path, doc).map_err(|e| fail(&e))?;
+        Ok(Format::Dwg)
+    }
+}
+
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok() == Some(a))
+}
+
+fn convert(from: &Path, to: &Path) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", from.display());
+    let done = Command::new(std::env::current_exe().map_err(|e| fail(&e))?)
+        .arg("--export")
+        .args([from, to])
+        .args(["--target-version", "2018"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| fail(&e))?;
+    if done.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&done.stderr);
+    Err(fail(&said.lines().rev().find_map(|l| l.strip_prefix("export: ")).unwrap_or(tr("Open CAD Studio kon het bestand niet omzetten", "Open CAD Studio could not convert the file"))))
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> std::io::Result<Scratch> {
+        let path = std::env::temp_dir().join(format!("open-infra-{}", Uuid::new_v4().simple()));
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&path)?;
+        Ok(Scratch(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn import(from: &Path) -> Result<String, String> {
+    if !matches!(format(from), Some(Format::Dwg | Format::Dxf)) {
+        return Err(format!("{}: {}", from.display(), tr("importeren kan uit DWG of DXF", "importing goes from DWG or DXF")));
+    }
+    let project = from.with_extension("ifcx");
+    if project.exists() {
+        return Err(format!("{} {}", project.display(), tr("bestaat al. Open dat project, of verplaats het eerst.", "already exists. Open that project, or move it first.")));
+    }
+    convert(from, &project)?;
+    host(TableOperation::DrawingOpen { path: project.to_string_lossy().into_owned(), layout: None })?;
+    crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
+    Ok(format!("{} {}", tr("Geïmporteerd als project:", "Imported as project:"), project.display()))
+}
+
+pub fn export(to: Option<PathBuf>) -> Result<String, String> {
+    let project = file()?;
+    let to = exchange_file(to.unwrap_or_else(|| bridge::beside_drawing("export.dwg")))?;
+    if same_file(&to, &project) {
+        return Err(tr("De export kan niet over het project zelf heen.", "The export cannot replace the project itself.").into());
+    }
+    save(&project)?;
+    convert(&project, &to)?;
+    crate::civiel::api::note("bestand", to.to_string_lossy().into_owned());
+    Ok(format!("{} {}", tr("Project opgeslagen en geëxporteerd naar", "Project saved and exported to"), to.display()))
+}

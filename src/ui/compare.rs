@@ -7,6 +7,7 @@ use crate::bridge;
 use crate::civiel::compare::{self as run, Outcome};
 use crate::compare::{kind_label, Change, Role, Row};
 use crate::lang::tr;
+use crate::project;
 
 pub struct ComparePage {
     path: String,
@@ -86,14 +87,14 @@ impl ComparePage {
             "compare",
             tr("Vergelijken met een andere versie", "Compare with another version"),
             tr(
-                "Wat er in een andere versie (DWG, DXF of een teruggekomen GWSW-bestand) anders is dan in deze tekening, per object. De tekening zelf verandert niet.",
-                "What is different in another version (DWG, DXF or a GWSW file that came back) from this drawing, per object. The drawing itself does not change.",
+                "Wat er in een andere versie (een tekening of een teruggekomen GWSW-bestand) anders is dan in deze tekening, per object. De tekening zelf verandert niet.",
+                "What is different in another version (a drawing or a GWSW file that came back) from this drawing, per object. The drawing itself does not change.",
             ),
         );
         group(ui, tr("Andere versie", "Other version"), |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar .dwg, .dxf of .ttl", "path to .dwg, .dxf or .ttl")).desired_width(420.0));
-                self.browse.button(ui, &mut self.path, tr("Andere versie kiezen", "Choose the other version"), "DWG, DXF, GWSW", &["dwg", "dxf", "ttl"]);
+                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text(tr("pad naar de andere versie", "path to the other version")).desired_width(420.0));
+                self.browse.button(ui, &mut self.path, tr("Andere versie kiezen", "Choose the other version"), &format!("{}, GWSW", project::names()), &[project::extensions(), vec!["ttl"]].concat());
             });
             ui.checkbox(&mut self.draw, tr("Verschillen in de tekening tonen (overlay op OI-VERGELIJKING-lagen)", "Show the differences in the drawing (overlay on OI-COMPARE layers)"));
         });

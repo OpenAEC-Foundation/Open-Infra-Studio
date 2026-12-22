@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue, TextStyle, VerticalAlign};
 use ocs_plugin_api::host::codec::objects::ObjectType;
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, EntityType};
-use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, TableOperation, XRecordEntry, XRecordValue};
-use ocs_plugin_api::ipc::protocol::PluginRequest;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType};
+use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, XRecordEntry, XRecordValue};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
@@ -21,6 +20,7 @@ use crate::civiel::api::{self, Args, Reply};
 use crate::gis::site::Site;
 use crate::identity::{self, DrawingId, Identities};
 use crate::lang::{tr, Lang};
+use crate::project;
 
 pub const PATH: &[&str] = &["OPENINFRA", "ISSUE"];
 const PEOPLE: &str = "PEOPLE";
@@ -444,25 +444,8 @@ fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|s| s.to_string()).collect()
 }
 
-fn read_dwg(path: &Path) -> Result<CadDocument, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e))
-}
-
-fn save(path: &Path) -> Result<(), String> {
-    bridge::request(PluginRequest::TableOperation { operation: TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() } }).map(|_| ())
-}
-
 fn sha256(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
-}
-
-fn drawing_file(target: &Target) -> Result<PathBuf, String> {
-    target
-        .doc_path
-        .clone()
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg")))
-        .ok_or_else(|| tr("Sla de tekening eerst op als DWG: de kopie wordt van het opgeslagen bestand gemaakt.", "Save the drawing as a DWG first: the copy is made from the saved file.").to_string())
 }
 
 fn default_file(drawing: &Path, n: u32) -> PathBuf {
@@ -476,27 +459,30 @@ fn now() -> String {
 
 pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
-    let drawing = drawing_file(&target)?;
+    let drawing = project::file()?;
     let revised = if ch.revision { Some(new_revision()?.0) } else { None };
-    save(&drawing)?;
-    let mut doc = read_dwg(&drawing)?;
+    project::save(&drawing)?;
+    let mut doc = project::read(&drawing)?;
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
     let file = ch.file.clone().filter(|f| !f.as_os_str().is_empty()).unwrap_or_else(|| default_file(&drawing, n));
-    let file = if file.extension().is_none() { file.with_extension("dwg") } else { file };
-    if file.canonicalize().ok().is_some_and(|f| drawing.canonicalize().ok() == Some(f)) {
+    let file = project::exchange_file(file)?;
+    if project::format(&file) != Some(project::Format::Dwg) {
+        return Err(format!("{}: {}", file.display(), tr("een uitgifte is een DWG", "an issue is a DWG")));
+    }
+    if project::same_file(&file, &drawing) {
         return Err(tr("De kopie kan niet over de tekening zelf heen.", "The copy cannot replace the drawing itself.").into());
     }
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let part = file.with_file_name(format!(".{name}.part"));
+    let part = file.with_file_name(format!(".part-{name}"));
     let written = (|| {
-        DwgWriter::write_to_file(&part, &doc).map_err(|e| format!("{}: {e}", file.display()))?;
+        project::write(&doc, &part)?;
         drop(doc);
         let bytes = std::fs::read(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut back = read_dwg(&part)?;
+        let mut back = project::read(&part)?;
         back.source_path = None;
         let look = check::look(&back, &watch, &delivered_names(&c))?;
         let mut found = look.found;
@@ -541,7 +527,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         Ok::<_, String>(())
     })?;
     super::follow::forget_here();
-    save(&drawing)?;
+    project::save(&drawing)?;
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -679,7 +665,7 @@ struct Now {
 fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
     let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
     let contents = contents(&Live, &doc, DrawingId::read().id)?;
-    let drawing = bridge::target().ok_or_else(|| tr("geen tekening actief", "no active drawing").to_string()).and_then(|t| drawing_file(&t));
+    let drawing = project::file();
     let w = watch(&doc, &contents, ch, drawing.as_deref().unwrap_or(Path::new("")));
     let mut look = check::look(&doc, &w, &delivered_names(&contents))?;
     for d in contents.deliveries.iter().filter(|d| contents.sends(d, ch)) {
