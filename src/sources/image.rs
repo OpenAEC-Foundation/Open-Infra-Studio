@@ -189,7 +189,8 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
                 let legends = if legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
                 let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
                 crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
-                Ok(std::iter::once(says).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
+                let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
+                Ok(std::iter::once(says).chain(doubt).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
             });
             drop(placing);
             match outcome {

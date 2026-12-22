@@ -139,6 +139,10 @@ impl Session for Dataset<'_> {
         LONLAT
     }
 
+    fn stored(&self) -> Option<&str> {
+        Some(LONLAT)
+    }
+
     fn north_first(&self) -> bool {
         false
     }
