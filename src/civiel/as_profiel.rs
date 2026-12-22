@@ -1105,19 +1105,19 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
         }
         _ => false,
     };
+    let layers: Vec<&str> = expected.layers.iter().map(|(spec, _)| spec.name.as_str()).collect();
+    let mut on_layer: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
+    let read = crate::bridge::visit_query_pages(serde_json::json!({"layers": layers, "bounds": area}), 5000, |e| {
+        on_layer.entry(e.common().layer.to_lowercase()).or_default().push(e);
+        Ok(())
+    });
+    if read.is_err() {
+        on_layer.clear();
+    }
     let mut found = Vec::new();
     let mut missing = 0;
     for (spec, wanted) in &expected.layers {
-        let mut there: Vec<EntityType> = Vec::new();
-        if crate::bridge::visit_query_pages(serde_json::json!({"layer": spec.name, "bounds": area}), 500, |e| {
-            there.push(e);
-            Ok(())
-        })
-        .is_err()
-        {
-            missing += wanted.len();
-            continue;
-        }
+        let there = on_layer.remove(&spec.name.to_lowercase()).unwrap_or_default();
         let mut used = vec![false; there.len()];
         for w in wanted {
             match (0..there.len()).find(|&i| !used[i] && there[i].common().handle != h && same(w, &there[i])) {
