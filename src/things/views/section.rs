@@ -793,6 +793,10 @@ fn facts(hits: &[Hit]) -> u64 {
     }))
 }
 
+fn things(hits: &[Hit]) -> Vec<Uuid> {
+    hits.iter().map(|h| h.shown.stored).collect()
+}
+
 pub(crate) struct Met {
     pub facts: u64,
     pub things: Vec<Uuid>,
@@ -801,7 +805,7 @@ pub(crate) struct Met {
 pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds) -> Result<Met, String> {
     let spec = Spec::of(&view.spec)?;
     let hits = cut_hits(&spec, &Cut::new(&spec.line), shown, kinds, super::looks(spec.scale)?.unit_factor);
-    Ok(Met { facts: facts(&hits), things: hits.iter().map(|h| h.shown.id).collect() })
+    Ok(Met { facts: facts(&hits), things: things(&hits) })
 }
 
 fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<u32, usize> {
@@ -839,6 +843,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     let u = looks.unit_factor;
     let hits = cut_hits(spec, &line, shown, kinds, u);
     let facts = facts(&hits);
+    let things = things(&hits);
     let datums = datums_of(hits.iter().map(|h| (h.shown, h.kind)));
     let datum = spec
         .datum
@@ -857,7 +862,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     }
     items.sort_by(|a, b| a.at.total_cmp(&b.at));
     listed.sort_by(|a, b| (a.drawn, a.at).partial_cmp(&(b.drawn, b.at)).unwrap_or(std::cmp::Ordering::Equal));
-    let mut drawn = render(view, spec, &line, frame, items, listed, surface);
+    let mut drawn = Drawn { things, ..render(view, spec, &line, frame, items, listed, surface) };
     if let Some((_, title)) = drawn.entities.iter_mut().find(|(_, e)| matches!(e, EntityType::Text(_)) && crate::identity::view_of(e).is_some_and(|(_, tag)| tag == "section-frame")) {
         crate::identity::state_facts(title, facts);
     }
@@ -1271,7 +1276,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         "listed": out_listed,
         "ground": surface.as_ref().map(|(runs, names)| json!({"names": names, "runs": runs})),
     });
-    Drawn { entities: pen.out, report }
+    Drawn { entities: pen.out, report, things: Vec::new() }
 }
 
 #[cfg(test)]

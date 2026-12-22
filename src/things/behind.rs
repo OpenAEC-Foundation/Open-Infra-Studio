@@ -13,7 +13,6 @@ use crate::identity;
 pub struct Behind {
     pub things: BTreeSet<Uuid>,
     pub views: BTreeSet<Uuid>,
-    pub shown: BTreeSet<Uuid>,
 }
 
 impl Behind {
@@ -24,7 +23,6 @@ impl Behind {
     pub fn extend(&mut self, other: Behind) {
         self.things.extend(other.things);
         self.views.extend(other.views);
-        self.shown.extend(other.shown);
     }
 }
 
@@ -106,13 +104,12 @@ pub fn sheets<'a>(views: &[views::Stored], shown: impl IntoIterator<Item = &'a v
     }).collect()
 }
 
-pub fn compared(things: BTreeSet<Uuid>, stated: &HashMap<Uuid, u64>, now: Vec<Sheet>) -> Behind {
-    let mut behind = Behind { things, ..Default::default() };
-    for sheet in now {
-        if stated.get(&sheet.view).map_or(!behind.things.is_empty(), |then| *then != sheet.facts) {
-            behind.views.insert(sheet.view);
-            behind.shown.extend(sheet.things);
-        }
-    }
-    behind
+pub fn compared(things: BTreeSet<Uuid>, stated: &HashMap<Uuid, u64>, now: &[Sheet]) -> Behind {
+    let moved = !things.is_empty();
+    let views = now.iter().filter(|sheet| stated.get(&sheet.view).map_or(moved, |then| *then != sheet.facts)).map(|sheet| sheet.view).collect();
+    Behind { things, views }
+}
+
+pub fn met(now: Vec<Sheet>) -> HashMap<Uuid, BTreeSet<Uuid>> {
+    now.into_iter().map(|sheet| (sheet.view, sheet.things.into_iter().collect())).collect()
 }

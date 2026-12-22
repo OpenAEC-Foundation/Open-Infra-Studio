@@ -380,6 +380,7 @@ pub fn number(value: f64, language: &str) -> String {
 #[derive(Clone)]
 pub struct Shown {
     pub id: Uuid,
+    pub stored: Uuid,
     pub record: Record,
     pub geometry: Geometry,
     pub length: f64,
@@ -425,7 +426,8 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
     })?;
     parts.sort_by_key(|(part, ..)| *part);
     let (length, area) = amounts(parts);
-    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+    let stored = parts.first().and_then(|(.., e)| crate::identity::stored_id(e)).unwrap_or(id);
+    Some(Shown { id, stored, record, geometry: geometry(parts)?, length, area })
 }
 
 pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
@@ -543,6 +545,7 @@ pub fn drawn_by(doc: &CadDocument, view: Uuid) -> Vec<Handle> {
 pub struct Drawn {
     pub entities: Vec<(LayerSpec, EntityType)>,
     pub report: Json,
+    pub things: Vec<Uuid>,
 }
 
 pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType {
@@ -570,6 +573,7 @@ fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn
 
 fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json, String> {
     let old = drawn_by(doc, view);
+    super::follow::met_here(view, &drawn.things);
     if unchanged(old.iter().filter_map(|h| doc.get_entity(*h)), &drawn) {
         let mut report = drawn.report;
         report["view"] = json!(view.simple().to_string().to_uppercase());

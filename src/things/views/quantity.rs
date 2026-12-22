@@ -469,7 +469,7 @@ fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Look
     }
     crate::identity::state_facts(&mut written[noted].1, *facts);
     out.append(&mut written);
-    Drawn { entities: out, report: json!({"rows": [], "at": at, "size": [width * k, (foot + 3.0) * k]}) }
+    Drawn { entities: out, report: json!({"rows": [], "at": at, "size": [width * k, (foot + 3.0) * k]}), things: Vec::new() }
 }
 
 #[cfg(test)]

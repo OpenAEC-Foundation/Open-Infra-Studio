@@ -64,6 +64,7 @@ struct Tab {
     removed: RemovedViews,
     behind: Behind,
     looked_behind: bool,
+    met: HashMap<Uuid, BTreeSet<Uuid>>,
     held: Option<Held>,
     witness: HashMap<String, EntityType>,
 }
@@ -411,12 +412,10 @@ impl Index {
         }
     }
 
-    fn band(&self, view: Uuid, due: &BTreeSet<Uuid>) -> Vec<Handle> {
-        let drawn = self.drawing.get(&view).into_iter().flatten();
-        let members: BTreeSet<Uuid> = drawn.clone().filter_map(|h| self.of.get(h)).map(|(thing, _)| *thing).chain(due.iter().copied()).collect();
-        let mut handles: BTreeSet<Handle> = drawn.copied().collect();
-        for thing in members {
-            handles.extend(self.by.get(&thing).into_iter().flatten().filter(|h| !self.in_view.contains_key(h) || self.in_view.get(h) == Some(&view)));
+    fn band(&self, view: Uuid, met: &BTreeSet<Uuid>, due: &BTreeSet<Uuid>) -> Vec<Handle> {
+        let mut handles: BTreeSet<Handle> = self.drawing.get(&view).into_iter().flatten().copied().collect();
+        for thing in met.union(due) {
+            handles.extend(self.by.get(thing).into_iter().flatten().filter(|h| !self.in_view.contains_key(h) || self.in_view.get(h) == Some(&view)));
         }
         handles.into_iter().collect()
     }
@@ -725,7 +724,8 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
             index.add_printed(e, Some(*print));
         }
         let (count, now) = counted.and_then(|c| c.join().ok()).unzip();
-        let behind = labels.and_then(|l| l.join().ok()).map(|(things, stated)| behind::compared(things, &stated, now.unwrap_or_default()));
+        let now = now.unwrap_or_default();
+        let behind = labels.and_then(|l| l.join().ok()).map(|(things, stated)| (behind::compared(things, &stated, &now), behind::met(now)));
         (index, count.filter(|_| wanted).map(Arc::new), behind)
     });
     let mut tabs = TABS.lock().unwrap();
@@ -767,7 +767,7 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     }
     if looking.is_some() {
         t.looked_behind = true;
-        t.behind = behind.unwrap_or_default();
+        (t.behind, t.met) = behind.unwrap_or_default();
     }
     true
 }
@@ -1189,12 +1189,24 @@ enum Redraw {
     Terrain,
 }
 
+fn meets(tab: u64, view: Uuid, things: &[Uuid]) {
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.met.insert(view, things.iter().copied().collect());
+    }
+}
+
+pub fn met_here(view: Uuid, things: &[Uuid]) {
+    if let Some(target) = bridge::target() {
+        meets(target.tab_id, view, things);
+    }
+}
+
 fn section_things(tab: u64, view: Option<Uuid>, due: &BTreeSet<Uuid>, drawn: &mut HashMap<Handle, EntityType>, fresh: &[EntityType]) -> Result<Vec<views::Shown>, String> {
     let handles: Vec<Handle> = {
         let tabs = TABS.lock().unwrap();
-        let Some(index) = tabs.get(&tab).and_then(|t| t.index.as_ref()) else { return Ok(Vec::new()) };
-        match view {
-            Some(id) => index.band(id, due),
+        let Some((index, met)) = tabs.get(&tab).and_then(|t| t.index.as_ref().zip(Some(&t.met))) else { return Ok(Vec::new()) };
+        match view.and_then(|id| Some((id, met.get(&id)?))) {
+            Some((id, met)) => index.band(id, met, due),
             None => index.of.iter().filter_map(|(h, (_, view))| (!view).then_some(*h)).collect(),
         }
     };
@@ -1248,6 +1260,7 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
             };
             (views::section::draw(view, shown, &setup.kinds, ground.as_ref())?, None)
         };
+        meets(tab, view.id, &made.things);
         let next = out.reports.len();
         views::replace(view, old.iter().filter_map(|h| drawn.get(h)), made, &mut out);
         if let (Some(report), Some((rows, looks))) = (out.reports.get_mut(next), table) {
@@ -1460,9 +1473,8 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         for thing in labelled.difference(&due) {
             wanted.extend(index.shapes(thing).filter(|h| !drawn.contains_key(h)));
         }
-        let members: BTreeSet<Uuid> = due.union(&behind.shown).copied().collect();
-        for view in setup.views.iter().filter(|v| !v.frozen && v.what == views::section::WHAT) {
-            wanted.extend(index.band(view.id, &members).into_iter().filter(|h| !drawn.contains_key(h)));
+        for (view, met) in setup.views.iter().filter(|v| !v.frozen && v.what == views::section::WHAT).filter_map(|v| Some((v.id, t.met.get(&v.id)?))) {
+            wanted.extend(index.band(view, met, &due).into_iter().filter(|h| !drawn.contains_key(h)));
         }
         changed.iter().filter_map(|h| {
             let id = t.removed.detached.get(h)?;
@@ -1615,15 +1627,14 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     }
     let plan_ms = started.elapsed().as_millis() as u64;
     let told = Told::of(&drawn, &update, &remove);
-    let members: BTreeSet<Uuid> = due.union(&behind.shown).copied().collect();
     let affected = (!kind_unknown && returned.is_empty()).then_some(&kinds_touched);
-    let (affected, members, cause) = match (catching_up, terrain_changed) {
-        (true, _) => (None, &members, Redraw::Objects),
-        (false, true) => (None, &due, Redraw::Terrain),
-        (false, false) => (affected, &due, Redraw::Objects),
+    let (affected, cause) = match (catching_up, terrain_changed) {
+        (true, _) => (None, Redraw::Objects),
+        (false, true) => (None, Redraw::Terrain),
+        (false, false) => (affected, Redraw::Objects),
     };
     let things = due.len();
-    let redraw = redraw(tab, &setup, affected, members, &mut drawn, &update, cause)?;
+    let redraw = redraw(tab, &setup, affected, &due, &mut drawn, &update, cause)?;
     let pending = Pending { due, changed, deleted, everything, terrain_changed, behind }.catching_up_apart();
     let Some(redraw) = redraw else {
         stale(tab);
