@@ -1,13 +1,19 @@
 import argparse
 import gzip
+import io
 import math
 import re
 import sqlite3
+import struct
 import sys
+import urllib.request
 import warnings
+import zipfile
 from pathlib import Path
 
 import pyproj
+from shapely.geometry import LineString, MultiLineString
+from shapely.ops import linemerge
 
 AUTHORITIES = ("EPSG", "ESRI")
 CHAINS_OF_PUBLISHED_STEPS = (*AUTHORITIES, "PROJ")
@@ -29,6 +35,14 @@ VERSIONS = {
 }
 ENSEMBLES_WORTH_JOINING_METRES = 0.25
 
+BORDERS_OF_THE_UNITED_STATES = "https://www2.census.gov/geo/tiger/TIGER2023/INTERNATIONALBOUNDARY/tl_2023_us_internationalboundary.zip"
+BORDER_SIMPLIFIED_DEGREES = 0.002
+BORDER_WITHIN_METRES = 300
+PACIFIC_OFF_BRITISH_COLUMBIA = [(-140, 54.4), (-140, 47), (-131, 47), (-126, 48), (-125.3, 48.5)]
+GULF_OF_MAINE_LINE_OF_1984 = [(-67.2794, 44.1867), (-67.7431, 42.8872), (-67.4681, 42.5189), (-65.6997, 40.4514)]
+ATLANTIC_AND_ARCTIC_OFF_CANADA = [(-60, 38), (-40, 38), (-40, 60), (-58, 66), (-58, 84), (-141.0028, 84)]
+SEAS_OFF_MEXICO = [(-90, 25.7), (-86, 22), (-86, 14), (-122, 14), (-121.87, 30.54), (-118.6, 31.13), (-117.82, 32.59), (-117.47, 32.53)]
+
 
 def number(value):
     text = f"{value:.12g}"
@@ -37,6 +51,34 @@ def number(value):
 
 def clean(text):
     return re.sub(r"[\t\n\r]+", " ", text or "").strip()
+
+
+def border_lines(archive):
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        shapes, records = (files.read(next(n for n in files.namelist() if n.endswith(e))) for e in (".shp", ".dbf"))
+    first_record, record_size = struct.unpack("<HH", records[8:12])
+    pieces, at, row = {}, 100, 0
+    while at < len(shapes):
+        size = 2 * struct.unpack(">I", shapes[at + 4:at + 8])[0]
+        shape = shapes[at + 8:at + 8 + size]
+        parts, points = struct.unpack("<II", shape[36:44])
+        starts = [*struct.unpack(f"<{parts}I", shape[44:44 + 4 * parts]), points]
+        numbers = struct.unpack(f"<{2 * points}d", shape[44 + 4 * parts:44 + 4 * parts + 16 * points])
+        corners = list(zip(numbers[::2], numbers[1::2]))
+        neighbour = chr(records[first_record + row * record_size + 1])
+        pieces.setdefault(neighbour, []).extend(corners[a:b] for a, b in zip(starts, starts[1:]))
+        at, row = at + 8 + size, row + 1
+    lines = {}
+    for neighbour, parts in pieces.items():
+        merged = linemerge(MultiLineString(parts))
+        if not isinstance(merged, LineString):
+            sys.exit(f"the border {neighbour} is not one line")
+        lines[neighbour] = list(merged.simplify(BORDER_SIMPLIFIED_DEGREES).coords)
+    return lines
+
+
+def from_the_west(line):
+    return line if line[0][0] < line[-1][0] else line[::-1]
 
 
 class Table:
@@ -351,6 +393,12 @@ class Table:
             if line[0] == "O" and any(new in self.ops for new in self.replacements.get(line[1], [])):
                 line[8] = "s"
 
+    def predecessors(self):
+        for line in self.lines:
+            file = line[9] if line[0] == "O" and line[2] == "g" else ""
+            if file.startswith("us_noaa_") and not file.startswith("us_noaa_nadcon5_") and not line[8]:
+                line[8] = "p"
+
     def aliases(self):
         known = {line[1] for line in self.lines if line[0] in "CK"}
         seen = set()
@@ -377,7 +425,16 @@ class Table:
                 sys.exit(f"the preferred route from {first} ends at {at}, not {last}")
             self.lines.append(["P", first, last, " ".join(steps), reason])
 
-    def build(self):
+    def neighbours(self, archive):
+        lines = border_lines(archive)
+        alaska, canada, mexico = (from_the_west(lines[k]) for k in "ACM")
+        for prefix, ring in (
+            ("ca_", alaska + PACIFIC_OFF_BRITISH_COLUMBIA + canada + GULF_OF_MAINE_LINE_OF_1984 + ATLANTIC_AND_ARCTIC_OFF_CANADA),
+            ("mx_", mexico + SEAS_OFF_MEXICO),
+        ):
+            self.lines.append(["B", prefix, str(BORDER_WITHIN_METRES), " ".join(f"{number(round(lon, 4))} {number(round(lat, 4))}" for lon, lat in ring)])
+
+    def build(self, borders):
         self.geodetic_datums()
         self.versions()
         self.crs()
@@ -387,8 +444,10 @@ class Table:
         self.other_ops()
         self.concatenated()
         self.superseded()
+        self.predecessors()
         self.preferred()
         self.aliases()
+        self.neighbours(borders)
         for file, (url, open_license) in sorted(self.grids.items()):
             self.lines.append(["F", file, url or "", "1" if open_license else "0"])
         for index, (w, s, e, n, name) in enumerate(self.areas):
@@ -402,6 +461,7 @@ class Table:
             "# A subset used under the EPSG Terms of Use, https://epsg.org/terms-of-use.html. Values are unchanged or in a numerically equivalent form.",
             f"# Esri projection engine data, {meta['ESRI.VERSION']} ({meta['ESRI.DATE']}), © Esri, Apache License 2.0, https://github.com/Esri/projection-engine-db-doc.",
             f"# Taken from the database of PROJ {meta['PROJ.VERSION']} (MIT licence, https://proj.org) by scripts/crs_table.py.",
+            "# The borders of the United States, simplified from the TIGER/Line files of the U.S. Census Bureau (public domain).",
         ]
 
 
@@ -409,9 +469,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=str(Path(pyproj.datadir.get_data_dir()) / "proj.db"))
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "assets" / "crs" / "crs.tsv.gz"))
+    parser.add_argument("--borders", default=BORDERS_OF_THE_UNITED_STATES)
     args = parser.parse_args()
+    if args.borders.startswith("https:"):
+        with urllib.request.urlopen(args.borders) as answer:
+            borders = answer.read()
+    else:
+        borders = Path(args.borders).read_bytes()
     table = Table(sqlite3.connect(args.db))
-    table.build()
+    table.build(borders)
     text = "\n".join(table.header() + ["\t".join(line) for line in table.lines]) + "\n"
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

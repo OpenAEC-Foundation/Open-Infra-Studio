@@ -95,6 +95,7 @@ struct Op {
     accuracy: Option<f64>,
     areas: Vec<u32>,
     superseded: bool,
+    has_a_successor: bool,
 }
 
 struct Area {
@@ -135,6 +136,44 @@ impl Area {
     }
 }
 
+struct Territory {
+    grids: &'static str,
+    border_within: f64,
+    ring: Vec<XY>,
+}
+
+struct Ground {
+    own: &'static str,
+    across: Option<&'static str>,
+}
+
+impl Territory {
+    fn holds(&self, [lon, lat]: XY) -> bool {
+        self.sides().filter(|(a, b)| (a[1] > lat) != (b[1] > lat) && lon < a[0] + (lat - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).count() % 2 == 1
+    }
+
+    fn sides(&self) -> impl Iterator<Item = (&XY, &XY)> {
+        self.ring.iter().zip(self.ring.iter().cycle().skip(1))
+    }
+
+    fn borders_on(&self, ll: XY) -> bool {
+        let high = self.border_within / METRES_PER_DEGREE_NORTH;
+        let wide = self.border_within / (METRES_PER_DEGREE_EAST * ll[1].to_radians().cos());
+        self.sides()
+            .filter(|(a, b)| a[1].min(b[1]) - high <= ll[1] && ll[1] <= a[1].max(b[1]) + high && a[0].min(b[0]) - wide <= ll[0] && ll[0] <= a[0].max(b[0]) + wide)
+            .any(|(a, b)| {
+                let along = [(b[0] - a[0]) / wide, (b[1] - a[1]) / high];
+                let away = [(ll[0] - a[0]) / wide, (ll[1] - a[1]) / high];
+                let at = ((along[0] * away[0] + along[1] * away[1]) / (along[0].powi(2) + along[1].powi(2)).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+                (away[0] - at * along[0]).hypot(away[1] - at * along[1]) <= 1.0
+            })
+    }
+}
+
+fn metres_apart(p: XY, q: XY) -> f64 {
+    ((p[0] - q[0]) * p[1].to_radians().cos() * METRES_PER_DEGREE_EAST).hypot((p[1] - q[1]) * METRES_PER_DEGREE_NORTH)
+}
+
 struct Step {
     op: usize,
     forward: bool,
@@ -153,6 +192,7 @@ struct Table {
     by_system: HashMap<&'static str, Vec<usize>>,
     versions: HashMap<&'static str, (&'static str, f64)>,
     areas: Vec<Area>,
+    neighbours_of_the_united_states: Vec<Territory>,
     grids: HashMap<&'static str, &'static str>,
     aliases: Vec<(&'static str, &'static str)>,
     preferred: Vec<(&'static str, &'static str, &'static str)>,
@@ -223,11 +263,16 @@ impl Table {
                     };
                     let areas = areas.split(',').filter_map(|a| a.parse().ok()).collect();
                     table.op_index.insert(key, table.ops.len());
-                    table.ops.push(Op { code: key, name, method, source, target, accuracy: optional(accuracy), areas, superseded: *flag == "s" });
+                    table.ops.push(Op { code: key, name, method, source, target, accuracy: optional(accuracy), areas, superseded: *flag == "s", has_a_successor: *flag == "p" });
                 }
                 ["N", key, alias] => table.aliases.push((alias, key)),
                 ["S", system, datum, metres] => {
                     table.versions.insert(datum, (system, number(metres)));
+                }
+                ["B", grids, border_within, ring] => {
+                    let numbers: Vec<f64> = ring.split(' ').map(number).collect();
+                    let ring = numbers.chunks_exact(2).map(|at| [at[0], at[1]]).collect();
+                    table.neighbours_of_the_united_states.push(Territory { grids, border_within: number(border_within), ring });
                 }
                 ["P", first, last, steps, _] => table.preferred.push((first, last, steps)),
                 ["F", file, url, _] => {
@@ -247,6 +292,17 @@ impl Table {
             }
         }
         table
+    }
+
+    fn ground(&self, ll: XY) -> Ground {
+        let neighbours = &self.neighbours_of_the_united_states;
+        let own = neighbours.iter().find(|n| n.holds(ll)).map_or(UNITED_STATES, |n| n.grids);
+        let across = neighbours.iter().find(|n| n.borders_on(ll)).map(|n| if own == n.grids { UNITED_STATES } else { n.grids });
+        Ground { own, across }
+    }
+
+    fn has_its_own_grids(&self, file: &str) -> bool {
+        file.starts_with(UNITED_STATES) || self.neighbours_of_the_united_states.iter().any(|n| file.starts_with(n.grids))
     }
 
     fn system(&self, datum: &'static str) -> &'static str {
@@ -691,6 +747,10 @@ impl Accuracy {
         }
     }
 
+    fn at_least(self, metres: f64) -> Accuracy {
+        if metres > self.metres() { Accuracy::of(Some(metres)) } else { self }
+    }
+
     fn plus(self, other: Accuracy) -> Accuracy {
         Accuracy::of(Some(self.metres() + other.metres()))
     }
@@ -840,12 +900,32 @@ impl Path {
         })
     }
 
+    fn official_in(&self, t: &Table, territory: &str) -> bool {
+        self.grids.iter().all(|file| file.starts_with(territory) || !t.has_its_own_grids(file))
+    }
+
+    fn run(&self, t: &Table, ll: XY) -> Result<XY, String> {
+        self.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll))
+    }
+
+    fn follows_grids_of(&self, territory: &str) -> bool {
+        self.grids.iter().any(|file| file.starts_with(territory))
+    }
+
+    fn admitted_outside_its_grids(&self, t: &Table) -> f64 {
+        self.legs.iter().map(|leg| &t.ops[leg.op]).filter(|op| !matches!(op.method, Method::Grid { .. })).map(|op| Accuracy::of(op.accuracy).metres()).sum()
+    }
+
     fn steps(&self, t: &Table) -> usize {
         self.legs.iter().filter(|l| match t.ops[l.op].method {
             Method::Identity => false,
             Method::Helmert { t, r, s, .. } => t != [0.0; 3] || r != [0.0; 3] || s != 0.0,
             _ => true,
         }).count()
+    }
+
+    fn old_grids(&self, t: &Table) -> usize {
+        self.legs.iter().filter(|leg| t.ops[leg.op].has_a_successor).count()
     }
 
     fn name(&self, t: &Table) -> Vec<&'static str> {
@@ -1391,8 +1471,9 @@ impl Placement {
         levels.sort_by(|a, b| b.0.metres().total_cmp(&a.0.metres()));
         let &(routed, worst_count) = levels.first()?;
         let doubt = tallies.iter().map(|t| f64::from_bits(t.doubt.load(Ordering::Relaxed))).fold(0.0, f64::max);
+        let border = tallies.iter().map(|t| f64::from_bits(t.border.load(Ordering::Relaxed))).fold(0.0, f64::max);
         let rounded = tallies.iter().map(|t| f64::from_bits(t.rounded.load(Ordering::Relaxed))).fold(0.0, f64::max);
-        let worst = [doubt, rounded].into_iter().fold(routed, |a, m| if m > a.metres() { Accuracy::Within(m) } else { a });
+        let worst = [doubt, border, rounded].into_iter().fold(routed, Accuracy::at_least);
         let mut text = if from == to {
             format!("{} {to}: {}", tr("Geplaatst zoals geleverd in", "Placed as delivered in"), worst.describe())
         } else {
@@ -1404,7 +1485,14 @@ impl Placement {
         if doubt > routed.metres() {
             text += &format!("; {} {from}; {} {}", tr("de leverancier zegt niet hoe zijn publicatie van zijn eigen stelsel naar", "the supplier does not say how its publishing got from its own system to"), tr("de mogelijke omzettingen verschillen hier tot", "the possible operations differ here by up to"), length(doubt));
         }
-        if rounded > routed.metres().max(doubt) {
+        if border > routed.metres() {
+            text += &format!("; {} {}", tr("aan de landsgrens, waar de correctiegrids van beide landen gelden,", "at the national border, where the correction grids of both countries apply,"), if border.is_finite() {
+                format!("{} {}", tr("verschillen die tot", "they differ by up to"), length(border))
+            } else {
+                tr("is dat van het andere land er nog niet om mee te vergelijken", "that of the other country is not here yet to compare with").to_string()
+            });
+        }
+        if rounded > routed.metres().max(doubt).max(border) {
             text += &format!("; {} {}", tr("de leverancier geeft de coördinaten afgerond, tot op", "the supplier gives the coordinates rounded, to within"), length(rounded));
         }
         if let Some(&(next, _)) = levels.get(1) {
@@ -1464,6 +1552,7 @@ struct Tally {
     ensemble: Option<String>,
     published: Option<String>,
     doubt: AtomicU64,
+    border: AtomicU64,
     rounded: AtomicU64,
     points: Vec<AtomicUsize>,
     objects: Vec<AtomicUsize>,
@@ -1485,6 +1574,7 @@ impl Tally {
             ensemble: t.ensemble_note(),
             published: t.published.clone(),
             doubt: AtomicU64::new(0),
+            border: AtomicU64::new(0),
             rounded: AtomicU64::new(0),
             points: counters(),
             objects: counters(),
@@ -1522,6 +1612,9 @@ impl<'a> From<&'a str> for Served<'a> {
 }
 
 const UNSEEN_IN_A_DRAWING: f64 = 0.0005;
+const UNITED_STATES: &str = "us_";
+const METRES_PER_DEGREE_EAST: f64 = 111_320.0;
+const METRES_PER_DEGREE_NORTH: f64 = 110_574.0;
 
 fn datum_of(code: &str) -> Option<&'static str> {
     let t = table();
@@ -1531,15 +1624,6 @@ fn datum_of(code: &str) -> Option<&'static str> {
             let frame = registry().lock().unwrap().get(code).and_then(|(_, f)| f.clone())?;
             t.datums.iter().find(|(_, d)| d.name == frame).map(|(k, _)| *k)
         }
-    }
-}
-
-fn neighbours_grids(t: &Table, code: &str) -> Option<&'static str> {
-    let area = t.area_name(find(code)?.1);
-    match (area.contains("USA"), area.contains("Canada")) {
-        (false, true) => Some("us_"),
-        (true, false) => Some("ca_"),
-        _ => None,
     }
 }
 
@@ -1556,7 +1640,7 @@ pub struct Transformer {
     shifts: [Option<Towgs84>; 2],
     paths: Vec<Path>,
     by_state: bool,
-    strict: bool,
+    needed: Option<f64>,
     ensemble: Option<(&'static str, f64)>,
     unstated: Vec<(&'static str, &'static str)>,
     published: Option<String>,
@@ -1573,7 +1657,7 @@ impl Transformer {
     pub fn within(from: &str, to: &str, metres: f64) -> Result<Self, String> {
         let placement = Placement::start();
         let mut t = Self::build(from, to)?;
-        t.strict = true;
+        t.needed = Some(metres);
         let (best, custom, spread) = (t.planned(), t.custom(), t.spread());
         t.paths.retain(|p| p.accuracy.metres() + spread <= metres && !custom);
         if t.paths.is_empty() {
@@ -1625,19 +1709,16 @@ impl Transformer {
         let route = format!("{} → {}", named(&from, a), named(&to, b));
         let (a, b) = (a.or(shifts[0].map(|_| WGS84_DATUM)), b.or(shifts[1].map(|_| WGS84_DATUM)));
         let authorities: Vec<&str> = [a, b].into_iter().flatten().map(|d| d.split(':').next().unwrap_or("")).collect();
-        let mut paths = match (a, b) {
+        let paths = match (a, b) {
             _ if from == to => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
             (Some(a), Some(b)) if a == b => vec![Path { legs: vec![], named: vec![], accuracy: Accuracy::Exact, size: 0.0, grids: vec![] }],
             (Some(a), Some(b)) => paths_between(t, a, b, &authorities),
             _ => vec![],
         };
-        if let Some(neighbour) = [&from, &to].into_iter().find_map(|code| neighbours_grids(t, code)) {
-            paths.retain(|p| !p.grids.iter().any(|file| file.starts_with(neighbour)));
-        }
         let by_state = matches!((a, b), (Some(NAD83_DATUM), Some(WGS84_DATUM)) | (Some(WGS84_DATUM), Some(NAD83_DATUM)));
         let ensemble = [a, b].into_iter().flatten().filter(|_| a != b).filter_map(|d| t.datums.get(d).map(|datum| (d, datum))).filter_map(|(d, datum)| datum.ensemble.map(|e| (if d == WGS84_DATUM { "WGS 84" } else { datum.name.trim_end_matches(" ensemble") }, e))).filter(|(_, e)| *e >= ENSEMBLE_WORTH_SAYING).max_by(|x, y| x.1.total_cmp(&y.1));
         let unstated = if is_geographic(&from) { datum_step(a, b).into_iter().collect() } else { Vec::new() };
-        Ok(Self { from, to, route, shifts, src, dst, paths, by_state, strict: false, ensemble, unstated, published: None, doubt: OnceLock::new(), placement: Placement::default(), tally: Arc::default() })
+        Ok(Self { from, to, route, shifts, src, dst, paths, by_state, needed: None, ensemble, unstated, published: None, doubt: OnceLock::new(), placement: Placement::default(), tally: Arc::default() })
     }
 
     fn published(from: &str, kept_in: &str, how: &Publishing, to: &str) -> Result<Self, String> {
@@ -1695,16 +1776,16 @@ impl Transformer {
 
     fn spread_between(&self, a: &'static str, b: &'static str, ll: XY) -> f64 {
         let t = table();
+        let ground = t.ground(ll);
         let mut outs = Vec::new();
         for step in t.ops_around(a).iter().filter_map(|&op| t.step(op, a)).filter(|step| t.between_versions(step.to, b).is_some()) {
             let Some(path) = path(t, &[(step.op, step.forward)]) else { continue };
-            if !path.contains(t, ll[0], ll[1]) || !path.grids.iter().all(|g| loaded_grid(g).is_some()) {
+            if !path.contains(t, ll[0], ll[1]) || !path.official_in(t, ground.own) || !path.grids.iter().all(|g| loaded_grid(g).is_some()) {
                 continue;
             }
-            outs.extend(path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll)).ok());
+            outs.extend(path.run(t, ll).ok());
         }
-        let metres = |p: XY, q: XY| ((p[0] - q[0]) * p[1].to_radians().cos() * 111_320.0).hypot((p[1] - q[1]) * 110_574.0);
-        outs.iter().flat_map(|p| outs.iter().map(move |q| metres(*p, *q))).fold(0.0, f64::max)
+        outs.iter().flat_map(|p| outs.iter().map(move |q| metres_apart(*p, *q))).fold(0.0, f64::max)
     }
 
     pub fn doubt_near(&self, p: XY) -> f64 {
@@ -1744,8 +1825,8 @@ impl Transformer {
             None if self.custom() => Accuracy::Unknown,
             None => self.paths.iter().find(|p| self.ready(p)).map_or(Accuracy::Unknown, |p| p.accuracy),
         };
-        let rounded = f64::from_bits(self.tally.rounded.load(Ordering::Relaxed));
-        [self.doubt.get().copied().unwrap_or(0.0), rounded].into_iter().fold(routed, |a, m| if m > a.metres() { Accuracy::Within(m) } else { a })
+        let [border, rounded] = [&self.tally.border, &self.tally.rounded].map(|m| f64::from_bits(m.load(Ordering::Relaxed)));
+        [self.doubt.get().copied().unwrap_or(0.0), border, rounded].into_iter().fold(routed, Accuracy::at_least)
     }
 
     pub fn rounded_to(&self, metres: f64) {
@@ -1781,35 +1862,62 @@ impl Transformer {
             return Ok((p, 0));
         }
         let t = table();
-        let through = |path: &Path| path.legs.iter().try_fold(ll, |ll, &leg| run(t, leg, ll));
         let mut within: Vec<(usize, &Path)> = self.paths.iter().enumerate().filter(|(_, path)| path.contains(t, ll[0], ll[1])).collect();
         if self.by_state {
             own_state_first(&mut within, ll);
         }
-        let found = within.into_iter()
-            .find_map(|(i, path)| {
-                if !self.ready(path) {
-                    path.grids.iter().for_each(|&g| self.placement.ask(g));
-                }
-                if !self.ready(path) {
-                    self.tally.waiting.fetch_min(i, Ordering::Relaxed);
-                    return None;
-                }
-                through(path).ok().map(|out| (out, i))
-            });
+        let (found, apart) = if within.iter().any(|(_, path)| path.grids.iter().any(|file| t.has_its_own_grids(file))) {
+            let ground = t.ground(ll);
+            let own = self.first_ready(within.iter().filter(|(_, path)| path.official_in(t, ground.own)), ll);
+            match ground.across {
+                Some(neighbour) => self.weigh_the_other_side(&within, own, ground.own, neighbour, ll),
+                None => (own, 0.0),
+            }
+        } else {
+            (self.first_ready(within.iter(), ll), 0.0)
+        };
+        self.tally.border.fetch_max(apart.to_bits(), Ordering::Relaxed);
         let (out, route) = match found {
-            Some(hit) => hit,
-            None if self.strict => {
+            Some(hit) if self.needed.is_none_or(|needed| apart <= needed) => hit,
+            _ if self.needed.is_some() => {
                 return Err(format!("{} · {:.5} {:.5} · {}", self.route, ll[0], ll[1], tr(
                     "Dit punt ligt buiten het gebied waarvoor deze omzetting nauwkeurig genoeg is.",
                     "This point lies outside the area where this conversion is accurate enough.")));
             }
+            Some(hit) => hit,
             None => match self.paths.iter().find(|path| path.grids.is_empty()) {
-                Some(path) => (through(path)?, self.paths.len()),
+                Some(path) => (path.run(t, ll)?, self.paths.len()),
                 None => (ll, self.paths.len()),
             },
         };
         Ok((self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))?, route))
+    }
+
+    fn first_ready<'p>(&self, mut candidates: impl Iterator<Item = &'p (usize, &'p Path)>, ll: XY) -> Option<(XY, usize)> {
+        candidates.find_map(|&(i, path)| {
+            if !self.ready(path) {
+                path.grids.iter().for_each(|&g| self.placement.ask(g));
+            }
+            if !self.ready(path) {
+                self.tally.waiting.fetch_min(i, Ordering::Relaxed);
+                return None;
+            }
+            path.run(table(), ll).ok().map(|out| (out, i))
+        })
+    }
+
+    fn weigh_the_other_side(&self, within: &[(usize, &Path)], own: Option<(XY, usize)>, territory: &str, neighbour: &str, ll: XY) -> (Option<(XY, usize)>, f64) {
+        let t = table();
+        let there = || within.iter().filter(|(_, path)| path.official_in(t, neighbour));
+        let Some((planned, path)) = there().next().filter(|(_, path)| path.follows_grids_of(neighbour)) else { return (own, 0.0) };
+        let other = self.first_ready(there(), ll).filter(|(_, route)| route == planned);
+        let own_by_grid = own.filter(|(_, route)| self.paths[*route].follows_grids_of(territory));
+        let apart = match (own_by_grid, other) {
+            (Some((here, _)), Some((there, _))) => metres_apart(here, there),
+            (Some(_), None) => f64::INFINITY,
+            (None, _) => return (other.or(own), 0.0),
+        };
+        (own, if apart > path.admitted_outside_its_grids(t).max(UNSEEN_IN_A_DRAWING) { apart } else { 0.0 })
     }
 
     fn ready(&self, path: &Path) -> bool {
@@ -1918,6 +2026,7 @@ fn paths_between(t: &Table, a: &'static str, b: &'static str, authorities: &[&st
     for paths in [&mut direct, &mut pivots] {
         paths.sort_by(|p, q| {
             p.accuracy.metres().total_cmp(&q.accuracy.metres())
+                .then(p.old_grids(t).cmp(&q.old_grids(t)))
                 .then(q.size.total_cmp(&p.size))
                 .then(p.steps(t).cmp(&q.steps(t)))
                 .then_with(|| q.name(t).cmp(&p.name(t)))
@@ -2144,7 +2253,24 @@ mod tests {
             let accuracy = best(from, to).unwrap().metres();
             assert!(accuracy <= published + 1e-9, "{from} → {to}: {accuracy} m");
         }
-        let thunder_bay = Transformer::build("EPSG:26716", "EPSG:2958").unwrap();
-        assert!(thunder_bay.paths.iter().flat_map(|path| &path.grids).all(|file| !file.starts_with("us_")));
+    }
+
+    #[test]
+    fn each_country_uses_its_own_correction_grids() {
+        for (place, ll, own, across) in [
+            ("Thunder Bay", [-89.25, 48.38], "ca_", None),
+            ("Duluth", [-92.1, 46.79], "us_", None),
+            ("Vancouver", [-123.12, 49.28], "ca_", None),
+            ("Point Roberts", [-123.06, 48.985], "us_", None),
+            ("Juneau", [-134.42, 58.30], "us_", None),
+            ("Whitehorse", [-135.05, 60.72], "ca_", None),
+            ("the Peace Bridge", [-78.9056, 42.9069], "us_", Some("ca_")),
+            ("Halifax", [-63.57, 44.65], "ca_", None),
+            ("Monterrey", [-100.31, 25.67], "mx_", None),
+            ("San Diego", [-117.16, 32.72], "us_", None),
+        ] {
+            let ground = table().ground(ll);
+            assert_eq!((ground.own, ground.across), (own, across), "{place}");
+        }
     }
 }
