@@ -113,8 +113,15 @@ fn convert(from: &Path, to: &Path) -> Result<(), String> {
     if done.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&done.stderr);
-    Err(fail(&said.lines().rev().find_map(|l| l.strip_prefix("export: ")).unwrap_or(tr("Open CAD Studio kon het bestand niet omzetten", "Open CAD Studio could not convert the file"))))
+    Err(fail(&refusal(&String::from_utf8_lossy(&done.stderr))))
+}
+
+fn refusal(stderr: &str) -> String {
+    let said: Vec<&str> = stderr.lines().filter_map(|l| l.strip_prefix("export: ")).filter(|l| !l.contains("--allow-lossy")).collect();
+    if said.is_empty() {
+        return tr("Open CAD Studio kon het bestand niet omzetten", "Open CAD Studio could not convert the file").into();
+    }
+    said.join("\n")
 }
 
 struct Scratch(PathBuf);
