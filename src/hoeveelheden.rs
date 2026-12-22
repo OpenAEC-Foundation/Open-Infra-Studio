@@ -59,9 +59,12 @@ impl Row {
             "st" => return (self.count as f64, "st"),
             _ => {}
         }
+        if self.element == "S" {
+            return (self.count as f64, "st");
+        }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "S" && self.element != "T" {
+        } else if self.length > 0.0 && self.element != "T" {
             (self.length, "m")
         } else {
             (self.count as f64, "st")
@@ -510,6 +513,30 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
     found
 }
 
+#[derive(Default)]
+struct Symbols {
+    drawn: HashMap<(String, BTreeMap<String, String>), Vec<[f64; 4]>>,
+}
+
+impl Symbols {
+    fn continues(&mut self, e: &EntityType, fields: BTreeMap<String, String>) -> bool {
+        if fields.is_empty() || matches!(e, EntityType::Insert(_)) {
+            return false;
+        }
+        let extent = e.as_entity().bounding_box();
+        let extent = [extent.min.x, extent.min.y, extent.max.x, extent.max.y];
+        let centre = [(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0];
+        let slack = (extent[2] - extent[0]).max(extent[3] - extent[1]) * 1e-3;
+        let drawn = self.drawn.entry((e.common().layer.clone(), fields)).or_default();
+        let same_place = |b: &[f64; 4]| (0..2).all(|i| centre[i] >= b[i] - slack && centre[i] <= b[i + 2] + slack);
+        let continues = drawn.iter().any(same_place);
+        if !continues {
+            drawn.push(extent);
+        }
+        continues
+    }
+}
+
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
     let mut rows = BTreeMap::new();
     let f = unit_factor.max(1e-9);
@@ -518,6 +545,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let loose = || doc.model_space_entities().filter(|e| !things.drawn.contains(&e.common().handle) && selection.is_none_or(|s| s.contains(&e.common().handle)));
     let fills = fills(loose(), f);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
+    let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
     for e in loose() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
@@ -527,7 +555,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if fills.drawn_twice.contains(&c.handle) {
             continue;
         }
-        if crate::profielkader::is_profile_graphics(e) || crate::compare::is_overlay(e) {
+        if crate::profielkader::is_profile_graphics(e) || crate::compare::is_overlay(e) || crate::civiel::landmeten::is_cross(e) {
             continue;
         }
         let fields = crate::object_data::data(e);
@@ -587,6 +615,10 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.count += 1;
             if p.unit() == "m" { row.length += quantity; }
             if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
+            continue;
+        }
+        if row.element == "S" {
+            row.count += usize::from(!symbols.continues(e, fields));
             continue;
         }
         row.count += 1;
