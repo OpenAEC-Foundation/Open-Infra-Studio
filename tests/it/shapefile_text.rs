@@ -39,7 +39,7 @@ fn a_shapefile_gives_its_street_names_in_whatever_code_page_it_was_written() {
     const LATIN: [&[u8]; 2] = [b"K\xf6nigstra\xdfe", b"Rue de l\x92\xc9v\xeach\xe9"];
     const LATIN_READ: [&str; 2] = ["Königstraße", "Rue de l’Évêché"];
     let unicode = ["Święta".as_bytes(), "Тверская".as_bytes()];
-    let cases: [(&str, u8, Option<&str>, u8, [&[u8]; 2], [&str; 2], bool); 11] = [
+    let cases: [(&str, u8, Option<&str>, u8, [&[u8]; 2], [&str; 2], bool); 12] = [
         ("byte 1252", 0x03, None, 30, LATIN, LATIN_READ, false),
         ("nothing named", 0, None, 30, LATIN, LATIN_READ, true),
         ("unknown name beside", 0x03, Some("KLINGON"), 30, LATIN, LATIN_READ, true),
@@ -50,6 +50,7 @@ fn a_shapefile_gives_its_street_names_in_whatever_code_page_it_was_written() {
         ("932 cut in a character", 0x13, None, 5, [b"\x8f\x61\x92\x4a\x8b\xe6", b"\x8b\xe2\x8d\xc0"], ["渋谷", "銀座"], false),
         ("dos 850", 0x02, None, 30, [b"K\x94nig", b"Stra\xe1e"], ["König", "Straße"], false),
         ("utf-8 not named", 0x57, None, 30, unicode, ["Święta", "Тверская"], false),
+        ("utf-8 under byte 1252", 0x03, None, 30, unicode, ["Święta", "Тверская"], true),
         ("utf-8 cut in a character", 0, Some("UTF-8"), 7, unicode, ["Święt", "Тве"], false),
     ];
     let dir = std::env::temp_dir().join(format!("oi-code-pages-{}", std::process::id()));

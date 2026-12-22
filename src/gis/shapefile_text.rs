@@ -46,11 +46,10 @@ struct Fit {
 pub(crate) fn open(path: &Path) -> Result<Reader, shapefile::Error> {
     let shapes = shapefile::ShapeReader::from_path(path)?;
     let table = path.with_extension("dbf");
-    let bytes = match File::open(&table) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(shapefile::Error::MissingDbf),
-        opened => BufReader::new(opened?),
-    };
-    let records = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED)).build(bytes)?;
+    if !table.exists() {
+        return Err(shapefile::Error::MissingDbf);
+    }
+    let records = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED)).open(table)?;
     Ok(shapefile::Reader::new(shapes, records))
 }
 
@@ -58,23 +57,22 @@ impl Text {
     pub(crate) fn of(shapefile: &Path) -> Text {
         let mut table = File::open(shapefile.with_extension("dbf")).ok();
         let claims: Vec<Claim> = claim_beside(shapefile).into_iter().chain(table.as_mut().and_then(claim_inside)).collect();
-        if let Some(page) = claims.first().and_then(|c| c.page).filter(|page| !page.joins_bytes()) {
-            return Text { page, assumed: None };
-        }
         let samples = table.as_mut().and_then(|t| accented(t).ok()).unwrap_or_default();
+        let unicode = CodePage::Web(encoding_rs::UTF_8);
+        let as_unicode = unicode.fit(&samples);
+        let wholly_unicode = as_unicode.readable > 0 && as_unicode.garbled == 0;
         let fits = |page: &CodePage| {
             let fit = page.fit(&samples);
-            fit.garbled <= fit.readable
+            fit.garbled <= fit.readable && (page.joins_bytes() || !wholly_unicode)
         };
-        let unicode = CodePage::Web(encoding_rs::UTF_8);
         let page = claims.iter().filter_map(|c| c.page).find(fits)
-            .or_else(|| (unicode.fit(&samples).readable > 0 && fits(&unicode)).then_some(unicode))
+            .or_else(|| (as_unicode.readable > 0 && fits(&unicode)).then_some(unicode))
             .unwrap_or(CodePage::Web(encoding_rs::WINDOWS_1252));
         let assumed = match claims.first() {
             _ if samples.is_empty() => None,
             Some(claim) if claim.page == Some(page) => None,
             Some(claim) => Some(format!("{} {}{} {}.", tr("Het bestand noemt codepagina", "The file names code page"), claim.named,
-                tr(", maar daarmee is de tekst niet te lezen; gelezen als", ", but its text cannot be read with that; read as"), page.name())),
+                tr(", maar daar staat de tekst niet in; gelezen als", ", but its text is not in that; read as"), page.name())),
             None if page == unicode => None,
             None => Some(format!("{} {}.", tr("Het bestand zegt niet in welke codepagina de tekst staat; gelezen als", "The file does not say which code page its text is in; read as"), page.name())),
         };
