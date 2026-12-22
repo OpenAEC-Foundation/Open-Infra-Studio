@@ -544,7 +544,15 @@ pub fn rounding(points: &[XY], code: &str) -> f64 {
 }
 
 pub fn plane_unit_in_metres(code: &str) -> f64 {
-    metres_per_unit(code).filter(|m| *m > 0.0 && !is_geographic(code)).unwrap_or(1.0)
+    thread_local! { static LAST_BUILT_IN: std::cell::RefCell<(String, f64)> = const { std::cell::RefCell::new((String::new(), 1.0)) }; }
+    if let Some(unit) = LAST_BUILT_IN.with_borrow(|(last, unit)| (!code.is_empty() && last == code).then_some(*unit)) {
+        return unit;
+    }
+    let unit = metres_per_unit(code).filter(|m| *m > 0.0 && !is_geographic(code)).unwrap_or(1.0);
+    if find(code).is_some() {
+        LAST_BUILT_IN.set((code.to_owned(), unit));
+    }
+    unit
 }
 
 pub fn height_unit_in_metres(vertical_system: &str) -> f64 {

@@ -220,35 +220,7 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     let corners = windows.iter().flatten();
     let area = corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let shown = |e: &EntityType| legend_layers_of(e, windows, source.map(|s| &s.blocks));
-    let read = || -> Result<Vec<String>, String> {
-        if windows.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut found = match table {
-            Some(table) => {
-                let mut candidates: Vec<String> = Vec::new();
-                for name in table.names().chain(session.iter().map(|spec| spec.name.as_str())) {
-                    if let Some(name) = legend_name(name) {
-                        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
-                            candidates.push(name);
-                        }
-                    }
-                }
-                let mut found = Vec::new();
-                for name in candidates {
-                    if bridge::layer_touches(&name, area, &|e: &EntityType| shown(e).iter().any(|l| l.eq_ignore_ascii_case(&name)))? {
-                        found.push(name);
-                    }
-                }
-                found
-            }
-            None => bridge::layers_touching(serde_json::json!({"layer": "*-*-*-*-*"}), area, &shown)?,
-        };
-        let placed = |e: &EntityType| if matches!(e, EntityType::Insert(_)) { shown(e) } else { Vec::new() };
-        found.extend(bridge::layers_touching(serde_json::json!({"type": "INSERT"}), area, &placed)?);
-        Ok(found)
-    };
-    let read = read();
+    let read = if windows.is_empty() { Ok(Vec::new()) } else { bridge::layers_touching(area, &shown) };
     match read {
         Ok(found) => {
             let mut layers: Vec<Layer> = Vec::new();
@@ -960,12 +932,14 @@ pub(crate) mod test_drawing {
     use ocs_plugin_api::host::codec::Line;
     use ocs_plugin_api::host::{ExtendedDataRecord, PluginRequestSender};
     use ocs_plugin_api::ipc::protocol::{PluginRequest as Q, PluginResponse as A};
+    use ocs_plugin_api::shm::{DocumentSnapshotStore, DocumentViewDataV4, EntityViewV4};
 
     pub(crate) struct Drawing {
         pub entities: Vec<EntityType>,
         pub blocks: HashMap<String, Vec<EntityType>>,
         pub unreadable: bool,
         pub queries: std::sync::Mutex<Vec<serde_json::Value>>,
+        pub view: Option<DocumentSnapshotStore<DocumentViewDataV4>>,
     }
 
     impl Drawing {
@@ -983,23 +957,6 @@ pub(crate) mod test_drawing {
         }
     }
 
-    fn matches(name: &str, pattern: &str) -> bool {
-        let (n, p) = (name.to_lowercase(), pattern.to_lowercase());
-        match p.split_once('*') {
-            None => n == p,
-            Some(_) => {
-                let mut rest = n.as_str();
-                for (i, part) in p.split('*').enumerate() {
-                    match rest.find(part) {
-                        Some(at) if i > 0 || at == 0 => rest = &rest[at + part.len()..],
-                        _ => return false,
-                    }
-                }
-                true
-            }
-        }
-    }
-
     impl PluginRequestSender for Drawing {
         fn request(&self, req: Q) -> Result<A, ocs_plugin_api::host::PluginRequestError> {
             use ocs_plugin_api::host::EntityPage;
@@ -1014,7 +971,7 @@ pub(crate) mod test_drawing {
                     let hits: Vec<EntityType> = self
                         .entities
                         .iter()
-                        .filter(|e| q["layer"].as_str().is_none_or(|p| matches(&e.common().layer, p)))
+                        .filter(|e| q["handles"].as_array().is_none_or(|h| h.iter().any(|h| *h == format!("{:X}", e.common().handle.value()))))
                         .filter(|e| {
                             let x = self.extents(e);
                             !(x[2] < b[0] || x[3] < b[1] || x[0] > b[2] || x[1] > b[3])
@@ -1027,6 +984,8 @@ pub(crate) mod test_drawing {
                     let next = (offset + page.len() < count).then_some((offset + page.len()) as u64);
                     A::EntityPage(Ok(EntityPage { entities: page, count: count as u64, next_offset: next }))
                 }
+                Q::OpenDocumentViewV4 { .. } => A::DocumentViewV4 { path: self.view.as_ref().unwrap().path().display().to_string(), version: 1 },
+                Q::CloseDocumentViewV4 { .. } => A::Ok,
                 Q::AddLayer(_) => A::OptHandle(None),
                 Q::TableOperation { .. } => A::TableResult(Ok(ocs_plugin_api::host::codec::Handle::NULL)),
                 Q::PushInfo(_) => A::Ok,
@@ -1050,7 +1009,7 @@ pub(crate) mod test_drawing {
     }
 
     pub(crate) fn drawing(entities: &[(&str, [f64; 4])]) -> Drawing {
-        Drawing { entities: entities.iter().map(|(l, e)| element(l, *e)).collect(), blocks: HashMap::new(), unreadable: false, queries: Default::default() }
+        Drawing { entities: entities.iter().map(|(l, e)| element(l, *e)).collect(), blocks: HashMap::new(), unreadable: false, queries: Default::default(), view: None }
     }
 
     pub(crate) fn define(doc: &mut CadDocument, name: &str, parts: Vec<EntityType>) {
@@ -1072,7 +1031,13 @@ pub(crate) mod test_drawing {
         e
     }
 
-    pub(crate) fn in_drawing<R>(tab: u64, drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
+    pub(crate) fn in_drawing<R>(tab: u64, mut drawing: Drawing, f: impl FnOnce() -> R) -> (R, std::sync::Arc<Drawing>) {
+        for (i, e) in drawing.entities.iter_mut().enumerate() {
+            e.common_mut().handle = Handle::new(i as u64 + 1);
+        }
+        let mut view = DocumentSnapshotStore::new(tab, 1 << 24).unwrap();
+        view.publish(&DocumentViewDataV4 { layers: Vec::new(), app_ids: Vec::new(), entities: drawing.entities.iter().map(EntityViewV4::from).collect() }).unwrap();
+        drawing.view = Some(view);
         let host = std::sync::Arc::new(drawing);
         let target = bridge::Target { sender: host.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         (bridge::with_command_context(target, None, None, f), host)
@@ -1215,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn a_large_drawing_gives_its_layers_from_a_spatial_query() {
+    fn a_large_drawing_gives_its_layers_from_one_look_at_the_host() {
         let asphalt = drawn("VH", "GESLOTENVERHARDING_ASFALT", Element::G);
         let grass = drawn("GR", "GRAS", Element::G);
         let mut entities: Vec<(&str, [f64; 4])> = vec![(&grass.name, [1050.0, 2050.0, 1051.0, 2051.0]), ("B-XX-AL-KADER-G", [1000.0, 2000.0, 1100.0, 2080.0])];
@@ -1224,8 +1189,7 @@ mod tests {
         assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone()]);
         assert_eq!(legend.layers[0].color, Color::Index(if legend.layers[0].name == asphalt.name { asphalt.color } else { grass.color }));
         let queries = host.queries.lock().unwrap();
-        assert!(queries.len() > 1, "in pages: {}", queries.len());
-        assert!(queries.iter().all(|q| q["limit"].as_u64().is_some_and(|l| l <= 1000)), "{queries:?}");
+        assert_eq!(queries.len(), 1, "{queries:?}");
         assert!(legend.note.is_none(), "{:?}", legend.note);
     }
 

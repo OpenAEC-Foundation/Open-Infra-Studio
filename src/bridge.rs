@@ -1254,42 +1254,34 @@ fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityP
     }
 }
 
-pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<bool, String> {
-    let mut query = serde_json::json!({"layer": name, "bounds": area, "limit": 1});
-    let mut offset = 0u64;
-    loop {
-        let page = query_page(&query)?;
-        if page.entities.iter().any(|e| keep(e)) {
-            return Ok(true);
+pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
+    let entities = view_list().ok_or(crate::lang::tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
+    let mut places: HashMap<String, Vec<Handle>> = HashMap::new();
+    for e in entities.iter().filter(|e| !matches!(e, EntityType::AttributeEntity(_))) {
+        for layer in layers_of(e) {
+            places.entry(layer).or_default().push(e.common().handle);
         }
-        match page.next_offset {
-            Some(next) if next > offset => offset = next,
-            _ => return Ok(false),
-        }
-        query["offset"] = offset.into();
-        query["limit"] = 500.into();
     }
-}
-
-pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
-    let mut query = filter;
-    query["bounds"] = serde_json::json!(area);
-    query["limit"] = 1000.into();
-    let mut layers: Vec<String> = Vec::new();
-    let mut offset = 0u64;
-    loop {
-        query["offset"] = offset.into();
-        let page = query_page(&query)?;
-        for layer in page.entities.iter().flat_map(|e| layers_of(e)) {
-            if !layers.contains(&layer) {
-                layers.push(layer);
+    let (mut found, mut tries) = (Vec::new(), 4);
+    while !places.is_empty() {
+        let tried: HashSet<Handle> = places.values().flat_map(|handles| handles.iter().rev().take(tries)).copied().collect();
+        let tried: Vec<String> = tried.iter().map(|h| format!("{:X}", h.value())).collect();
+        let mut inside = HashSet::new();
+        visit_query(serde_json::json!({"handles": tried, "bounds": area}), |e| {
+            inside.insert(e.common().handle);
+            Ok(())
+        })?;
+        places.retain(|layer, handles| {
+            let rest = handles.split_off(handles.len().saturating_sub(tries));
+            let touches = rest.iter().any(|h| inside.contains(h));
+            if touches {
+                found.push(layer.clone());
             }
-        }
-        match page.next_offset {
-            Some(next) if next > offset => offset = next,
-            _ => return Ok(layers),
-        }
+            !touches && !handles.is_empty()
+        });
+        tries *= 16;
     }
+    Ok(found)
 }
 
 pub fn layout_spot(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
