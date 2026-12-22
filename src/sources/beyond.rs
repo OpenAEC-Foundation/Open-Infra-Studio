@@ -13,7 +13,7 @@ use super::propose;
 use crate::gis::crs::Transformer;
 use crate::gis::site::envelope;
 use crate::lang::tr;
-use crate::things::kinds::Kind;
+use crate::things::kinds::{Kind, ValueType};
 
 const ROOM: u64 = 200;
 const ROUNDS: usize = 8;
@@ -232,6 +232,12 @@ fn ordered(a: &Json, b: &Json) -> std::cmp::Ordering {
     }
 }
 
+fn all_nines(raw: &Json) -> bool {
+    let Some(text) = meaning::text(raw) else { return false };
+    let whole = text.trim_start_matches('-').split('.').next().unwrap_or_default();
+    whole.len() >= 3 && text.chars().all(|c| matches!(c, '9' | '.' | '-' | '0')) && whole.chars().all(|c| c == '9') && meaning::number(raw).is_some()
+}
+
 fn stands_for_nothing(raw: &Json) -> bool {
     const WORDS: &[&str] = &["unknown", "unk", "not known", "no name", "none", "null", "nan", "n/a", "na", "tbd", "onbekend", "niet bekend", "geen", "geen naam", "nvt", "n.v.t.",
         "unbekannt", "ohne name", "keine angabe", "k.a.", "inconnu", "inconnue", "sans nom", "non renseigné", "indéterminé", "desconocido", "sin nombre", "desconhecido", "sem nome",
@@ -239,9 +245,7 @@ fn stands_for_nothing(raw: &Json) -> bool {
     const DAYS: &[&str] = &["0001-01-01", "1800-01-01", "1899-12-30", "1899-12-31", "1900-01-01", "9999-12-31", "2999-12-31"];
     let Some(text) = meaning::text(raw) else { return false };
     let text = text.to_lowercase();
-    let whole = text.trim_start_matches('-').split('.').next().unwrap_or_default();
-    let nines = whole.len() >= 3 && text.chars().all(|c| matches!(c, '9' | '.' | '-' | '0')) && whole.chars().all(|c| c == '9') && meaning::number(raw).is_some();
-    nines || WORDS.contains(&text.as_str()) || DAYS.iter().any(|day| text.starts_with(day))
+    WORDS.contains(&text.as_str()) || DAYS.iter().any(|day| text.starts_with(day))
 }
 
 impl Question {
@@ -482,6 +486,7 @@ impl Look<'_> {
         let read = meaning.properties.iter().filter(|(name, source)| source.map.is_empty() && kind.property(name).is_some());
         read.filter_map(|(name, source)| {
             let field = source.from.as_deref()?;
+            let is_number = kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number);
             let raws: Vec<(Json, Option<u64>)> = match self.tally(&[field], None, MOST_COMMON) {
                 Some(Ok(tally)) => tally.rows.into_iter().filter_map(|(row, n)| Some((row.get(field)?.clone(), n))).collect(),
                 _ => {
@@ -490,7 +495,7 @@ impl Look<'_> {
                     found(&rows, field).into_values().map(|(raw, _)| (raw, None)).collect()
                 }
             };
-            let shown: Vec<String> = raws.into_iter().filter(|(raw, _)| stands_for_nothing(raw) && meaning::reaches_the_drawing(source, kind, name, raw))
+            let shown: Vec<String> = raws.into_iter().filter(|(raw, _)| (stands_for_nothing(raw) || is_number && all_nines(raw)) && meaning::reaches_the_drawing(source, kind, name, raw))
                 .filter_map(|(raw, n)| Some(meaning::text(&raw)? + &n.map(|n| format!(" ×{n}")).unwrap_or_default())).collect();
             (!shown.is_empty()).then(|| format!("properties.{name} ({field}): {} {}", shown.join(", "), tr("komt als echte waarde in de tekening", "reaches the drawing as a real value")))
         }).collect()
@@ -560,6 +565,9 @@ impl Look<'_> {
     }
 
     pub fn on_each_other(&self) -> Option<String> {
+        if self.kind.is_some_and(|k| k.text_only) {
+            return None;
+        }
         let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.sample.len());
         let rows: Vec<Json> = near.map_or(self.sample, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
         let things = meaning::objects(self.form, self.layer, super::forms::kinds(), &rows).ok()?.things;

@@ -10,7 +10,7 @@ use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server, Together};
+use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
@@ -585,6 +585,12 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
     }
 }
 
+fn first_objects(request: Request) -> Result<fetch::Delivery, Fault> {
+    let mut delivery = fetch::fetch(request)?;
+    delivery.features.truncate(SAMPLE as usize);
+    Ok(delivery)
+}
+
 fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let (form, path, text) = load(reference)?;
     let filler = form.filled_by.clone().ok_or_else(|| failed(tr("filled_by ontbreekt: wie het formulier invulde, kan het niet controleren, dus het formulier moet zeggen wie dat was.", "filled_by is missing: whoever filled in the form cannot check it, so the form must say who that was.")))?;
@@ -614,8 +620,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
     let (sample_features, delivered_crs, updated) = {
-        let layer = form.layers[0].name.clone();
-        fetch::fetch(Request { form: &form, layer: &layer, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled })
+        first_objects(Request { form: &form, layer: &form.layers[0].name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled })
             .map(|d| {
                 let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
                 (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
@@ -661,7 +666,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
         let sample_features = if layer.name == form.layers[0].name { sample_features.clone() } else {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            fetch::fetch(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled }).map(|d| d.features).unwrap_or_default()
+            first_objects(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(CHECKED), cancelled }).map(|d| d.features).unwrap_or_default()
         };
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
