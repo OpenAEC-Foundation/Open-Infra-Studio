@@ -184,7 +184,7 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {
         let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
-        let found = fetch::fetch(Request { form: &asked, layer: request.layer, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled }).ok()?;
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled }).ok()?;
         (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
     })
 }

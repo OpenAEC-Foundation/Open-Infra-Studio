@@ -208,8 +208,10 @@ pub fn count_now(host: &mut dyn HostApi) {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
             let mut total = Some(0u64);
             let mut failed = None;
-            for layer in layers_of(&form) {
-                match fetch::fetch(Request { form: &form, layer: &layer, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
+            let layers = layers_of(&form);
+            let together = fetch::Together::of(&layers);
+            for layer in &layers {
+                match fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(1), cancelled }) {
                     Ok(d) => total = total.zip(d.count).map(|(a, b)| a + b),
                     Err(e) => failed = Some(e.message()),
                 }

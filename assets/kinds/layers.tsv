@@ -85,6 +85,8 @@ nlcs	road_surface	surface=synthetic	shape	VH/GESLOTENVERHARDING_KUNSTSTOF
 nlcs	road_surface		shape	OG/WEG	
 nlcs	road_surface		hatch		4.0
 nlcs	road_edge		shape	VH/MATERIAALGRENS	
+nlcs	road_centreline		shape	AM/AS_WEG	
+nlcs	road_centreline		label	AM/AS_WEG	1.8
 nlcs	kerb		shape	VH/KANTOPSLUITING	
 nlcs	kerb		label	VH/KANTOPSLUITING	1.8
 nlcs	footway	surface=asphalt	shape	VH/GESLOTENVERHARDING_ASFALT	
@@ -260,6 +262,8 @@ neutral	parcel		label	PARCEL	1.8	212	0.13	CONTINUOUS
 neutral	road_surface		shape	ROAD-SURFACE		252	0.18	CONTINUOUS
 neutral	road_surface		hatch	ROAD-SURFACE	4.0	252	0.09	CONTINUOUS
 neutral	road_edge		shape	ROAD-EDGE		252	0.25	CONTINUOUS
+neutral	road_centreline		shape	ROAD-CENTRELINE		252	0.18	CONTINUOUS
+neutral	road_centreline		label	ROAD-CENTRELINE	1.8	252	0.13	CONTINUOUS
 neutral	kerb		shape	KERB		252	0.35	CONTINUOUS
 neutral	kerb		label	KERB	1.8	252	0.13	CONTINUOUS
 neutral	footway		shape	FOOTWAY		252	0.18	CONTINUOUS

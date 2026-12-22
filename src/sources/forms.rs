@@ -10,7 +10,7 @@ use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server};
+use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
@@ -46,11 +46,11 @@ fn red(text: String) -> Verdict {
     Verdict { green: false, lines: vec![(TextStyle::Danger, text)], things: Vec::new(), count: 0, known: BTreeMap::new() }
 }
 
-pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Verdict {
+pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, cancelled: &dyn Fn() -> bool) -> Verdict {
     if let Err(e) = form.validate(kinds) {
         return red(e);
     }
-    let mut verdict = offered(form, kinds, area, key, cancelled);
+    let mut verdict = offered(form, kinds, area, key, together, cancelled);
     if let Some(note) = form.reading_note() {
         verdict.lines.push((TextStyle::Warning, note.to_owned()));
     }
@@ -60,7 +60,7 @@ pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancel
     verdict
 }
 
-fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Verdict {
+fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, cancelled: &dyn Fn() -> bool) -> Verdict {
     if form.delivery == form::Delivery::Heights {
         return crate::sources::heights::verdict(form, area.bbox, &area.crs, key).into();
     }
@@ -76,7 +76,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, cancelled:
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let delivery = match fetch::fetch(Request { form, layer: &layer, area: area.clone(), key, most: Some(CHECKED), cancelled }) {
+        let delivery = match fetch::fetch(Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled }) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
         };
@@ -573,10 +573,11 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }).collect();
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-    let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), cancelled);
+    let together = Together::of(form.layers.iter().map(|l| &l.name));
+    let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
     let (sample_features, delivered_crs, updated) = {
         let layer = form.layers[0].name.clone();
-        fetch::fetch(Request { form: &form, layer: &layer, area, key: key.as_deref(), most: Some(SAMPLE), cancelled })
+        fetch::fetch(Request { form: &form, layer: &layer, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled })
             .map(|d| {
                 let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
                 (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
@@ -613,11 +614,11 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
         let sample_features = if layer.name == form.layers[0].name { sample_features.clone() } else {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            fetch::fetch(Request { form: &form, layer: &layer.name, area, key: key.as_deref(), most: Some(SAMPLE), cancelled }).map(|d| d.features).unwrap_or_default()
+            fetch::fetch(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled }).map(|d| d.features).unwrap_or_default()
         };
         if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
             let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let answers = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), cancelled }.answers(meaning);
+            let answers = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled }.answers(meaning);
             without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}", a.claim, a.field, a.values.join(", "))));
             beyond_the_sample.push(json!({"layer": layer.name, "answers": answers}));
         }
@@ -1010,7 +1011,7 @@ fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Are
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match fetch::fetch(Request { form: &probe, layer: &o.name, area, key, most: Some(COUNT_UP_TO), cancelled: &|| false }) {
+        match fetch::fetch(Request { form: &probe, layer: &o.name, together: &Together::default(), area, key, most: Some(COUNT_UP_TO), cancelled: &|| false }) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -1342,8 +1343,8 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Some(text) => Area::given(text, here.as_ref()).map_err(failed)?,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = fetch::fetch(Request { form: &form, layer: &layer_name, area: area.clone(), key, most: Some(SAMPLE), cancelled }).map_err(failed)?;
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, area: area.clone(), key, most: Some(SAMPLE), cancelled }, &delivery) {
+    let mut delivery = fetch::fetch(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }).map_err(failed)?;
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }

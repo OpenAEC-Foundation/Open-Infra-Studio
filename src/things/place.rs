@@ -334,10 +334,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
     let called = request.form.called(language).to_owned();
+    let together = fetch::Together::of(&request.layers);
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
+        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -345,6 +346,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let short: Vec<String> = delivery.short.iter().map(fetch::Short::says).collect();
         let mut report = json!({
             "layer": layer,
+            "called": request.form.layer(layer).and_then(|l| l.label.get(language).or_else(|| l.label.get("en"))),
             "delivered": delivery.features.len(),
             "count": delivery.count,
             "all_fetched": delivery.complete,
@@ -359,6 +361,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if left_out > 0 {
             report["left_out"] = json!(left_out);
+        }
+        if delivery.notes.contains(&fetch::Note::EnclosingAreaUnseen) {
+            report["nothing_found"] = json!(tr("niets gevonden; dat bewijst niet dat het er niet is, want een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet", "nothing found; that does not prove it is not there, because this server does not report an area that encloses the whole site, such as a large lake"));
         }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
@@ -809,6 +814,11 @@ pub fn says(report: &Json) -> String {
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
+    let empty: Vec<&Json> = report["layers"].as_array().into_iter().flatten().filter(|l| l["nothing_found"].is_string()).collect();
+    if let Some(nothing) = empty.first().and_then(|l| l["nothing_found"].as_str()) {
+        let names: Vec<&str> = empty.iter().filter_map(|l| l["called"].as_str().or(l["layer"].as_str())).collect();
+        parts.push(format!("{}: {nothing}", names.join(", ")));
+    }
     for layer in report["layers"].as_array().into_iter().flatten() {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
@@ -856,6 +866,8 @@ pub fn says(report: &Json) -> String {
     parts.extend(unfinished(report));
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));
+    let mut told = HashSet::new();
+    parts.retain(|part| told.insert(part.clone()));
     parts.join("; ")
 }
 

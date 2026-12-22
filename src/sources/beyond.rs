@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
-use super::fetch::{self, Area, End, Fault, Offered, Request, Server};
+use super::fetch::{self, Area, End, Fault, Offered, Request, Server, Together};
 use super::form::{Filter, Form, Meaning, Op, PropertySource};
 use super::meaning;
 use crate::gis::crs::Transformer;
@@ -68,6 +68,7 @@ pub struct Look<'a> {
     pub sample: &'a [Json],
     pub area: &'a Area,
     pub key: Option<&'a str>,
+    pub together: &'a Together,
     pub cancelled: &'a dyn Fn() -> bool,
 }
 
@@ -196,7 +197,7 @@ impl Look<'_> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(&form, layer, self.key, self.cancelled);
         let mut session = server.open()?;
-        if session.filtered_there().is_empty() || form.limits.max_area.is_some() {
+        if session.filtered_there().is_empty() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
         }
         let extent = self.offered.extent.or(form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);
@@ -216,7 +217,18 @@ impl Look<'_> {
         let [w, s, e, n] = self.area.bbox;
         let (x, y) = ((e - w) * (NEARBY_SIDES - 1.0) / 2.0, (n - s) * (NEARBY_SIDES - 1.0) / 2.0);
         let area = Area { crs: self.area.crs.clone(), bbox: [w - x, s - y, e + x, n + y] };
-        fetch::fetch(Request { form: &form, layer: self.layer, area, key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.cancelled }).map(|d| d.features).map_err(String::from)
+        fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area, key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.cancelled }).map(|d| self.with_empty_filter_fields(d.features)).map_err(String::from)
+    }
+
+    fn with_empty_filter_fields(&self, mut rows: Vec<Json>) -> Vec<Json> {
+        for filter in self.form.filter.iter().chain(self.form.layer(self.layer).into_iter().flat_map(|l| &l.filter)) {
+            if rows.iter().any(|row| row["properties"].get(&filter.field).is_some()) {
+                for properties in rows.iter_mut().filter_map(|row| row["properties"].as_object_mut()) {
+                    properties.entry(filter.field.clone()).or_insert(Json::Null);
+                }
+            }
+        }
+        rows
     }
 
     fn whole_layer(&self, question: &Question) -> Result<Option<(Found, bool)>, Fault> {
