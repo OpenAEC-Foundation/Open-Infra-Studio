@@ -254,7 +254,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let c = match wms_caps {
                 Some(c) => c,
                 None => {
-                    progress("Capabilities ophalen…".into());
+                    progress(crate::lang::tr("Capabilities ophalen…", "Fetching capabilities…").into());
                     fetched = caps::fetch_wms(&server.url)?;
                     &fetched
                 }
@@ -268,7 +268,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let c = match wfs_caps {
                 Some(c) => c,
                 None => {
-                    progress("Capabilities ophalen…".into());
+                    progress(crate::lang::tr("Capabilities ophalen…", "Fetching capabilities…").into());
                     fetched = caps::fetch_wfs(&server.url)?;
                     &fetched
                 }

@@ -305,7 +305,7 @@ mod tests {
         let o = a.apply(&CivielOptions::default(), &["AS", "PI", "R"]).unwrap();
         assert_eq!(o.section_every, 12.5);
         let err = Args::parse("FOO=1").apply(&CivielOptions::default(), &[]).unwrap_err();
-        assert!(err.contains("onbekend argument FOO") && err.contains("INTERVAL"));
+        assert!(err.contains(crate::lang::tr("onbekend argument FOO", "unknown argument FOO")) && err.contains("INTERVAL"));
         assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");

@@ -683,7 +683,7 @@ pub fn require_work_folder() -> Result<(), String> {
     let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
         .and_then(|p| p.canonicalize().ok())
-        .ok_or("beheerde modus zonder bestaande absolute werkmap")?;
+        .ok_or(crate::lang::tr("beheerde modus zonder bestaande absolute werkmap", "managed mode without an existing absolute work folder"))?;
     let drawing = target().and_then(|t| t.doc_path).ok_or(crate::lang::tr("sla de tekening eerst op in de werkmap", "save the drawing in the work folder first"))?;
     let path = drawing.canonicalize().map_err(|_| crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
     let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;

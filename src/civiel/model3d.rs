@@ -599,7 +599,7 @@ fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) ->
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
         let bron = super::hoogtebron(ctx)?;
-        progress(format!("{} ophalen…", bron.label()));
+        progress(crate::lang::tr_format!("{} ophalen…", "Fetching {}…", bron.label()));
         let cell = (((b[2] - b[0]) * (b[3] - b[1])) / 100_000.0).sqrt().max(2.0);
         *cache = Some((b, bron.grid(b, cell, progress)?));
     }
@@ -1495,7 +1495,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     use crate::gis::klic;
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
-    progress("KLIC-levering lezen…".into());
+    progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
     let lev = klic::read(path)?;
     let mut bron = super::hoogtebron(&ctx)?;
     let to = rd_to_drawing(&ctx)?;

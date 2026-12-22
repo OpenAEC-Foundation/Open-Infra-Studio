@@ -484,7 +484,7 @@ fn styled_without_record(mut entity: EntityType, weight: i16) -> EntityType {
 }
 
 pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
-    progress(format!("IMRO lezen: {}", path.display()));
+    progress(crate::lang::tr_format!("IMRO lezen: {}", "Reading IMRO: {}", path.display()));
     let file = files::read(path, None)?;
     if file.format != "IMRO" {
         return Err(crate::lang::tr("Het bestand bevat geen IMRO-plangegevens", "The file contains no IMRO plan data").into());

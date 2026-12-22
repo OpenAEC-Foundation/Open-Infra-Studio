@@ -33,11 +33,11 @@ pub fn dispatch(cmd: &str) {
                         (None, None) => {
                             let site = site
                                 .as_ref()
-                                .ok_or("Geef X= en Y= in RD, of stel GIS_SITE in")?;
+                                .ok_or(crate::lang::tr("Geef X= en Y= in RD, of stel GIS_SITE in", "Give X= and Y= in RD, or set GIS_SITE"))?;
                             site.register_crs();
                             crs::transform(&site.crs, "EPSG:28992", [site.origin_e, site.origin_n])?
                         }
-                        _ => return Err("Geef zowel X= als Y= in RD".into()),
+                        _ => return Err(crate::lang::tr("Geef zowel X= als Y= in RD", "Give both X= and Y= in RD").into()),
                     };
                     let plans = client.search(point)?;
                     let count = plans.len();

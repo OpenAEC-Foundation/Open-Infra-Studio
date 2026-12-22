@@ -26,7 +26,7 @@ pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, Stri
         .filter_map(|l| Some(Level { id: l["level"].as_u64()?.to_string(), resolution: l["resolution"].as_f64()?, origin, tile, matrix: None }))
         .collect();
     if levels.is_empty() {
-        return Err("ArcGIS: tegelcache zonder niveaus".into());
+        return Err(crate::lang::tr("ArcGIS: tegelcache zonder niveaus", "ArcGIS: tile cache without levels").into());
     }
     let base = base.to_owned();
     Ok(TileGrid { crs: wkid_crs(wkid), levels, blank_is_missing: true, url: Box::new(move |level, row, col| format!("{base}/tile/{}/{row}/{col}", level.id)) })

@@ -217,6 +217,6 @@ fn import_then_export_keeps_relations_and_their_references() {
     }
     assert_eq!(back.objects.iter().filter(|o| o.kind == "AbestandBijlage").count(), 4, "{x}");
     assert!(!back.objects.iter().any(|o| o.kind == "AmantelbuisInhoud" || o.kind == "Amantelbuis"), "{x}");
-    let left_out = findings.iter().filter(|f| f.level == nlcspp::Level::Waarschuwing && f.field.is_empty() && f.message.contains("niet geleverd")).count();
+    let left_out = findings.iter().filter(|f| f.level == nlcspp::Level::Waarschuwing && f.field.is_empty() && f.message.contains(open_infra::lang::tr("niet geleverd", "not delivered"))).count();
     assert_eq!(left_out, 4, "a warning per relation left out: {findings:#?}");
 }

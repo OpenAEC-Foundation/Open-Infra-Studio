@@ -177,7 +177,7 @@ pub(crate) fn bgt_place_with(
     };
     let mut msg = crate::lang::tr_format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.", "BGT: {total} objects → {n} entities on {layers} NLCS layers.");
     if unmapped > 0 {
-        msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
+        msg.push_str(&crate::lang::tr_format!(" {unmapped} zonder NLCS-object overgeslagen.", " {unmapped} without an NLCS object skipped."));
     }
     Ok(msg)
 }

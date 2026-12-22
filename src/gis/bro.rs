@@ -244,7 +244,7 @@ pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
     };
     let col = |name: &str| columns.iter().position(|c| c == name);
     let (pl, dp, qc, fs, rf) = (col("penetrationLength"), col("depth"), col("coneResistance"), col("localFriction"), col("frictionRatio"));
-    let qc = qc.ok_or("BRO: sondering zonder conusweerstand")?;
+    let qc = qc.ok_or(crate::lang::tr("BRO: sondering zonder conusweerstand", "BRO: CPT without cone resistance"))?;
     let enc = first(obj, "TextEncoding");
     let sep = |a: &str, d: &str| enc.and_then(|e| e.attribute(a)).unwrap_or(d).to_string();
     let (dec, tok, block) = (sep("decimalSeparator", "."), sep("tokenSeparator", ","), sep("blockSeparator", ";"));
@@ -642,10 +642,10 @@ mod tests {
             SYNTHETIC_CPT.replace("1,1,2,0.01,0.5", "1,1,broken,0.01,0.5"),
             SYNTHETIC_CPT.replace("1,1,2,0.01,0.5", "1,1,1e-300,1e100,-999999"),
         ] {
-            assert_eq!(parse_cpt(&text).unwrap_err(), "BRO: geen sondering (CPT_O) in het antwoord");
+            assert_eq!(parse_cpt(&text).unwrap_err(), crate::lang::tr("BRO: geen sondering (CPT_O) in het antwoord", "BRO: no CPT (CPT_O) in the answer"));
         }
         let text = SYNTHETIC_BHR.replace("<lowerBoundary>2</lowerBoundary>", "<lowerBoundary>broken</lowerBoundary>");
-        assert_eq!(parse_bhr(&text).unwrap_err(), "BRO: geen boring (BHR_GT_O) in het antwoord");
+        assert_eq!(parse_bhr(&text).unwrap_err(), crate::lang::tr("BRO: geen boring (BHR_GT_O) in het antwoord", "BRO: no borehole (BHR_GT_O) in the answer"));
     }
 
     #[test]

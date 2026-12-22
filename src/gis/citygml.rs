@@ -335,7 +335,7 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
         let chunk = format!("<wrap {attrs}>{}</wrap>", &xml[*s..*e]);
         let doc = match document(&chunk, depth) {
             Ok(doc) => doc,
-            Err(error) => { model.warnings.push(format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", k + 1)); continue; }
+            Err(error) => { model.warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
             for o in member.children().filter(|c| c.is_element()) {
@@ -345,9 +345,9 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
                         if keep(&obj) { model.objects.push(obj); }
                     }
                     result => {
-                        let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value()).unwrap_or("zonder id");
+                        let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value()).unwrap_or(crate::lang::tr("zonder id", "without id"));
                         let error = result.err().unwrap_or_else(|| crate::lang::tr("geen leesbare geometrie", "no readable geometry").into());
-                        model.warnings.push(format!("CityGML: object {id} overgeslagen: {error}"));
+                        model.warnings.push(crate::lang::tr_format!("CityGML: object {id} overgeslagen: {error}", "CityGML: object {id} skipped: {error}"));
                     }
                 }
             }
@@ -366,7 +366,7 @@ pub fn parse(xml: &str) -> Result<CityModel, String> {
 
 pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Option<&str>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    progress(format!("{} lezen ({:.0} MB)…", path.display(), size as f64 / 1e6));
+    progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let json = text.trim_start().starts_with('{');
     let crs = if json { super::cityjson::crs_of(&text) } else { crs_of(&text) };
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn sol_non_xml_input_preserves_the_original_complete_error() {
         for text in ["", "<", "gewone tekst"] {
-            assert_eq!(parse(text).unwrap_err(), "CityGML: geen XML", "{text:?}");
+            assert_eq!(parse(text).unwrap_err(), crate::lang::tr("CityGML: geen XML", "CityGML: not XML"), "{text:?}");
         }
     }
 
@@ -527,7 +527,7 @@ mod tests {
         let model = parse(&text).unwrap();
         assert_eq!((model.objects.len(), model.warnings.len()), (1, 1));
         assert_eq!(model.objects[0].id, "synthetic-building");
-        assert_eq!(parse(&bad).unwrap_err(), "CityGML: geen stadsobjecten met geometrie gevonden");
+        assert_eq!(parse(&bad).unwrap_err(), crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found"));
     }
 
     #[test]
@@ -581,7 +581,7 @@ mod tests {
         assert_eq!(model.objects[0].id, "synthetic-building");
         assert_eq!(model.objects[0].surfaces[0].1[0].len(), 4);
         assert!(model.warnings[0].contains("broken-coordinates"));
-        assert!(model.warnings[1].contains("onleesbare XML"));
+        assert!(model.warnings[1].contains(crate::lang::tr("onleesbare XML", "unreadable XML")));
         assert_eq!(progress.borrow().len(), 1);
         assert!(progress.borrow()[0].contains("lezen"));
     }
@@ -592,7 +592,7 @@ mod tests {
             BUILDING.replace("<core:cityObjectMember>", "&unknown;<core:cityObjectMember>"),
             format!("{BUILDING}<?xml version=\"1.0\"?>"),
         ] {
-            assert_eq!(parse(&text).unwrap_err(), "CityGML: geen stadsobjecten met geometrie gevonden");
+            assert_eq!(parse(&text).unwrap_err(), crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found"));
         }
     }
 
@@ -642,7 +642,7 @@ mod tests {
         assert_eq!((data.seen, data.objects.len()), (1, 1));
         assert_eq!(data.objects[0].id, "synthetic-building");
         assert_eq!(data.warnings.len(), 1);
-        assert!(data.warnings[0].contains("broken-building overgeslagen"));
+        assert!(data.warnings[0].contains(crate::lang::tr("broken-building overgeslagen", "broken-building skipped")));
     }
 
     #[test]
@@ -718,7 +718,7 @@ mod tests {
         }
         for dimension in [0, 1] {
             let text = BUILDING.replace("<gml:posList>", &format!("<gml:posList srsDimension=\"{dimension}\">"));
-            assert_eq!(parse(&text).unwrap_err(), "CityGML: geen stadsobjecten met geometrie gevonden");
+            assert_eq!(parse(&text).unwrap_err(), crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found"));
         }
         let huge = parse(&BUILDING.replace("2600010", "1e100")).unwrap();
         assert_eq!(huge.objects[0].surfaces[0].1[0][2][0], 1e100);

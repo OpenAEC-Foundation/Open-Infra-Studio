@@ -151,7 +151,7 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
 }
 
 fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) {
-    let at = line.map(|n| format!("regel {n}: ")).unwrap_or_default();
+    let at = line.map(|n| crate::lang::tr_format!("regel {n}: ", "line {n}: ")).unwrap_or_default();
     for (n, (id, raw)) in doc.objects.iter().enumerate() {
         if n % 5000 == 0 && n > 0 { progress(crate::lang::tr_format!("CityJSON: {n} van {} objecten…", "CityJSON: {n} of {} objects…", doc.objects.len())); }
         let parsed = (|| -> Result<Option<CityObject>, String> {
@@ -166,7 +166,7 @@ fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dy
                 if keep(&obj) { model.objects.push(obj); }
             }
             Ok(None) => {}
-            Err(error) => model.warnings.push(format!("CityJSON: {at}object {id} overgeslagen: {error}")),
+            Err(error) => model.warnings.push(crate::lang::tr_format!("CityJSON: {at}object {id} overgeslagen: {error}", "CityJSON: {at}object {id} skipped: {error}")),
         }
     }
 }
@@ -178,7 +178,7 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
     let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
     if seq {
         let header: Value = serde_json::from_str(first).map_err(|e| format!("CityJSON: {e}"))?;
-        let t: Option<Transform> = serde_json::from_value(header["transform"].clone()).map_err(|e| format!("CityJSON: regel {}: transformatie: {e}", header_line + 1))?;
+        let t: Option<Transform> = serde_json::from_value(header["transform"].clone()).map_err(|e| crate::lang::tr_format!("CityJSON: regel {}: transformatie: {e}", "CityJSON: line {}: transform: {e}", header_line + 1))?;
         for (n, (line_index, line)) in lines.enumerate() {
             let line_number = line_index + 1;
             if n % 5000 == 0 && n > 0 {
@@ -186,10 +186,10 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
             }
             let mut f: Doc = match serde_json::from_str(line) {
                 Ok(doc) => doc,
-                Err(error) => { model.warnings.push(format!("CityJSON: regel {line_number} overgeslagen: {error}")); continue; }
+                Err(error) => { model.warnings.push(crate::lang::tr_format!("CityJSON: regel {line_number} overgeslagen: {error}", "CityJSON: line {line_number} skipped: {error}")); continue; }
             };
             if f.kind.as_deref() != Some("CityJSONFeature") {
-                model.warnings.push(format!("CityJSON: regel {line_number} overgeslagen: CityJSONFeature verwacht"));
+                model.warnings.push(crate::lang::tr_format!("CityJSON: regel {line_number} overgeslagen: CityJSONFeature verwacht", "CityJSON: line {line_number} skipped: CityJSONFeature expected"));
                 continue;
             }
             apply(&t, &mut f.vertices);
@@ -252,7 +252,7 @@ mod tests {
             let data = parse_with(&format!("{SEQUENCE}{line}\n"), &|_| true, &|_| {}).unwrap();
             assert_eq!((data.seen, data.objects.len()), (1, 1));
             assert_eq!(data.warnings.len(), 1);
-            assert!(data.warnings[0].contains("regel 3"), "{}", data.warnings[0]);
+            assert!(data.warnings[0].contains(crate::lang::tr("regel 3", "line 3")), "{}", data.warnings[0]);
         }
     }
 
@@ -275,7 +275,7 @@ mod tests {
             let data = parse_with(&text, &|_| true, &|_| {}).unwrap();
             assert_eq!((data.seen, data.objects.len()), (1, 1), "{vertices:?}");
             assert_eq!(data.warnings.len(), 1);
-            assert!(data.warnings[0].contains("regel 3"));
+            assert!(data.warnings[0].contains(crate::lang::tr("regel 3", "line 3")));
         }
     }
 
@@ -352,7 +352,7 @@ mod tests {
         let data = parse_with(&bad, &|_| true, &|_| {}).unwrap();
         assert_eq!(data.objects.len(), 1);
         assert_eq!(data.warnings.len(), 1);
-        assert!(data.warnings[0].contains("regel 5"));
+        assert!(data.warnings[0].contains(crate::lang::tr("regel 5", "line 5")));
     }
 
     #[test]

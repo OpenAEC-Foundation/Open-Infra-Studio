@@ -864,7 +864,7 @@ mod tests {
             } else {
                 assert!(page.data.is_none());
                 assert!(page.opt.is_none());
-                assert_eq!(page.message, Some((false, format!("Geen IMRO-planobjecten met geometrie gevonden\n{warnings}"))));
+                assert_eq!(page.message, Some((false, format!("{}\n{warnings}", tr("Geen IMRO-planobjecten met geometrie gevonden", "No IMRO plan objects with geometry found")))));
             }
         } else {
             assert!(case.starts_with("command-"));
@@ -892,7 +892,7 @@ mod tests {
             } else {
                 assert!(drawing.entities.lock().unwrap().is_empty());
                 assert!(drawing.undo.lock().unwrap().is_empty());
-                assert_eq!(result.unwrap_err(), format!("Geen IMRO-planobjecten met geometrie gevonden\n{warnings}"));
+                assert_eq!(result.unwrap_err(), format!("{}\n{warnings}", tr("Geen IMRO-planobjecten met geometrie gevonden", "No IMRO plan objects with geometry found")));
             }
         }
     }

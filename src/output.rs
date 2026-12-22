@@ -313,7 +313,7 @@ mod anchored {
     }
 
     fn taken(name: &OsStr) -> std::io::Error {
-        std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{}: bestaat al", name.to_string_lossy()))
+        std::io::Error::new(std::io::ErrorKind::AlreadyExists, crate::lang::tr_format!("{}: bestaat al", "{}: exists already", name.to_string_lossy()))
     }
 
     fn same_folder(a: &OwnedFd, b: &OwnedFd) -> std::io::Result<bool> {

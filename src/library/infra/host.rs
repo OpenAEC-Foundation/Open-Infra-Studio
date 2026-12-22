@@ -691,7 +691,7 @@ pub fn place(p: Placement) -> Result<serde_json::Value, String> {
     let doc = bridge::snapshot()?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
-        return Err("instantie-ID bestaat al".into());
+        return Err(crate::lang::tr("instantie-ID bestaat al", "instance ID exists already").into());
     }
     network.placements.push(p.clone());
     let solved = connect::resolve_component(&network.placements, &p.instance)?;

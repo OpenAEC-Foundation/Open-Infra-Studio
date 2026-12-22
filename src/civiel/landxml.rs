@@ -142,7 +142,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         });
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(format!("LandXML: CgPoint {} overgeslagen: {error}", p.attribute("name").or(p.attribute("pntRef")).unwrap_or("zonder naam"))); }
+        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: CgPoint {} overgeslagen: {error}", "LandXML: CgPoint {} skipped: {error}", p.attribute("name").or(p.attribute("pntRef")).unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     for surf in root.descendants().filter(|n| n.is_element() && local(n) == "Surface") {
         let Some(def) = child(surf, "Definition") else { continue };
@@ -181,7 +181,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         }
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(format!("LandXML: Surface {} overgeslagen: {error}", surf.attribute("name").unwrap_or("zonder naam"))); }
+        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: Surface {} overgeslagen: {error}", "LandXML: Surface {} skipped: {error}", surf.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     for al in root.descendants().filter(|n| n.is_element() && local(n) == "Alignment") {
         let Some(geom) = child(al, "CoordGeom") else { continue };
@@ -192,11 +192,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             if !matches!(local(&g), "Line" | "Curve" | "Spiral") { continue; }
             let start = en(child(g, "Start"), unit, &points)?;
             let end = en(child(g, "End"), unit, &points)?;
-            if start.is_none() || end.is_none() { return Err(format!("LandXML: {} zonder Start of End", local(&g))); }
+            if start.is_none() || end.is_none() { return Err(crate::lang::tr_format!("LandXML: {} zonder Start of End", "LandXML: {} without Start or End", local(&g))); }
             match (local(&g), start, end) {
                 ("Line", Some(a), Some(b)) => segs.push(Seg::Line { a, b }),
                 ("Curve", Some(a), Some(b)) => {
-                    let c = en(child(g, "Center"), unit, &points)?.ok_or("LandXML: Curve zonder Center")?;
+                    let c = en(child(g, "Center"), unit, &points)?.ok_or(crate::lang::tr("LandXML: Curve zonder Center", "LandXML: Curve without Center"))?;
                     let r = (a[0] - c[0]).hypot(a[1] - c[1]);
                     if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige boogstraal", "LandXML: invalid curve radius").into()); }
                     let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
@@ -248,7 +248,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         }
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(format!("LandXML: Alignment {} overgeslagen: {error}", al.attribute("name").unwrap_or("zonder naam"))); }
+        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: Alignment {} overgeslagen: {error}", "LandXML: Alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
         return Err(crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into());
@@ -284,7 +284,7 @@ fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, b
 pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super::levering::Choice, design: &[String], progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    progress("LandXML lezen…".into());
+    progress(crate::lang::tr("LandXML lezen…", "Reading LandXML…").into());
     let mut x = parse(&text)?;
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(n) = design.iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
@@ -327,7 +327,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             [p.e, p.n] = ctx.coordinates(Metric::from_metres([p.e, p.n]));
         }
         n_points = super::landmeten::draw_referenced(&ctx, &x.points, &file, &x.vertical, &mut out)?;
-        parts.push(format!("{} punten", x.points.len()));
+        parts.push(crate::lang::tr_format!("{} punten", "{} points", x.points.len()));
     }
     let mut surfaces: Vec<(String, String)> = Vec::new();
     let mut i = 0;
@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn sol_unreadable_landxml_returns_the_complete_original_error() {
         let text = "<LandXML><CgPoints><CgPoint name=\"bad\">bad</CgPoint></CgPoints></LandXML>";
-        assert_eq!(parse(text).unwrap_err(), "geen punten, oppervlakken of assen in dit LandXML-bestand");
+        assert_eq!(parse(text).unwrap_err(), crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file"));
     }
 
     #[test]
@@ -912,7 +912,7 @@ mod tests {
             let data = parse(&text).unwrap();
             assert_eq!((data.points.len(), data.surfaces.len(), data.alignments.len()), expected);
             assert_eq!(data.warnings.len(), 1);
-            assert!(data.warnings[0].contains("overgeslagen"));
+            assert!(data.warnings[0].contains(crate::lang::tr("overgeslagen", "skipped")));
         }
     }
 

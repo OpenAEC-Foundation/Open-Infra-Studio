@@ -1467,7 +1467,7 @@ mod tests {
         assert_eq!(f.attrs.get(&Attr::PlusFysiek).map(String::as_str), Some("asfalt"));
         assert!(f.lokaal_id.starts_with("G0505.") && f.lokaal_id.len() == 38, "{}", f.lokaal_id);
         assert!(f.source.contains("overlap"), "{}", f.source);
-        assert!(m.issues.iter().any(|i| i.severity == Severity::Waarschuwing && i.message.contains("overlapt het bestaande")), "{:?}", m.issues);
+        assert!(m.issues.iter().any(|i| i.severity == Severity::Waarschuwing && i.message.contains(crate::lang::tr("overlapt het bestaande", "overlaps the existing"))), "{:?}", m.issues);
     }
 
     #[test]
@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(m.features.len(), 1);
         assert!(m.features[0].plan);
         assert_eq!(m.features[0].attrs.get(&Attr::Functie).map(String::as_str), Some("fietspad"));
-        assert!(m.issues.iter().any(|i| i.severity == Severity::Fout && i.message.contains("Niet eenduidig")), "{:?}", m.issues);
+        assert!(m.issues.iter().any(|i| i.severity == Severity::Fout && i.message.contains(crate::lang::tr("Niet eenduidig", "Ambiguous"))), "{:?}", m.issues);
     }
 
     #[test]
@@ -1570,7 +1570,7 @@ mod tests {
         o.bronhouder = "G0505".into();
         let m = build(&doc, &s, &o);
         assert_eq!(m.features.len(), 1, "{:?}", m.issues);
-        let outside: Vec<&Issue> = m.issues.iter().filter(|i| i.message.contains("buiten het projectgebied")).collect();
+        let outside: Vec<&Issue> = m.issues.iter().filter(|i| i.message.contains(crate::lang::tr("buiten het projectgebied", "outside the project area"))).collect();
         assert_eq!(outside.len(), 1, "{:?}", m.issues);
         assert_eq!(outside[0].handles, [far], "the legend sample is no detail beside the plan: {:?}", m.issues);
     }

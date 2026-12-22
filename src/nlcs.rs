@@ -296,7 +296,7 @@ pub fn linetype_description(name: &str) -> String {
     });
     match (neutral, linetype_is_complex(name)) {
         (true, _) => name.to_string(),
-        (false, true) => format!("NLCS {name} (vereenvoudigd, zonder symbolen)"),
+        (false, true) => crate::lang::tr_format!("NLCS {name} (vereenvoudigd, zonder symbolen)", "NLCS {name} (simplified, without symbols)"),
         (false, false) => format!("NLCS {name}"),
     }
 }
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!((l.status, l.discipline.as_str(), l.group.as_str(), l.object.as_str(), l.element.as_str()), (Status::B, "XX", "VH", "GESLOTENVERHARDING_ASFALT", "G"));
         assert_eq!(parse_layer("N-WA-GW-WATERGANG-WERK-A").unwrap().object, "WATERGANG-WERK");
         assert!(parse_layer("0").is_err());
-        assert!(parse_layer("X-XX-VH-WEG-G").unwrap_err().contains("tekenstatus"));
+        assert!(parse_layer("X-XX-VH-WEG-G").unwrap_err().contains(crate::lang::tr("tekenstatus", "drawing status")));
         assert!(parse_layer("B-QQ-VH-WEG-G").unwrap_err().contains("discipline"));
         let obj = object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap();
         assert!(element_allowed(obj, "G") && element_allowed(obj, "T") && !element_allowed(obj, "Q"));

@@ -245,7 +245,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
-    progress(format!("{} lezen…", path.display()));
+    progress(crate::lang::tr_format!("{} lezen…", "Reading {}…", path.display()));
     let raster = read(path, chosen)?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -487,7 +487,7 @@ mod tests {
         let side = 1u64 << (usize::BITS / 2);
         let text = ASC.replace("ncols 3", &format!("ncols {side}")).replace("nrows 2", &format!("nrows {side}"));
         let error = read_asc(&text).unwrap_err();
-        assert!(error.contains("rasterafmetingen zijn te groot"), "{error}");
+        assert!(error.contains(crate::lang::tr("rasterafmetingen zijn te groot", "the grid is too large")), "{error}");
     }
 
     #[test]
@@ -495,7 +495,7 @@ mod tests {
         let cells = isize::MAX as u64 / std::mem::size_of::<f32>() as u64 + 1;
         let text = ASC.replace("ncols 3", &format!("ncols {cells}")).replace("nrows 2", "nrows 1");
         let error = read_asc(&text).unwrap_err();
-        assert!(error.contains("rasterafmetingen zijn te groot"), "{error}");
+        assert!(error.contains(crate::lang::tr("rasterafmetingen zijn te groot", "the grid is too large")), "{error}");
     }
 
     #[test]
