@@ -15,8 +15,10 @@ use crate::geoimport;
 use crate::georest::{self, Frame, REST};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
+use crate::gis::vector::AreaId;
 use crate::identity;
 use crate::lang::tr;
+use crate::object_data::Part;
 use crate::profielkader::{self, Bounds, Frames};
 use crate::things::shape::Ring;
 
@@ -589,7 +591,7 @@ fn plane(e: &EntityType) -> Vector3 {
     }
 }
 
-fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
+pub(crate) fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     let drawn = geometry_in_plane(e, units_per_metre)?;
     let normal = plane(e);
     if normal == Vector3::UNIT_Z {
@@ -803,7 +805,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             for (k, v) in data {
                 props.entry(k).or_insert(v);
             }
-            rings.push((c.handle, identity::ring_of(e)));
+            rings.push((c.handle, AreaRing::of(e)));
             out.push(GeoFeature { geom, props });
             continue;
         }
@@ -829,7 +831,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             extra.insert("attributen".into(), serde_json::Value::Object(apart));
         }
         extras.push((e, extra));
-        rings.push((c.handle, identity::ring_of(e)));
+        rings.push((c.handle, AreaRing::of(e)));
         out.push(GeoFeature { geom, props });
     }
     if opt.round_trip {
@@ -865,8 +867,35 @@ fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json:
     });
 }
 
-fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<Ring>)], keep_own_data: bool) -> Vec<GeoFeature> {
-    if !rings.iter().any(|r| matches!(r.1, Some(Ring::Hole(_)))) {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Owner {
+    Object(Option<uuid::Uuid>),
+    Area(AreaId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AreaRing {
+    owner: Owner,
+    is_hole: bool,
+}
+
+impl AreaRing {
+    fn of(e: &EntityType) -> Option<AreaRing> {
+        match Part::of(e) {
+            Some(Part::Outline(area)) => Some(AreaRing { owner: Owner::Area(area), is_hole: false }),
+            Some(Part::Hole(area)) => Some(AreaRing { owner: Owner::Area(area), is_hole: true }),
+            _ => identity::ring_of(e).map(|ring| AreaRing { owner: Owner::Object(identity::stored_id(e)), is_hole: matches!(ring, Ring::Hole(_)) }),
+        }
+    }
+}
+
+fn lies_within(hole: &[[f64; 2]], outline: &[[f64; 2]]) -> bool {
+    let inside = |side: &&[[f64; 2]]| crate::gis::vector::point_in_ring([(side[0][0] + side[1][0]) / 2.0, (side[0][1] + side[1][1]) / 2.0], outline);
+    hole.windows(2).filter(inside).count() * 2 >= hole.len()
+}
+
+fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<AreaRing>)], keep_own_data: bool) -> Vec<GeoFeature> {
+    if !rings.iter().any(|r| r.1.is_some_and(|r| r.is_hole)) {
         return feats;
     }
     let ids = identity::Identities::read(doc, uuid::Uuid::nil());
@@ -876,21 +905,27 @@ fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Optio
     };
     let area = |r: &[[f64; 2]]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
     let identity = |i: usize| ids.get(rings[i].0);
-    let original = |i: usize| doc.get_entity(rings[i].0).and_then(identity::stored_id);
-    let mut outers: std::collections::HashMap<Option<uuid::Uuid>, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
-    for (i, _) in rings.iter().enumerate().filter(|(_, r)| r.1 == Some(Ring::Outer)) {
-        outers.entry(original(i)).or_default().extend(ring(i).map(|r| (i, r)));
+    let mut outers: std::collections::HashMap<Owner, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
+    let mut loose: Vec<(usize, Owner)> = Vec::new();
+    for (i, placed) in rings.iter().enumerate().filter_map(|(i, r)| Some((i, r.1?))) {
+        match placed.is_hole {
+            true => loose.push((i, placed.owner)),
+            false => outers.entry(placed.owner).or_default().extend(ring(i).map(|r| (i, r))),
+        }
     }
     let mut holes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut loose: Vec<usize> = (0..rings.len()).filter(|i| matches!(rings[*i].1, Some(Ring::Hole(_)))).collect();
     for in_the_same_copy in [true, false] {
-        loose.retain(|&i| {
-            let Some(hole) = ring(i) else { return true };
+        loose.retain(|&(i, owner)| {
+            let (Some(hole), Some(outers)) = (ring(i), outers.get(&owner)) else { return true };
+            let already_held = |held: usize| match owner {
+                Owner::Object(_) => identity(held).part == identity(i).part,
+                Owner::Area(_) => ring(held).as_ref() == Some(&hole),
+            };
             let fits = |outer: usize| match in_the_same_copy {
                 true => identity(outer).object == identity(i).object,
-                false => !holes.get(&outer).into_iter().flatten().any(|held| identity(*held).part == identity(i).part),
+                false => !holes.get(&outer).into_iter().flatten().any(|held| already_held(*held)),
             };
-            let around = outers.get(&original(i)).into_iter().flatten().filter(|(outer, o)| fits(*outer) && hole.iter().all(|p| crate::gis::vector::point_in_ring(*p, o)));
+            let around = outers.iter().filter(|(outer, o)| fits(*outer) && lies_within(&hole, o));
             let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) else { return true };
             holes.entry(*outer).or_default().push(i);
             false

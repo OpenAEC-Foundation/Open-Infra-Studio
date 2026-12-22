@@ -506,10 +506,17 @@ impl Outline {
 
 type Outlines = HashMap<Vec<i64>, Outline>;
 
-fn gather(outlines: &mut Outlines, handle: Handle, ring: Ring, f: f64) {
+fn gather(outlines: &mut Outlines, handle: Handle, ring: Ring, area: f64, f: f64) {
     let extent = ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (p, _)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let area = ring_measure(&ring, true).1;
     outlines.entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(handle);
+}
+
+fn marked_ring(e: &EntityType) -> Option<Ring> {
+    let drawn_otherwise = || match crate::geoexport::geometry(e, 1.0)? {
+        crate::geoexport::Geom::Polygon(mut rings) if rings.len() == 1 => Some(rings.remove(0).into_iter().map(|p| ([p[0], p[1]], 0.0)).collect()),
+        _ => None,
+    };
+    closed_ring(e).or_else(drawn_otherwise).filter(|r| r.len() > 2)
 }
 
 fn hash_of_data(e: &EntityType) -> u64 {
@@ -522,23 +529,29 @@ fn hash_of_data(e: &EntityType) -> u64 {
 }
 
 fn take_off_marked_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
-    let mut objects: HashMap<(&str, AreaId), (Outlines, Outlines)> = HashMap::new();
+    let mut outlines: HashMap<(&str, AreaId), Outlines> = HashMap::new();
+    let mut holes: HashMap<(&str, AreaId), Outlines> = HashMap::new();
     for e in entities {
-        let (is_hole, area) = match Part::of(e) {
-            Some(Part::Outline(area)) => (false, area),
-            Some(Part::Hole(area)) => (true, area),
+        let (rings, area) = match Part::of(e) {
+            Some(Part::Outline(area)) => (&mut outlines, area),
+            Some(Part::Hole(area)) => (&mut holes, area),
             _ => continue,
         };
-        let Some(ring) = closed_ring(e).filter(|r| r.len() > 2) else { continue };
-        let (outlines, holes) = objects.entry((&e.common().layer, area)).or_default();
-        gather(if is_hole { holes } else { outlines }, e.common().handle, ring, f);
+        let Some(ring) = marked_ring(e) else { continue };
+        gather(rings.entry((&e.common().layer, area)).or_default(), e.common().handle, ring, measure(e).1, f);
     }
+    let mut on_layer: HashMap<&str, Vec<(AreaId, Outline)>> = HashMap::new();
+    for ((layer, area), outlines) in outlines {
+        on_layer.entry(layer).or_default().extend(outlines.into_values().map(|o| (area, o)));
+    }
+    on_layer.values_mut().for_each(|outlines| outlines.sort_by(|a, b| a.1.area.total_cmp(&b.1.area)));
     let filled: HashSet<Handle> = found.net.keys().copied().collect();
-    for (outlines, holes) in objects.into_values().filter(|(_, holes)| !holes.is_empty()) {
-        let mut outlines: Vec<Outline> = outlines.into_values().collect();
-        outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
+    for ((layer, area), holes) in holes {
+        let on_layer = on_layer.get(layer).map(Vec::as_slice).unwrap_or_default();
+        let own: Vec<&Outline> = on_layer.iter().filter(|(of, _)| *of == area).map(|(_, o)| o).collect();
         for hole in holes.into_values() {
-            let around = if outlines.len() == 1 { outlines.first() } else { outlines.iter().find(|o| o.holds(&hole)) };
+            let by_mark = if let [only] = own[..] { Some(only) } else { own.iter().copied().find(|o| o.holds(&hole)) };
+            let around = by_mark.or_else(|| on_layer.iter().map(|(_, o)| o).find(|o| o.holds(&hole)));
             if let Some(outline) = around.filter(|o| !o.handles.iter().any(|h| filled.contains(h))) {
                 *found.net.entry(outline.handles[0]).or_insert(outline.area) -= hole.area;
             }
@@ -559,7 +572,8 @@ fn take_off_holes_of_older_imports<'a>(entities: impl Iterator<Item = &'a Entity
         if fields.is_empty() {
             continue;
         }
-        gather(objects.entry((c.layer.clone(), fields)).or_default(), c.handle, ring, f);
+        let area = ring_measure(&ring, true).1;
+        gather(objects.entry((c.layer.clone(), fields)).or_default(), c.handle, ring, area, f);
     }
     for outlines in objects.into_values().filter(|o| o.len() > 1) {
         let mut outlines: Vec<Outline> = outlines.into_values().collect();

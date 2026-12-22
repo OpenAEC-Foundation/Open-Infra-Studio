@@ -590,6 +590,9 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let mut outer = None;
     for (nth, feat) in rings {
         let feat = feat.as_ref();
+        if let Some((0, _)) = nth {
+            outer = None;
+        }
         let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
         let b = Builder { site, f, site_unit, shape_unit, shift: &shift, back: &back, exact, from: x.frame.as_ref(), version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
         match b.placed(block) {
@@ -609,13 +612,17 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 if let Some(moved) = moved {
                     e.as_entity_mut().apply_transform(&moved);
                 }
-                match nth {
-                    Some((0, area)) => {
-                        outer = Some(identity::join_ring(&mut e, None, 0));
+                match (nth, outer) {
+                    (Some((0, new)), _) => {
+                        let area = match Part::of(&e) {
+                            Some(Part::Outline(kept)) => kept,
+                            _ => new,
+                        };
                         Part::Outline(area).mark(&mut e);
+                        outer = Some((identity::join_ring(&mut e, None, 0), area));
                     }
-                    Some((n, area)) if outer.is_some() => {
-                        identity::join_ring(&mut e, outer, n);
+                    (Some((n, _)), Some((of, area))) => {
+                        identity::join_ring(&mut e, Some(of), n);
                         Part::Hole(area).mark(&mut e);
                     }
                     _ => {}
