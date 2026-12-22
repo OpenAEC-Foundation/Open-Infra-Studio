@@ -37,6 +37,7 @@ use ocs_plugin_api::host::codec::{EntityType, Vector3};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::NlcsOptions;
+use crate::lang::{tr, tr_format, DecimalMark};
 use crate::bridge;
 use crate::gis::terrain::{Model, Source};
 use crate::gis::crs::{self, XY};
@@ -126,7 +127,7 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(opt: &CivielOptions) -> Result<Ctx, String> {
-        let t = bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
+        let t = bridge::target().ok_or(tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing is active — click a button on the GIS tab in Open CAD Studio"))?;
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
     }
 
@@ -241,6 +242,15 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
             }
         }
     }
+    if bridge::view().is_none() {
+        for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
+            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
+                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                    bridge::adopt(&mut out, e);
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -328,7 +338,11 @@ impl Out {
 
     fn into_entities(self) -> Vec<EntityType> {
         self.layers.into_iter().flat_map(|(spec, entities)| {
-            bridge::ensure_nlcs_layer(&spec);
+            if spec.object_id != 0 {
+                bridge::ensure_nlcs_layer(&spec);
+            } else {
+                bridge::ensure_styled_layer(&spec);
+            }
             entities
         }).collect()
     }
@@ -351,7 +365,7 @@ pub fn station(m: f64) -> String {
     let m = m.abs();
     let km = (m / 1000.0).floor();
     let rest = m - km * 1000.0;
-    let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).replace('.', ",") };
+    let rest_s = if (rest - rest.round()).abs() < 0.005 { format!("{:03.0}", rest.round()) } else { format!("{:06.2}", rest).with_decimal_mark() };
     let (km, rest_s) = if rest_s.starts_with("1000") { (km + 1.0, "000".to_string()) } else { (km, rest_s) };
     format!("{}{}+{}", if neg { "-" } else { "" }, km, rest_s)
 }
@@ -561,7 +575,7 @@ impl Hoogtebron {
         const BEFORE_FORMS: [&str; 2] = ["AHN4 maaiveld (DTM)", "Terrain Tiles (SRTM/NASA, USGS 3DEP)"];
         let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
         let grid = BEFORE_FORMS.into_iter().any(|label| {
-            bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ")).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
+            bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ").or_else(|| r.strip_prefix(" every "))).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
         });
         let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
             [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
@@ -724,15 +738,16 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
-    Ok(format!(
+    Ok(tr_format!(
         "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
         axes.len(),
         frames.len(),
         designs.len(),
         corridors.len(),
         points,
-        if existing.is_some() { "ja" } else { "nee" },
-        if design.is_some() { "ja" } else { "nee" }
+        if existing.is_some() { tr("ja", "yes") } else { tr("nee", "no") },
+        if design.is_some() { tr("ja", "yes") } else { tr("nee", "no") }
     ))
 }
 
@@ -741,10 +756,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stations_read_the_dutch_way() {
+    fn stations_are_kilometres_and_metres() {
         assert_eq!(station(0.0), "0+000");
         assert_eq!(station(120.0), "0+120");
-        assert_eq!(station(1045.5), "1+045,50");
+        assert_eq!(station(1045.5), tr("1+045,50", "1+045.50"));
         assert_eq!(station(999.999), "1+000");
         assert_eq!(station(-20.0), "-0+020");
         assert_eq!(nice_step(0.3), 0.5);

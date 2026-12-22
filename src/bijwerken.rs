@@ -136,7 +136,7 @@ fn update_drawing(
                 }
                 Some(d) => {
                     let old_fp = fingerprint(d.points.iter().copied(), f);
-                    let fp = |lines: &[(Vec<[f64; 2]>, bool)]| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
+                    let fp = |lines: &vector::Drawn| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
                     let unchanged = || fp(&lines) == old_fp || fp(&vector::feature_to_drawing_by_ring(site, feat, &*to_site, f, opt.clip).0) == old_fp;
                     let label_erased = || d.texts.len() < labels[id] && bgt::label(collection, feat).is_some_and(|(text, _)| !d.texts.contains(&text));
                     if bgt::is_label(collection) && label_erased() {
