@@ -3598,10 +3598,10 @@ impl App {
                     ui.end_row();
                 });
             });
-            if let Some(note) = q.duplicates_note() {
+            if let Some(note) = q.notes() {
                 ui.horizontal(|ui| {
                     ui.colored_label(WARN, format!("⚠ {note}."));
-                    if ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
+                    if !q.duplicates.is_empty() && ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
                         let copies: Vec<_> = q.duplicates.iter().map(|d| d.2).collect();
                         bridge::spawn_command(move || {
                             if let Err(e) = crate::bridge::select(&copies) {
@@ -3611,7 +3611,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Oppervlakte: gesloten polylijnen (met bogen), cirkels, ellipsen en arceringen (met eilanden). Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Area covers closed polylines (including arcs), circles, ellipses and hatches (including islands). Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Oppervlakte: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Area covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 

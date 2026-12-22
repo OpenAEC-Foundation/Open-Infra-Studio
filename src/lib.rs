@@ -556,7 +556,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                         let (v, u) = r.main();
                         format!("{} ({}) {v:.1} {u}", r.object_label(), hoeveelheden::status_label(&r.status))
                     }).collect();
-                    let note = q.duplicates_note().map(|n| format!(" — {n}")).unwrap_or_default();
+                    let note = q.notes().map(|n| format!(" — {n}")).unwrap_or_default();
                     Ok(format!("Hoeveelheden van {} elementen in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {

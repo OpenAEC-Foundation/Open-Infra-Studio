@@ -170,6 +170,7 @@ impl Args {
             let f = || num(v).map_err(|e| format!("{k}: {e}"));
             match k {
                 "ID" => {}
+                k if own.contains(&k) => {}
                 "SCHAAL" => o.nlcs.scale = f()?.max(1.0),
                 "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or("STATUS: B, N, T of V")?,
                 "FORMAAT" => {
@@ -203,7 +204,6 @@ impl Args {
                 "PEIL" => o.level = f()?,
                 "SJABLOON" => o.assembly = v.to_ascii_lowercase(),
                 "FREQUENTIE" => o.corridor_every = f()?.max(0.5),
-                k if own.contains(&k) => {}
                 k => {
                     let mut known: Vec<&str> = own.to_vec();
                     known.extend(SETTINGS.iter().map(|(k, _)| *k));

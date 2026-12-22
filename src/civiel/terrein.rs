@@ -73,6 +73,12 @@ fn area2(a: P3, b: P3, c: P3) -> f64 {
 }
 
 impl Tin {
+    pub(crate) fn of_mesh(m: &ocs_plugin_api::host::codec::entities::Mesh) -> Tin {
+        let corners = mesh_triangles(m);
+        let triangles = (0..corners.len()).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
+        Tin::assemble(corners.into_iter().flatten().collect(), triangles)
+    }
+
     fn assemble(points: Vec<P3>, mut triangles: Vec<[usize; 3]>) -> Tin {
         for t in triangles.iter_mut() {
             if area2(points[t[0]], points[t[1]], points[t[2]]) < 0.0 {
