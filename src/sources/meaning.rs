@@ -115,6 +115,15 @@ pub fn text(raw: &Json) -> Option<String> {
     }
 }
 
+pub fn whole_numbers_undotted(id: &str) -> String {
+    let undotted = |part: &str| part.strip_suffix(".0").filter(|whole| !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit())).unwrap_or(part).to_owned();
+    id.split('/').map(undotted).collect::<Vec<_>>().join("/")
+}
+
+pub fn id(raw: &Json) -> Option<String> {
+    text(raw).map(|id| whole_numbers_undotted(&id))
+}
+
 pub(crate) fn number(raw: &Json) -> Option<f64> {
     match raw {
         Json::Number(n) => n.as_f64(),
@@ -523,7 +532,7 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
-    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| text(&get(field))).collect();
+    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| id(&get(field))).collect();
     if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
         return None;
     }
@@ -616,7 +625,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     let mut relations = BTreeMap::new();
     for (role, relation) in meaning.relations.iter().filter(|(role, _)| !unproven.contains(&format!("relations.{role}")) && (start.is_some() || kind.role_end(role).is_none())) {
         let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).as_deref() == Some(value.as_str())));
-        if let Some(target) = text(reader.get(relation.field())).filter(|_| applies) {
+        if let Some(target) = id(reader.get(relation.field())).filter(|_| applies) {
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
@@ -718,7 +727,8 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     for expected in check.expect.values.iter().filter(|e| e.property != POSITION) {
         let layer = expected.layer.clone().unwrap_or_else(|| form.layers[0].name.clone());
         let at = |what: String| format!("{layer} · {} · {} · {what}", expected.id, expected.property);
-        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_deref() == Some(expected.id.as_str()))) else {
+        let wanted = whole_numbers_undotted(&expected.id);
+        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_ref() == Some(&wanted))) else {
             failures.push(at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into()));
             continue;
         };

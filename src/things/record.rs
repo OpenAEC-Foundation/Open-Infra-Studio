@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::lang::tr;
+use crate::sources::meaning::whole_numbers_undotted;
 
 pub const APP: &str = "OPENINFRA_THING";
 pub const MARK: &str = "OIT1";
@@ -388,7 +389,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                 let value = string(get(&mut i)?)?;
                 let o = record.origin.as_mut().ok_or_else(|| format!("{key} before o"))?;
                 match key {
-                    "i" => o.source = Some(value),
+                    "i" => o.source = Some(whole_numbers_undotted(&value)),
                     "v" => o.version = Some(value),
                     _ => o.quality = Some(value),
                 }
@@ -406,7 +407,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
             role if role.starts_with('@') => {
                 let target = match get(&mut i)? {
                     XDataValue::BinaryData(b) => Target::Thing(Uuid::from_slice(b).map_err(|e| e.to_string())?),
-                    XDataValue::String(s) => Target::Source(s.clone()),
+                    XDataValue::String(s) => Target::Source(whole_numbers_undotted(s)),
                     other => return Err(format!("relation {other:?}")),
                 };
                 record.relations.push((role[1..].to_string(), target));

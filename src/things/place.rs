@@ -173,7 +173,7 @@ pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Resu
 }
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
-    thing.identifier.clone().or_else(|| meaning::text(&feature["id"]))
+    thing.identifier.clone().or_else(|| meaning::id(&feature["id"]))
 }
 
 fn content(text: &str) -> u64 {

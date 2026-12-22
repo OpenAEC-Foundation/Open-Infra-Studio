@@ -166,7 +166,8 @@ pub fn read_row(entries: &[XRecordEntry]) -> Result<Vec<(Option<String>, String)
     text.lines()
         .map(|l| {
             let (source, properties) = l.split_once('\t').ok_or("row line without tab")?;
-            Ok((serde_json::from_str::<Option<String>>(source).map_err(|e| e.to_string())?, properties.to_string()))
+            let source = serde_json::from_str::<Option<String>>(source).map_err(|e| e.to_string())?;
+            Ok((source.map(|id| crate::sources::meaning::whole_numbers_undotted(&id)), properties.to_string()))
         })
         .collect()
 }
