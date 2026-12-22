@@ -11,6 +11,7 @@ use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shap
 use crate::things::originals;
 use crate::things::record::{self, Cell, Layer, Read, Reason, Record, Status, Value};
 use crate::things::shape::Ring;
+use super::quantity::Rule;
 use crate::things::copies;
 use crate::things::store::{self, Store};
 
@@ -98,6 +99,7 @@ pub struct Element {
     pub pset: String,
     pub values: Vec<Property>,
     pub source: Vec<Property>,
+    pub quantities: Vec<Property>,
     pub in_datum: bool,
 }
 
@@ -113,6 +115,7 @@ pub struct Context<'a> {
     pub to_map: &'a dyn Fn(f64, f64) -> [f64; 2],
     pub datum: Option<Datum>,
     pub language: &'a str,
+    pub unit_factor: f64,
     pub deliveries: &'a BTreeMap<Uuid, Delivery>,
     pub ground: Option<&'a Ground>,
     pub said: &'a BTreeMap<Uuid, BTreeMap<String, String>>,
@@ -334,6 +337,22 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
 pub fn spot(thing: &Thing) -> Option<[f64; 2]> {
     let here = |x: f64, y: f64| [x, y];
     centre(&thing.shapes, &here).or_else(|| paths(&thing.shapes, &here).into_iter().flatten().next())
+}
+
+fn quantities(kind: &Kind, shapes: &[&EntityType], unit_factor: f64) -> Vec<Property> {
+    let parts: Vec<_> = shapes.iter().map(|e| (crate::identity::part_of(e).map_or(0, |p| p.1), crate::identity::ring_of(e), *e)).collect();
+    let (length, area) = super::amounts(&parts);
+    super::quantity::rules(kind)
+        .into_iter()
+        .filter_map(|rule| {
+            let (name, value) = match rule {
+                Rule::Length => ("Length", Measure::Length(length / unit_factor)),
+                Rule::Area => ("NetArea", Measure::Area(area / unit_factor / unit_factor)),
+                Rule::Count => return None,
+            };
+            Some(Property { name: name.into(), value: Some(value), note: String::new() })
+        })
+        .collect()
 }
 
 pub struct Missing {
@@ -734,6 +753,7 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
         body,
         pset: pset_name(kind),
         values,
+        quantities: quantities(kind, &thing.shapes, cx.unit_factor),
         source: source(r, kind, cx, foot, standing.is_some()),
         standing,
         in_datum: lies || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(levels.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),

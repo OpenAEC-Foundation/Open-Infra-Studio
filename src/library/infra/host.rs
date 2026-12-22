@@ -387,7 +387,7 @@ fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
         json.get(key)?;
     }
     let mut placement = serde_json::from_value::<Placement>(json).ok()?;
-    if placement.instance != *instance || placement.item != item.id || placement.path.len() > 4096 {
+    if placement.instance != *instance || placement.item != item.id || placement.path.len() > super::geometry::MOST_POINTS {
         return None;
     }
     item.validate(&placement).ok()?;
