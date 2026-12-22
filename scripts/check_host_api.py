@@ -113,7 +113,7 @@ def newest_release():
 
 def check_version(root, newest, newest_pin):
     version, pin = version_and_pin((root / 'Cargo.toml').read_text())
-    if numbers(version) < numbers(newest) or (version == newest and pin != newest_pin):
+    if pin != newest_pin and numbers(version) <= numbers(newest):
         raise ValueError(f'Cargo.toml: v{newest} is already released, so {version} cannot be the release for this host. '
                          'Run scripts/version.sh and put the number it prints in README.md and RELEASE_NOTES.md')
 
