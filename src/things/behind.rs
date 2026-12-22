@@ -94,13 +94,13 @@ pub fn followed(views: &[views::Stored]) -> impl Iterator<Item = &views::Stored>
     views.iter().filter(|v| !v.frozen && [views::section::WHAT, views::quantity::WHAT].contains(&v.what.as_str()))
 }
 
-pub fn sheets<'a>(views: &[views::Stored], shown: impl IntoIterator<Item = &'a views::Shown> + Clone, kinds: &'a Kinds) -> Result<Vec<Sheet>, String> {
+pub fn sheets<'a>(views: &[views::Stored], shown: impl IntoIterator<Item = &'a views::Shown> + Clone, kinds: &'a Kinds, ground: u64) -> Result<Vec<Sheet>, String> {
     followed(views).map(|view| {
         if view.what == views::section::WHAT {
-            let met = views::section::met(view, shown.clone(), kinds)?;
+            let met = views::section::met(view, shown.clone(), kinds, ground)?;
             return Ok(Sheet { view: view.id, facts: met.facts, things: met.things });
         }
-        Ok(Sheet { view: view.id, facts: views::quantity::facts_now(view, shown.clone(), kinds)?, things: Vec::new() })
+        Ok(Sheet { view: view.id, facts: views::quantity::facts_now(view, shown.clone(), kinds, ground)?, things: Vec::new() })
     }).collect()
 }
 

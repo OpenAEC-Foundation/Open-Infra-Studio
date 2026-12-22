@@ -716,7 +716,7 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
         let labels = looking.as_ref().map(|setup| s.spawn(move || (if setup.frozen { BTreeSet::new() } else { behind::labels(all()) }, behind::stated(all()))));
         let counted = (wanted || sheets.is_some()).then(|| s.spawn(bridge::carried(move || {
             let count = Count::of(all());
-            let now = sheets.and_then(|setup| behind::sheets(&setup.views, count.shown.values(), &setup.kinds).ok());
+            let now = sheets.and_then(|setup| behind::sheets(&setup.views, count.shown.values(), &setup.kinds, super::ground::print(all())).ok());
             (count, now.unwrap_or_default())
         })));
         let mut index = Index::default();
@@ -1236,7 +1236,7 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
     let ground = terrain.as_ref().filter(|_| sections).map(views::ground).transpose()?.flatten();
     let tables = active.clone().any(|v| v.what == views::quantity::WHAT) || TABS.lock().unwrap().get(&tab).is_some_and(|t| t.count.is_some());
     let count = tables.then(|| counted(tab, due, drawn, fresh)).transpose()?.map(|count| {
-        let marked = terrain.as_ref().filter(|_| levels).map_or_else(HashSet::new, |doc| levels_marked(&count, &setup.kinds, doc));
+        let marked = terrain.as_ref().filter(|_| levels).map_or_else(views::Levels::default, |doc| levels_marked(&count, &setup.kinds, doc));
         (count, marked)
     });
     let all = (sections && matches!(cause, Redraw::Terrain)).then(|| section_things(tab, None, due, drawn, fresh)).transpose()?;
@@ -1270,13 +1270,14 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
     Ok(Some(out))
 }
 
-fn levels_marked(count: &Count, kinds: &Kinds, terrain: &CadDocument) -> HashSet<Uuid> {
+fn levels_marked(count: &Count, kinds: &Kinds, terrain: &CadDocument) -> views::Levels {
+    let ground = super::ground::print(terrain.entities());
     if !count.shown.values().any(|s| kinds.get(&s.record.kind).is_some_and(|k| k.kind == super::levels::CHAMBER)) {
-        return HashSet::new();
+        return views::Levels { marked: HashSet::new(), ground };
     }
     let shown: Vec<views::Shown> = count.shown.values().cloned().collect();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    super::levels::conflicts(terrain, &shown, kinds, unit_factor).into_keys().collect()
+    views::Levels { marked: super::levels::conflicts(terrain, &shown, kinds, unit_factor).into_keys().collect(), ground }
 }
 
 fn counted(tab: u64, due: &BTreeSet<Uuid>, drawn: &HashMap<Handle, EntityType>, fresh: &[EntityType]) -> Result<Arc<Count>, String> {

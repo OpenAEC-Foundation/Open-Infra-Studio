@@ -548,6 +548,12 @@ pub struct Drawn {
     pub things: Vec<Uuid>,
 }
 
+#[derive(Default)]
+pub struct Levels {
+    pub marked: HashSet<Uuid>,
+    pub ground: u64,
+}
+
 pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType {
     e.common_mut().extended_data.add_record(crate::identity::thing_view(thing, what, view));
     e
@@ -623,12 +629,12 @@ pub fn draw(view: &Stored, doc: &CadDocument, kinds: &Kinds) -> Result<Drawn, St
     }
 }
 
-fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> HashSet<Uuid> {
+fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> Levels {
     if !quantity::needs_levels(view, kinds) {
-        return HashSet::new();
+        return Levels::default();
     }
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect()
+    Levels { marked: crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect(), ground: crate::things::ground::print(doc.entities()) }
 }
 
 pub fn show(view: &Stored, fresh: Vec<EntityType>) -> Result<Json, String> {

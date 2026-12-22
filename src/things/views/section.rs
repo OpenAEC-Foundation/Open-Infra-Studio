@@ -780,7 +780,7 @@ fn cut_hits<'a>(spec: &Spec, line: &Cut, shown: impl IntoIterator<Item = &'a Sho
     hits(line, shown, kinds, unit, &wanted, &|_, _| spec.width / 2.0)
 }
 
-fn facts(hits: &[Hit]) -> u64 {
+fn facts(hits: &[Hit], ground: u64) -> u64 {
     let along = |spans: &[(f64, f64)]| spans.iter().map(|(from, to)| format!("{from:.3}-{to:.3}")).collect::<Vec<_>>().join(" ");
     super::facts(hits.iter().map(|Hit { shown, kind, reached, .. }| {
         let place = match (reached, &shown.geometry) {
@@ -790,7 +790,7 @@ fn facts(hits: &[Hit]) -> u64 {
             _ => String::new(),
         };
         format!("{} {} {} {place}", shown.id, kind.id(), shown.record.rev)
-    }))
+    })).wrapping_add(ground)
 }
 
 fn things(hits: &[Hit]) -> Vec<Uuid> {
@@ -802,10 +802,10 @@ pub(crate) struct Met {
     pub things: Vec<Uuid>,
 }
 
-pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds) -> Result<Met, String> {
+pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, ground: u64) -> Result<Met, String> {
     let spec = Spec::of(&view.spec)?;
     let hits = cut_hits(&spec, &Cut::new(&spec.line), shown, kinds, super::looks(spec.scale)?.unit_factor);
-    Ok(Met { facts: facts(&hits), things: things(&hits) })
+    Ok(Met { facts: facts(&hits, ground), things: things(&hits) })
 }
 
 fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<u32, usize> {
@@ -842,7 +842,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     let line = Cut::new(&spec.line);
     let u = looks.unit_factor;
     let hits = cut_hits(spec, &line, shown, kinds, u);
-    let facts = facts(&hits);
+    let facts = facts(&hits, ground.map_or(0, |g| g.print));
     let things = things(&hits);
     let datums = datums_of(hits.iter().map(|h| (h.shown, h.kind)));
     let datum = spec

@@ -7,7 +7,7 @@ use serde_json::{json, Value as Json};
 use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
-use super::{fixed, level, number, tag, Drawn, Looks, Sheet, Shown, Stored};
+use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::things::copies::FORM_PATH;
@@ -264,8 +264,8 @@ fn facts(rows: &[Row]) -> u64 {
     super::facts(rows.iter().map(|r| format!("{} {:?} {:?} {:.3}", r.kind, r.rule, r.keys, r.amount)))
 }
 
-pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds) -> Result<u64, String> {
-    Ok(prepare(view, shown, kinds, &HashSet::new(), false)?.0.facts)
+pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, ground: u64) -> Result<u64, String> {
+    Ok(prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, false)?.0.facts)
 }
 
 pub(crate) fn report(rows: &[Row], looks: &Looks) -> Json {
@@ -315,13 +315,16 @@ pub(crate) fn sources_credited() -> Vec<String> {
     out
 }
 
-pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, marked: &HashSet<Uuid>, details: bool) -> Result<(Rows, Looks), String> {
+pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, details: bool) -> Result<(Rows, Looks), String> {
     let scale = view.spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(500.0);
     let looks = super::looks(scale)?;
     let selected = wanted(view);
     let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, details);
     if !marked.is_empty() {
         rows.facts = grouped(shown, kinds, &selected, &looks, &HashSet::new(), false).facts;
+    }
+    if needs_levels(view, kinds) {
+        rows.facts = rows.facts.wrapping_add(*ground);
     }
     Ok((rows, looks))
 }
@@ -337,8 +340,8 @@ pub(crate) fn complete(view: &Stored, rows: &Rows, looks: &Looks) -> Drawn {
     drawn
 }
 
-pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, marked: &HashSet<Uuid>) -> Result<Drawn, String> {
-    let (rows, looks) = prepare(view, shown, kinds, marked, true)?;
+pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, levels: &Levels) -> Result<Drawn, String> {
+    let (rows, looks) = prepare(view, shown, kinds, levels, true)?;
     Ok(complete(view, &rows, &looks))
 }
 
