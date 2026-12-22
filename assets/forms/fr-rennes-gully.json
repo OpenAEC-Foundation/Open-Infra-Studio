@@ -1,0 +1,145 @@
+{
+  "attribution": "source : Avaloirs d'assainissement sur Rennes Métropole - Rennes Métropole (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west31",
+    "checked": "2026-12-22T20:31:34.289121187+01:00",
+    "digest": "12ad9631c1acb52f",
+    "expect": {
+      "values": [
+        {
+          "equals": "grated_inlet",
+          "id": "20615",
+          "property": "gully_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "1350889.753 7222915.266",
+          "id": "30825",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "34 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1350800,
+        7222800,
+        1351000,
+        7223000
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -1.97,
+      47.93,
+      -1.46,
+      48.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-rennes-gully",
+  "label": {
+    "en": "Gullies (Rennes)",
+    "nl": "Kolken (Rennes)"
+  },
+  "layers": [
+    {
+      "name": "res_humide:v_ass_avaloir_mat"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
+        "says": "Cette couche de points localise les avaloirs d'assainissement"
+      },
+      "identifier": {
+        "at": "field id_ass_avaloir",
+        "says": "id_ass_avaloir"
+      },
+      "kind": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
+        "says": "Cette couche de points localise les avaloirs d'assainissement"
+      },
+      "properties.gully_type": {
+        "at": "field type_avaloir",
+        "says": "Grille carrée"
+      },
+      "status": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
+        "says": "Cette couche de points localise les avaloirs d'assainissement"
+      }
+    },
+    "identifier": [
+      "id_ass_avaloir"
+    ],
+    "identity": "unknown",
+    "kind": "gully",
+    "position": null,
+    "properties": {
+      "gully_type": {
+        "from": "type_avaloir",
+        "map": {
+          "Avaloir simple": "kerb_inlet",
+          "Grille carrée": "grated_inlet",
+          "Grille rectangle": "grated_inlet",
+          "Grille-avaloir": "combined"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Gullies, Rennes Métropole",
+    "fr": "Avaloirs d'assainissement, Rennes Métropole"
+  },
+  "provider": "Rennes Métropole",
+  "request_crs": "EPSG:3948",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS"
+}

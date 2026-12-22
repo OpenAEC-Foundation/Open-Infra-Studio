@@ -2,9 +2,9 @@
   "attribution": "Intendencia de Montevideo",
   "axis_order": "auto",
   "check": {
-    "by": "checker-south",
-    "checked": "2026-12-22T11:48:17.498334331+01:00",
-    "digest": "93722ce466843f6d",
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T19:57:26.909888871+01:00",
+    "digest": "79e835a2d23d5ead",
     "expect": {
       "count": [
         60,
@@ -42,6 +42,9 @@
       "crs": "EPSG:32721"
     }
   },
+  "countries": [
+    "UY"
+  ],
   "coverage": {
     "box": [
       -56.4314,
@@ -54,6 +57,10 @@
   "filled_by": "agent-latam-africa",
   "form": 1,
   "id": "uy-montevideo-street-light",
+  "label": {
+    "en": "Street lights",
+    "nl": "Straatverlichting"
+  },
   "layers": [
     {
       "name": "mapstore-tematicas:ssmm_v_utap_luminaria"
@@ -113,11 +120,6 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Street lights",
-    "nl": "Straatverlichting"
-  },
-  "countries": ["UY"],
   "name": {
     "en": "Street lights, Montevideo",
     "es": "Alumbrado: luminarias, Montevideo"
@@ -135,10 +137,17 @@
     ],
     "automated": "unclear",
     "commercial": "unclear",
-    "copies": "unclear",
+    "copies": "yes",
+    "evidence": {
+      "copies": {
+        "at": "page https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f",
+        "says": "los datos no estarán sujetos a ninguna regulación de derechos de autor"
+      }
+    },
     "public_sample": "unclear",
     "read": [
-      "https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml"
+      "https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+      "https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f"
     ]
   },
   "url": "https://montevideo.gub.uy/app/geoserver/mapstore-tematicas/wfs?SERVICE=WFS"

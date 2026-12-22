@@ -163,8 +163,8 @@ pub struct OroxLeiding {
     pub breedte: f64,
     pub materiaal: String,
     pub lengte: f64,
-    pub bob_van: f64,
-    pub bob_naar: f64,
+    pub bob_van: Option<f64>,
+    pub bob_naar: Option<f64>,
     pub ontwerp: bool,
     pub geschat: [bool; 2],
 }
@@ -313,6 +313,11 @@ pub fn write_orox(o: &Orox) -> String {
         let line = st.aspect(of, "Lijn", gml_line(&l.punten));
         st.add(&ori, "Leidingorientatie", &[("gwsw:hasAspect", line), ("gwsw:hasPart", format!("{bgp} , {enp}"))]);
         for (end, class, level, manhole, geschat) in [(&bgp, "BeginpuntLeiding", l.bob_van, l.van, l.geschat[0]), (&enp, "EindpuntLeiding", l.bob_naar, l.naar, l.geschat[1])] {
+            let connection = ("gwsw:hasConnection", part(&o.putten[manhole].subject, "Putorientatie"));
+            let Some(level) = level else {
+                st.add(end, class, &[connection]);
+                continue;
+            };
             let bob = part(of, &format!("Bob{class}"));
             let mut pairs = vec![("gwsw:hasValue", format!("{level:.3}"))];
             let obtained = if l.ontwerp { Some("gwsw:Plan_Ontwerp") } else if geschat { Some("gwsw:Schatting") } else { None };
@@ -323,7 +328,7 @@ pub fn write_orox(o: &Orox) -> String {
                 pairs.push(("gwsw:hasAspect", how));
             }
             st.add(&bob, &format!("Bob{class}"), &pairs);
-            st.add(end, class, &[("gwsw:hasConnection", part(&o.putten[manhole].subject, "Putorientatie")), ("gwsw:hasAspect", bob)]);
+            st.add(end, class, &[connection, ("gwsw:hasAspect", bob)]);
         }
         t.push_str(&format!(
             "{} a gwsw:{} ;\n    rdfs:label {} ;\n    gwsw:isPartOf {} ;\n    gwsw:hasAspect {} .\n{}\n",
@@ -896,7 +901,7 @@ mod tests {
                 OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), breedte: 800.0, lengte: 800.0, hoogte: Some(2150.0), rond: true, materiaal: None, ontwerp: true },
                 OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), breedte: 800.0, lengte: 800.0, hoogte: None, rond: true, materiaal: None, ontwerp: true },
             ],
-            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: -0.9, bob_naar: -1.081, ontwerp: true, geschat: [false; 2] }],
+            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: Some(-0.9), bob_naar: Some(-1.081), ontwerp: true, geschat: [false; 2] }],
         };
         let ttl = write_orox(&o);
         assert!(ttl.contains("a gwsw:BobBeginpuntLeiding ;\n    gwsw:hasValue -0.900"), "{ttl}");

@@ -1,0 +1,128 @@
+{
+  "attribution": "Geodetska uprava Republike Slovenije, kataster nepremičnin",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-one",
+    "checked": "2026-12-22T19:54:25.216196661+01:00",
+    "digest": "d5a22495e07f12a0",
+    "expect": {
+      "values": [
+        {
+          "equals": "461805.08 101049.47",
+          "id": "100200000214395754",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "461825.49 101008.42",
+          "id": "100200000214396877",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "461830.12 101026.3",
+          "id": "100200000214396711",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "41 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        461800,
+        100900,
+        461950,
+        101050
+      ],
+      "crs": "EPSG:3794"
+    }
+  },
+  "countries": [
+    "SI"
+  ],
+  "coverage": {
+    "box": [
+      13.3,
+      45.4,
+      16.7,
+      46.9
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "si-gurs-building",
+  "label": {
+    "nl": "Gebouwen, omtrekken uit het kadaster (Slovenië)"
+  },
+  "layers": [
+    {
+      "name": "SI.GURS.KN:STAVBE_OBRIS"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field EID_STAVBA",
+        "says": "EID_STAVBA"
+      },
+      "kind": {
+        "at": "page https://ipi.eprostor.gov.si/wfs-si-gurs-kn/wfs?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Obrisi stavb"
+      }
+    },
+    "identifier": [
+      "EID_STAVBA"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {}
+  },
+  "name": {
+    "en": "Buildings, outlines from the land register (Slovenia)",
+    "sl": "Obrisi stavb, kataster nepremičnin"
+  },
+  "provider": "Geodetska uprava Republike Slovenije (GURS)",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "na voljo pod pogoji mednarodne licence Creative Commons 4.0. (priznanje avtorstva)"
+      },
+      {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Javni spletni servisi so dostopni brez prijave in registracije in so na voljo brezplačno."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "V skladu s to licenco je dovoljeno vsakomur, da podatke iz evidenc Geodetske uprave, nekomercialno in komercialno, uporablja pod pogojem navedbe vira podatkov."
+      },
+      "copies": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Dovoljeno je tako deljenje kot predelovanje podatkov."
+      },
+      "public_sample": {
+        "at": "page https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+        "says": "Dovoljeno je tako deljenje kot predelovanje podatkov."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.e-prostor.gov.si/dostopi/javni-dostop/",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://ipi.eprostor.gov.si/wfs-si-gurs-kn/wfs?service=WFS&version=2.0.0&request=GetCapabilities"
+    ]
+  },
+  "url": "https://ipi.eprostor.gov.si/wfs-si-gurs-kn/wfs"
+}

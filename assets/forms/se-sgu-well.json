@@ -1,0 +1,209 @@
+{
+  "attribution": "© Sveriges geologiska undersökning, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord3",
+    "checked": "2026-12-22T18:47:19.128125234+01:00",
+    "digest": "c3648be57a5525e2",
+    "expect": {
+      "values": [
+        {
+          "equals": 170,
+          "id": "02EFE4B6-FDEC-446E-8485-B13502B293EE",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 180,
+          "id": "04C2C9B6-5608-4204-8705-E0D0B926E7FD",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 130,
+          "id": "0660475C-AA76-4DC6-9A53-E85E95FED3DA",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.112,
+          "id": "02EFE4B6-FDEC-446E-8485-B13502B293EE",
+          "property": "diameter",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": 0.112,
+          "id": "04C2C9B6-5608-4204-8705-E0D0B926E7FD",
+          "property": "diameter",
+          "tolerance": 0.0001
+        }
+      ]
+    },
+    "result": "104 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        646300,
+        6632000,
+        647400,
+        6633100
+      ],
+      "crs": "EPSG:3006"
+    }
+  },
+  "countries": [
+    "SE"
+  ],
+  "coverage": {
+    "box": [
+      10.5,
+      55.2,
+      24.2,
+      69.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "se-sgu-well",
+  "label": {
+    "en": "Wells and energy boreholes",
+    "nl": "Putten en energieboringen"
+  },
+  "layers": [
+    {
+      "name": "brunnar"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "enskilda brunnars läge"
+      },
+      "identifier": {
+        "at": "field obsplatsid",
+        "says": "obsplatsid"
+      },
+      "kind": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "I datamängden Brunnar finns uppgifter om enskilda brunnars läge och tekniska data såsom djup"
+      },
+      "properties.depth": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "Brunnens totaldjup i meter"
+      },
+      "properties.depth.defined": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "Brunnens totaldjup i meter"
+      },
+      "properties.depth.unit": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "Brunnens totaldjup i meter"
+      },
+      "properties.diameter": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "bottendiameter (mm)"
+      },
+      "properties.diameter.unit": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "bottendiameter (mm)"
+      },
+      "properties.drilled": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "Borrningsdatum"
+      },
+      "properties.purpose": {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "HUS=hushåll"
+      },
+      "quality": {
+        "at": "field posvardering",
+        "says": "posvardering"
+      }
+    },
+    "identifier": [
+      "obsplatsid"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "totaldjup",
+        "range": [
+          0.1,
+          3000
+        ],
+        "unit": "m"
+      },
+      "diameter": {
+        "from": "bottendiam",
+        "unit": "mm"
+      },
+      "drilled": {
+        "from": "borrdatum"
+      },
+      "purpose": {
+        "from": "anvandning_kod",
+        "map": {
+          "BEV": "water_supply",
+          "HUS": "water_supply",
+          "IND": "water_supply",
+          "LAN": "water_supply",
+          "OBS": "groundwater",
+          "SAM": "water_supply",
+          "VAF": "water_supply"
+        }
+      }
+    },
+    "quality": {
+      "from": "posvardering"
+    }
+  },
+  "name": {
+    "en": "Wells of Sweden (SGU well archive)",
+    "sv": "Brunnar (SGU Brunnsarkivet)"
+  },
+  "provider": "Sveriges geologiska undersökning (SGU)",
+  "request_crs": "EPSG:3006",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+        "says": "Licens: Creative Commons Erkännande 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://resource.sgu.se/dokument/produkter/oppnadata/brunnar-oppnadata-beskrivning.pdf",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://api.sgu.se/oppnadata/brunnar/ogc/features/v1"
+}

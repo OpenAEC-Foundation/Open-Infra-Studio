@@ -1,0 +1,181 @@
+{
+  "attribution": "TxGIO",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na4",
+    "checked": "2026-12-22T19:56:08.255160339+01:00",
+    "digest": "05a1de7934ca17a1",
+    "expect": {
+      "count": [
+        83,
+        83
+      ],
+      "values": [
+        {
+          "equals": 8.3302,
+          "id": "494579",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 7.617,
+          "id": "562547",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 5.2487,
+          "id": "622364",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 5.2791,
+          "id": "657714",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 3.1547,
+          "id": "679287",
+          "property": "roof_height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 2.6426,
+          "id": "701280",
+          "property": "roof_height",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "83 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -96.75,
+        30.87,
+        -96.7,
+        30.92
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -106.7,
+      25.8,
+      -93.5,
+      36.55
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-tx-building",
+  "label": {
+    "en": "Buildings with roof height (Texas)",
+    "nl": "Gebouwen met dakhoogte (Texas, deel)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "objectid"
+      },
+      "kind": {
+        "at": "page https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+        "says": "to generate a statewide 2D building footprint dataset"
+      },
+      "properties.roof_height": {
+        "at": "page https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+        "says": "BuildingHeight (in feet)"
+      },
+      "properties.roof_height.defined": {
+        "at": "page https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+        "says": "HRE (highest roof elevation), BuildingHeight (in feet)"
+      },
+      "properties.roof_height.unit": {
+        "at": "page https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+        "says": "BuildingHeight (in feet)"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "sourceyear",
+      "sourcetype",
+      "collname",
+      "hag",
+      "lag",
+      "averagez",
+      "hre"
+    ],
+    "kind": "building",
+    "position": null,
+    "properties": {
+      "roof_height": {
+        "from": "buildingheight",
+        "unit": "ft"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+          "says": "rooftop outlines may appear generalized or incomplete in certain areas where vegetation or other artifacts are present in the data"
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Buildings of 400 square feet and larger with roof height, Texas (part of the state)"
+  },
+  "provider": "Texas Geographic Information Office (TxGIO)",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://api.tnris.org/api/v1/collections?collection_id=f60f199e-055e-4c8e-954e-7bf11f493c24",
+        "says": "Creative Commons Zero v1.0 Universal"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer",
+      "https://api.tnris.org/api/v1/collections?collection_id=f60f199e-055e-4c8e-954e-7bf11f493c24",
+      "https://creativecommons.org/publicdomain/zero/1.0/"
+    ]
+  },
+  "url": "https://feature.geographic.texas.gov/arcgis/rest/services/Buidlings/TxGIO_Building_Footprints/MapServer"
+}

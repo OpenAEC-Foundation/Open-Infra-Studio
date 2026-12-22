@@ -1,0 +1,142 @@
+{
+  "attribution": "Kanton Zürich, Amtliche Vermessung",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-five",
+    "checked": "2026-12-22T20:15:21.910889450+01:00",
+    "digest": "e09bdbab4b7d7547",
+    "expect": {
+      "values": [
+        {
+          "equals": "2683087.7490000017 1247241.1110000014",
+          "id": "1105_2954",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "AA8078",
+          "id": "1105_2954",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "2683080.2809999995 1247268.7800000012",
+          "id": "1105_45",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "AA4212",
+          "id": "1105_45",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "165 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        2683000,
+        1247000,
+        2683300,
+        1247300
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      8.35,
+      47.15,
+      8.99,
+      47.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "ch-zh-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (kanton Zürich)"
+  },
+  "layers": [
+    {
+      "name": "ms:ogd-0404_arv_basis_avzh_liegenschaften_f"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objid",
+        "says": "objid"
+      },
+      "kind": {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-liegenschaften",
+        "says": "Die Liegenschaften sind die Grundlage für die Führung des Grundbuches und dokumentieren das Eigentum an Grund und Boden."
+      },
+      "properties.number": {
+        "at": "field nummer",
+        "says": "nummer"
+      }
+    },
+    "identifier": [
+      "objid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "number": {
+        "from": "nummer"
+      }
+    }
+  },
+  "name": {
+    "de": "Liegenschaften, amtliche Vermessung Kanton Zürich",
+    "en": "Cadastral parcels (Canton of Zurich, Switzerland)"
+  },
+  "provider": "Kanton Zürich, Amt für Raumentwicklung, Abteilung Geoinformation",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-liegenschaften",
+        "says": "https://opendata.swiss/terms-of-use#terms_open"
+      },
+      {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Der Kanton Zürich stellt seine Verwaltungsdaten kostenlos und maschinenlesbar zur Verfügung."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendata.swiss/en/terms-of-use",
+        "says": "You may use this dataset for commercial purposes."
+      },
+      "copies": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      },
+      "public_sample": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-liegenschaften",
+      "https://opendata.swiss/en/terms-of-use",
+      "https://www.zh.ch/de/politik-staat/opendata.html"
+    ]
+  },
+  "url": "https://maps.zh.ch/wfs/OGDZHWFS"
+}

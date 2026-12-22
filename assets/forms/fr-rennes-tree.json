@@ -1,0 +1,239 @@
+{
+  "attribution": "source : Arbres dans Rennes Métropole - Rennes Métropole (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:29.563233887+01:00",
+    "digest": "359dace8fa1e8689",
+    "expect": {
+      "count": [
+        189,
+        189
+      ],
+      "values": [
+        {
+          "equals": "Malus",
+          "id": "177944",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Malus",
+          "id": "177954",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Malus",
+          "id": "177972",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Platanus x hispanica",
+          "id": "191769",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 15,
+          "id": "191769",
+          "property": "height",
+          "tolerance": 0
+        },
+        {
+          "equals": 1.2,
+          "id": "191769",
+          "property": "trunk_circumference",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "189 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        1351950,
+        7220550,
+        1352100,
+        7220700
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -1.97,
+      47.93,
+      -1.46,
+      48.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-rennes-tree",
+  "label": {
+    "en": "Trees (Rennes)",
+    "nl": "Bomen (Rennes)"
+  },
+  "layers": [
+    {
+      "name": "espub_esv:arbre"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+        "says": "Tout type d'arbre (alignement, ornement, …) est représenté de manière singulière sous forme de point"
+      },
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+        "says": "Tout type d'arbre (alignement, ornement, …) est représenté de manière singulière sous forme de point"
+      },
+      "properties.height": {
+        "at": "field hauteur",
+        "says": "hauteur"
+      },
+      "properties.height.missing": {
+        "at": "field hauteur",
+        "says": "0"
+      },
+      "properties.height.unit": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+        "says": "la hauteur en mètres"
+      },
+      "properties.species": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "properties.species.otherwise": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "properties.trunk_circumference": {
+        "at": "field circonference",
+        "says": "circonference"
+      },
+      "properties.trunk_circumference.missing": {
+        "at": "field circonference",
+        "says": "0"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+        "says": "la circonférence en centimètres"
+      },
+      "status": {
+        "at": "field abattu",
+        "says": "abattu"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "height": {
+        "from": "hauteur",
+        "missing": [
+          0,
+          99
+        ],
+        "unit": "m"
+      },
+      "species": {
+        "missing": [
+          {
+            "field": "genre",
+            "values": [
+              "Non renseigné",
+              "Autre",
+              "Non reconnu"
+            ]
+          },
+          {
+            "field": "espece",
+            "values": [
+              "Non renseigné",
+              "autre"
+            ]
+          }
+        ],
+        "otherwise": {
+          "from": "genre",
+          "missing": [
+            "Non renseigné",
+            "Autre",
+            "Non reconnu"
+          ]
+        },
+        "template": "{genre}[ {espece}]"
+      },
+      "trunk_circumference": {
+        "from": "circonference",
+        "missing": [
+          0
+        ],
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "field": "abattu",
+      "map": {
+        "false": "existing",
+        "true": "removed"
+      }
+    }
+  },
+  "name": {
+    "en": "Trees, Rennes Métropole",
+    "fr": "Arbres dans Rennes Métropole"
+  },
+  "provider": "Rennes Métropole",
+  "request_crs": "EPSG:3948",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/093590bd-9842-4138-af9a-7e7918b86292/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS"
+}
