@@ -9,7 +9,7 @@ use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi};
 use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly};
 use super::model3d::MeshBuilder;
-use super::terrein::{Tin, P3};
+use super::terrein::{self, Tin, P3};
 use super::{record, station, v3, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::lang::tr;
@@ -447,20 +447,40 @@ struct Place {
     drawn_elsewhere: HashSet<Handle>,
 }
 
-fn place(tool: &str, axes: &[Handle], centre: XY, outline: &Vec<XY>, f: f64) -> Place {
+fn over(triangles: &[[P3; 3]], p: XY) -> bool {
+    triangles.iter().any(|t| {
+        let side = |a: P3, b: P3| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let sides = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+        sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0)
+    })
+}
+
+fn middle(triangles: &[[P3; 3]]) -> Option<XY> {
+    let (area, x, y) = triangles.iter().fold((0.0, 0.0, 0.0), |(area, x, y), [a, b, c]| {
+        let own = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
+        (area + own, x + own * (a[0] + b[0] + c[0]) / 3.0, y + own * (a[1] + b[1] + c[1]) / 3.0)
+    });
+    (area > 0.0).then(|| [x / area, y / area])
+}
+
+fn place(tool: &str, axes: &[Handle], centre: XY, outline: &Vec<XY>) -> Result<Place, String> {
     let mut axes: Vec<String> = axes.iter().map(|h| super::api::handle_text(*h)).collect();
     axes.sort();
     let of_these_axes = super::rerun::key(tool, &format!("{} ", axes.join(" ")));
-    let mut found = Place { run: format!("{of_these_axes}{:.2},{:.2}", centre[0] / f, centre[1] / f), drawn_here: Vec::new(), drawn_elsewhere: HashSet::new() };
-    for (run, handles) in super::rerun::runs(tool) {
-        let at = run.strip_prefix(&of_these_axes).and_then(|at| at.split_once(',')).and_then(|(x, y)| Some([x.parse::<f64>().ok()? * f, y.parse::<f64>().ok()? * f]));
-        match at {
-            Some(at) if inside(std::slice::from_ref(outline), at) => found.drawn_here.extend(handles),
-            Some(_) => found.drawn_elsewhere.extend(handles),
-            None => {}
+    let runs: Vec<(String, Vec<Handle>)> = super::rerun::runs(tool).into_iter().filter(|(run, _)| run.strip_prefix(&of_these_axes).is_some_and(|number| !number.contains(' '))).collect();
+    let (mut here, mut drawn_here, mut drawn_elsewhere) = (None, Vec::new(), HashSet::new());
+    for (run, handles) in &runs {
+        let surface: Vec<[P3; 3]> = crate::bridge::entities(handles)?.iter().flatten().flat_map(terrein::triangles_of).collect();
+        let Some(middle) = middle(&surface) else { continue };
+        if over(&surface, centre) || inside(std::slice::from_ref(outline), middle) {
+            here.get_or_insert_with(|| run.clone());
+            drawn_here.extend(handles);
+        } else {
+            drawn_elsewhere.extend(handles);
         }
     }
-    found
+    let run = here.or_else(|| (1..).map(|n| format!("{of_these_axes}{n}")).find(|new| runs.iter().all(|(run, _)| run != new))).unwrap_or_default();
+    Ok(Place { run, drawn_here, drawn_elsewhere })
 }
 
 struct Earlier {
@@ -699,7 +719,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         let theirs = [theirs[0].as_deref(), theirs[1].as_deref()];
         theirs == names.map(Some) || theirs == [Some(names[1]), Some(names[0])]
     };
-    let Place { run, drawn_here: ours, drawn_elsewhere } = place("kruispunt", &[req.main, req.side], plan.x, &plan.boundary, f);
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("kruispunt", &[req.main, req.side], plan.x, &plan.boundary)?;
     let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &drawn_elsewhere, &same_roads)?;
     let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
@@ -1163,7 +1183,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
             teeth += 1;
         }
     }
-    let Place { run, drawn_here: ours, drawn_elsewhere } = place("rotonde", &req.axes, c, &plan.outline, f);
+    let Place { run, drawn_here: ours, drawn_elsewhere } = place("rotonde", &req.axes, c, &plan.outline)?;
     let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &drawn_elsewhere, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
     let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
