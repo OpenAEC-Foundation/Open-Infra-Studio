@@ -891,7 +891,7 @@ impl Grond {
         }
         let b = self.bron.as_mut()?;
         let z = b.height(d);
-        if z.is_some() && self.used.insert(b.label()) {
+        if z.is_some() && self.used.insert(b.described()) {
             self.references.add(b.reference());
         }
         z
@@ -925,7 +925,7 @@ impl Grond {
 
     fn attribution(&self) -> Option<String> {
         let b = self.bron.as_ref()?;
-        self.used.contains(&b.label()).then(|| b.attribution().to_owned())
+        self.used.contains(&b.described()).then(|| b.attribution().to_owned())
     }
 
     pub fn note_source(&self) {

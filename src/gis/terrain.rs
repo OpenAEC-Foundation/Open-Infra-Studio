@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::crs::{self, Transformer, XY};
+use super::ground_claim::GroundClaim;
 use super::site::{envelope, Site};
 use crate::lang::tr;
 pub use crate::sources::form::Model;
@@ -236,6 +237,19 @@ impl Source {
             Some(Model::Surface) => format!("{} {}", self.short, tr("oppervlak (DSM)", "surface (DSM)")),
             None => self.label.clone(),
         }
+    }
+
+    pub fn claim(&self) -> GroundClaim {
+        GroundClaim::of_model(self.proven_model)
+    }
+
+    pub fn model_said(&self) -> String {
+        let model = match self.proven_model {
+            Some(Model::Ground) => tr("maaiveld (DTM)", "ground (DTM)"),
+            Some(Model::Surface) => tr("oppervlak (DSM)", "surface (DSM)"),
+            None => return self.claim().caveat().unwrap_or_default().to_owned(),
+        };
+        self.claim().after(model.to_owned())
     }
 
     pub fn attribution(&self) -> &str {

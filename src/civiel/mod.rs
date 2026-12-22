@@ -535,7 +535,12 @@ impl Hoogtebron {
         }
     }
 
+    pub fn described(&self) -> String {
+        self.src.claim().after(self.label())
+    }
+
     pub(crate) fn fetched(bron: &str) -> bool {
+        let bron = crate::gis::ground_claim::without_caveat(bron);
         const BEFORE_FORMS: [&str; 2] = ["AHN4 maaiveld (DTM)", "Terrain Tiles (SRTM/NASA, USGS 3DEP)"];
         let number = |s: &str| s.parse::<f64>().is_ok() || s.replace(',', ".").parse::<f64>().is_ok();
         let grid = BEFORE_FORMS.into_iter().any(|label| {
@@ -618,7 +623,7 @@ impl Maaiveld {
     pub fn label(&self) -> String {
         match self {
             Maaiveld::Tin(g) => g.label(),
-            Maaiveld::Bron(b) => b.label().to_string(),
+            Maaiveld::Bron(b) => b.described(),
             Maaiveld::Puntenwolk(s) => s.label(),
         }
     }

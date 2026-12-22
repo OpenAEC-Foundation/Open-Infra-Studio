@@ -894,7 +894,7 @@ impl DropSession {
             let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
             DropGround::Fetched {
                 flow: Flow::new(tin),
-                source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()),
+                source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.described()),
                 credit: bron.attribution().to_owned(),
             }
         };
@@ -1078,7 +1078,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         if scrs == dcrs { Some(q) } else { crate::gis::crs::transform(&scrs, &dcrs, q).ok() }
     });
     crate::bridge::note_source(src.attribution());
-    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.label(), a.cell) })
+    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
 }
 
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {

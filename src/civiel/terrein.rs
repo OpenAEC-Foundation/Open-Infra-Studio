@@ -8,6 +8,7 @@ use super::heights::{HeightReference, HeightReferences};
 use super::levering::Delivery;
 use super::{record, v3, Ctx, Out};
 use crate::gis::crs::XY;
+use crate::gis::ground_claim::GroundClaim;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
 
@@ -356,40 +357,46 @@ pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     points_from_in(doc, selection, f, &mut HeightReferences::default())
 }
 
+fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
+    match e {
+        EntityType::Point(_) => crate::object_data::DrawingPoint::read(e).and_then(|p| Some([p.xy[0], p.xy[1], p.height_drawing(f)?])).into_iter().collect(),
+        EntityType::Polyline3D(p) => p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
+        EntityType::LwPolyline(l) if l.elevation != 0.0 => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
+        EntityType::Line(l) if (l.start.z != 0.0 || l.end.z != 0.0) && !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
+        EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
+        _ => Vec::new(),
+    }
+}
+
+fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> String {
+    use crate::lang::tr;
+    let mut counted: HashMap<Option<GroundClaim>, HashSet<[i64; 2]>> = HashMap::new();
+    for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
+        let points = heights_in(e, f);
+        if points.is_empty() {
+            continue;
+        }
+        let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);
+        counted.entry(GroundClaim::of_heights(e)).or_default().insert(middle);
+    }
+    let source = format!("{} {}", selection.len(), tr("geselecteerde elementen", "selected objects"));
+    let Some(claim) = [GroundClaim::MoreThanGround, GroundClaim::Unstated].into_iter().find(|c| counted.contains_key(&Some(*c))) else { return source };
+    let kinds = [Some(GroundClaim::MoreThanGround), Some(GroundClaim::Unstated), Some(GroundClaim::Ground), None];
+    let counts: Vec<String> = kinds.iter().filter_map(|kind| Some(format!("{} {}", counted.get(kind)?.len(), kind.map_or(tr("andere", "others"), GroundClaim::heights)))).collect();
+    claim.after(format!("{source}: {}", counts.join(", ")))
+}
+
 fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, references: &mut HeightReferences) -> Vec<P3> {
     let mut out = Vec::new();
     for e in doc.model_space_entities() {
         if !selection.contains(&e.common().handle) {
             continue;
         }
-        let before = out.len();
-        match e {
-            EntityType::Point(_) => {
-                if let Some(p) = crate::object_data::DrawingPoint::read(e) {
-                    if let Some(z) = p.height_drawing(f) {
-                        out.push([p.xy[0], p.xy[1], z]);
-                    }
-                }
-            }
-            EntityType::Polyline3D(p) => out.extend(p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])),
-            EntityType::LwPolyline(l) if l.elevation != 0.0 => out.extend(l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation])),
-            EntityType::Line(l) if l.start.z != 0.0 || l.end.z != 0.0 => {
-                if super::landmeten::is_cross(e) {
-                    continue;
-                }
-                out.push([l.start.x, l.start.y, l.start.z]);
-                out.push([l.end.x, l.end.y, l.end.z]);
-            }
-            EntityType::Face3D(f) => {
-                for v in [&f.first_corner, &f.second_corner, &f.third_corner, &f.fourth_corner] {
-                    out.push([v.x, v.y, v.z]);
-                }
-            }
-            _ => {}
-        }
-        if out.len() > before {
+        let points = heights_in(e, f);
+        if !points.is_empty() {
             references.include(e);
         }
+        out.extend(points);
     }
     out
 }
@@ -539,14 +546,14 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let pts = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
-        (pts, format!("{} om de {} m", bron.label(), spacing), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        (pts, bron.source().claim().after(format!("{} om de {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        (points, format!("{} geselecteerde elementen", sel.len()), None, reference)
+        (points, selection_source(&doc, &sel, ctx.f), None, reference)
     };
     progress(format!("Driehoeken maken van {} punten…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
@@ -720,6 +727,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
     let (tin, said, _) = surface_tin(&doc, which)?.ok_or("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken")?;
+    let caveat = GroundClaim::read(&said).and_then(GroundClaim::caveat);
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
@@ -739,7 +747,9 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     for level in levels {
         let big = is_major(level);
         let spec = if big { &major } else { &minor };
-        let d = record(&[("bron", "TIN".into()), ("hoogte", format!("{level:.3}")), ("interval", format!("{interval}"))]);
+        let mut pairs = vec![("bron", "TIN".into()), ("hoogte", format!("{level:.3}")), ("interval", format!("{interval}"))];
+        pairs.extend(caveat.map(|c| ("hoogtemodel", c.to_owned())));
+        let d = record(&pairs);
         for (pts, closed) in tin.contour(level * ctx.f) {
             if pts.len() < 2 {
                 continue;
