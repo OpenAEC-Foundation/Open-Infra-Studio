@@ -220,6 +220,13 @@ pub struct Look<'a> {
     pub around: OnceCell<Result<Vec<Json>, String>>,
 }
 
+fn is_a_number_or_moment(value: &str) -> bool {
+    match value.parse::<f64>() {
+        Ok(number) => number.fract() == 0.0,
+        Err(_) => value.len() >= 10 && value.chars().all(|c| c.is_ascii_hexdigit() || "-:. TZ{}+".contains(c)),
+    }
+}
+
 fn found(rows: &[Json], field: &str) -> Found {
     let mut found = Found::new();
     for raw in rows.iter().map(|f| &f["properties"][field]) {
@@ -630,7 +637,7 @@ impl Look<'_> {
         let fields: BTreeSet<&String> = rows.iter().filter_map(|row| row["properties"].as_object()).flat_map(|p| p.keys()).collect();
         let numbers_each_row = |field: &str| {
             let values: BTreeSet<String> = rows.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect();
-            values.len() == rows.len()
+            values.len() == rows.len() && values.iter().all(|value| is_a_number_or_moment(value))
         };
         let told = meaning.fields_told();
         let only_numbers = |f: &String| meaning.identifier.contains(f) || self.offered.identifier.as_ref() == Some(f) || numbers_each_row(f);
