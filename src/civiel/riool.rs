@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -1224,7 +1224,24 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         l.bob_referentie.write_fixed(&mut data);
     }
     reference.write(&mut data);
-    bridge::object_data(data)
+    super::true_size_record(&data)
+}
+
+pub(crate) fn measure_recorded_pipe(e: &EntityType, fields: &mut BTreeMap<String, String>) {
+    if fields.get("rol").map(String::as_str) != Some("leiding") || !fields.contains_key("riool") {
+        return;
+    }
+    let metres = super::metres_recorded_as_one(e);
+    if metres == 1.0 {
+        return;
+    }
+    if let Some(length) = num(e, "lengte") {
+        fields.insert("lengte".into(), m(length * metres));
+    }
+    if let Some(slope) = num(e, "verhang") {
+        fields.insert("verhang".into(), format!("{:.6}", slope / metres));
+    }
+    fields.insert(super::TRUE_SIZE.into(), "1".into());
 }
 
 fn styled(mut e: EntityType, spec: &LayerSpec, k: f64, data: Option<&ExtendedDataRecord>) -> EntityType {

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
@@ -12,6 +12,7 @@ use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
+use crate::drawn_heights::Heights;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
@@ -48,6 +49,17 @@ struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
     tab: u64,
+    metres_drawn_as_one: AtomicU64,
+}
+
+impl DrawingSender {
+    fn new(sender: Box<dyn PluginRequestSender>, tab: u64) -> Self {
+        DrawingSender { sender, closed: AtomicBool::new(false), tab, metres_drawn_as_one: AtomicU64::new(1.0f64.to_bits()) }
+    }
+
+    fn heights(&self) -> Heights {
+        Heights::drawn_with(f64::from_bits(self.metres_drawn_as_one.load(Ordering::Acquire)))
+    }
 }
 
 fn leaves_drawing_alone(req: &PluginRequest) -> bool {
@@ -74,11 +86,12 @@ impl PluginRequestSender for DrawingSender {
                 "the drawing was closed before the work was done",
             ).into()));
         }
+        let heights = self.heights();
         if leaves_drawing_alone(&req) {
-            return self.sender.request(req);
+            return self.sender.request(req).map(|answer| heights.read(answer));
         }
         forget_reads(self.tab);
-        let answer = self.sender.request(req);
+        let answer = self.sender.request(heights.written(req));
         forget_reads(self.tab);
         answer
     }
@@ -90,7 +103,7 @@ impl PluginRequestSender for DrawingSender {
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
-        self.sender.post(req)
+        self.sender.post(self.heights().written(req))
     }
 }
 
@@ -156,8 +169,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let closed = AtomicBool::new(true);
-    let sender = DrawingSender { sender: Box::new(NeverSend), closed, tab: 1 };
+    let sender = DrawingSender::new(Box::new(NeverSend), 1);
+    sender.closed.store(true, Ordering::Release);
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -460,6 +473,37 @@ struct Shared {
     unsettled: Option<u64>,
 }
 
+impl Shared {
+    fn measure(&mut self, tab: u64, insunits_per_metre: f64) {
+        let metres_drawn_as_one = self.site.as_ref().map_or(1.0, Site::metres_drawn_as_one);
+        if let Some(sender) = self.drawing_senders.get(&tab) {
+            sender.metres_drawn_as_one.store(metres_drawn_as_one.to_bits(), Ordering::Release);
+        }
+        if let Some(target) = self.target.as_mut().filter(|t| t.tab_id == tab) {
+            target.unit_factor = self.site.as_ref().map_or(insunits_per_metre, |s| s.units_per_metre(insunits_per_metre));
+        }
+    }
+}
+
+pub(crate) fn to_drawing(p: [f64; 2]) -> [f64; 2] {
+    let f = target().map_or(1.0, |t| t.unit_factor);
+    site().map_or_else(|| p.map(|v| v * f), |s| s.to_drawing(p, f))
+}
+
+pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
+    let f = target().map_or(1.0, |t| t.unit_factor);
+    site().map_or_else(|| p.map(|v| v / f), |s| s.from_drawing(p, f))
+}
+
+pub(crate) fn metres_drawn_as_one() -> f64 {
+    site().map_or(1.0, |s| s.metres_drawn_as_one())
+}
+
+pub(crate) fn heights() -> Heights {
+    let sender = target().and_then(|t| shared().lock().unwrap().drawing_senders.get(&t.tab_id).cloned());
+    sender.map_or(Heights::drawn_with(1.0), |sender| sender.heights())
+}
+
 #[derive(Default)]
 struct SiteGuards {
     geodata_tried: bool,
@@ -508,7 +552,7 @@ pub fn attach(host: &mut dyn HostApi) {
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })
+            Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         let notice = stored.as_ref().and_then(Site::scale_notice)
@@ -521,9 +565,7 @@ pub fn attach(host: &mut dyn HostApi) {
     }
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
-    if let Some(t) = shared().lock().unwrap().target.as_mut() {
-        t.unit_factor = f;
-    }
+    shared().lock().unwrap().measure(tab_id, f);
 }
 
 pub fn front(host: &mut dyn HostApi) {
@@ -534,7 +576,7 @@ pub fn front(host: &mut dyn HostApi) {
     }
     let doc_path = host.document_path(tab_id);
     let mut s = shared().lock().unwrap();
-    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
+    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
     s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
@@ -564,12 +606,12 @@ fn settle_tab(tab: u64) {
         if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
             return;
         }
-        if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
-            t.unit_factor = f;
-        }
         let notice = site.as_ref().and_then(Site::scale_notice).filter(|_| s.site.as_ref().and_then(Site::scale_notice).is_none());
         if site.is_some() {
             s.site = site;
+        }
+        if let Some(f) = unit_factor {
+            s.measure(tab, f);
         }
         notice
     };
@@ -633,7 +675,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id });
+    let sender = Arc::new(DrawingSender::new(sender, tab_id));
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -671,6 +713,21 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
     }
 }
 
+pub(crate) fn units_per_metre_of(file: &mut ocs_plugin_api::host::codec::CadDocument) -> f64 {
+    use ocs_plugin_api::host::codec::objects::{ObjectType, XRecordValue};
+    let insunits_per_metre = unit_factor_for_insunits(file.header.insertion_units as i64);
+    let site = file.objects.values().find_map(|o| match o {
+        ObjectType::XRecord(x) if x.name == SITE_RECORD => x.entries.iter().find_map(|e| match &e.value {
+            XRecordValue::String(s) if e.code == 1 => Site::from_record(s),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let Some(site) = site else { return insunits_per_metre };
+    Heights::drawn_with(site.metres_drawn_as_one()).read_document(file);
+    site.units_per_metre(insunits_per_metre)
+}
+
 const UNITS_RECORD: &str = "UNITS";
 
 pub fn target() -> Option<Target> {
@@ -699,13 +756,50 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
+fn placed_objects() -> Result<usize, String> {
+    let reader = document_reader().ok_or_else(|| crate::lang::tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string())?;
+    let imported: HashSet<u64> = ImportRecord::all().iter().flat_map(ImportRecord::handles).map(|h| h.value()).collect();
+    let ours = |bytes: &[u8]| bytes.windows(XDATA_APP.len()).any(|w| w == XDATA_APP.as_bytes());
+    Ok(reader.view.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
+}
+
+fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
+    let Some(now) = site().filter(|now| !now.places_like(next)) else { return Ok(next.clone()) };
+    let placed = placed_objects()?;
+    if placed == 0 {
+        return Ok(next.clone());
+    }
+    if now.names_same_place(next) {
+        return Ok(Site { origin_e: now.origin_e, origin_n: now.origin_n, ..next.clone() });
+    }
+    Err(if now.crs == next.crs && now.absolute {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra in projectcoördinaten geplaatst heeft. Met RELATIEF zouden ze op een verkeerde plek liggen. Laat RELATIEF weg, of gebruik een nieuwe tekening.",
+            "The drawing holds {placed} objects placed by Open Infra in project coordinates. With RELATIEF they would lie in the wrong place. Leave RELATIEF out, or use a new drawing."
+        )
+    } else if now.crs == next.crs {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra geplaatst heeft vanaf het basispunt X {:.3} Y {:.3}. Met een ander basispunt zouden ze op een verkeerde plek liggen. Gebruik een nieuwe tekening voor de andere locatie.",
+            "The drawing holds {placed} objects placed by Open Infra from the origin X {:.3} Y {:.3}. With another origin they would lie in the wrong place. Use a new drawing for the other location.",
+            now.origin_e, now.origin_n
+        )
+    } else {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra in {} geplaatst heeft. In {} zouden ze op een verkeerde plek liggen. Houd {} aan, of gebruik een nieuwe tekening voor {}.",
+            "The drawing holds {placed} objects placed by Open Infra in {}. In {} they would lie in the wrong place. Keep {}, or use a new drawing for {}.",
+            now.crs, next.crs, now.crs, next.crs
+        )
+    })
+}
+
 pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
     let still_open = self::site().is_none() || query_page(&serde_json::json!({"limit": 1})).is_ok_and(|page| page.entities.is_empty());
     site.place(at, still_open)
 }
 
-pub fn save_site(site: &Site) -> Result<(), String> {
+pub fn save_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or("geen tekening actief")?;
+    let site = &keep_placed_objects_in_place(site)?;
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -724,16 +818,16 @@ pub fn save_site(site: &Site) -> Result<(), String> {
             if let Some(target) = c.borrow_mut().as_mut()
                 .and_then(|ctx| ctx.target.as_mut()).filter(|target| target.tab_id == tab)
             {
-                target.unit_factor = f;
+                target.unit_factor = site.units_per_metre(f);
             }
         });
-        if let Some(current) = shared().lock().unwrap().target.as_mut().filter(|t| t.tab_id == tab) { current.unit_factor = f; }
+        shared().lock().unwrap().measure(tab, f);
         match ask(PluginRequest::RemoveGeoLocation)? {
             PluginResponse::GeoLocationRemoved(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
             other => Err(format!("onverwacht antwoord: {other:?}")),
         }?;
-        match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, f) })? {
+        match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, site.units_per_metre(f)) })? {
             PluginResponse::GeoLocationSet(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
             other => Err(format!("onverwacht antwoord: {other:?}")),
@@ -756,7 +850,7 @@ pub fn save_site(site: &Site) -> Result<(), String> {
             )
         )));
     }
-    Ok(())
+    Ok(site.clone())
 }
 
 fn store_site(site: &Site, t: Target) -> Result<(), String> {
@@ -1079,8 +1173,14 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
+pub(crate) struct ViewReader {
+    view: SharedDocumentReader<DocumentViewDataV4>,
+    heights: Heights,
+}
+
+fn document_reader() -> Option<ViewReader> {
     let t = target()?;
+    let heights = heights();
     {
         let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
         let _guard = tab.lock().unwrap_or_else(|e| e.into_inner());
@@ -1091,51 +1191,46 @@ fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
             _ => None,
         };
         let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        view
+        view.map(|view| ViewReader { view, heights })
     }
 }
-
-pub(crate) type ViewReader = SharedDocumentReader<DocumentViewDataV4>;
 
 pub(crate) fn view_reader() -> Option<ViewReader> {
     document_reader()
 }
 
 pub(crate) fn view_count(reader: &ViewReader) -> usize {
-    reader.payload().map_or(0, |p| p.entities.len())
+    reader.view.payload().map_or(0, |p| p.entities.len())
 }
 
 pub(crate) fn view_printed(reader: &ViewReader) -> Option<Vec<(EntityType, u64)>> {
     use crate::civiel::terrein::{TERRAIN_ID, TRIANGULATION};
     let terrain: [&[u8]; 3] = [TRIANGULATION.as_bytes(), b"driehoeken=", TERRAIN_ID.as_bytes()];
     let ours = |bytes: &[u8]| bytes.windows(OURS.len()).any(|w| w == OURS) || terrain.iter().any(|m| bytes.windows(m.len()).any(|w| w == *m));
-    Some(printed_where(&reader.payload()?.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>(), ours))
+    Some(printed_where(reader.heights, &reader.view.payload()?.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>(), ours))
 }
 
 const OURS: &[u8] = b"OPENINFRA_";
 
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     let reader = document_reader()?;
-    let p = reader.payload()?;
+    let p = reader.view.payload()?;
     let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
     if !decode(size) {
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
+    let heights = reader.heights;
+    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok().map(|e| heights.of(e))).into_iter().flatten().collect();
     Some((entities, layers, size))
 }
 
-fn print(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3))
-}
-
 pub(crate) fn print_of(e: &EntityType) -> u64 {
-    print(&bincode::serialize(e).unwrap_or_default())
+    heights().print(e)
 }
 
-fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
+fn printed_where(heights: Heights, all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some(heights.printed(bincode::deserialize::<EntityType>(bytes).ok()?, bytes))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1164,9 +1259,9 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
 
 pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
     let reader = document_reader()?;
-    let p = reader.payload()?;
+    let p = reader.view.payload()?;
     let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
-    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, reader.heights.of(bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?)))).collect();
     Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
 }
 
@@ -3020,10 +3115,10 @@ pub(crate) fn take_folders_out() -> Result<usize, String> {
     with_import_undo(label, || {
         let unread = || crate::lang::tr("Open CAD Studio gaf de tekening niet; er is niets gewijzigd.", "Open CAD Studio did not give the drawing; nothing was changed.");
         let reader = document_reader().ok_or_else(unread)?;
-        let written: Vec<&[u8]> = reader.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
+        let written: Vec<&[u8]> = reader.view.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
         let marks = [format!("{}=", crate::plannen::SOURCE), crate::plannen::PART.to_owned(), TITLE_BLOCK.to_owned()];
         let ours = |bytes: &[u8]| marks.iter().any(|mark| bytes.windows(mark.len()).any(|window| window == mark.as_bytes()));
-        let found = printed_where(&written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
+        let found = printed_where(reader.heights, &written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
         let renamed = name_by_file(label, found)?;
         let mut places = renamed.len();
         for before in ImportRecord::all() {
@@ -3356,7 +3451,7 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         }
     }
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    feed(&serde_json::to_value(as_placed(entity).as_ref()).unwrap_or_default(), &mut hash);
+    feed(&serde_json::to_value(heights().drawn(as_placed(entity).as_ref()).as_ref()).unwrap_or_default(), &mut hash);
     hash
 }
 
@@ -3572,7 +3667,7 @@ pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) ->
     };
     let occupied = {
         let reader = document_reader();
-        let view = reader.as_ref().and_then(|r| r.payload())
+        let view = reader.as_ref().and_then(|r| r.view.payload())
             .ok_or_else(|| crate::lang::tr("Kan de lagen van de tekening niet lezen.", "Cannot read the drawing layers."))?;
         if let Some(&handle) = layers.get(owner) {
             if let Some(layer) = view.layers.iter().find(|l| l.handle == handle) {

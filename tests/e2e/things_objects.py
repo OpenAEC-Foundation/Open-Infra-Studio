@@ -944,7 +944,8 @@ def buildings_section_and_quantities(root, replay):
         outer, = [points(e) for e in drawn(send, handles(buildings["500304"], "outer"))]
         cx, cy = sum(p[0] for p in outer) / len(outer), sum(p[1] for p in outer) / len(outer)
         line = [[cx - 200, cy], [cx + 200, cy]]
-        section = command(f"GIS_THINGS_SECTION LINE={xy(line[0])};{xy(line[1])}", "section", part="things")
+        cut = ";".join(xy([v * FOOT for v in p]) for p in line)
+        section = command(f"GIS_THINGS_SECTION LINE={cut}", "section", part="things")
         assert (section["datum"], section["relative"], section["unit_factor"]) == ("EPSG:5703", False, 1 / FOOT), section
         got, listed = by_source(section)
         expected = {s: spans for s in buildings if (spans := scanline(cy, line[0][0], line[1][0], rings[s]))}
@@ -956,7 +957,7 @@ def buildings_section_and_quantities(root, replay):
             assert all(abs(a - b) < 1e-6 for p, q in zip(m["spans"], spans) for a, b in zip(p, q)) and len(m["spans"]) == len(spans), (s, m["spans"], spans)
             assert abs(m["base"] - base) < 1e-9 and abs(m["top"] - base - roof) < 1e-9 and not m["open"], (s, m)
         assert len(expected["500304"]) == 2, "the courtyard of 500304 is a gap in its section"
-        other = command(f"GIS_THINGS_SECTION LINE={xy(line[0])};{xy(line[1])} DATUM=EPSG:5709", "nap", part="things")
+        other = command(f"GIS_THINGS_SECTION LINE={cut} DATUM=EPSG:5709", "nap", part="things")
         assert not other["drawn"] and {l["source"] for l in other["listed"]} == set(expected) and all("NAVD88" in l["reason"] for l in other["listed"]), other["listed"][:2]
         print("invented buildings: section A crosses", len(expected), "buildings, 500304 in two parts around its courtyard; in NAP all", len(expected), "are listed, none drawn")
         quantities = command("GIS_THINGS_QUANTITIES", "quantities", part="things")

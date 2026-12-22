@@ -414,15 +414,7 @@ pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Ve
         .model_space_entities()
         .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
-    let pts: Vec<(f64, f64)> = super::data_value(e, "pvi")?
-        .split(';')
-        .filter_map(|t| {
-            let (a, b) = t.split_once(':')?;
-            Some((a.parse().ok()?, b.parse().ok()?))
-        })
-        .collect();
-    let l: f64 = super::data_value(e, "boog_m").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
+    super::labels::pvis_of(e)
 }
 
 pub fn index_key(corridor: &str, axis: Handle) -> String {
@@ -449,6 +441,23 @@ struct RunSections {
     whole: bool,
     first: String,
     rows: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    true_size: bool,
+}
+
+impl RunSections {
+    fn at_true_size(mut self) -> Self {
+        let metres = if self.true_size { 1.0 } else { crate::bridge::metres_drawn_as_one() };
+        if metres != 1.0 {
+            for [station, cut, fill] in &mut self.rows {
+                *station *= metres;
+                *cut *= metres * metres;
+                *fill *= metres * metres;
+            }
+            self.true_size = true;
+        }
+        self
+    }
 }
 
 fn rounded(v: f64) -> f64 {
@@ -464,7 +473,7 @@ fn standing_sections() -> Result<Vec<RunSections>, String> {
         .collect();
     let firsts: Vec<Handle> = all.iter().map(|(_, h)| *h).collect();
     let found = if firsts.is_empty() { Vec::new() } else { crate::bridge::entities(&firsts)? };
-    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r).collect())
+    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r.at_true_size()).collect())
 }
 
 fn keep_sections(new: RunSections) -> Result<(), String> {
@@ -1454,7 +1463,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, true_size: crate::bridge::metres_drawn_as_one() != 1.0 })?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);

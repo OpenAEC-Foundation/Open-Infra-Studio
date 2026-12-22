@@ -382,13 +382,14 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))
 }
 
-fn profile_frame(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<(f64, f64, f64, f64, f64)> {
+fn profile_frame(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<(f64, f64, f64, f64, f64, f64)> {
     let e = doc
         .model_space_entities()
         .filter(|e| super::data_value(e, "lengteprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
     let g = |k: &str| super::data_value(e, k).and_then(|v| v.parse::<f64>().ok());
-    Some((g("x_nul")?, g("y_basis")?, g("basis")?, g("overhoging")?, g("eenheid")?))
+    let unit = g("eenheid")?;
+    Some((g("x_nul")?, g("y_basis")?, g("basis")?, g("overhoging")?, unit, unit / super::metres_recorded_as_one(e)))
 }
 
 pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<Choice>, superelevation: Option<f64>) -> Result<String, String> {
@@ -431,9 +432,9 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
         let label = format!("{} {}–{}: {} ({})", if fd.severity == "fout" { "✗" } else { "!" }, station(al.start + fd.s0), station(al.start + fd.s1), fd.text, fd.source);
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-        if let (Some((x0, y0, base, v, fu)), Some(p)) = (frame, &pvis) {
+        if let (Some((x0, y0, base, v, fu, metre_along)), Some(p)) = (frame, &pvis) {
             if matches!(fd.check, "helling_max" | "helling_min" | "topboog" | "voetboog") {
-                let to = |s: f64| [x0 + s * fu, y0 + (as_profiel::design_z(p, s) - base) * v * fu + 3.0 * k];
+                let to = |s: f64| [x0 + s * metre_along, y0 + (as_profiel::design_z(p, s) - base) * v * fu + 3.0 * k];
                 let m = ((fd.s1 - fd.s0) / 2.0).ceil().clamp(1.0, 500.0) as usize;
                 let line: Vec<XY> = (0..=m).map(|j| to(fd.s0 + (fd.s1 - fd.s0) * j as f64 / m as f64)).collect();
                 let mid = to((fd.s0 + fd.s1) / 2.0);

@@ -145,7 +145,7 @@ pub struct Placement {
 }
 
 pub(crate) fn metres_per_unit() -> f64 {
-    crate::bridge::site().map_or(1., |s| s.drawing_metres_per_unit())
+    crate::bridge::site().map_or(1., |s| s.crs_unit_in_metres())
 }
 
 pub(crate) fn coordinates(metres: [f64; 3]) -> [f64; 3] {

@@ -718,6 +718,18 @@ fn clear_area(shown: &[Shown], also: &[XY]) -> [f64; 4] {
     if area[0].is_finite() { area } else { [0.0; 4] }
 }
 
+fn crosses_nothing(shown: &[Shown]) -> String {
+    let nothing = tr("De snijlijn raakt geen object en geen maaiveld.", "The cut line crosses no thing and no ground.");
+    let Some([x0, y0, x1, y1]) = extent(shown) else { return nothing.into() };
+    let ([x0, y0], [x1, y1]) = (bridge::from_drawing([x0, y0]), bridge::from_drawing([x1, y1]));
+    let there = crate::lang::tr_format!(
+        "De objecten liggen in {} tussen X {:.1} en {:.1} en tussen Y {:.1} en {:.1}.",
+        "The things lie in {} between X {:.1} and {:.1} and between Y {:.1} and {:.1}.",
+        bridge::site().map_or_else(|| tr("de tekening", "the drawing").into(), |s| s.crs), x0, x1, y0, y1
+    );
+    format!("{nothing} {there}")
+}
+
 pub fn create_section(mut spec: section::Spec, fit: bool) -> Result<Json, String> {
     let existing = stored()?;
     if spec.name.is_empty() {
@@ -751,6 +763,9 @@ pub fn create_section(mut spec: section::Spec, fit: bool) -> Result<Json, String
     }
     let view = Stored { id, what: section::WHAT.into(), frozen: false, spec: spec.json() };
     let drawn = section::draw(&view, &shown, &kinds, ground)?;
+    if ["/drawn", "/listed", "/ground/runs"].iter().all(|part| drawn.report.pointer(part).and_then(Json::as_array).is_none_or(Vec::is_empty)) {
+        return Err(crosses_nothing(&shown));
+    }
     view.store()?;
     let mut report = put(id, &doc, drawn, tr("Open Infra: doorsnede", "Open Infra: section"))?;
     report["name"] = view.spec["name"].clone();

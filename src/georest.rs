@@ -45,7 +45,7 @@ impl Frame {
     }
 
     pub fn units_per_crs_unit(&self) -> f64 {
-        self.unit_factor * self.site.drawing_metres_per_unit()
+        self.unit_factor * self.site.crs_unit_in_metres()
     }
 }
 

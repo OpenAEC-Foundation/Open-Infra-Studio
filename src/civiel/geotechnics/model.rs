@@ -44,6 +44,25 @@ pub struct Model {
     pub units: BTreeMap<String, Params>,
     #[serde(default)]
     pub source: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub true_size: bool,
+}
+
+impl Model {
+    fn at_true_size(mut self) -> Self {
+        let metres = if self.true_size { 1.0 } else { crate::bridge::metres_drawn_as_one() };
+        if metres != 1.0 {
+            let larger = |p: &mut Metric| *p = Metric::from_metres(p.metres().map(|v| v * metres));
+            self.line.iter_mut().for_each(larger);
+            for c in &mut self.columns {
+                larger(&mut c.xy);
+                c.station *= metres;
+                c.offset *= metres;
+            }
+            self.true_size = true;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -387,12 +406,13 @@ pub fn simplify(layers: Vec<RawLayer>, min: f64) -> Vec<Layer> {
 pub const RECORD: &str = "GRONDMODEL";
 
 pub fn load_all() -> BTreeMap<String, Model> {
-    crate::bridge::json_record_read(RECORD).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let all: BTreeMap<String, Model> = crate::bridge::json_record_read(RECORD).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    all.into_iter().map(|(name, model)| (name, model.at_true_size())).collect()
 }
 
 pub fn save(model: &Model) -> Result<(), String> {
     let mut all = load_all();
-    all.insert(model.name.clone(), model.clone());
+    all.insert(model.name.clone(), Model { true_size: crate::bridge::metres_drawn_as_one() != 1.0, ..model.clone() });
     crate::bridge::json_record_write(RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
@@ -415,7 +435,7 @@ mod tests {
 
     fn model(cols: Vec<Column>) -> Model {
         let base = cols.iter().map(|c| c.end).fold(f64::MAX, f64::min);
-        Model { name: "t".into(), line: vec![Metric::default(), Metric::from_metres([100.0, 0.0])], start_station: 0.0, columns: cols, base, units: BTreeMap::new(), source: String::new() }
+        Model { name: "t".into(), line: vec![Metric::default(), Metric::from_metres([100.0, 0.0])], start_station: 0.0, columns: cols, base, units: BTreeMap::new(), source: String::new(), true_size: false }
     }
 
     #[test]

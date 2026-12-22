@@ -2,6 +2,7 @@ pub mod agent;
 pub mod bridge;
 pub mod commands;
 pub mod civiel;
+mod drawn_heights;
 pub mod emit;
 pub mod geoexport;
 pub mod geoimport;
@@ -339,7 +340,7 @@ impl InteractiveCommand for AreaCmd {
             site.set_size_in_metres(w, h);
             bridge::save_site(&site)
         }) {
-            Ok(()) => {
+            Ok(site) => {
                 bridge::info(&format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
             }
@@ -672,6 +673,7 @@ fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
             let mut doc = bridge::snapshot()?;
             gis::geodata::set_geodata(&mut doc, &site, t.unit_factor)?;
             let path = project::exchange_file(if arg.is_empty() { bridge::beside_drawing("geodata.dwg") } else { std::path::PathBuf::from(&arg) })?;
+            bridge::heights().write_document(&mut doc);
             let format = project::write(&doc, &path)?;
             civiel::api::note("bestand", path.to_string_lossy().into_owned());
             Ok(format!(
@@ -1040,7 +1042,7 @@ fn say_with_caution(site: &Site, stored: String) {
 
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
-        Ok(()) => {
+        Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
             say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));

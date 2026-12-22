@@ -1351,6 +1351,7 @@ const GRADINGS: &str = "GRADINGS";
 fn own_triangles() -> HashMap<String, Vec<Tri>> {
     let Some(json) = bridge::json_record_read(GRADINGS) else { return HashMap::new() };
     let Ok(all) = serde_json::from_str::<Vec<(String, String)>>(&json) else { return HashMap::new() };
+    let heights = bridge::heights();
     all.into_iter()
         .filter_map(|(name, text)| {
             let tris: Option<Vec<Tri>> = text
@@ -1359,7 +1360,8 @@ fn own_triangles() -> HashMap<String, Vec<Tri>> {
                 .map(|t| {
                     let v: Vec<&str> = t.split(',').collect();
                     let n: Vec<f64> = v.get(..9)?.iter().map(|x| x.parse().ok()).collect::<Option<_>>()?;
-                    Some(([[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]], Part::from_code(v.get(9)?)?))
+                    let corner = |i: usize| [n[i], n[i + 1], heights.from_drawing(n[i + 2])];
+                    Some(([corner(0), corner(3), corner(6)], Part::from_code(v.get(9)?)?))
                 })
                 .collect();
             Some((name, tris?))
@@ -1368,12 +1370,13 @@ fn own_triangles() -> HashMap<String, Vec<Tri>> {
 }
 
 fn keep_own_triangles(own: &HashMap<String, Vec<Tri>>) -> Result<(), String> {
+    let heights = bridge::heights();
     let mut all: Vec<(&String, String)> = own
         .iter()
         .map(|(name, tris)| {
             let text = tris
                 .iter()
-                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| q.iter()).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
+                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| [q[0], q[1], heights.to_drawing(q[2])]).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
                 .collect::<Vec<_>>()
                 .join(";");
             (name, text)

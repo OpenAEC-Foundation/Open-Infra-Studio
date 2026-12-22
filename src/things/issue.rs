@@ -502,7 +502,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         std::fs::rename(&part, &file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok((sha256(&bytes), back, bytes.len(), look.shown))
     })();
-    let (sha, back, size, shown) = written.inspect_err(|_| {
+    let (sha, mut back, size, shown) = written.inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
     })?;
     let mut files = vec![(name.clone(), sha.clone())];
@@ -510,6 +510,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     if ch.ifc {
         let path = file.with_extension("ifc");
         let site = bridge::site();
+        bridge::heights().read_document(&mut back);
         let src = crate::ifc::Source { doc: &back, f: target.unit_factor, site: site.as_ref(), name: name.clone(), drawing: Some(drawing_id) };
         let report = crate::ifc::write(&src, &crate::ifc::Options { things: true, ..Default::default() }, &path)?;
         let bytes = std::fs::read(&report.path).map_err(|e| format!("{}: {e}", report.path.display()))?;

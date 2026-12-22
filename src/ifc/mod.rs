@@ -137,7 +137,7 @@ impl Frame {
             Some(s) => {
                 let o = s.from_drawing([0.0, 0.0], f);
                 let base = [s.origin_e, s.origin_n];
-                let unit = s.drawing_metres_per_unit();
+                let unit = s.crs_unit_in_metres();
                 (Frame { f, dx: (o[0] - base[0]) * unit, dy: (o[1] - base[1]) * unit }, base)
             }
             None => (Frame { f, dx: 0.0, dy: 0.0 }, [0.0, 0.0]),
@@ -808,7 +808,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let name = if (unit - 1200.0 / 3937.0).abs() < 1e-12 { "US SURVEY FOOT" } else if (unit - 0.3048).abs() < 1e-12 { "FOOT" } else { "MAP UNIT" };
             let dimensions = self.step.add("IFCDIMENSIONALEXPONENTS", "1,0,0,0,0,0,0")?;
             let measure = self.step.add("IFCMEASUREWITHUNIT", &format!("IFCLENGTHMEASURE({}),{}", real(unit), self.c.metre))?;
-            (self.step.add("IFCCONVERSIONBASEDUNIT", &format!("{dimensions},.LENGTHUNIT.,{},{measure}", text(name)))?, real(1.0 / site.drawing_metres_per_unit()))
+            (self.step.add("IFCCONVERSIONBASEDUNIT", &format!("{dimensions},.LENGTHUNIT.,{},{measure}", text(name)))?, real(1.0 / unit))
         };
         let crs = self.step.add(
             "IFCPROJECTEDCRS",
@@ -1126,7 +1126,8 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let layer = e.common().layer.clone();
-            let fields = crate::object_data::data(e);
+            let mut fields = crate::object_data::data(e);
+            crate::civiel::riool::measure_recorded_pipe(e, &mut fields);
             let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),

@@ -579,7 +579,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let shift = Shift::new(shape_crs, &site.crs)?;
     let back = Shift::new(&site.crs, shape_crs)?;
     let exact = shift.0.is_none();
-    let site_unit = site.drawing_metres_per_unit();
+    let site_unit = site.crs_unit_in_metres();
     let shape_unit = if exact {
         site_unit
     } else {
@@ -661,7 +661,7 @@ fn added_hole(outer: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 
 pub(crate) fn rebuilt_in_place(feat: &GeoFeature, extra: Value, site: &Site, unit_factor: f64) -> (Option<EntityType>, Value) {
     let here = Shift(None);
-    let site_unit = site.drawing_metres_per_unit();
+    let site_unit = site.crs_unit_in_metres();
     let b = Builder { site, f: unit_factor, site_unit, shape_unit: site_unit, shift: &here, back: &here, exact: true, from: None, version: geoexport::FORMAT_VERSION, feat, extra, text_m: 1.0, rounding_m: 0.0 };
     (b.entity(&mut |_| true).map(|(e, _)| e), b.extra)
 }
@@ -725,7 +725,7 @@ impl Builder<'_> {
             let p = point(&self.feat.geom)?;
             let feat = GeoFeature { geom: anchor.map_or_else(|| self.feat.geom.clone(), Geom::Point), props: self.feat.props.clone() };
             let still = Shift(None);
-            let source_unit = from.site.drawing_metres_per_unit();
+            let source_unit = from.site.crs_unit_in_metres();
             let source = Builder { site: &from.site, f: from.unit_factor, site_unit: source_unit, shape_unit: source_unit, shift: &still, back: &still, exact: true, from: None, version: self.version, feat: &feat, extra: self.extra.clone(), text_m: self.text_m, rounding_m: self.rounding_m };
             let entity = georest::shaped(self.rest(), source.entity(&mut |_| true).map(|(e, _)| e))?;
             let (k, turn) = self.local();

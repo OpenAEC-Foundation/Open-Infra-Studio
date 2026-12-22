@@ -210,7 +210,7 @@ pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[Metric], as_line: bool, progr
             let codes: Vec<String> = columns.iter().flat_map(|c| c.layers.iter().map(|l| l.code.clone())).collect();
             let units = fresh(codes)?;
             Ok(if as_line {
-                Subsoil::Model(Model { name: tr("BRO langs de doorsnede", "BRO along the section").into(), line: near.to_vec(), start_station: 0.0, columns, base, units, source: "BRO".into() })
+                Subsoil::Model(Model { name: tr("BRO langs de doorsnede", "BRO along the section").into(), line: near.to_vec(), start_station: 0.0, columns, base, units, source: "BRO".into(), true_size: false })
             } else {
                 Subsoil::Nearest { columns, base, units }
             })

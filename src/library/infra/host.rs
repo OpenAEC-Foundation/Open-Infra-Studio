@@ -236,8 +236,8 @@ impl EdgeIndex<'_> {
 
         let mut segments = HashSet::new();
         let readings = readings();
-        for ((main, drawn), &unit) in routes.iter().flat_map(|route| readings.iter().map(move |unit| (route, unit))) {
-            let Ok(built) = geometry::build_at(main.item, &main.placement, unit) else {
+        for ((main, drawn), &reading) in routes.iter().flat_map(|route| readings.iter().map(move |reading| (route, reading))) {
+            let Ok(built) = geometry::build_at(main.item, &main.placement, reading.metres_per_unit) else {
                 continue;
             };
             let mut parts = built.parts.into_iter().enumerate();
@@ -245,7 +245,7 @@ impl EdgeIndex<'_> {
                 continue;
             };
             let transforms = if matches!(axis.geometry, Primitive::Poly { closed: false, .. }) {
-                let expected = drawing_entity(axis.geometry, units, unit, "", "");
+                let expected = drawing_entity(axis.geometry, units, reading, "", "");
                 axis_transforms(expected, drawn, units)
             } else {
                 vec![Transform::identity()]
@@ -254,7 +254,7 @@ impl EdgeIndex<'_> {
                 if !matches!(part.geometry, Primitive::Poly { .. }) {
                     continue;
                 }
-                let edge = drawing_entity(part.geometry, units, unit, "", "");
+                let edge = drawing_entity(part.geometry, units, reading, "", "");
                 for line in edge.explode().iter().filter_map(segment) {
                     for t in &transforms {
                         segments.insert((i, segment_key(line.map(|p| t.apply(p)), units)));
@@ -470,17 +470,31 @@ fn members<'a>(
     objects
 }
 
-const COORDINATE_UNITS_AS_METRES: f64 = 1.;
+#[derive(Clone, Copy, PartialEq)]
+struct Reading {
+    metres_per_unit: f64,
+    metres_drawn_as_one: f64,
+}
 
-fn readings() -> Vec<f64> {
-    let mut readings = vec![super::metres_per_unit(), COORDINATE_UNITS_AS_METRES];
+impl Reading {
+    fn true_size() -> Reading {
+        Reading { metres_per_unit: super::metres_per_unit(), metres_drawn_as_one: 1. }
+    }
+
+    fn coordinate_units_as_metres() -> Reading {
+        Reading { metres_per_unit: 1., metres_drawn_as_one: bridge::site().map_or(1., |s| s.metres_drawn_as_one()) }
+    }
+}
+
+fn readings() -> Vec<Reading> {
+    let mut readings = vec![Reading::true_size(), Reading::coordinate_units_as_metres()];
     readings.dedup();
     readings
 }
 
-fn drawn_as(members: &Members, units: f64, metres_per_unit: f64) -> Option<bool> {
+fn drawn_as(members: &Members, units: f64, reading: Reading) -> Option<bool> {
     let previous = members.get(&0)?.1.as_ref()?;
-    let (_, expected) = entities_at(previous.item, &previous.placement, units, metres_per_unit).ok()?;
+    let (_, expected) = entities_at(previous.item, &previous.placement, units, reading).ok()?;
     if members.len() != expected.len() {
         return None;
     }
@@ -492,12 +506,12 @@ fn drawn_as(members: &Members, units: f64, metres_per_unit: f64) -> Option<bool>
 }
 
 fn drawn_in_coordinate_units(members: &Members, units: f64) -> bool {
-    drawn_as(members, units, super::metres_per_unit()) == Some(false)
-        && drawn_as(members, units, COORDINATE_UNITS_AS_METRES) == Some(true)
+    drawn_as(members, units, Reading::true_size()) == Some(false)
+        && drawn_as(members, units, Reading::coordinate_units_as_metres()) == Some(true)
 }
 
 fn from_earlier_version(doc: &CadDocument, units: f64) -> HashSet<String> {
-    if super::metres_per_unit() == COORDINATE_UNITS_AS_METRES {
+    if Reading::true_size() == Reading::coordinate_units_as_metres() {
         return HashSet::new();
     }
     members(doc, |_, _| true)
@@ -538,8 +552,10 @@ pub fn redrawn_notice(report: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str, layer: &str) -> EntityType {
+fn drawing_entity(geometry: Primitive, u: f64, reading: Reading, group: &str, layer: &str) -> EntityType {
     let site = bridge::site();
+    let Reading { metres_per_unit, metres_drawn_as_one } = reading;
+    let size = u * metres_drawn_as_one;
     let v3 = |v: [f64; 3]| {
         let xy = site
             .as_ref()
@@ -561,7 +577,7 @@ fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str
                 pattern.add_line(HatchPatternLine {
                     angle,
                     base_point: Vector2::new(base.x, base.y),
-                    offset: Vector2::new(-angle.sin() * spacing * u, angle.cos() * spacing * u),
+                    offset: Vector2::new(-angle.sin() * spacing * size, angle.cos() * spacing * size),
                     dash_lengths: vec![],
                 });
             }
@@ -599,7 +615,7 @@ fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str
             }
         }
         Primitive::Circle { center, radius } => {
-            EntityType::Circle(Circle::from_center_radius(v3(center), radius * u))
+            EntityType::Circle(Circle::from_center_radius(v3(center), radius * size))
         }
         Primitive::Text {
             at,
@@ -609,7 +625,7 @@ fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str
         } => {
             let pos = v3(at);
             let mut e =
-                crate::emit::text([pos.x, pos.y], &value, height * u, rotation, layer, None);
+                crate::emit::text([pos.x, pos.y], &value, height * size, rotation, layer, None);
             if let EntityType::Text(t) = &mut e {
                 t.insertion_point.z = at[2] * u;
             }
@@ -623,19 +639,19 @@ pub fn entities(
     p: &Placement,
     u: f64,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
-    entities_at(item, p, u, super::metres_per_unit())
+    entities_at(item, p, u, Reading::true_size())
 }
 
 fn entities_at(
     item: &Item,
     p: &Placement,
     u: f64,
-    metres_per_unit: f64,
+    reading: Reading,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
     if !u.is_finite() || u <= 0. {
         return Err("ongeldige tekeningeenheid".into());
     }
-    let built = geometry::build_at(item, p, metres_per_unit)?;
+    let built = geometry::build_at(item, p, reading.metres_per_unit)?;
     let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
     let status = nlcs::Status::from_code(&p.status).ok_or("status")?;
     let mut layers = vec![];
@@ -653,7 +669,7 @@ fn entities_at(
             return Err("element niet toegestaan".into());
         }
         let spec = nlcs::layer(obj, status, &p.discipline, element);
-        let mut e = drawing_entity(part.geometry, u, metres_per_unit, &obj.group, &spec.name);
+        let mut e = drawing_entity(part.geometry, u, reading, &obj.group, &spec.name);
         let mut pairs = vec![
             ("infra_part".to_string(), part_index.to_string()),
             ("infra_instance".to_string(), p.instance.clone()),
@@ -750,7 +766,7 @@ fn connection_check(
     doc: &CadDocument,
     units: f64,
 ) -> impl Fn(&EntityType, &Placement, &mut geometry::Built) + '_ {
-    let metres_per_unit = super::metres_per_unit();
+    let now = Reading::true_size();
     let secondary = LazyCell::new(|| {
         let mut parts = HashMap::new();
         for e in doc.model_space_entities() {
@@ -785,7 +801,7 @@ fn connection_check(
             };
             if let (Some(e), Some(object)) = (actual, nlcs::object(part.object_id)) {
                 let expected =
-                    drawing_entity(part.geometry, units, metres_per_unit, &object.group, &e.common().layer);
+                    drawing_entity(part.geometry, units, now, &object.group, &e.common().layer);
                 if unedited(e, &expected, units) {
                     continue;
                 }
@@ -880,6 +896,8 @@ pub fn inspect(
     Ok(objects)
 }
 
+const MICROMETRE: f64 = 1e-6;
+
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
     if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
         if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
@@ -892,7 +910,7 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
                 && (a.horizontal_alignment, a.vertical_alignment) == (b.horizontal_alignment, b.vertical_alignment)
                 && (crate::emit::text_anchor(a) - crate::emit::text_anchor(b)).length() <= units / 1000.
                 && a.rotation == b.rotation
-                && a.height == b.height
+                && (a.height - b.height).abs() <= MICROMETRE * units
         }
         _ => crate::hoeveelheden::shape_key(expected, units).is_some_and(|key| {
             crate::hoeveelheden::shape_key(actual, units).as_ref() == Some(&key)
@@ -986,7 +1004,7 @@ pub fn update(
         let item = super::find(&p.item)?;
         let members = originals.get(p.instance.as_str()).and_then(Option::as_ref).ok_or_else(incomplete)?;
         if !earlier.contains(&p.instance)
-            && !drawn_as(members, t.unit_factor, super::metres_per_unit()).ok_or_else(incomplete)?
+            && !drawn_as(members, t.unit_factor, Reading::true_size()).ok_or_else(incomplete)?
         {
             return Err(format!("{} {}", p.instance, crate::lang::tr(
                 "is in de tekening gewijzigd. Automatisch bijwerken is gestopt om uw wijzigingen te bewaren.",

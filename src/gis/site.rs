@@ -288,18 +288,36 @@ impl Site {
 
     pub fn scale_notice(&self) -> Option<&'static str> {
         self.legacy_scale().then(|| crate::lang::tr(
-            "Oude schaal. Eén stelseleenheid is één meter in de tekening. Gebruik een nieuwe tekening voor de werkelijke maat.",
-            "Legacy scale. One CRS unit is one metre in the drawing. Use a new drawing for true scale.",
+            "Oude schaal. De plattegrond telt één stelseleenheid als één meter. Open Infra meet op ware grootte; andere programma's meten de plattegrond te groot. Gebruik een nieuwe tekening voor de werkelijke maat.",
+            "Legacy scale. The plan counts one CRS unit as one metre. Open Infra measures at true size; other programs measure the plan too large. Use a new drawing for true scale.",
         ))
     }
 
-    pub fn drawing_metres_per_unit(&self) -> f64 {
-        if self.legacy_scale() { 1.0 } else { self.crs_unit_in_metres() }
+    pub fn metres_drawn_as_one(&self) -> f64 {
+        if self.legacy_scale() { self.crs_unit_in_metres() } else { 1.0 }
     }
 
-    pub fn drawing_size_in_metres(&self) -> [f64; 2] {
-        let unit = self.drawing_metres_per_unit();
-        [self.width * unit, self.height * unit]
+    pub fn names_same_place(&self, other: &Site) -> bool {
+        const DEGREES: f64 = 1e-9;
+        self.crs == other.crs
+            && self.absolute == other.absolute
+            && self.metres_drawn_as_one() == other.metres_drawn_as_one()
+            && (self.lon - other.lon).abs() <= DEGREES
+            && (self.lat - other.lat).abs() <= DEGREES
+    }
+
+    pub fn places_like(&self, other: &Site) -> bool {
+        const MILLIMETRES: f64 = 0.002;
+        let (here, there) = (self.offset(), other.offset());
+        let reach = MILLIMETRES / self.crs_unit_in_metres();
+        self.crs == other.crs
+            && self.metres_drawn_as_one() == other.metres_drawn_as_one()
+            && (here[0] - there[0]).abs() <= reach
+            && (here[1] - there[1]).abs() <= reach
+    }
+
+    pub fn units_per_metre(&self, insunits_per_metre: f64) -> f64 {
+        insunits_per_metre / self.metres_drawn_as_one()
     }
 
     pub fn metres_to_crs(&self, metres: f64) -> f64 {
@@ -322,21 +340,21 @@ impl Site {
     }
 
     pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
+        let (o, f) = (self.offset(), unit_factor * self.crs_unit_in_metres());
         [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
     }
 
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
+        let (o, f) = (self.offset(), unit_factor * self.crs_unit_in_metres());
         [p[0] / f + o[0], p[1] / f + o[1]]
     }
 
     pub fn metric(&self, coordinates: XY) -> Metric {
-        Metric(coordinates.map(|v| v * self.drawing_metres_per_unit()))
+        Metric(coordinates.map(|v| v * self.crs_unit_in_metres()))
     }
 
     pub fn coordinates(&self, place: Metric) -> XY {
-        place.0.map(|v| v / self.drawing_metres_per_unit())
+        place.0.map(|v| v / self.crs_unit_in_metres())
     }
 
     pub fn drawing_rect(&self, unit_factor: f64) -> [f64; 4] {

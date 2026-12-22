@@ -526,12 +526,13 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     progress(format!("{} punten omzetten…", cloud.xyz.len()));
     let to = rd_to_drawing(site, f)?;
     let colours = pointcloud::colours(&cloud, c.colouring);
+    let heights = bridge::heights();
     let mut xyz = Vec::with_capacity(cloud.xyz.len());
     let mut cols = Vec::with_capacity(cloud.xyz.len());
     let mut inten = Vec::with_capacity(cloud.xyz.len());
     for (i, p) in cloud.xyz.iter().enumerate() {
         if let Some(q) = to([p[0], p[1]]) {
-            xyz.push([q[0], q[1], p[2] * f]);
+            xyz.push([q[0], q[1], heights.to_drawing(p[2] * f)]);
             cols.push(colours[i]);
             inten.push(cloud.intensity[i]);
         }

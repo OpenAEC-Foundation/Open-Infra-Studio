@@ -2599,7 +2599,7 @@ impl App {
             if placed {
                 site.use_crs(&site.crs.clone())?;
             }
-            bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+            let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
             out.extend(site.outside_caution());
@@ -2938,7 +2938,7 @@ impl App {
                                 s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
                                 match bridge::save_site(&s) {
-                                    Ok(()) => {
+                                    Ok(s) => {
                                         self.draft = s;
                                         self.fit_pending = true;
                                         self.nlcs.fetched = None;

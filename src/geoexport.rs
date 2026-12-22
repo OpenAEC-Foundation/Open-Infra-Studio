@@ -738,7 +738,8 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
-        let data = crate::object_data::data(e);
+        let mut data = crate::object_data::data(e);
+        crate::civiel::riool::measure_recorded_pipe(e, &mut data);
         if !opt.annotation && crate::nlcs::is_sheet_entity(&c.layer, &data) {
             continue;
         }

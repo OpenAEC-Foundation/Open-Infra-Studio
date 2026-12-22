@@ -346,7 +346,7 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
     let t = target()?;
     let f = t.unit_factor;
     let p = site.to_drawing([site.origin_e, site.origin_n], f);
-    let [width, height] = site.drawing_size_in_metres();
+    let [width, height] = site.size_in_metres();
     let r = (width.max(height) / 100.0).clamp(0.5, 25.0) * f;
     let layer = "GIS-BASISPUNT";
     let mut ents = vec![
