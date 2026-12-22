@@ -1,0 +1,134 @@
+{
+  "attribution": "Główny Urząd Geodezji i Kartografii, geoportal.gov.pl (BDOT10k)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-eight",
+    "checked": "2026-12-22T20:54:32.970486935+01:00",
+    "digest": "aa1d8c32e0158fdf",
+    "expect": {
+      "values": [
+        {
+          "equals": "637307.89 487198.63",
+          "id": "38F62225-DC34-F520-E053-CA2BA8C0BE14",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "637344.84 487180.23",
+          "id": "38F62226-0AC5-F520-E053-CA2BA8C0BE14",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "63 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        637000,
+        487000,
+        637400,
+        487400
+      ],
+      "crs": "EPSG:2180"
+    }
+  },
+  "countries": [
+    "PL"
+  ],
+  "coverage": {
+    "box": [
+      20.85,
+      52.09,
+      21.28,
+      52.37
+    ]
+  },
+  "crs": "EPSG:2180",
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "pl-warsaw-building",
+  "label": {
+    "nl": "Gebouwen, topografische database 1:10.000 (Warschau)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "KATEGORIAISTNIENIA",
+          "op": "in",
+          "value": [
+            "eksploatowany",
+            "nieczynny"
+          ]
+        }
+      ],
+      "name": "PL.PZGiK.#.BDOT#k.#__OT_BUBD_A.gpkg/OT_BUBD_A"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field LOKALNYID",
+        "says": "LOKALNYID"
+      },
+      "kind": {
+        "at": "field PRZEWAZAJACAFUNKCJABUDYNKU",
+        "says": "PRZEWAZAJACAFUNKCJABUDYNKU"
+      },
+      "status": {
+        "at": "field KATEGORIAISTNIENIA",
+        "says": "KATEGORIAISTNIENIA"
+      }
+    },
+    "identifier": [
+      "LOKALNYID"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings, topographic database 1:10,000 (Warsaw, Poland)",
+    "pl": "Budynki, BDOT10k, Warszawa"
+  },
+  "provider": "Główny Urząd Geodezji i Kartografii (GUGiK)",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      },
+      "copies": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      },
+      "public_sample": {
+        "at": "page https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/",
+        "says": "Baza BDOT10k jest dostępna bezpłatnie i możliwa do dowolnego wykorzystania"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-topograficznych-bdot10k/"
+    ]
+  },
+  "url": "https://opendata.geoportal.gov.pl/bdot10k/schemat2021/GPKG/14/1465_GPKG.zip"
+}

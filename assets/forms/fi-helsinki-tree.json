@@ -1,0 +1,163 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin puurekisteri, Helsingin kaupunkiympäristön toimiala",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east24",
+    "checked": "2026-12-22T21:09:00.351013777+01:00",
+    "digest": "aa59f52a825ea0c6",
+    "expect": {
+      "values": [
+        {
+          "equals": "Tilia x vulgaris",
+          "id": "8841",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "385734.639 6673174.834",
+          "id": "8841",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "16935",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "111327",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "210 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        385600,
+        6672800,
+        386000,
+        6673200
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-tree",
+  "label": {
+    "nl": "Bomen (Helsinki, bomenregister)"
+  },
+  "layers": [
+    {
+      "name": "avoindata:Puurekisteri_piste"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Puurekisteri"
+      },
+      "properties.species": {
+        "at": "field suku",
+        "says": "suku"
+      },
+      "properties.species.missing": {
+        "at": "field suku",
+        "says": "Määrittelemättä"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Puurekisteri"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "missing": [
+          "Määrittelemättä Määrittelemättä",
+          "TunnistamatonLEHTI sp.",
+          "TunnistamatonHAVU sp."
+        ],
+        "template": "{suku}[ {laji}]"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees (Helsinki, tree register)",
+    "fi": "Puurekisterin puut (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-puurekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-puurekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}
