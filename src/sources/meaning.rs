@@ -110,7 +110,7 @@ impl Outcome {
 pub fn text(raw: &Json) -> Option<String> {
     match raw {
         Json::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-        Json::Number(n) => Some(n.to_string()),
+        Json::Number(n) => Some(n.as_f64().filter(|v| n.is_f64() && v.fract() == 0.0 && v.abs() < 2f64.powi(53)).map_or_else(|| n.to_string(), |v| format!("{v:.0}"))),
         Json::Bool(b) => Some(b.to_string()),
         _ => None,
     }
@@ -227,6 +227,16 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         return Value::Unknown(Reason::Absent);
     }
     if marked(&raw) {
+        return Value::Unknown(Reason::Sentinel);
+    }
+    let raw = match (source.decimal, raw.as_str()) {
+        (Some(decimal), Some(written)) => match decimal.plain(written) {
+            Some(plain) => Json::from(plain),
+            None => return Value::Unknown(Reason::Unreadable),
+        },
+        _ => raw,
+    };
+    if source.decimal.is_some() && marked(&raw) {
         return Value::Unknown(Reason::Sentinel);
     }
     match property.value_type() {

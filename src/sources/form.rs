@@ -493,6 +493,8 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<Unit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum_field: Option<String>,
@@ -512,6 +514,32 @@ pub struct PropertySource {
     pub zero: Option<Zero>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otherwise: Option<Box<PropertySource>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Decimal {
+    #[serde(rename = ",")]
+    Comma,
+    #[serde(rename = ".")]
+    Point,
+}
+
+impl Decimal {
+    pub fn plain(self, text: &str) -> Option<String> {
+        let text = text.trim();
+        let (point, thousands) = match self {
+            Decimal::Comma => (',', '.'),
+            Decimal::Point => ('.', ','),
+        };
+        let end = text.find(|c: char| c.is_alphabetic() || c == '%').unwrap_or(text.len());
+        let (written, unit) = text.split_at(end);
+        let (sign, size) = written.trim().strip_prefix('-').map_or(("", written.trim()), |rest| ("-", rest));
+        let (whole, fraction) = size.split_once(point).unwrap_or((size, "0"));
+        let groups: Vec<&str> = whole.split(|c: char| c == thousands || c == '\'' || c == '’' || c.is_whitespace()).collect();
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let grouped = groups.iter().all(|g| digits(g)) && groups.iter().skip(1).all(|g| g.len() == 3) && (groups.len() == 1 || groups[0].len() <= 3);
+        (grouped && digits(fraction)).then(|| format!("{sign}{}.{fraction}{}{unit}", groups.concat(), if unit.is_empty() { "" } else { " " }))
+    }
 }
 
 impl PropertySource {
@@ -1767,6 +1795,9 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
         (Some(q), None) if source.value.is_none() && source.band.is_none() => p.add(format!("{at}.unit"), tr("ontbreekt", "missing"), format!("{} {}", tr("de eenheid van de leverancier:", "the supplier's unit:"), q.units())),
         (None, Some(u)) => p.add(format!("{at}.unit"), words(&[u]), tr("geen eenheid: dit is geen getal", "no unit: this is not a number")),
         _ => {}
+    }
+    if source.decimal.is_some() && !(number && source.from.is_some()) {
+        p.add(format!("{at}.decimal"), tr("bij iets anders dan een getal uit een veld", "with something else than a number from a field"), tr("weglaten: alleen voor een getal dat als tekst geschreven staat", "leave it out: only for a number written as text"));
     }
     let elevation = quantity == Some(Quantity::Elevation);
     if !elevation && (source.datum.is_some() || source.datum_field.is_some() || !source.datum_map.is_empty()) {

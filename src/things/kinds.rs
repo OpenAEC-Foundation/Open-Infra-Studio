@@ -48,6 +48,8 @@ pub enum Unit {
     Kilometre,
     #[serde(rename = "ft")]
     Foot,
+    #[serde(rename = "in")]
+    Inch,
     #[serde(rename = "us-ft")]
     UsSurveyFoot,
     #[serde(rename = "m2")]
@@ -56,6 +58,8 @@ pub enum Unit {
     Hectare,
     #[serde(rename = "ft2")]
     SquareFoot,
+    #[serde(rename = "acre")]
+    Acre,
     #[serde(rename = "deg")]
     Degree,
     #[serde(rename = "gon")]
@@ -76,9 +80,11 @@ impl Unit {
             Unit::Millimetre => 0.001,
             Unit::Kilometre => 1000.0,
             Unit::Foot => 0.3048,
+            Unit::Inch => 0.0254,
             Unit::UsSurveyFoot => 1200.0 / 3937.0,
             Unit::Hectare => 10_000.0,
             Unit::SquareFoot => 0.3048 * 0.3048,
+            Unit::Acre => 43_560.0 * 0.3048 * 0.3048,
             Unit::Degree => std::f64::consts::PI / 180.0,
             Unit::Gon => std::f64::consts::PI / 200.0,
         }
@@ -91,15 +97,15 @@ impl Unit {
 
 impl Quantity {
     pub fn units(self) -> String {
-        const ALL: [Unit; 14] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
+        const ALL: [Unit; 16] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::Inch, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
         ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
     }
 
     pub fn accepts(self, unit: Unit) -> bool {
         use Unit::*;
         match self {
-            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Foot | UsSurveyFoot),
-            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot),
+            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Foot | Inch | UsSurveyFoot),
+            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
             Quantity::Angle => matches!(unit, Degree | Gon | Radian),
             Quantity::Number => matches!(unit, One | Percent),
         }

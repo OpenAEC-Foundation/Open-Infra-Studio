@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use crate::datum::{self, Datum, Refusal};
 use crate::gis::crs::{self, Placement};
 use crate::lang::tr;
-use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, Row, StartAt, Zero};
+use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, PropertySource, Row, StartAt, Zero};
 use crate::sources::meaning;
 use crate::things::kinds::{Kind, LineEnd, Quantity, Unit};
 
@@ -373,20 +373,20 @@ pub struct Own {
     pub says: String,
 }
 
-fn number(feature: &Json, field: &str, missing: &[Missing]) -> Option<f64> {
-    let raw = &feature["properties"][field];
-    if missing.iter().any(|m| matches!(m, Missing::Value(v) if meaning::same(v, raw))) {
+fn number(feature: &Json, source: &PropertySource) -> Option<f64> {
+    let raw = &feature["properties"][source.from.as_deref()?];
+    if source.missing.iter().any(|m| matches!(m, Missing::Value(v) if meaning::same(v, raw))) {
         return None;
     }
-    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite())
+    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| source.decimal.map_or(Some(t.clone()), |d| d.plain(&t))).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite())
 }
 
 pub fn own(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Vec<Own> {
     let mut found = Vec::new();
     for (name, source) in &meaning.properties {
-        let (Some(property), Some(field), Some(unit)) = (kind.property(name), source.from.as_deref(), source.unit) else { continue };
+        let (Some(property), Some(unit)) = (kind.property(name), source.unit) else { continue };
         let Some([lo, hi]) = property.plausible else { continue };
-        let values: Vec<f64> = sample.iter().filter_map(|f| number(f, field, &source.missing)).filter(|v| *v != 0.0).collect();
+        let values: Vec<f64> = sample.iter().filter_map(|f| number(f, source)).filter(|v| *v != 0.0).collect();
         if values.len() < 5 {
             continue;
         }
@@ -437,13 +437,13 @@ fn ends(geometry: &Json) -> Option<([f64; 2], [f64; 2])> {
 fn joints(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Option<Joints> {
     let at = |end: LineEnd| kind.properties.iter().find(|(_, p)| p.end == Some(end) && p.quantity == Some(Quantity::Elevation)).map(|(n, _)| n.clone());
     let (start, end) = (at(LineEnd::Start)?, at(LineEnd::End)?);
-    let field = |name: &str| meaning.properties.get(name).and_then(|s| s.from.clone().map(|f| (f, s.missing.clone())));
-    let ((start_field, start_missing), (end_field, end_missing)) = (field(&start)?, field(&end)?);
+    let field = |name: &str| meaning.properties.get(name).filter(|s| s.from.is_some());
+    let (start, end) = (field(&start)?, field(&end)?);
     let key = |p: [f64; 2]| {
         let step = if p[0].abs() <= 360.0 && p[1].abs() <= 360.0 { 1e-7 } else { 0.01 };
         ((p[0] / step).round() as i64, (p[1] / step).round() as i64)
     };
-    let lines: Vec<(([f64; 2], [f64; 2]), f64, f64)> = sample.iter().filter_map(|f| Some((ends(&f["geometry"])?, number(f, &start_field, &start_missing)?, number(f, &end_field, &end_missing)?))).collect();
+    let lines: Vec<(([f64; 2], [f64; 2]), f64, f64)> = sample.iter().filter_map(|f| Some((ends(&f["geometry"])?, number(f, start)?, number(f, end)?))).collect();
     let mut by_first: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, ((first, _), _, _)) in lines.iter().enumerate() {
         by_first.entry(key(*first)).or_default().push(i);
