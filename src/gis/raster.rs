@@ -6,6 +6,7 @@ use crate::lang::tr;
 
 use super::caps::{WmsCaps, WmsLayer};
 use super::crs::{northing_first, Placement, Transformer};
+use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::servers::MapServer;
 use super::site::{envelope, Site};
@@ -515,41 +516,44 @@ fn import_wms_mosaic(
             tile_size[axis] = (f64::from(tile_size[axis] - 2) * step[axis] / pitch[axis]).floor().max(1.0) as u32;
         }
     }
-    let tiles = wms_tiles(source_bbox, source_px, tile_size);
+    let tiles: Vec<(u32, WmsTile)> = (1..).zip(wms_tiles(source_bbox, source_px, tile_size)).collect();
     let parts = tiles.len() as u32;
     let mut missing = Vec::new();
     let mut last_error = String::new();
     let mut mosaic = RgbaImage::new(source_px[0], source_px[1]);
-    for (i, tile) in tiles.enumerate() {
-        let part = i as u32 + 1;
-        let (request_bbox, mut width, mut height) = aligned_step
-            .map(|step| aligned_request(&tile, step))
+    let mut done = 0;
+    let request = |tile: &WmsTile| {
+        let (request_bbox, width, height) = aligned_step
+            .map(|step| aligned_request(tile, step))
             .unwrap_or((tile.bbox, tile.width, tile.height));
         let extra_samples = pdok_orthophoto && width == 1 && height == 1;
-        if extra_samples {
-            width = request_limit[0].min(2);
-            height = request_limit[1].min(2);
-        }
+        let [width, height] = if extra_samples { request_limit.map(|n| n.min(2)) } else { [width, height] };
+        (request_bbox, width, height, extra_samples)
+    };
+    side_by_side(CONNECTIONS, tiles, |(_, tile)| {
+        let (request_bbox, width, height, _) = request(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
+        let fetch = || fetch_wms_tile(&url, width, height, pdok_orthophoto);
+        fetch().or_else(|_| fetch())
+    }, |(part, tile), raster| {
         if crate::things::stopping() {
-            return Err(tr("Afgebroken.", "Cancelled.").into());
+            return Err(tr("Afgebroken.", "Cancelled.").to_string());
         }
-        progress(format!("{} {part}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
-        let raster = fetch_wms_tile(&url, width, height, pdok_orthophoto).or_else(|_| {
-            progress(format!("{} {part}/{parts}…", tr("Kaartdeel opnieuw ophalen", "Retrying map part")));
-            fetch_wms_tile(&url, width, height, pdok_orthophoto)
-        });
+        done += 1;
+        progress(format!("{} {done}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
         match raster {
-            Ok(img) => paste_wms_tile(
-                &mut mosaic, &img, &tile, request_bbox, source_bbox,
-                aligned_step.filter(|_| !extra_samples),
-            ),
+            Ok(img) => {
+                let (request_bbox, _, _, extra_samples) = request(&tile);
+                paste_wms_tile(&mut mosaic, &img, &tile, request_bbox, source_bbox, aligned_step.filter(|_| !extra_samples));
+            }
             Err(err) => {
                 missing.push(part);
                 last_error = err;
             }
         }
-    }
+        Ok(Vec::new())
+    })?;
+    missing.sort_unstable();
     if missing.len() == parts as usize {
         return Err(format!("{} ({parts}). {last_error}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying")));
     }
@@ -1301,19 +1305,16 @@ fn fetch_tiles(server: &MapServer, plan: &XyzPlan, progress: &dyn Fn(String)) ->
     let mut canvas = RgbaImage::new(nx * 256, ny * 256);
     let total = nx * ny;
     let mut done = 0;
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            if crate::things::stopping() {
-                return Err((false, tr("Afgebroken.", "Cancelled.").into()));
-            }
-            done += 1;
-            progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
-            let url = tile_url(&server.url, z, tx, ty);
-            let tile = http::get_image(&url).and_then(|bytes| decode(&bytes)).map_err(|e| (http::is_missing(&e), e))?;
-            image::imageops::overlay(&mut canvas, &tile, (tx - x0) * 256, (ty - y0) * 256);
-            std::thread::sleep(std::time::Duration::from_millis(50));
+    let tiles = (y0..=y1).flat_map(|ty| (x0..=x1).map(move |tx| (tx, ty))).collect();
+    side_by_side(CONNECTIONS, tiles, |&(tx, ty)| http::get_image(&tile_url(&server.url, z, tx, ty)).and_then(|bytes| decode(&bytes)), |(tx, ty), tile| {
+        if crate::things::stopping() {
+            return Err((false, tr("Afgebroken.", "Cancelled.").to_string()));
         }
-    }
+        done += 1;
+        progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
+        image::imageops::overlay(&mut canvas, &tile.map_err(|e| (http::is_missing(&e), e))?, (tx - x0) * 256, (ty - y0) * 256);
+        Ok(Vec::new())
+    })?;
     Ok(canvas)
 }
 

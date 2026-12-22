@@ -1,6 +1,11 @@
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
+use super::downloads::{side_by_side, CONNECTIONS};
+
 pub const API: &str = "https://api.3dbag.nl/collections/pand/items";
+const OBJECTS_PER_PAGE: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lod {
@@ -57,7 +62,7 @@ fn kind_of(t: &str) -> Kind {
     }
 }
 
-pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String>, usize), String> {
+pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, bool, usize), String> {
     let t = &doc["metadata"]["transform"];
     let scale: Vec<f64> = t["scale"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![1.0; 3]);
     let shift: Vec<f64> = t["translate"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![0.0; 3]);
@@ -122,33 +127,37 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, Option<String
             out.push(b);
         }
     }
-    let next = doc["links"].as_array().into_iter().flatten().find(|l| l["rel"] == "next").and_then(|l| l["href"].as_str()).map(str::to_string);
+    let next = doc["links"].as_array().into_iter().flatten().any(|l| l["rel"] == "next");
     let matched = doc["numberMatched"].as_u64().unwrap_or(0) as usize;
     Ok((out, next, matched))
 }
 
 pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) -> Result<(Vec<Building>, bool), String> {
-    let mut url = format!("{API}?bbox={:.2},{:.2},{:.2},{:.2}&limit=100", bbox[0], bbox[1], bbox[2], bbox[3]);
-    let mut all = Vec::new();
-    let mut cut = false;
-    for _ in 0..5000 {
+    let page = |index: usize| -> Result<_, String> {
+        let url = format!("{API}?bbox={:.2},{:.2},{:.2},{:.2}&offset={}&limit={OBJECTS_PER_PAGE}", bbox[0], bbox[1], bbox[2], bbox[3], index * OBJECTS_PER_PAGE + 1);
         let doc = super::http::get_json(&url).map_err(|e| format!("3D BAG: {e}"))?;
-        let (b, next, objects) = parse_page(&doc, lod)?;
-        all.extend(b);
-        progress(format!("3D BAG: {} van ongeveer {} panden…", all.len(), objects / 2));
-        match next {
-            Some(n) if all.len() < max => url = n,
-            Some(_) => {
-                cut = true;
-                break;
-            }
-            None => break,
-        }
-    }
-    if all.len() > max {
-        all.truncate(max);
-        cut = true;
-    }
+        parse_page(&doc, lod)
+    };
+    let mut pages = BTreeMap::new();
+    let (mut found, mut asked, mut offered) = (0, 1, 1);
+    side_by_side(CONNECTIONS, vec![0], |&index| page(index), |index, answer| {
+        let (buildings, next, objects) = answer?;
+        found += buildings.len();
+        pages.insert(index, buildings);
+        progress(format!("3D BAG: {found} van ongeveer {} panden…", objects / 2));
+        offered = offered.max(objects.div_ceil(OBJECTS_PER_PAGE)).max(index + 1 + usize::from(next));
+        let room = match index {
+            _ if found >= max => 0,
+            0 => CONNECTIONS,
+            _ => 1,
+        };
+        let ask: Vec<usize> = (asked..offered).take(room).collect();
+        asked += ask.len();
+        Ok::<_, String>(ask)
+    })?;
+    let mut all: Vec<Building> = pages.into_values().flatten().collect();
+    let cut = all.len() > max || asked < offered;
+    all.truncate(max);
     Ok((all, cut))
 }
 
@@ -216,7 +225,7 @@ mod tests {
         )
         .unwrap();
         let (b, next, matched) = parse_page(&doc, Lod::L12).unwrap();
-        assert_eq!((b.len(), matched, next.as_deref()), (1, 7, Some("https://api.3dbag.nl/next")));
+        assert_eq!((b.len(), matched, next), (1, 7, true));
         assert_eq!(b[0].id, "NL.IMBAG.Pand.1");
         assert_eq!(b[0].year, Some(1930));
         let kinds: Vec<Kind> = b[0].surfaces.iter().map(|s| s.0).collect();

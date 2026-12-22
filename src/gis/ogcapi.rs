@@ -1,16 +1,14 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
 
+use super::downloads::{side_by_side, CONNECTIONS};
 use super::http;
 use super::vector::{parse_geojson, Feature};
 
 const RD_NEW: &str = "http://www.opengis.net/def/crs/EPSG/0/28992";
 const PAGE: usize = 1000;
 const FEATURES_PER_COLLECTION: usize = 50_000;
-const CONNECTIONS: usize = 6;
 const SMALLEST_SPLIT_M: f64 = 60.0;
 
 struct Job {
@@ -67,54 +65,17 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
         None => read_page(&first_page(base, collections[job.collection], job.area, filter.filter(|_| !job.second_attempt))),
     };
     let mut found: Vec<BTreeMap<u64, Feature>> = collections.iter().map(|_| BTreeMap::new()).collect();
-    let (jobs, waiting) = mpsc::channel::<Job>();
-    let waiting = Mutex::new(waiting);
-    let abandoned = AtomicBool::new(false);
-    std::thread::scope(|scope| -> Result<(), String> {
-        let jobs = jobs;
-        let (answers, answered) = mpsc::channel();
-        for _ in 0..CONNECTIONS {
-            let (answers, waiting, read, abandoned) = (answers.clone(), &waiting, &read, &abandoned);
-            scope.spawn(move || loop {
-                let Ok(job) = waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).recv() else { break };
-                if abandoned.load(Ordering::Relaxed) {
-                    break;
-                }
-                let page = read(&job);
-                if answers.send((job, page)).is_err() {
-                    break;
-                }
-            });
+    let whole_area = (0..collections.len()).map(|collection| Job { collection, area, next_page: None, second_attempt: false }).collect();
+    side_by_side(CONNECTIONS, whole_area, read, |job, page| match page {
+        Ok(page) => {
+            let (name, features) = (collections[job.collection], &mut found[job.collection]);
+            features.extend(page.features);
+            progress(format!("{name}: {} objecten…", features.len()));
+            let next = page.next.filter(|_| features.len() < FEATURES_PER_COLLECTION);
+            Ok(next.map_or_else(Vec::new, |next| follow_up(job, next)))
         }
-        drop(answers);
-        let mut follow_ups: Vec<Job> = (0..collections.len()).map(|collection| Job { collection, area, next_page: None, second_attempt: false }).collect();
-        let mut open = 0;
-        loop {
-            for job in follow_ups.drain(..) {
-                open += 1;
-                let _ = jobs.send(job);
-            }
-            if open == 0 {
-                return Ok(());
-            }
-            let (job, page) = answered.recv().map_err(|e| e.to_string())?;
-            open -= 1;
-            match page {
-                Ok(page) => {
-                    let (name, features) = (collections[job.collection], &mut found[job.collection]);
-                    features.extend(page.features);
-                    progress(format!("{name}: {} objecten…", features.len()));
-                    if let Some(next) = page.next.filter(|_| features.len() < FEATURES_PER_COLLECTION) {
-                        follow_ups = follow_up(job, next);
-                    }
-                }
-                Err(_) if !job.second_attempt => follow_ups.push(Job { next_page: None, second_attempt: true, ..job }),
-                Err(e) => {
-                    abandoned.store(true, Ordering::Relaxed);
-                    return Err(e);
-                }
-            }
-        }
+        Err(_) if !job.second_attempt => Ok(vec![Job { next_page: None, second_attempt: true, ..job }]),
+        Err(e) => Err(e),
     })?;
     Ok(collections.iter().zip(found).map(|(name, features)| (name.to_string(), features.into_values().take(FEATURES_PER_COLLECTION).collect())).collect())
 }
