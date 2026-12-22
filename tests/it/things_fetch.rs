@@ -415,7 +415,7 @@ fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let never = || false;
     let key = case.quirks.key.then_some(KEY);
     let layer = form.layers[0].name.clone();
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer, area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
     (delivery, simulator)
 }
 
@@ -498,7 +498,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -520,7 +520,7 @@ fn a_form_field_is_followed_or_refused() {
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
     let stop = || simulator.requests.lock().unwrap().len() >= 4;
-    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
 }
