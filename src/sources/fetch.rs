@@ -137,6 +137,7 @@ pub enum Note {
     CompanionsRefused { files: Vec<String> },
     AxesUnlikeDeclared { crs: String, asked_north_first: bool, answered_north_first: bool },
     AxesUndecided { crs: String },
+    CodePageAssumed { says: String },
 }
 
 impl Delivery {
@@ -158,6 +159,13 @@ impl Delivery {
         let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
         let why: Vec<String> = outside.into_iter().chain(sent).chain(unseen).collect();
         Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
+    }
+
+    pub fn code_page_assumed(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::CodePageAssumed { says } => Some(says.clone()),
+            _ => None,
+        })
     }
 
     pub fn companions_refused(&self) -> Option<String> {
