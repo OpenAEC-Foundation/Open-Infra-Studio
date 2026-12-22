@@ -583,7 +583,7 @@ mod tests {
         assert!(model.warnings[0].contains("broken-coordinates"));
         assert!(model.warnings[1].contains(crate::lang::tr("onleesbare XML", "unreadable XML")));
         assert_eq!(progress.borrow().len(), 1);
-        assert!(progress.borrow()[0].contains("lezen"));
+        assert!(progress.borrow()[0].contains("mixed.gml"));
     }
 
     #[test]
