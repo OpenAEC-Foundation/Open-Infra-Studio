@@ -25,7 +25,7 @@ fn quoted(text: &str) -> String {
 }
 
 fn literally(text: &str) -> String {
-    text.chars().flat_map(|c| (!c.is_alphanumeric() && !c.is_whitespace() && c.is_ascii()).then_some('\\').into_iter().chain([c])).collect()
+    text.chars().flat_map(|c| ".*+?()[]{}|^$\\".contains(c).then_some('\\').into_iter().chain([c])).collect()
 }
 
 fn condition(filter: &Filter) -> Option<String> {

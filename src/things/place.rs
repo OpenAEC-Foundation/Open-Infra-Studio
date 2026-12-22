@@ -846,6 +846,8 @@ pub fn says(report: &Json) -> String {
     }
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));
+    let mut told = HashSet::new();
+    parts.retain(|part| told.insert(part.clone()));
     parts.join("; ")
 }
 
