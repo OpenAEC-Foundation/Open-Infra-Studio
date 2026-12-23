@@ -1273,3 +1273,39 @@ fn quantities_and_export_give_a_hole_to_the_same_area() {
     left.remove(outline_of_small);
     agree(&left, 400.0 + 10000.0);
 }
+
+fn closed_square(corner: [f64; 2], side: f64, layer: &str, data: &[(&str, &str)]) -> EntityType {
+    let [x, y] = [104885.0 + corner[0], 425330.0 + corner[1]];
+    let ring = vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
+    on(open_infra::emit::polylines(&[(ring, true)], layer, 1.0, None).remove(0), layer, data)
+}
+
+#[test]
+fn a_contour_within_a_contour_of_the_same_level_stays_its_own_line() {
+    let contour = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-OG-HOOGTELIJN_MINOR-G", &[("bron", "TIN"), ("hoogte", "1.500"), ("interval", "0.5")]);
+    let mut doc = CadDocument::new();
+    for e in [contour([-50.0, -50.0], 100.0), contour([-30.0, -30.0], 60.0), contour([-10.0, -10.0], 20.0)] {
+        doc.add_entity(e).unwrap();
+    }
+    assert_eq!(hoeveelheden::compute(&doc, 1.0, None).rows.iter().map(|r| r.count).sum::<usize>(), 3);
+    for (tab_id, ext) in [(195_210, "gpkg"), (195_211, "geojson")] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, tab_id);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let mut areas: Vec<f64> = all.iter().map(|e| hoeveelheden::measure(e).1.round()).collect();
+        areas.sort_by(f64::total_cmp);
+        assert_eq!(areas, [400.0, 3600.0, 10000.0], "{ext}: {all:#?}");
+    }
+}
+
+#[test]
+fn a_bgt_object_of_an_older_drawing_keeps_its_hole_and_a_later_copy_of_it_stays_apart() {
+    let ring = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-VH-GESLOTENVERHARDING_ASFALT-G", &[("bron", "BGT"), ("objecttype", "wegdeel"), ("lokaal_id", "G0505.0123456789abcdef0123456789abcdef")]);
+    let as_drawn = [ring([-50.0, -50.0], 100.0), ring([-10.0, -10.0], 20.0)];
+    let drawn_later = [closed_square([200.0, 200.0], 10.0, "0", &[]), ring([-45.0, -45.0], 90.0)];
+    let agree = |entities: &[EntityType], expected: f64| assert_eq!(listed_and_exported_area(entities), (expected, expected));
+    agree(&as_drawn, 10000.0 - 400.0);
+    agree(&[as_drawn, drawn_later].concat(), 10000.0 - 400.0 + 100.0 + 8100.0);
+}

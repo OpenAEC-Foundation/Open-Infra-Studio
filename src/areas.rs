@@ -148,39 +148,64 @@ fn join_by_mark(doc: &CadDocument, entities: &[&EntityType], f: f64, joined: &mu
     }
 }
 
-fn may_have_lost_its_mark(e: &EntityType) -> bool {
+fn is_closed_polyline(e: &EntityType) -> bool {
+    match e {
+        EntityType::LwPolyline(p) => p.is_closed,
+        EntityType::Polyline2D(p) => p.flags.is_closed(),
+        _ => false,
+    }
+}
+
+fn is_numbered_bgt_object(data: &BTreeMap<String, String>) -> bool {
+    data.get("bron").is_some_and(|source| source == "BGT") && data.get("lokaal_id").is_some_and(|id| !id.is_empty())
+}
+
+fn came_from_an_area(e: &EntityType, data: &BTreeMap<String, String>) -> bool {
     match Part::of(e) {
         Some(Part::Outline(_)) => identity::ring_of(e) == Some(Ring::Outer),
         Some(Part::Hole(_)) => true,
         Some(Part::Symbol) => false,
-        None => matches!(e, EntityType::LwPolyline(p) if p.is_closed) || matches!(e, EntityType::Polyline2D(p) if p.flags.is_closed()),
+        None => is_closed_polyline(e) && is_numbered_bgt_object(data),
     }
+}
+
+struct AreaRing<'a> {
+    entity: &'a EntityType,
+    shape: Shape,
+    drawn_in_one_go: u64,
 }
 
 fn join_by_object_data(entities: &[&EntityType], f: f64, joined: &mut Joined) {
     let mut objects: HashMap<(&str, BTreeMap<String, String>), Vec<&EntityType>> = HashMap::new();
-    for e in entities.iter().filter(|e| may_have_lost_its_mark(e)) {
+    for e in entities {
         let data = object_data::data(e);
-        if !data.is_empty() {
+        if !data.is_empty() && came_from_an_area(e, &data) {
             objects.entry((&e.common().layer, data)).or_default().push(e);
         }
     }
-    for rings in objects.into_values().filter(|rings| rings.len() > 1) {
-        let mut rings: Vec<(&EntityType, Shape)> = rings.into_iter().filter_map(|e| Some((e, Shape::of(e, f)?))).collect();
-        rings.sort_by(|a, b| b.1.area.total_cmp(&a.1.area));
-        for (i, (e, shape)) in rings.iter().enumerate() {
-            let hole = e.common().handle;
-            if joined.outline_of.contains_key(&hole) || matches!(Part::of(e), Some(Part::Outline(_))) {
+    for mut rings in objects.into_values().filter(|rings| rings.len() > 1) {
+        rings.sort_by_key(|e| e.common().handle.value());
+        let mut rings: Vec<AreaRing> = rings
+            .into_iter()
+            .zip(0..)
+            .filter_map(|(entity, place)| Some(AreaRing { entity, shape: Shape::of(entity, f)?, drawn_in_one_go: entity.common().handle.value().wrapping_sub(place) }))
+            .collect();
+        rings.sort_by(|a, b| b.shape.area.total_cmp(&a.shape.area));
+        for (i, ring) in rings.iter().enumerate() {
+            let hole = ring.entity.common().handle;
+            let mark = Part::of(ring.entity);
+            if joined.outline_of.contains_key(&hole) || matches!(mark, Some(Part::Outline(_))) {
                 continue;
             }
-            let around: Vec<&(&EntityType, Shape)> = rings[..i].iter().filter(|(_, o)| o.surrounds(shape, f)).collect();
-            let Some((_, nearest)) = around.last() else { continue };
-            let nearest: Vec<&EntityType> = around.iter().filter(|(_, o)| o.key == nearest.key).map(|(e, _)| *e).collect();
+            let fits = |o: &&AreaRing| (mark.is_some() || o.drawn_in_one_go == ring.drawn_in_one_go) && o.shape.surrounds(&ring.shape, f);
+            let around: Vec<&AreaRing> = rings[..i].iter().filter(fits).collect();
+            let Some(nearest) = around.last() else { continue };
+            let nearest: Vec<&EntityType> = around.iter().filter(|o| o.shape.key == nearest.shape.key).map(|o| o.entity).collect();
             if nearest.iter().any(|e| joined.outline_of.contains_key(&e.common().handle) || matches!(Part::of(e), Some(Part::Hole(_)))) {
                 continue;
             }
-            if let Some(outline) = nearest.iter().map(|e| e.common().handle).find(|h| !joined.holds_shape(*h, shape)) {
-                joined.join(hole, 0, shape, outline);
+            if let Some(outline) = nearest.iter().map(|e| e.common().handle).find(|h| !joined.holds_shape(*h, &ring.shape)) {
+                joined.join(hole, 0, &ring.shape, outline);
             }
         }
     }
