@@ -33,7 +33,7 @@
 - **Roads and terrain** (#282): a junction or corridor drawn again replaces the old one. `CIV_PROFILES_UPDATE CONTROLE` names every corridor, junction, sewer and sheet set that is out of date.
 - **Two languages on one drawing** (#307): a road that a colleague redraws with the program in another language keeps its identity, so a comparison no longer shows parts of it as removed and new.
 - **Exports** (#268, #274, #298): when you import a GeoPackage or GeoJSON export again, symbol values, holes, draw order and layer styles come back. A hole in an area is written as a hole, so other programs count the right area. An old export is replaced only when the new one is complete.
-- **Faster** (#256, #257, #264, #265, #267, #321): downloads run side by side, and removing an import of 12,000 areas or writing it to a GeoPackage takes seconds and took minutes. Adding, updating or removing something no longer makes the program draw a large drawing again as a whole. A BGT download with more than 50,000 objects of one kind is refused; choose a smaller area.
+- **Faster** (#256, #257, #264, #265, #267): downloads run side by side, and removing an import of 12,000 areas or writing it to a GeoPackage takes seconds and took minutes. A BGT download with more than 50,000 objects of one kind is refused; choose a smaller area.
 - **An empty picture is named** (#301): when a service answers with a map image without a single visible pixel, the message says so.
 - **Location** (#254, #281, #303): the address search finds Paris and London. `GIS_SITE` refuses swapped coordinates, and says how accurate the conversion is or that this is unknown.
 
