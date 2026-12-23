@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::Handle;
@@ -9,6 +9,7 @@ use super::landmeten::Format;
 use super::CivielOptions;
 use crate::gis::crs::XY;
 
+#[derive(Clone)]
 pub struct Args {
     pub words: Vec<String>,
     kv: HashMap<String, String>,
@@ -82,6 +83,17 @@ impl Args {
 
     pub fn without(&self, keys: &[&str]) -> Args {
         Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
+    }
+
+    pub fn or(mut self, earlier: &BTreeMap<String, String>) -> Args {
+        for (k, v) in earlier {
+            self.kv.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        self
+    }
+
+    pub fn only(&self, keys: &[&str]) -> BTreeMap<String, String> {
+        self.kv.iter().filter(|(k, _)| keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn str(&self, k: &str) -> Option<&str> {

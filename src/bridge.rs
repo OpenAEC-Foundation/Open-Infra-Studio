@@ -947,7 +947,7 @@ pub fn info(msg: &str) {
     reply(true, msg);
 }
 
-pub(crate) fn push_info(msg: &str) {
+pub fn push_info(msg: &str) {
     let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
 }
 

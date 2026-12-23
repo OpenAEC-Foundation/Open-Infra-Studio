@@ -742,9 +742,18 @@ fn nl() -> bool {
 }
 
 pub fn mark_label(code: &'static str) -> &'static str {
-    if nl() {
-        return code;
+    if nl() { code } else { english_mark(code) }
+}
+
+fn label_in_english(text: &str) -> String {
+    let text = text.replace(',', ".");
+    match text.split_once(' ') {
+        Some((mark, rest)) => format!("{} {rest}", english_mark(mark)),
+        None => text,
     }
+}
+
+fn english_mark(code: &str) -> &str {
     match code {
         "BA" => "BOA",
         "EA" => "EOA",
@@ -1101,7 +1110,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
         }
         (EntityType::Text(a), EntityType::Text(b)) => {
             let at = |t: &ocs_plugin_api::host::codec::entities::Text| t.alignment_point.map(|p| [p.x, p.y]).unwrap_or([t.insertion_point.x, t.insertion_point.y]);
-            a.value == b.value && near(at(a), at(b))
+            label_in_english(&a.value) == label_in_english(&b.value) && near(at(a), at(b))
         }
         _ => false,
     };

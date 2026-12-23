@@ -1078,9 +1078,12 @@ impl InteractiveCommand for OutletCmd {
             return CommandStep::Cancel;
         }
         req.outlets.points = std::mem::take(&mut self.points);
-        bridge::spawn_command(move || match civiel::hydrologie::catchment(&civiel::settings(), req, &|_| {}) {
-            Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&format!("{}: {e}", open_infra::lang::tr("Stroomgebied", "Catchment"))),
+        bridge::spawn_command(move || {
+            bridge::push_info(open_infra::lang::tr("Stroomgebied berekenen …", "Computing the catchment …"));
+            match civiel::hydrologie::catchment(&civiel::settings(), req, &|_| {}) {
+                Ok(m) => bridge::info(&m),
+                Err(e) => bridge::error(&format!("{}: {e}", open_infra::lang::tr("Stroomgebied", "Catchment"))),
+            }
         });
         CommandStep::Done
     }
@@ -1330,8 +1333,29 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
     }
 }
 
-fn assembly_overrides(args: &Args) -> String {
-    corridor::Assembly::ARGS.iter().filter_map(|k| args.str(k).map(|v| format!("{k}={v}"))).collect::<Vec<_>>().join(" ")
+fn corridor_request(o: &civiel::CivielOptions, args: &Args) -> Result<corridor::Request, String> {
+    let assembly = args.str("PROFIELTYPE").unwrap_or(&o.assembly);
+    Ok(corridor::Request {
+        axis: args.handle("AS")?,
+        assembly: civiel::profieltype::find(assembly)?.with_args(args)?,
+        grade: match (args.f64("NIVEAU")?, args.f64("BOVEN")?) {
+            (Some(z), _) => Some(corridor::Grade::Level(z)),
+            (None, Some(dz)) => Some(corridor::Grade::AboveGround(dz)),
+            _ => None,
+        },
+        every: o.corridor_every,
+        views: match args.str("DWARSPROFIELEN") {
+            Some(v) if v.contains(',') => place_arg(&Args::parse(&format!("PLAATS={v}")))?,
+            Some(v) if matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "1" | "true") => Some([f64::NAN, f64::NAN]),
+            None if o.corridor_views => Some([f64::NAN, f64::NAN]),
+            _ => None,
+        },
+        from: args.f64("VAN")?,
+        to: args.f64("TOT")?,
+        targets: named_handles(args, "DOELEN")?,
+        natural: realistic(args)?,
+        drawn_with: corridor::drawn_with(args, assembly),
+    })
 }
 
 fn named_handles(args: &Args, key: &str) -> Result<Vec<(String, ocs_plugin_api::host::codec::Handle)>, String> {
@@ -1590,30 +1614,15 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let mut own = vec!["AS", "NIVEAU", "BOVEN", "DWARSPROFIELEN", "PROFIELTYPE", "VAN", "TOT", "DOELEN", "KLEUR"];
             own.extend(corridor::Assembly::ARGS);
             let o = opt(&own)?;
-            let asm_name = args.str("PROFIELTYPE").map(str::to_string).unwrap_or_else(|| o.assembly.clone());
-            let overrides = assembly_overrides(args);
-            let grade = match (args.f64("NIVEAU")?, args.f64("BOVEN")?) {
-                (Some(z), _) => Some(corridor::Grade::Level(z)),
-                (None, Some(dz)) => Some(corridor::Grade::AboveGround(dz)),
-                _ => None,
-            };
-            let views = match args.str("DWARSPROFIELEN") {
-                Some(v) if v.contains(',') => place_arg(&Args::parse(&format!("PLAATS={v}")))?,
-                Some(v) if matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "1" | "true") => Some([f64::NAN, f64::NAN]),
-                None if o.corridor_views => Some([f64::NAN, f64::NAN]),
-                _ => None,
-            };
-            let axis_h = args.handle("AS")?;
-            if axis_h.is_none() && !scripted && selected_axis(host).is_none() {
+            let given = args.clone();
+            if given.handle("AS")?.is_none() && !scripted && selected_axis(host).is_none() {
                 return Err(open_infra::lang::tr("selecteer eerst de as (met ontwerpprofiel) of geef AS=<handle>", "select the alignment (with a design profile) first, or give AS=<handle>").into());
             }
-            let (from, to) = (args.f64("VAN")?, args.f64("TOT")?);
-            let targets = named_handles(args, "DOELEN")?;
-            let natural = realistic(args)?;
-            let every = o.corridor_every;
             job(host, "Corridor", id, move |p| {
-                let asm = civiel::profieltype::find(&asm_name)?.with_args(&Args::parse(&overrides))?;
-                corridor::corridor(&o, corridor::Request { axis: axis_h, assembly: asm, grade, every, views, from, to, targets, natural }, p)
+                let earlier = corridor::as_drawn(&o, &given)?;
+                let o = earlier.args.apply(&o, &own)?;
+                let drawn = corridor_request(&o, &earlier.args).and_then(|request| corridor::corridor(&o, request, p));
+                drawn.map(|m| m + &earlier.said).map_err(|e| e + &earlier.said)
             });
         }
         "CIV_ASSEMBLIES" => {

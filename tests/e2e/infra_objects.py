@@ -1043,7 +1043,7 @@ def corridor_drawn_again(root):
         unhauled = {e["handle"] for e in send("query")["entities"]}
         haul_undone = command(f"CIV_MASS_HAUL AS={axis}", "haul_undone", part=None)
         hauled = {e["handle"] for e in send("query")["entities"]} - unhauled
-        reopened_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
+        reopened_run = command(f"CIV_CORRIDOR AS={axis}", "reopened", part=None)
         reopened = corridor_of(send, axis)
         reopened_ids = sorted(oi_ids(send, reopened).values())
         total = len(send("query")["entities"]) - len(hauled)

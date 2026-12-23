@@ -692,7 +692,7 @@ impl Hoogtebron {
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
+        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress).map(|(points, _)| points)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
@@ -708,7 +708,7 @@ impl Hoogtebron {
         [p[0], p[1], q[0], q[1]]
     }
 
-    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
         let b = self.in_source(area)?;
         let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
         let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
@@ -732,7 +732,7 @@ impl Hoogtebron {
         if out.is_empty() {
             return Err(format!("{} {}", self.src.label(), crate::lang::tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
         }
-        Ok(out)
+        Ok((out, self.src.gaps_said(&grid)))
     }
 
     pub fn label(&self) -> String {

@@ -417,6 +417,7 @@ impl InteractiveCommand for ProfileCmd {
         }
         let (site, route, at) = (self.site.clone(), self.route.clone(), [pt[0], pt[1]]);
         bridge::spawn_command(move || {
+            bridge::push_info(lang::tr("GIS-profiel: hoogtes langs de lijn ophalen …", "GIS profile: fetching the heights along the line …"));
             let opt = hoogte::settings();
             match hoogte::profile(&site, &route, at, &opt, &|_| {}) {
                 Ok(m) => bridge::info(&m),
@@ -443,8 +444,7 @@ impl InteractiveCommand for ProfileCmd {
             return vec![PreviewWire::with_color(pts, [0.95, 0.6, 0.15, 1.0])];
         }
         let length: f64 = self.route.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
-        let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-        let foot = vec![[pt[0], pt[1], 0.0], [pt[0] + length * unit, pt[1], 0.0]];
+        let foot = vec![[pt[0], pt[1], 0.0], [pt[0] + length, pt[1], 0.0]];
         vec![PreviewWire::with_color(pts, [0.95, 0.6, 0.15, 1.0]), PreviewWire::with_color(foot, [0.4, 0.8, 1.0, 1.0])]
     }
 }

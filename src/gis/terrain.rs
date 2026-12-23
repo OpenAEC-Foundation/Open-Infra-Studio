@@ -346,8 +346,8 @@ impl Source {
         self.ground.lock().unwrap().claims_said()
     }
 
-    pub fn notes(&self, grid: &Grid) -> Vec<Note> {
-        self.ground.lock().unwrap().notes(grid)
+    pub fn gaps_said(&self, grid: &Grid) -> String {
+        self.ground.lock().unwrap().gaps(grid).iter().map(|n| format!(" {}", n.says())).collect()
     }
 
     pub fn fetch(&self, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
