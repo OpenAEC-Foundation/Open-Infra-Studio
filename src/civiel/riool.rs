@@ -296,6 +296,7 @@ pub struct Leiding {
     pub bob_referentie: HeightReference,
     pub grond: Vec<(f64, f64)>,
     pub grond_onvolledig: bool,
+    pub grond_delen: Option<usize>,
     pub opgeslagen_dekking: Option<f64>,
     pub stelsel_iri: Option<String>,
     pub bob_geschat: [bool; 2],
@@ -308,12 +309,26 @@ pub struct Drawn {
     bobs: (f64, f64),
     length: f64,
     cover: Option<[Option<f64>; 3]>,
+    ground_parts: Option<usize>,
     supply: Option<f64>,
+    on_same_ground: bool,
+    named: bool,
+    lay_again: bool,
+}
+
+impl Drawn {
+    fn new(bobs: (f64, f64), length: f64) -> Drawn {
+        Drawn { bobs, length, cover: None, ground_parts: None, supply: None, on_same_ground: false, named: false, lay_again: false }
+    }
+}
+
+fn ground_parts(length: f64, step: f64) -> usize {
+    ((length / step.max(0.1)).ceil() as usize).clamp(1, 400)
 }
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], drawn: None }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], drawn: None }
     }
 
     pub fn d(&self) -> f64 {
@@ -466,6 +481,42 @@ impl Net {
         Ok(out)
     }
 
+    fn ground_along(&self, i: usize, parts: usize, ground: &mut dyn FnMut(Metric) -> Option<f64>) -> (Vec<(f64, f64)>, Option<f64>) {
+        let (from, to) = (&self.putten[self.leidingen[i].van], &self.putten[self.leidingen[i].naar]);
+        let len = from.xy.distance(to.xy);
+        let mut samples = Vec::with_capacity(parts + 1);
+        let mut first_gap = None;
+        for j in 0..=parts {
+            let t = j as f64 / parts as f64;
+            let z = if j == 0 {
+                from.direct_ground()
+            } else if j == parts {
+                to.direct_ground()
+            } else {
+                ground(from.xy.towards(to.xy, t))
+            };
+            match z {
+                Some(z) => samples.push((len * j as f64 / parts as f64, z)),
+                None => _ = first_gap.get_or_insert(len * t),
+            }
+        }
+        (samples, first_gap)
+    }
+
+    fn on_drawn_ground(&self, i: usize, parts: usize, samples: &[(f64, f64)], ground: &mut dyn FnMut(Metric) -> Option<f64>) -> bool {
+        let l = &self.leidingen[i];
+        let Some(drawn) = &l.drawn else { return false };
+        let Some(then) = drawn.cover else {
+            return self.cover_at_ends_and_least(i, samples)[2].is_none_or(|least| least >= l.dekking_min - SAME_GROUND_M);
+        };
+        let default_parts = ground_parts(self.lengte(i), super::CivielOptions::default().step);
+        let laid_over = drawn.ground_parts.map_or_else(|| vec![parts, default_parts], |n| vec![n]);
+        laid_over.into_iter().any(|n| {
+            let now = if n == parts { self.cover_at_ends_and_least(i, samples) } else { self.cover_at_ends_and_least(i, &self.ground_along(i, n, ground).0) };
+            then.into_iter().zip(now).all(|(then, now)| same(then, now, SAME_GROUND_M))
+        })
+    }
+
     pub fn sample_ground(&mut self, ground: &mut dyn FnMut(Metric) -> Option<f64>, step: f64) -> Vec<Bevinding> {
         let mut findings = Vec::new();
         let mut rings = vec![Vec::new(); self.putten.len()];
@@ -482,24 +533,11 @@ impl Net {
         for i in 0..self.leidingen.len() {
             let (a, b) = (self.putten[self.leidingen[i].van].xy, self.putten[self.leidingen[i].naar].xy);
             let len = a.distance(b);
-            let n = ((len / step.max(0.1)).ceil() as usize).clamp(1, 400);
-            let mut g = Vec::with_capacity(n + 1);
-            let mut first_gap = None;
-            for j in 0..=n {
-                let x = len * j as f64 / n as f64;
-                let z = if j == 0 {
-                    self.putten[self.leidingen[i].van].direct_ground()
-                } else if j == n {
-                    self.putten[self.leidingen[i].naar].direct_ground()
-                } else {
-                    let t = j as f64 / n as f64;
-                    ground(a.towards(b, t))
-                };
-                if let Some(z) = z {
-                    g.push((x, z));
-                } else {
-                    first_gap.get_or_insert(x);
-                }
+            let n = ground_parts(len, step);
+            let (g, first_gap) = self.ground_along(i, n, ground);
+            let on_same_ground = self.on_drawn_ground(i, n, &g, ground);
+            if let Some(drawn) = &mut self.leidingen[i].drawn {
+                drawn.on_same_ground = on_same_ground;
             }
             if let Some(x) = first_gap {
                 let name = self.naam_leiding(i);
@@ -518,6 +556,7 @@ impl Net {
             }
             self.leidingen[i].grond = g;
             self.leidingen[i].grond_onvolledig = first_gap.is_some();
+            self.leidingen[i].grond_delen = Some(n);
             self.leidingen[i].opgeslagen_dekking = None;
         }
         for k in 0..self.putten.len() {
@@ -566,26 +605,21 @@ impl Net {
             .reduce(f64::min)
     }
 
-    fn cover_at_ends_and_least(&self, i: usize) -> [Option<f64>; 3] {
-        let cover = self.dekking(i);
+    fn cover_at_ends_and_least(&self, i: usize, ground: &[(f64, f64)]) -> [Option<f64>; 3] {
+        let cover = self.cover_under(i, ground);
         let at = |x: f64| cover.iter().find(|c| (c.0 - x).abs() < 1e-6).map(|c| c.1);
         [at(0.0), at(self.lengte(i)), cover.iter().map(|c| c.1).reduce(f64::min)]
     }
 
     fn stays_as_drawn(&self, i: usize) -> bool {
         let l = &self.leidingen[i];
-        let Some(drawn) = &l.drawn else { return false };
-        let cover = self.cover_at_ends_and_least(i);
-        let same_ground = match drawn.cover {
-            Some(then) => then.into_iter().zip(cover).all(|(then, now)| same(then, now, SAME_GROUND_M)),
-            None => cover[2].is_none_or(|least| least >= l.dekking_min - SAME_GROUND_M),
-        };
+        let Some(drawn) = l.drawn.as_ref().filter(|d| d.on_same_ground && !d.named && !d.lay_again) else { return false };
         let (start, supply) = (drawn.bobs.0, self.supply(i));
         let same_start = self.putten[l.van].bob_vast.is_none_or(|z| (z - start).abs() <= SAME_LEVEL_M);
         let was_led_by_supply = drawn.supply.is_some_and(|z| z <= start + SAME_LEVEL_M);
         let still_flows_in = supply.is_none_or(|z| z >= start - SAME_LEVEL_M);
         let same_supply = same(drawn.supply, supply, SAME_LEVEL_M) || (still_flows_in && !was_led_by_supply);
-        (drawn.length - self.lengte(i)).abs() <= SAME_LEVEL_M && same_ground && same_start && same_supply
+        (drawn.length - self.lengte(i)).abs() <= SAME_LEVEL_M && same_start && same_supply
     }
 
     fn moved(&self) -> Vec<Moved> {
@@ -594,7 +628,7 @@ impl Net {
             .into_iter()
             .filter_map(|i| {
                 let l = &self.leidingen[i];
-                let (from, to) = (l.drawn.as_ref()?.bobs, l.bobs()?);
+                let (from, to) = (l.drawn.as_ref().filter(|d| !d.named)?.bobs, l.bobs()?);
                 let far = (from.0 - to.0).abs().max((from.1 - to.1).abs());
                 (far > 0.0005).then(|| Moved { pipe: self.naam_leiding(i), from, to })
             })
@@ -681,9 +715,13 @@ impl Net {
     }
 
     pub fn dekking(&self, i: usize) -> Vec<(f64, f64)> {
+        self.cover_under(i, &self.leidingen[i].grond)
+    }
+
+    fn cover_under(&self, i: usize, ground: &[(f64, f64)]) -> Vec<(f64, f64)> {
         let len = self.lengte(i);
         let l = &self.leidingen[i];
-        l.grond.iter().filter_map(|(x, g)| Some((*x, g - (l.bob_at(*x, len)? + l.hoogte())))).collect()
+        ground.iter().filter_map(|(x, g)| Some((*x, g - (l.bob_at(*x, len)? + l.hoogte())))).collect()
     }
 
     pub fn bovenstrooms(&self) -> Vec<f64> {
@@ -1264,10 +1302,9 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
         l.drawn = l.bobs().zip(num(e, "lengte")).map(|(bobs, length)| Drawn {
-            bobs,
-            length,
             cover: data_value(e, "dekking_berekend").map(|_| ["dekking_van", "dekking_naar", "dekking_berekend"].map(|k| num(e, k))),
-            supply: None,
+            ground_parts: data_value(e, "dekking_delen").and_then(|n| n.parse().ok()),
+            ..Drawn::new(bobs, length)
         });
         for n in [&van, &naar] {
             if index(&net, n).is_none() && !missing.contains(n) {
@@ -1289,6 +1326,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
                 up.2.materiaal = down.2.materiaal;
             }
             up.2.bob_naar = down.2.bob_naar;
+            up.2.bob_geschat[1] = down.2.bob_geschat[1];
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
                 _ => None,
@@ -1444,7 +1482,7 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
 
 fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) -> ExtendedDataRecord {
     let l = &net.leidingen[i];
-    let [cover_van, cover_naar, least_cover] = net.cover_at_ends_and_least(i).map(|c| c.map(m).unwrap_or_default());
+    let [cover_van, cover_naar, least_cover] = net.cover_at_ends_and_least(i, &l.grond).map(|c| c.map(m).unwrap_or_default());
     let len = net.lengte(i);
     let mut data = vec![
         ("riool", net.naam.clone()),
@@ -1465,6 +1503,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("dekking_van", cover_van),
         ("dekking_naar", cover_naar),
         ("dekking_berekend", least_cover),
+        ("dekking_delen", l.grond_delen.map(|n| n.to_string()).unwrap_or_default()),
         ("dekking_min", m(l.dekking_min)),
         ("verhang_min", format!("{:.6}", l.verhang_min)),
         ("verhang_auto", if auto { "ja".into() } else { "nee".into() }),
@@ -1993,7 +2032,7 @@ impl Wijziging {
     }
 
     fn is_empty(&self) -> bool {
-        self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
+        self.put.is_none() && self.leiding.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
     }
 }
 
@@ -2034,7 +2073,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let len = a.distance(b);
         let between = l.bob_at(t * len, len);
         let part = |van, naar, bob_van, bob_naar, length, supply| {
-            let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { bobs, length, cover: None, supply });
+            let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
             Leiding { van, naar, bob_van, bob_naar, bestaand: false, drawn, ..l.clone() }
         };
         net.leidingen[i] = part(l.van, new, l.bob_van, between, t * len, net.supply(i));
@@ -2092,8 +2131,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         if w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some() {
             l.bestaand = false;
         }
-        if w.leiding.is_some() || laid_by(l) != before {
-            l.drawn = None;
+        let changed = laid_by(l) != before;
+        if let Some(drawn) = &mut l.drawn {
+            (drawn.named, drawn.lay_again) = (w.leiding.is_some(), changed);
         }
     }
     if !pipes.is_empty() && (w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some()) {
@@ -2103,9 +2143,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         Some(p) => {
             let pt = &mut net.putten[p];
             if let Some(b) = w.bob {
-                pt.bob_vast = b;
-                for l in net.leidingen.iter_mut().filter(|l| l.van == p) {
-                    l.drawn = None;
+                let was = std::mem::replace(&mut pt.bob_vast, b);
+                if was.is_some_and(|z| b.map(m) != Some(m(z))) {
+                    net.leidingen.iter_mut().filter(|l| l.van == p).filter_map(|l| l.drawn.as_mut()).for_each(|d| d.lay_again = true);
                 }
                 done.push(t!("put {}: BOB {}", "manhole {}: invert {}", pt.naam, b.map(|v| nap(v, 2)).unwrap_or_else(|| tr("automatisch", "automatic").into())));
             }
@@ -2179,7 +2219,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let targeted = naam.is_some() || !w.is_empty();
     let chosen = choose(lees(&doc, &ctx), naam.as_deref(), !targeted)?;
-    if chosen.len() > 1 && !w.is_empty() && (w.put.is_some() || w.leiding.is_some()) {
+    if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
         return Err(tr("PUTNR= en LEIDING= gelden voor één riool: geef RIOOL=<naam>", "PUTNR= and LEIDING= apply to one sewer: give RIOOL=<name>").into());
     }
     let mut msgs = Vec::new();
@@ -2187,6 +2227,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let mut skipped = Vec::new();
     let mut all_moved = Vec::new();
     let mut views = sewer_views(&doc);
+    let mut ready = Vec::new();
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
         let mut changes = std::mem::take(&mut g.changes);
@@ -2218,6 +2259,9 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
             continue;
         }
         let originals = original_layers(&doc, g.handles.iter().copied().chain(view.checks).chain(old_profiles))?;
+        ready.push((g, ground, changes, warnings, plan, profile, originals));
+    }
+    for (g, mut ground, changes, warnings, plan, profile, originals) in ready {
         let tags = plan.tags_in_order();
         let mut entities = plan.out.into_entities();
         let plan_len = entities.len();
@@ -4331,6 +4375,8 @@ mod tests {
             let (said, deeper) = update(Wijziging { leiding: Some("P101-P102".into()), dekking: Some(3.0), ..Default::default() });
             assert!(deeper.windows(2).all(|pipes| pipes[1].0 <= pipes[0].1 + 1e-4), "{deeper:?}");
             assert!(said.contains(&format!("P102-P103 {} / {} → {} / {}", nap(2.352, 3), nap(2.152, 3), nap(deeper[1].0, 3), nap(deeper[1].1, 3))), "{said}");
+            let (said, _) = update(Wijziging { put: Some("P103".into()), bob: Some(Some(-4.0)), ..Default::default() });
+            assert!(said.contains(&format!("P103-P104 {} / {} → {} / ", nap(deeper[2].0, 3), nap(deeper[2].1, 3), nap(-4.0, 3))), "{said}");
         });
     }
 
