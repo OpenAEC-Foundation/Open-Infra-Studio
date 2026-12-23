@@ -30,6 +30,7 @@ pub enum Note {
     TileLimit,
     TilesMissing,
     Partial,
+    Blank,
 }
 
 impl Note {
@@ -39,6 +40,7 @@ impl Note {
             Note::TileLimit => format!("{} {} {}", tr("Grover getekend dan gevraagd: zo fijn heeft dit gebied meer dan", "Drawn coarser than asked: this fine the area takes more than"), raster::MAX_TILES, tr("tegels. Kies een kleiner gebied voor meer detail.", "tiles. Choose a smaller area for more detail.")),
             Note::TilesMissing => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
             Note::Partial => tr("De dienst zegt dat hij maar een deel van dit gebied dekt.", "The service says it covers only part of this area.").into(),
+            Note::Blank => raster::blank_says().into(),
         }
     }
 }
@@ -106,9 +108,12 @@ pub fn server<'a>(form: &'a Form, key: Option<&'a str>, cancelled: &'a dyn Fn() 
 }
 
 pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
-    let pictured = server.pictures(asked)?;
+    let mut pictured = server.pictures(asked)?;
     if pictured.images.is_empty() {
         return Err(tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.").into());
+    }
+    if raster::all_blank(&pictured.images) {
+        pictured.notes.push(Note::Blank);
     }
     Ok(pictured)
 }

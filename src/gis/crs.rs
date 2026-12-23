@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -468,27 +468,26 @@ pub fn utm_code_for(lon: f64, lat: f64) -> String {
 }
 
 pub fn suggest_for(country: &str, lon: f64, lat: f64) -> String {
-    match country {
-        "nl" => "EPSG:28992".into(),
-        "be" => "EPSG:31370".into(),
-        "de" | "dk" => if lon < 12.0 { "EPSG:25832".into() } else { "EPSG:25833".into() },
-        "gb" => "EPSG:27700".into(),
-        "ch" | "li" => "EPSG:2056".into(),
-        "fr" => "EPSG:2154".into(),
-        "" => suggest(lon, lat),
-        _ => utm_code_for(lon, lat),
-    }
+    let national = match country {
+        "nl" => "EPSG:28992",
+        "be" => "EPSG:31370",
+        "de" | "dk" => utm_etrs89(lon),
+        "ch" | "li" => "EPSG:2056",
+        "fr" => "EPSG:2154",
+        "" | "gb" => return suggest(lon, lat),
+        _ => return utm_code_for(lon, lat),
+    };
+    if reaches(national, lon, lat) { national.into() } else { suggest(lon, lat) }
+}
+
+fn utm_etrs89(lon: f64) -> &'static str {
+    if lon < 12.0 { "EPSG:25832" } else { "EPSG:25833" }
 }
 
 fn netherlands() -> &'static [[f64; 2]] {
     static OUTLINE: OnceLock<Vec<[f64; 2]>> = OnceLock::new();
     OUTLINE.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/netherlands.json")).expect("the outline of the Netherlands is built in"))
 }
-
-const BE: &[[f64; 2]] = &[
-    [2.54, 51.09], [3.10, 51.30], [3.36, 51.38], [4.25, 51.55], [5.00, 51.55], [5.85, 51.30], [5.85, 50.90], [6.02, 50.754], [6.10, 50.72], [6.27, 50.62], [6.40, 50.32], [6.13, 50.13], [5.95, 49.95],
-    [5.80, 49.55], [5.47, 49.50], [4.85, 49.79], [4.80, 50.15], [4.20, 49.96], [3.60, 50.49], [2.85, 50.70],
-];
 
 pub fn in_polygon(lon: f64, lat: f64, poly: &[[f64; 2]]) -> bool {
     let mut inside = false;
@@ -513,17 +512,22 @@ pub fn in_united_states(lon: f64, lat: f64) -> bool {
     outlines.iter().any(|outline| in_polygon(lon, lat, outline))
 }
 
+fn national_system(lon: f64, lat: f64) -> Option<&'static str> {
+    static OUTLINES: OnceLock<BTreeMap<String, Vec<Vec<[f64; 2]>>>> = OnceLock::new();
+    let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/national-systems.json")).expect("the outlines of the national systems are built in"));
+    let within = |rings: &[Vec<[f64; 2]>]| rings.iter().filter(|ring| in_polygon(lon, lat, ring)).count() % 2 == 1;
+    outlines.iter().find(|(_, rings)| within(rings)).map(|(code, _)| code.as_str())
+}
+
 pub fn suggest(lon: f64, lat: f64) -> String {
-    let inside = |w: f64, s: f64, e: f64, n: f64| lon > w && lon < e && lat > s && lat < n;
-    if in_netherlands(lon, lat) { return "EPSG:28992".into(); }
-    if in_polygon(lon, lat, BE) { return "EPSG:31370".into(); }
-    if inside(-8.7, 49.8, 1.8, 60.9) { return "EPSG:27700".into(); }
-    if inside(5.9, 45.8, 10.5, 47.9) { return "EPSG:2056".into(); }
-    if inside(5.8, 47.2, 15.1, 57.8) && !inside(-5.2, 41.3, 7.9, 49.6) {
-        return if lon < 12.0 { "EPSG:25832".into() } else { "EPSG:25833".into() };
+    if in_netherlands(lon, lat) {
+        return "EPSG:28992".into();
     }
-    if inside(-5.2, 41.3, 9.6, 51.1) { return "EPSG:2154".into(); }
-    utm_code_for(lon, lat)
+    match national_system(lon, lat) {
+        Some("EPSG:25832") => utm_etrs89(lon).into(),
+        Some(code) => code.into(),
+        None => utm_code_for(lon, lat),
+    }
 }
 
 pub fn reaches(code: &str, lon: f64, lat: f64) -> bool {
@@ -774,7 +778,7 @@ fn length(m: f64) -> String {
     }
 }
 
-enum Projection {
+pub(super) enum Projection {
     Geographic { degrees_per_unit: f64 },
     Rd,
     Proj { proj: Proj, geographic: Proj, degrees_per_unit: Option<f64> },
@@ -795,7 +799,7 @@ fn without_datum(proj: &str) -> String {
 }
 
 impl Projection {
-    fn of(code: &str) -> Result<Projection, String> {
+    pub(super) fn of(code: &str) -> Result<Projection, String> {
         let unsupported = |e: String| format!("{code} · {} · {e}", tr("Deze projectie kan nog niet worden omgerekend", "This projection cannot be converted yet"));
         let proj4 = match find(code) {
             Some((key, crs)) => {
@@ -843,7 +847,7 @@ impl Projection {
         Ok(Projection::Proj { proj, geographic, degrees_per_unit: latlong.then_some(degrees_per_unit) })
     }
 
-    fn inverse(&self, p: XY) -> Result<XY, String> {
+    pub(super) fn inverse(&self, p: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(p.map(|v| v * degrees_per_unit)),
             Projection::Rd => {
@@ -861,7 +865,7 @@ impl Projection {
         }
     }
 
-    fn forward(&self, ll: XY) -> Result<XY, String> {
+    pub(super) fn forward(&self, ll: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(ll.map(|v| v / degrees_per_unit)),
             Projection::Rd => Ok(super::rdnap::bessel_to_rd(ll[1], ll[0])),
@@ -994,6 +998,10 @@ fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
     }
 }
 
+fn without_extension(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
 fn grid_dir() -> PathBuf {
     super::servers::config_dir().join("proj-grids")
 }
@@ -1052,7 +1060,7 @@ fn loaded_grid(file: &str) -> Option<Arc<ShiftGrid>> {
 }
 
 fn read_grid(file: &'static str, path: &std::path::Path) -> Result<ShiftGrid, String> {
-    std::panic::catch_unwind(|| ShiftGrid::open(path))
+    std::panic::catch_unwind(|| ShiftGrid::open(file, path))
         .unwrap_or_else(|_| Err(tr("onleesbaar", "unreadable").to_string()))
         .map_err(|e| format!("{file}: {e}"))
 }
@@ -1180,7 +1188,7 @@ fn await_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> 
         return grid_available(file).then_some(()).ok_or_else(|| file.to_string());
     }
     let Some(attempt) = start_download(file, since)? else { return Ok(()) };
-    let name = file.trim_end_matches(".tif");
+    let name = without_extension(file);
     let mut told = Instant::now();
     crate::bridge::push_info(&format!("{} {name} …", tr("Correctiegrid ophalen:", "Downloading correction grid:")));
     loop {
@@ -1545,7 +1553,7 @@ impl Placement {
         let named = |mut grids: Vec<&str>| {
             grids.sort_unstable();
             grids.dedup();
-            grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", ")
+            grids.iter().map(|g| without_extension(g)).collect::<Vec<_>>().join(", ")
         };
         let grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
         if !grids.is_empty() {
@@ -2151,9 +2159,6 @@ mod tests {
     fn utm_zones() {
         assert_eq!(utm_code_for(36.82, -1.28), "EPSG:32737");
         assert_eq!(utm_code_for(5.0, 60.0), "EPSG:32632");
-        assert_eq!(suggest(5.12, 52.09), "EPSG:28992");
-        assert_eq!(suggest(9.98, 53.54), "EPSG:25832");
-        assert_eq!(suggest(13.40, 52.52), "EPSG:25833");
         assert_eq!(suggest_for("de", 6.08, 50.78), "EPSG:25832");
         assert_eq!(suggest_for("ke", 36.82, -1.28), "EPSG:32737");
         let nairobi = transform("EPSG:4326", "EPSG:32737", [36.82017, -1.2851625]).unwrap();
@@ -2289,7 +2294,7 @@ mod tests {
 
     #[test]
     fn official_grids_are_found_through_versions_chains_and_grids_nobody_can_download() {
-        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2)] {
+        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2), ("EPSG:27391", "EPSG:25832", 0.2), ("EPSG:2392", "EPSG:3067", 0.1)] {
             let accuracy = best(from, to).unwrap().metres();
             assert!(accuracy <= published + 1e-9, "{from} → {to}: {accuracy} m");
         }

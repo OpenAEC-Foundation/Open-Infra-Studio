@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use tiff::decoder::{ChunkType, Decoder, DecodingResult};
 use tiff::tags::Tag;
 
+use super::triangles::Triangles;
+
 const ARC_SECONDS_PER_DEGREE: f64 = 3600.0;
 const PIXEL_IS_AREA: u16 = 1;
 const RASTER_TYPE_KEY: u16 = 1025;
@@ -17,7 +19,12 @@ const ITERATION_TOLERANCE_DEGREES: f64 = 1e-12 * 180.0 / std::f64::consts::PI;
 
 pub struct ShiftGrid {
     path: PathBuf,
-    subgrids: Vec<Subgrid>,
+    shifts: Shifts,
+}
+
+enum Shifts {
+    Grid(Vec<Subgrid>),
+    Triangles(Triangles),
 }
 
 struct Subgrid {
@@ -151,61 +158,66 @@ impl Layout {
     }
 }
 
-impl ShiftGrid {
-    pub fn open(path: &Path) -> Result<ShiftGrid, String> {
-        let err = |e: tiff::TiffError| e.to_string();
-        let mut dec = open(path)?;
-        let bytes = dec.inner().get_ref().metadata().map_err(|e| e.to_string())?.len();
-        let mut subgrids = Vec::new();
-        let mut first: Option<Metadata> = None;
-        for image in 0.. {
-            let (offsets, counts) = match dec.get_chunk_type() {
-                ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
-                ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
-            };
-            let offsets = dec.get_tag_u64_vec(offsets).map_err(err)?;
-            let counts = dec.get_tag_u64_vec(counts).map_err(err)?;
-            if offsets.len() != counts.len() || offsets.iter().zip(counts).any(|(offset, n)| offset.saturating_add(n) > bytes) {
-                return Err(std::io::ErrorKind::UnexpectedEof.to_string());
-            }
-            let xml = dec.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
-            if holds_only_heights(&xml) {
-                if !dec.more_images() {
-                    break;
-                }
-                dec.next_image().map_err(err)?;
-                continue;
-            }
-            let meta = read_metadata(&xml, first.as_ref())?;
-            let (width, height) = dec.dimensions().map_err(err)?;
-            let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(err)?;
-            let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(err)?;
-            let keys = dec.find_tag_unsigned_vec::<u16>(Tag::GeoKeyDirectoryTag).map_err(err)?.unwrap_or_default();
-            let area = keys.chunks(4).skip(1).any(|k| k.len() == 4 && k[0] == RASTER_TYPE_KEY && k[3] == PIXEL_IS_AREA);
-            if scale.len() < 2 || tie.len() < 6 || width < 2 || height < 2 {
-                return Err("georeference".into());
-            }
-            let half = if area { 0.5 } else { 0.0 };
-            subgrids.push(Subgrid {
-                name: meta.name.clone(),
-                parent: meta.parent.clone(),
-                west: tie[3] + (half - tie[0]) * scale[0],
-                north: tie[4] - (half - tie[1]) * scale[1],
-                step_lon: scale[0],
-                step_lat: scale[1],
-                width: width as usize,
-                height: height as usize,
-                layout: Layout::read(&mut dec, image, &meta)?,
-                biquadratic: meta.biquadratic,
-                tiles: Mutex::new(HashMap::new()),
-            });
-            first.get_or_insert(meta);
+fn subgrids(path: &Path) -> Result<Vec<Subgrid>, String> {
+    let err = |e: tiff::TiffError| e.to_string();
+    let mut dec = open(path)?;
+    let bytes = dec.inner().get_ref().metadata().map_err(|e| e.to_string())?.len();
+    let mut subgrids = Vec::new();
+    let mut first: Option<Metadata> = None;
+    for image in 0.. {
+        let (offsets, counts) = match dec.get_chunk_type() {
+            ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
+            ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
+        };
+        let offsets = dec.get_tag_u64_vec(offsets).map_err(err)?;
+        let counts = dec.get_tag_u64_vec(counts).map_err(err)?;
+        if offsets.len() != counts.len() || offsets.iter().zip(counts).any(|(offset, n)| offset.saturating_add(n) > bytes) {
+            return Err(std::io::ErrorKind::UnexpectedEof.to_string());
+        }
+        let xml = dec.get_tag_ascii_string(Tag::Unknown(GDAL_METADATA)).unwrap_or_default();
+        if holds_only_heights(&xml) {
             if !dec.more_images() {
                 break;
             }
             dec.next_image().map_err(err)?;
+            continue;
         }
-        Ok(ShiftGrid { path: path.to_path_buf(), subgrids })
+        let meta = read_metadata(&xml, first.as_ref())?;
+        let (width, height) = dec.dimensions().map_err(err)?;
+        let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(err)?;
+        let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(err)?;
+        let keys = dec.find_tag_unsigned_vec::<u16>(Tag::GeoKeyDirectoryTag).map_err(err)?.unwrap_or_default();
+        let area = keys.chunks(4).skip(1).any(|k| k.len() == 4 && k[0] == RASTER_TYPE_KEY && k[3] == PIXEL_IS_AREA);
+        if scale.len() < 2 || tie.len() < 6 || width < 2 || height < 2 {
+            return Err("georeference".into());
+        }
+        let half = if area { 0.5 } else { 0.0 };
+        subgrids.push(Subgrid {
+            name: meta.name.clone(),
+            parent: meta.parent.clone(),
+            west: tie[3] + (half - tie[0]) * scale[0],
+            north: tie[4] - (half - tie[1]) * scale[1],
+            step_lon: scale[0],
+            step_lat: scale[1],
+            width: width as usize,
+            height: height as usize,
+            layout: Layout::read(&mut dec, image, &meta)?,
+            biquadratic: meta.biquadratic,
+            tiles: Mutex::new(HashMap::new()),
+        });
+        first.get_or_insert(meta);
+        if !dec.more_images() {
+            break;
+        }
+        dec.next_image().map_err(err)?;
+    }
+    Ok(subgrids)
+}
+
+impl ShiftGrid {
+    pub fn open(file: &str, path: &Path) -> Result<ShiftGrid, String> {
+        let shifts = if file.ends_with(".json") { Shifts::Triangles(Triangles::read(path)?) } else { Shifts::Grid(subgrids(path)?) };
+        Ok(ShiftGrid { path: path.to_path_buf(), shifts })
     }
 
     pub(super) fn install(mut self, path: PathBuf) -> Result<Self, String> {
@@ -221,43 +233,57 @@ impl ShiftGrid {
         let _ = std::fs::remove_file(self.path);
     }
 
-    fn subgrid_at(&self, lon: f64, lat: f64) -> Option<(&Subgrid, f64)> {
-        let fits = |g: &&Subgrid| g.wrapped(lon, lat);
-        let mut found = self.subgrids.iter().filter(|g| g.parent.is_none()).find_map(|g| fits(&g).map(|x| (g, x)))?;
-        while let Some(child) = self.subgrids.iter().filter(|g| g.parent.as_deref() == Some(found.0.name.as_str())).find_map(|g| fits(&g).map(|x| (g, x))) {
-            found = child;
-        }
-        Some(found)
-    }
-
     pub fn forward(&self, ll: [f64; 2]) -> Option<[f64; 2]> {
-        let (grid, lon) = self.subgrid_at(ll[0], ll[1])?;
-        let d = grid.offset(&self.path, lon, ll[1])?;
-        Some([ll[0] + d[0], ll[1] + d[1]])
+        match &self.shifts {
+            Shifts::Grid(subgrids) => shifted(subgrids, &self.path, ll),
+            Shifts::Triangles(triangles) => triangles.forward(ll),
+        }
     }
 
     pub fn inverse(&self, ll: [f64; 2]) -> Option<[f64; 2]> {
-        let (mut grid, lon) = self.subgrid_at(ll[0], ll[1])?;
-        let d = grid.offset(&self.path, lon, ll[1])?;
-        let mut shift = |p: [f64; 2]| -> Option<[f64; 2]> {
-            if let Some(lon) = grid.wrapped(p[0], p[1]) {
-                return grid.offset(&self.path, lon, p[1]);
-            }
-            let (better, lon) = self.subgrid_at(p[0], p[1])?;
-            grid = better;
-            grid.offset(&self.path, lon, p[1])
-        };
-        let mut guess = [ll[0] - d[0], ll[1] - d[1]];
-        for _ in 0..MAX_ITERATIONS {
-            let Some(d) = shift(guess) else { break };
-            let miss = [guess[0] + d[0] - ll[0], guess[1] + d[1] - ll[1]];
-            guess = [guess[0] - miss[0], guess[1] - miss[1]];
-            if miss[0].hypot(miss[1]) <= ITERATION_TOLERANCE_DEGREES {
-                break;
-            }
+        match &self.shifts {
+            Shifts::Grid(subgrids) => unshifted(subgrids, &self.path, ll),
+            Shifts::Triangles(triangles) => triangles.inverse(ll),
         }
-        Some(guess)
     }
+}
+
+fn subgrid_at(subgrids: &[Subgrid], lon: f64, lat: f64) -> Option<(&Subgrid, f64)> {
+    let fits = |g: &&Subgrid| g.wrapped(lon, lat);
+    let mut found = subgrids.iter().filter(|g| g.parent.is_none()).find_map(|g| fits(&g).map(|x| (g, x)))?;
+    while let Some(child) = subgrids.iter().filter(|g| g.parent.as_deref() == Some(found.0.name.as_str())).find_map(|g| fits(&g).map(|x| (g, x))) {
+        found = child;
+    }
+    Some(found)
+}
+
+fn shifted(subgrids: &[Subgrid], path: &Path, ll: [f64; 2]) -> Option<[f64; 2]> {
+    let (grid, lon) = subgrid_at(subgrids, ll[0], ll[1])?;
+    let d = grid.offset(path, lon, ll[1])?;
+    Some([ll[0] + d[0], ll[1] + d[1]])
+}
+
+fn unshifted(subgrids: &[Subgrid], path: &Path, ll: [f64; 2]) -> Option<[f64; 2]> {
+    let (mut grid, lon) = subgrid_at(subgrids, ll[0], ll[1])?;
+    let d = grid.offset(path, lon, ll[1])?;
+    let mut shift = |p: [f64; 2]| -> Option<[f64; 2]> {
+        if let Some(lon) = grid.wrapped(p[0], p[1]) {
+            return grid.offset(path, lon, p[1]);
+        }
+        let (better, lon) = subgrid_at(subgrids, p[0], p[1])?;
+        grid = better;
+        grid.offset(path, lon, p[1])
+    };
+    let mut guess = [ll[0] - d[0], ll[1] - d[1]];
+    for _ in 0..MAX_ITERATIONS {
+        let Some(d) = shift(guess) else { break };
+        let miss = [guess[0] + d[0] - ll[0], guess[1] + d[1] - ll[1]];
+        guess = [guess[0] - miss[0], guess[1] - miss[1]];
+        if miss[0].hypot(miss[1]) <= ITERATION_TOLERANCE_DEGREES {
+            break;
+        }
+    }
+    Some(guess)
 }
 
 impl Subgrid {
