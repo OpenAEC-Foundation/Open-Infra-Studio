@@ -774,12 +774,15 @@ impl<'a> Server<'a> {
         if url.len() <= LONGEST_ADDRESS {
             return self.json(url);
         }
-        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")]));
-        match posted.and_then(|fetched| self.readable(url, fetched)) {
-            Ok(json) if json.get("error").is_none() => Ok(json),
-            Err(fault @ (Fault::Cancelled | Fault::Answered { status: 429, .. })) => Err(fault),
-            _ => self.json(url),
+        let settled = |answer: &Result<Json, Fault>| match answer {
+            Ok(json) => json.get("error").is_none(),
+            Err(fault) => matches!(fault, Fault::Cancelled | Fault::Answered { status: 429, .. }),
+        };
+        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")])).and_then(|fetched| self.readable(url, fetched));
+        if settled(&posted) {
+            return posted;
         }
+        Some(self.json(url)).filter(settled).unwrap_or(posted)
     }
 
     fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
