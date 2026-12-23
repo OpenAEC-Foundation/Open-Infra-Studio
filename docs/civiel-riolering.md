@@ -53,7 +53,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
 - without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
-- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When the height source cannot be read, no other source takes its place. A length profile is then not drawn, and a sewer is not updated when the ground at a manhole, or anywhere along a design pipe, is unknown; the check goes on without that ground and says so.
+- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When the height source cannot be read, no other source takes its place. A length profile is then not drawn, and a sewer is not updated when the ground is unknown at a manhole, along a design pipe or along a length profile that would be redrawn; the check goes on without that ground and says so.
 
 The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
