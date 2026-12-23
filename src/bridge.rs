@@ -1814,7 +1814,6 @@ pub fn selection() -> Result<Vec<Handle>, String> {
 
 pub fn select(handles: &[Handle]) -> Result<(), String> {
     request(PluginRequest::SetSelection { handles: handles.to_vec() }).map(|_| ())?;
-    let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
@@ -1915,17 +1914,12 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(removed)
     })
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = update_in_place(label, entities)?;
-    if n > 0 {
-        let _ = request(PluginRequest::BumpGeometry);
-    }
-    Ok(n)
+    update_in_place(label, entities)
 }
 
 fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
@@ -2502,7 +2496,6 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
             })?;
         }
         let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(removed)
     })
 }
@@ -3255,7 +3248,6 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
         let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
     }
     Ok(erased)
 }
@@ -3966,7 +3958,6 @@ impl ImportLayers {
         let added = result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
-            let _ = request(PluginRequest::BumpGeometry);
         }
         Ok(added)
     }
@@ -3980,7 +3971,6 @@ impl ImportLayers {
         let handles = self.add_batches(entities, rollback_label)?;
         stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
 
@@ -4540,7 +4530,7 @@ mod tests {
                         PluginResponse::Bool(!refused)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -4667,7 +4657,7 @@ mod tests {
                         PluginResponse::Bool(true)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -4817,7 +4807,7 @@ mod tests {
                         let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
-                    PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
+                    PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
@@ -5189,7 +5179,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
                 }
-                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::BumpGeometry | Q::PushUndo { .. } => A::Ok,
+                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::PushUndo { .. } => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }

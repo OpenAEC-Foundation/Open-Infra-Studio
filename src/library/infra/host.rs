@@ -1010,7 +1010,6 @@ pub fn update(
         PluginResponse::EntityTransactionResult(Ok(())) => {}
         r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
     }
-    let _ = request(PluginRequest::BumpGeometry);
     Ok(
         serde_json::json!({"updated":instance,"redrawn":solved.iter().map(|p|&p.instance).filter(|id|earlier.contains(*id)).collect::<Vec<_>>(),"instances":affected.len(),"objects":solved.iter().filter(|p|affected.contains_key(p.instance.as_str())).collect::<Vec<_>>()}),
     )

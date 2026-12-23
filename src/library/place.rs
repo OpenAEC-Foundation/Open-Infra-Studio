@@ -117,7 +117,6 @@ pub fn place(v: &Vehicle, view: View, at: [f64; 2], rotation: f64, mirror: bool)
 fn draw_vehicle(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotation: f64, mirror: bool) -> Result<(Handle, String), String> {
     let handles = bridge::add_entities_handles(&format!("Open Infra: {}", v.name_en), vec![insert_entity(v, view, block, at, rotation, mirror)])?;
     let placed = *handles.first().ok_or_else(|| tr("Open CAD Studio gaf het geplaatste voertuig niet terug", "Open CAD Studio did not return the placed vehicle"))?;
-    bridge::register_object_data(placed, object_data(v));
     Ok((placed, format!("{} ({}) {} {} {}.", v.name(), v.dimensions(), tr("ingevoegd als blok", "inserted as block"), block, tr("op laag", "on layer").to_string() + " " + layer())))
 }
 
@@ -432,9 +431,6 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     let data = swept_data(v, &s);
     let out = swept_entities(v, &s, u, &data)?;
     let handles = bridge::add_entities_handles(&format!("{} {}", tr("Veegpad", "Swept path"), v.name_en), out)?;
-    if let Some(h) = handles.first() {
-        bridge::register_object_data(*h, data);
-    }
     let (limit, _) = articulation_limit(v, o);
     crate::civiel::api::note("lengte_m", (s.length * 100.0).round() / 100.0);
     crate::civiel::api::note("stuurhoek_max_graden", (s.max_steer_deg * 10.0).round() / 10.0);
