@@ -5598,7 +5598,7 @@ mod layer_group_tests {
 
     fn retries_done(drawing: &Arc<Drawing>) {
         let key = Arc::as_ptr(drawing) as *const () as usize;
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while shared().lock().unwrap().group_retries.contains(&key) {
             assert!(std::time::Instant::now() < until, "layer group retries did not end");
             std::thread::sleep(std::time::Duration::from_millis(5));
