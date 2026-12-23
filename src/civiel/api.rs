@@ -39,42 +39,21 @@ pub fn split(s: &str) -> Vec<String> {
 
 fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
-    t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| format!("geen getal: '{t}'"))
+    t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
 }
 
 fn point(t: &str) -> Result<Vec<f64>, String> {
     let parts: Vec<&str> = t.split(',').collect();
     if parts.len() < 2 || parts.len() > 3 {
-        return Err(format!("geen punt x,y of x,y,z: '{t}'"));
+        return Err(crate::lang::tr_format!("geen punt x,y of x,y,z: '{t}'", "not a point x,y or x,y,z: '{t}'"));
     }
-    parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| format!("geen punt x,y: '{t}'"))).collect()
+    parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("geen punt x,y: '{t}'", "not a point x,y: '{t}'"))).collect()
 }
 
-pub const SETTINGS: &[(&str, &str)] = &[
-    ("SCHAAL", "tekenschaal, 500 voor 1:500"),
-    ("STATUS", "tekenstatus B, N, T of V"),
-    ("FORMAAT", "puntbestand: AUTO, PNEZD, PENZD, NEZD, ENZD"),
-    ("LABELS", "puntlabels ja/nee"),
-    ("MAXRIBBE", "TIN: langste driehoekszijde (m)"),
-    ("AFSTAND", "TIN uit AHN: puntafstand (m)"),
-    ("INTERVAL", "hoogtelijnen: interval (m)"),
-    ("HOOFD", "hoogtelijnen: elke n-de is een hoofdlijn"),
-    ("STREEP", "as: streepjes om de (m)"),
-    ("STATIONERING", "as: stationering om de (m)"),
-    ("STAP", "profielen: monsterafstand (m)"),
-    ("OVERHOGING", "lengteprofiel: overhoging"),
-    ("BOOG", "ontwerpprofiel: lengte verticale bogen (m)"),
-    ("OM", "dwarsprofielen: om de (m)"),
-    ("LINKS", "dwarsprofielen: breedte links (m)"),
-    ("RECHTS", "dwarsprofielen: breedte rechts (m)"),
-    ("DOVERHOGING", "dwarsprofielen: overhoging"),
-    ("PERRIJ", "dwarsprofielen per rij"),
-    ("VERSCHUIVING", "as verschuiven: afstanden, links < 0, bijv. -3.5;3.5"),
-    ("BANDEN", "hoogteanalyse: aantal banden"),
-    ("CEL", "grondverzet: rastercel (m)"),
-    ("PEIL", "grondverzet: peil (m)"),
-    ("SJABLOON", "corridor: weg, fietspad, snelweg of dijk"),
-    ("FREQUENTIE", "corridor: dwarsprofiel om de (m)"),
+const SETTINGS: &[&str] = &[
+    "SCHAAL", "STATUS", "FORMAAT", "LABELS", "MAXRIBBE", "AFSTAND", "INTERVAL", "HOOFD",
+    "STREEP", "STATIONERING", "STAP", "OVERHOGING", "BOOG", "OM", "LINKS", "RECHTS",
+    "DOVERHOGING", "PERRIJ", "VERSCHUIVING", "BANDEN", "CEL", "PEIL", "SJABLOON", "FREQUENTIE",
 ];
 
 impl Args {
@@ -114,10 +93,10 @@ impl Args {
             return Ok(self.str(key).map(str::to_owned));
         };
         if self.str(key).is_some() {
-            return Err(format!("{key} en {key}_HEX zijn beide opgegeven"));
+            return Err(crate::lang::tr_format!("{key} en {key}_HEX zijn beide opgegeven", "{key} and {key}_HEX are both given"));
         }
         let name = hex::decode(encoded).ok().and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(|| format!("{key}_HEX: ongeldige UTF-8"))?;
+            .ok_or_else(|| crate::lang::tr_format!("{key}_HEX: ongeldige UTF-8", "{key}_HEX: invalid UTF-8"))?;
         Ok(Some(name))
     }
 
@@ -142,7 +121,7 @@ impl Args {
                 v.split(';')
                     .filter(|t| !t.trim().is_empty())
                     .map(|t| {
-                        let (a, b) = t.split_once(':').ok_or_else(|| format!("verwacht station:hoogte, kreeg '{t}'"))?;
+                        let (a, b) = t.split_once(':').ok_or_else(|| crate::lang::tr_format!("verwacht station:hoogte, kreeg '{t}'", "expected station:height, got '{t}'"))?;
                         Ok((num(a)?, num(b)?))
                     })
                     .collect()
@@ -172,7 +151,7 @@ impl Args {
                 "ID" => {}
                 k if own.contains(&k) => {}
                 "SCHAAL" => o.nlcs.scale = f()?.max(1.0),
-                "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or("STATUS: B, N, T of V")?,
+                "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or(crate::lang::tr("STATUS: B, N, T of V", "STATUS: B, N, T or V"))?,
                 "FORMAAT" => {
                     o.format = match v.to_ascii_uppercase().as_str() {
                         "AUTO" => Format::Auto,
@@ -180,7 +159,7 @@ impl Args {
                         "PENZD" | "PENZ" | "PXYZD" => Format::Penzd,
                         "NEZD" | "NEZ" => Format::Nezd,
                         "ENZD" | "ENZ" | "XYZ" => Format::Enzd,
-                        _ => return Err("FORMAAT: AUTO, PNEZD, PENZD, NEZD of ENZD".into()),
+                        _ => return Err(crate::lang::tr("FORMAAT: AUTO, PNEZD, PENZD, NEZD of ENZD", "FORMAAT: AUTO, PNEZD, PENZD, NEZD or ENZD").into()),
                     }
                 }
                 "LABELS" => o.point_labels = !matches!(v.to_ascii_lowercase().as_str(), "nee" | "no" | "0" | "false" | "uit"),
@@ -206,9 +185,9 @@ impl Args {
                 "FREQUENTIE" => o.corridor_every = f()?.max(0.5),
                 k => {
                     let mut known: Vec<&str> = own.to_vec();
-                    known.extend(SETTINGS.iter().map(|(k, _)| *k));
+                    known.extend(SETTINGS);
                     known.push("ID");
-                    return Err(format!("onbekend argument {k}=; bekend: {}", known.join(", ")));
+                    return Err(crate::lang::tr_format!("onbekend argument {k}=; bekend: {}", "unknown argument {k}=; known: {}", known.join(", ")));
                 }
             }
         }
@@ -217,7 +196,7 @@ impl Args {
 }
 
 pub fn parse_handle(v: &str) -> Result<Handle, String> {
-    u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).map(Handle::from).map_err(|_| format!("geen handle: '{v}'"))
+    u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).map(Handle::from).map_err(|_| crate::lang::tr_format!("geen handle: '{v}'", "not a handle: '{v}'"))
 }
 
 pub fn handle_text(h: Handle) -> String {
@@ -322,7 +301,7 @@ mod tests {
         let o = a.apply(&CivielOptions::default(), &["AS", "PI", "R"]).unwrap();
         assert_eq!(o.section_every, 12.5);
         let err = Args::parse("FOO=1").apply(&CivielOptions::default(), &[]).unwrap_err();
-        assert!(err.contains("onbekend argument FOO") && err.contains("INTERVAL"));
+        assert!(err.contains(crate::lang::tr("onbekend argument FOO", "unknown argument FOO")) && err.contains("INTERVAL"));
         assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");

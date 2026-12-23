@@ -45,10 +45,10 @@ impl Format {
 
     pub fn label(self) -> &'static str {
         match self {
-            Format::Auto => "Automatisch",
-            Format::Pnezd => "PNEZD (punt, noord, oost, Z, code)",
-            Format::Penzd => "PENZD (punt, X, Y, Z, code)",
-            Format::Nezd => "NEZD (noord, oost, Z, code)",
+            Format::Auto => crate::lang::tr("Automatisch", "Automatic"),
+            Format::Pnezd => crate::lang::tr("PNEZD (punt, noord, oost, Z, code)", "PNEZD (point, northing, easting, Z, code)"),
+            Format::Penzd => crate::lang::tr("PENZD (punt, X, Y, Z, code)", "PENZD (point, X, Y, Z, code)"),
+            Format::Nezd => crate::lang::tr("NEZD (noord, oost, Z, code)", "NEZD (northing, easting, Z, code)"),
             Format::Enzd => "ENZD (X, Y, Z, code)",
         }
     }
@@ -330,7 +330,7 @@ pub fn import_referenced(
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = Out::default();
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
-    let label = format!("Punten {name}");
+    let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
         let points = index_points(&handles, n);
@@ -390,7 +390,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     let path = crate::output::write(&path, write(&points, format))?;
     super::api::note("punten", points.len());
     super::api::note("bestand", path.to_string_lossy().into_owned());
-    Ok(format!("{} punten ({}) opgeslagen in {}.", points.len(), format.short(), path.display()))
+    Ok(crate::lang::tr_format!("{} punten ({}) opgeslagen in {}.", "{} points ({}) saved in {}.", points.len(), format.short(), path.display()))
 }
 
 pub fn next_number(doc: &CadDocument) -> usize {

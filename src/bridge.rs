@@ -384,7 +384,7 @@ pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub(crate) fn drawing_in_model_space() -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     with_writes_held(|| into_model_space(&t)).map(drop)
 }
 
@@ -689,12 +689,12 @@ pub fn require_work_folder() -> Result<(), String> {
     let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
         .and_then(|p| p.canonicalize().ok())
-        .ok_or("beheerde modus zonder bestaande absolute werkmap")?;
-    let drawing = target().and_then(|t| t.doc_path).ok_or("sla de tekening eerst op in de werkmap")?;
-    let path = drawing.canonicalize().map_err(|_| "de tekening staat niet in de werkmap")?;
-    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or("de tekening staat niet in de werkmap")?;
+        .ok_or(crate::lang::tr("beheerde modus zonder bestaande absolute werkmap", "managed mode without an existing absolute work folder"))?;
+    let drawing = target().and_then(|t| t.doc_path).ok_or(crate::lang::tr("sla de tekening eerst op in de werkmap", "save the drawing in the work folder first"))?;
+    let path = drawing.canonicalize().map_err(|_| crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
+    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
     if !path.starts_with(&root) || !parent.starts_with(&root) {
-        return Err("de tekening staat niet in de werkmap".into());
+        return Err(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder").into());
     }
     Ok(())
 }
@@ -705,7 +705,7 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -716,9 +716,9 @@ pub fn save_site(site: &Site) -> Result<(), String> {
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
         let f = match ask(PluginRequest::GetSystemVariable { name: "INSUNITS".into() })? {
-            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or("INSUNITS niet beschikbaar")?,
+            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or(crate::lang::tr("INSUNITS niet beschikbaar", "INSUNITS not available"))?,
             PluginResponse::Error(e) => return Err(e),
-            other => return Err(format!("onverwacht antwoord: {other:?}")),
+            other => return Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         };
         COMMAND_CONTEXT.with(|c| {
             if let Some(target) = c.borrow_mut().as_mut()
@@ -731,12 +731,12 @@ pub fn save_site(site: &Site) -> Result<(), String> {
         match ask(PluginRequest::RemoveGeoLocation)? {
             PluginResponse::GeoLocationRemoved(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }?;
         match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, f) })? {
             PluginResponse::GeoLocationSet(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }
     });
     if grouped {
@@ -768,7 +768,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
         match traced(trace_on().then(|| "CreateXRecord SITE".into()), || t.sender.request(PluginRequest::CreateXRecord { dictionary_path: path, name: SITE_RECORD.into(), entries })) {
             Ok(PluginResponse::XRecordCreateResult(Ok(_))) => Ok(()),
             Ok(PluginResponse::XRecordCreateResult(Err(e))) | Ok(PluginResponse::Error(e)) => Err(e),
-            Ok(other) => Err(format!("onverwacht antwoord: {other:?}")),
+            Ok(other) => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             Err(e) => Err(e.to_string()),
         }?;
     }
@@ -783,7 +783,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
 }
 
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let written = site_written(t.tab_id);
     let mut written = written.lock().unwrap();
     if *written { return Ok(false); }
@@ -833,7 +833,7 @@ fn kind(req: &PluginRequest) -> String {
 }
 
 pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     request_on(&t, req)
 }
 
@@ -865,7 +865,7 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
 const REQUESTS_IN_FLIGHT: usize = 64;
 
 pub(crate) fn requests_together(requests: impl ExactSizeIterator<Item = PluginRequest> + Send) -> Result<Vec<Result<PluginResponse, String>>, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let threads = requests.len().min(REQUESTS_IN_FLIGHT);
     let queue = Mutex::new(requests.enumerate());
     let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
@@ -1199,14 +1199,14 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 }
 
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
     });
     match rx.recv_timeout(wait) {
         Ok(Ok(PluginResponse::Document(doc))) => Ok(doc),
-        Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
+        Ok(Ok(other)) => Err(crate::lang::tr_format!("onverwacht antwoord op de tekeningopvraag: {other:?}", "unexpected answer when asking for the drawing: {other:?}")),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(crate::lang::tr(
             "Open CAD Studio stuurde de tekening niet binnen een minuut. Er is niets gewijzigd; probeer het opnieuw.",
@@ -1273,7 +1273,7 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
 pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
-        other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de opvraag: {other:?}", "unexpected answer to the request: {other:?}")),
     }
 }
 
@@ -1497,7 +1497,7 @@ pub(crate) fn xrecords_put(records: Vec<Put>) -> Result<(), String> {
         return Ok(());
     }
     in_step(|| {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         for (path, name, _) in &records {
             t.sender.post(PluginRequest::CreateXRecord { dictionary_path: path.clone(), name: name.clone(), entries: Vec::new() }).map_err(|e| e.to_string())?;
         }
@@ -1568,7 +1568,7 @@ pub(crate) fn burst(b: Burst) -> Result<(), String> {
 }
 
 pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> Result<Option<Burst>, String>) -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let label = b.label.clone();
     let posts = burst_posts(b);
     let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
@@ -1761,7 +1761,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
             |_| None,
             || match request(PluginRequest::GetEntitiesBatch { handles: missing.clone() })? {
                 PluginResponse::GetEntitiesBatchResult(r) => Ok(missing.iter().copied().zip(r?).collect()),
-                other => Err(format!("onverwacht antwoord: {other:?}")),
+                other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             },
             |r, got: &HashMap<Handle, Option<EntityType>>| {
                 if r.entities.len() + got.len() <= KEPT_ENTITIES {
@@ -1776,7 +1776,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 pub fn selection() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
-        other => Err(format!("onverwacht antwoord op de selectie: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
     }
 }
 
@@ -1836,7 +1836,7 @@ pub(crate) fn follow_views(update: Vec<EntityType>, add: Vec<EntityType>, remove
         let made = adding();
         updated.join().unwrap_or_else(|_| broken()).and(removed.join().unwrap_or_else(|_| broken())).and(made)
     })?;
-    target().ok_or("geen tekening actief")?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
+    target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
     Ok(added)
 }
 
@@ -1907,7 +1907,7 @@ fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, Stri
             Ok(n)
         }
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
-        other => Err(format!("onverwacht antwoord: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
 }
 
@@ -2126,7 +2126,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         return write();
     }
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         return with_command_context(t, site(), None, || with_import_undo(label, write));
     }
     if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
@@ -4125,7 +4125,7 @@ pub(crate) fn run_unseen(line: &str) -> Result<(), String> {
 fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
     match command_step(step)?.as_str() {
         "completed" => Ok(()),
-        _ => Err(format!("Open CAD Studio heeft '{line}' niet voltooid")),
+        _ => Err(crate::lang::tr_format!("Open CAD Studio heeft '{line}' niet voltooid", "Open CAD Studio did not finish '{line}'")),
     }
 }
 
@@ -4138,7 +4138,7 @@ pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
                 None => Ok(result.status),
             }
         }
-        other => Err(format!("onverwacht antwoord op {step:?}: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op {step:?}: {other:?}", "unexpected answer to {step:?}: {other:?}")),
     }
 }
 
@@ -4275,7 +4275,7 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
 
 pub fn execute(command: &str) -> Result<(), String> {
     match request(PluginRequest::ExecuteCommand(command.into()))? {
-        PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
+        PluginResponse::Bool(false) => Err(crate::lang::tr_format!("Open CAD Studio voerde '{}' niet uit", "Open CAD Studio did not run '{}'", command.split_whitespace().next().unwrap_or(""))),
         _ => Ok(()),
     }
 }
@@ -4340,7 +4340,7 @@ fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
 }
 
 pub fn drawing_name() -> String {
-    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "(niet opgeslagen tekening)".into())
+    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| crate::lang::tr("(niet opgeslagen tekening)", "(unsaved drawing)").into())
 }
 
 pub fn image_dir() -> PathBuf {
@@ -4352,6 +4352,15 @@ pub fn image_dir() -> PathBuf {
         }
         None => crate::gis::servers::config_dir().join("kaarten"),
     }
+}
+
+pub fn image_apart_from_drawing() -> Option<String> {
+    target().filter(|t| t.doc_path.is_none())?;
+    Some(crate::lang::tr_format!(
+        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
+        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
+        image_dir().display()
+    ))
 }
 
 #[cfg(test)]

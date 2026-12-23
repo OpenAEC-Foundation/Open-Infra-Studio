@@ -58,9 +58,9 @@ impl Colouring {
     pub const ALL: [Colouring; 3] = [Colouring::Classification, Colouring::Height, Colouring::Rgb];
     pub fn label(self) -> &'static str {
         match self {
-            Colouring::Classification => "Klasse",
-            Colouring::Height => "Hoogte",
-            Colouring::Rgb => "RGB (luchtfoto)",
+            Colouring::Classification => crate::lang::tr("Klasse", "Class"),
+            Colouring::Height => crate::lang::tr("Hoogte", "Height"),
+            Colouring::Rgb => crate::lang::tr("RGB (luchtfoto)", "RGB (aerial photo)"),
         }
     }
 }
@@ -163,7 +163,7 @@ impl Seek for RangeReader {
             SeekFrom::Current(d) => self.pos as i64 + d,
         };
         if next < 0 {
-            return Err(std::io::Error::other("seek voor het begin"));
+            return Err(std::io::Error::other(crate::lang::tr("sprong voor het begin van het bestand", "seek before the start of the file")));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -209,7 +209,7 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
         let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
@@ -247,7 +247,7 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
     let n = tiles.len();
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
-        progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
+        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", edition.short(), k + 1, n));
         stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
@@ -275,8 +275,8 @@ fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: 
                 break;
             }
             if pass.read.is_multiple_of(250_000) {
-                progress(format!(
-                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                progress(crate::lang::tr_format!(
+                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…", "{} tile {}/{}: {} points, {:.1} MB fetched…",
                     edition.short(),
                     at.0 + 1,
                     at.1,
@@ -458,7 +458,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) ->
         cloud.rgb = Some(rgb);
     }
     if cloud.xyz.is_empty() {
-        return Err(format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", opt.edition.short()));
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }
@@ -628,7 +628,7 @@ const HEADER: usize = 0x200;
 
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
-        return Err("geen punten".into());
+        return Err(crate::lang::tr("geen punten", "no points").into());
     }
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];

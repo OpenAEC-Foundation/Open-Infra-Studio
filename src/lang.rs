@@ -81,6 +81,10 @@ pub fn tr<'a>(nl: &'a str, en: &'a str) -> &'a str {
     }
 }
 
+pub fn grouped(value: f64, decimals: usize) -> String {
+    crate::things::views::fixed(value, decimals, tr("nl", "en"))
+}
+
 pub trait DecimalMark {
     fn with_decimal_mark(&self) -> String;
 }

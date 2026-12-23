@@ -7,7 +7,6 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::lang::tr;
-use crate::gis::vector::AreaId;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Record};
@@ -199,7 +198,7 @@ fn poly(tag: i64, pts: Vec<[i64; 4]>, closed: bool) -> Vec<i64> {
     key
 }
 
-fn ring_key(pts: &[([f64; 2], f64)], f: f64) -> Vec<i64> {
+pub(crate) fn ring_key(pts: &[([f64; 2], f64)], f: f64) -> Vec<i64> {
     let mut ring: Vec<[i64; 4]> = pts.iter().map(|(q, bulge)| [millimetres(q[0], f), millimetres(q[1], f), 0, (bulge * 1e4).round() as i64]).collect();
     ring.dedup_by(|a, b| a[..2] == b[..2]);
     if ring.len() > 1 && ring[0][..2] == ring[ring.len() - 1][..2] {
@@ -703,37 +702,6 @@ fn closed_ring(e: &EntityType) -> Option<Ring> {
     }
 }
 
-fn lies_within(inner: &Ring, outer: &Ring) -> bool {
-    let corners: Vec<[f64; 2]> = outer.iter().map(|(p, _)| *p).collect();
-    let halfway = |i: usize| {
-        let (a, b) = (inner[i].0, inner[(i + 1) % inner.len()].0);
-        crate::gis::crs::in_polygon((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, &corners)
-    };
-    (0..inner.len()).filter(|i| halfway(*i)).count() * 2 > inner.len()
-}
-
-struct Outline {
-    handles: Vec<Handle>,
-    ring: Ring,
-    area: f64,
-    extent: [f64; 4],
-}
-
-impl Outline {
-    fn holds(&self, other: &Outline) -> bool {
-        let (a, b) = (self.extent, other.extent);
-        self.area > other.area && a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] && lies_within(&other.ring, &self.ring)
-    }
-}
-
-type Outlines = HashMap<Vec<i64>, Outline>;
-
-fn gather(outlines: &mut Outlines, handle: Handle, ring: Ring, f: f64) {
-    let extent = ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (p, _)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
-    let area = ring_measure(&ring, true).1;
-    outlines.entry(ring_key(&ring, f)).or_insert_with(|| Outline { handles: Vec::new(), ring, area, extent }).handles.push(handle);
-}
-
 fn hash_of_data(e: &EntityType) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -743,56 +711,14 @@ fn hash_of_data(e: &EntityType) -> u64 {
     h.finish()
 }
 
-fn take_off_marked_holes<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
-    let mut objects: HashMap<(&str, AreaId), (Outlines, Outlines)> = HashMap::new();
-    for e in entities {
-        let (is_hole, area) = match Part::of(e) {
-            Some(Part::Outline(area)) => (false, area),
-            Some(Part::Hole(area)) => (true, area),
-            _ => continue,
-        };
-        let Some(ring) = closed_ring(e).filter(|r| r.len() > 2) else { continue };
-        let (outlines, holes) = objects.entry((&e.common().layer, area)).or_default();
-        gather(if is_hole { holes } else { outlines }, e.common().handle, ring, f);
-    }
+fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let area = |h: Handle| doc.get_entity(h).map_or(0.0, |e| measure(e).1);
     let filled: HashSet<Handle> = found.net.keys().copied().collect();
-    for (outlines, holes) in objects.into_values().filter(|(_, holes)| !holes.is_empty()) {
-        let mut outlines: Vec<Outline> = outlines.into_values().collect();
-        outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
-        for hole in holes.into_values() {
-            let around = if outlines.len() == 1 { outlines.first() } else { outlines.iter().find(|o| o.holds(&hole)) };
-            if let Some(outline) = around.filter(|o| !o.handles.iter().any(|h| filled.contains(h))) {
-                *found.net.entry(outline.handles[0]).or_insert(outline.area) -= hole.area;
-            }
-            found.holes.extend(hole.handles);
+    for hole in crate::areas::holes(doc, entities, f) {
+        if !filled.contains(&hole.outline) {
+            *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
         }
-    }
-}
-
-fn take_off_holes_of_older_imports<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
-    let mut objects: HashMap<(String, BTreeMap<String, String>), Outlines> = HashMap::new();
-    for e in entities.filter(|e| Part::of(e).is_none()) {
-        let c = e.common();
-        if found.net.contains_key(&c.handle) || found.holes.contains(&c.handle) {
-            continue;
-        }
-        let Some(ring) = closed_ring(e).filter(|r| r.len() > 2) else { continue };
-        let fields = crate::object_data::data(e);
-        if fields.is_empty() {
-            continue;
-        }
-        gather(objects.entry((c.layer.clone(), fields)).or_default(), c.handle, ring, f);
-    }
-    for outlines in objects.into_values().filter(|o| o.len() > 1) {
-        let mut outlines: Vec<Outline> = outlines.into_values().collect();
-        outlines.sort_by(|a, b| b.area.total_cmp(&a.area));
-        for (i, hole) in outlines.iter().enumerate() {
-            let around: Vec<&Outline> = outlines[..i].iter().filter(|o| o.holds(hole)).collect();
-            if let (Some(outer), 1) = (around.last(), around.len() % 2) {
-                *found.net.entry(outer.handles[0]).or_insert(outer.area) -= hole.area;
-                found.holes.extend(&hole.handles);
-            }
-        }
+        found.holes.insert(hole.handle);
     }
 }
 
@@ -895,8 +821,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut junctions: Vec<(String, crate::civiel::terrein::Tin)> = Vec::new();
     let loose = || doc.model_space_entities().filter(|e| counted(e));
     let mut fills = fills(loose(), f);
-    take_off_marked_holes(loose(), f, &mut fills);
-    take_off_holes_of_older_imports(loose(), f, &mut fills);
+    take_off_holes(doc, loose(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
