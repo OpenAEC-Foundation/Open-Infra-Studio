@@ -5,9 +5,9 @@
 **Check these in drawings you already have.** Opening a drawing moves nothing and changes no numbers in it.
 
 - **Positions in Canada, Spain, the United States, Puerto Rico, Guam, American Samoa, Norway and Finland** (#287, #302): data converted from an older national coordinate system to today's now uses the official correction file of the country itself. It used to land up to about 3 m away: 0.2 to 2.2 m in Norway (NGO 1948), about 0.6 m in Finland (KKJ). In Thunder Bay it was 19 m (NAD27), on Guam 300 m (Guam 1963) and in American Samoa 560 m (American Samoa 1962). What you imported earlier stays where it is, so old and new work can lie that far apart. To bring a drawing up to date:
-  1. Import the same file or layer again.
-  2. Type `GIS_IMPORT_REMOVE LIST`. If it shows the import twice, with two dates, the old one lies in the old place. If it shows it once, it was right already.
-  3. Type `GIS_IMPORT_REMOVE <id>` with the id of the old one. Only what that import drew goes.
+  1. Make sure you still have the file, or can still reach the web service.
+  2. Type `GIS_IMPORT_REMOVE` and pick an element of the old import. Only what that import drew goes; an element you moved or reshaped stays, and the reply says how many did. If part of the import is still there, pick that too; `GIS_IMPORT_REMOVE LIST` shows what is left, with dates. An import made with v2026.49.0 or older is not on record: erase that one yourself, for example by its layers.
+  3. Import the same file or layer again. It now lands in the right place.
 
   Work you drew on top of the old import does not move along, and a map image has to be loaded again. The first conversion downloads the correction file. Data that already was in the coordinate system of the project is not affected, and neither is the Netherlands.
 - **Projects outside the Netherlands placed by coordinates** (#303): `GIS_SITE <lon> <lat>` without an EPSG code used the Dutch system wherever the place was. Sizes are then too large: 1 m per km in Paris, 4 m in Dublin, 9 m in Barcelona. The system that the location window recommended was that of the country next door in Barcelona, Bilbao, Dublin, Annecy and Como, up to 3 m per km off. Type `GIS_LOCATION` to see which system a drawing has. It keeps that system; to change it, start a new drawing with the right one and import again.
