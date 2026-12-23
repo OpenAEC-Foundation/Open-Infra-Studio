@@ -466,6 +466,7 @@ struct LaidOn {
 impl LaidOn {
     fn of<'a>(drawn: impl IntoIterator<Item = &'a EntityType>) -> LaidOn {
         let mut was = LaidOn::default();
+        let mut without_name = false;
         for e in drawn {
             let source = data_value(e, "bron");
             let text = match e {
@@ -477,7 +478,9 @@ impl LaidOn {
                 return LaidOn { names: [name].into(), ..LaidOn::default() };
             }
             was.before_names |= source.is_none();
+            without_name |= data_value(e, GROUND_RECORD).is_some();
         }
+        was.before_names &= !without_name;
         was
     }
 
@@ -497,8 +500,11 @@ impl LaidOn {
         if self.is_unknown() { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
     }
 
-    fn other_ground(&self, now: &Maaiveld) -> Option<String> {
+    fn other_ground(&self, ctx: &Ctx, now: &Maaiveld) -> Option<String> {
         let id = now.id()?;
+        if self.is_unknown() && !self.before_names {
+            return others_lie_elsewhere(ctx, now, &id);
+        }
         (!self.names.is_empty() && !self.names.contains(&id)).then(|| {
             let from: Vec<String> = self.names.iter().map(|name| ground_name(name)).collect();
             tr_format!(" Let op: het maaiveld kwam uit {} en komt nu uit {}.", " Note: the ground came from {} and now comes from {}.", from.join(" + "), now.label())
@@ -578,6 +584,22 @@ impl LaidOn {
         }
         silent.map_or(Ok(None), Err)
     }
+}
+
+fn others_lie_elsewhere(ctx: &Ctx, now: &Maaiveld, id: &str) -> Option<String> {
+    let index = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| ["grading", "kantlijn", "corridor", "grondprofiel"].contains(&kind.as_str()));
+    let drawn = index.filter_map(|(_, _, handles)| LaidOn::drawn(&handles).ok());
+    let (named, nameless): (Vec<_>, Vec<_>) = drawn.chain(graaf::all_laid_on()).chain(riool::all_laid_on(ctx)).partition(|was| !was.names.is_empty());
+    let mut names: BTreeSet<String> = named.into_iter().filter(|was| !was.names.contains(id)).flat_map(|was| was.names).collect();
+    if matches!(now, Maaiveld::Bron(_)) {
+        let (before_names, by_heights): (Vec<_>, Vec<_>) = nameless.into_iter().partition(|was| was.before_names);
+        let sources = before_names.first().into_iter().chain(&by_heights).filter_map(|was| was.source(ctx).ok().flatten());
+        names.extend(sources.map(|bron| bron.id()).filter(|other| other != id));
+    }
+    (!names.is_empty()).then(|| {
+        let on: Vec<String> = names.iter().map(|name| ground_name(name)).collect();
+        tr_format!(" Let op: andere civiele objecten in deze tekening liggen op {}.", " Note: other civil objects in this drawing lie on {}.", on.join(" + "))
+    })
 }
 
 fn name_in_label(text: &str) -> Option<&'static str> {

@@ -1021,7 +1021,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             } else {
                 let was = super::LaidOn::indexed("kantlijn", &name)?;
                 let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
-                (laid_on, other_ground) = (ground.recorded().1, was.other_ground(&ground));
+                (laid_on, other_ground) = (ground.recorded().1, was.other_ground(&ctx, &ground));
                 let label = ground.label();
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
                 ground.confirm()?;
@@ -1654,7 +1654,12 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         tris,
         gradings,
         unknown.unwrap_or_default()
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
+}
+
+fn on_ground(ground: &Maaiveld) -> String {
+    api::note("maaiveld", ground.label());
+    tf!(" Maaiveld: {}.", " Ground: {}.", ground.label())
 }
 
 fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
@@ -1729,7 +1734,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         tf!("rand op {}", "edge at {}", level_text(z))
     } else {
         edge = drape(&edge, line.closed, 0.0, 0.0, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
-        tf!("rand op het maaiveld ({})", "edge on the ground ({})", ground.label())
+        tr("rand op het maaiveld", "edge on the ground").to_string()
     };
     let (target, what) = match req.to {
         SlopeTo::Ground { cut, fill, reach } => (Target::Ground { cut, fill, reach: reach * f }, tf!("naar het maaiveld (1:{} af, 1:{} op)", "to the ground (cut 1:{}, fill 1:{})", fmt_n(cut), fmt_n(fill))),
@@ -1783,7 +1788,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
         unknown.unwrap_or_default(),
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

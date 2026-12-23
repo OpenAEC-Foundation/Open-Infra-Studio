@@ -259,6 +259,10 @@ pub(super) fn laid_on(soort: &str, axis: Handle) -> Result<LaidOn, String> {
     }
 }
 
+pub(super) fn all_laid_on() -> Vec<LaidOn> {
+    read().iter().filter_map(|p| laid_on(&p.soort, handle(&p.as_handle)?).ok()).collect()
+}
+
 pub(super) fn laid_along(axis: Handle) -> Result<LaidOn, String> {
     Ok(laid_on(LENGTH, axis)?.or(laid_on(SECTIONS, axis)?))
 }

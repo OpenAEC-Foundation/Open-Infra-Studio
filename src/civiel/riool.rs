@@ -1416,6 +1416,12 @@ impl Gelezen {
     }
 }
 
+pub(super) fn all_laid_on(ctx: &Ctx) -> Vec<super::LaidOn> {
+    let read = super::document(&["riool", "tin"], &[]).and_then(|doc| Ok((lees(&doc, ctx), super::levering::Ground::read(&doc, &['B'])?)));
+    let Ok((nets, mut tins)) = read else { return Vec::new() };
+    nets.iter().filter(|g| g.referentie != Referentie::Ontwerp).map(|g| g.laid_on(ctx, &mut tins)).collect()
+}
+
 pub fn lees(doc: &CadDocument, ctx: &Ctx) -> Vec<Gelezen> {
     let mut groups: std::collections::BTreeMap<String, Vec<&EntityType>> = Default::default();
     for e in doc.model_space_entities() {
