@@ -1,4 +1,5 @@
 use super::http::{self, encode};
+use crate::lang::tr;
 
 #[derive(Clone, Debug)]
 pub struct Hit {
@@ -10,12 +11,17 @@ pub struct Hit {
     pub lat: f64,
     pub source: &'static str,
     pub country: String,
+    names: Vec<String>,
 }
 
 impl Hit {
     fn new(name: String, place: String, kind: &str, lon: f64, lat: f64, source: &'static str, country: &str) -> Self {
         let label = if place.is_empty() { name.clone() } else { format!("{name}, {place}") };
-        Self { label, name, place, kind: kind.into(), lon, lat, source, country: country.into() }
+        Self { label, name, place, kind: kind.into(), lon, lat, source, country: country.into(), names: Vec::new() }
+    }
+
+    fn words(&self) -> Vec<String> {
+        std::iter::once(&self.label).chain(&self.names).flat_map(|name| words(name)).collect()
     }
 }
 
@@ -93,7 +99,7 @@ fn postcode_space(s: &str) -> String {
 }
 
 fn nominatim(q: &str) -> Result<Vec<Hit>, String> {
-    let url = format!("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=nl&q={}", encode(q));
+    let url = format!("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&namedetails=1&accept-language={}&q={}", tr("nl", "en"), encode(q));
     let json = http::get_json(&url)?;
     Ok(json.as_array().cloned().unwrap_or_default().iter().filter_map(nominatim_hit).collect())
 }
@@ -133,7 +139,9 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
         (_, "river" | "canal" | "water") => "water",
         _ => "plek",
     };
-    Some(Hit::new(name, place, kind, r["lon"].as_str()?.parse().ok()?, r["lat"].as_str()?.parse().ok()?, "OSM", &cc))
+    let hit = Hit::new(name, place, kind, r["lon"].as_str()?.parse().ok()?, r["lat"].as_str()?.parse().ok()?, "OSM", &cc);
+    let names = r["namedetails"].as_object().into_iter().flat_map(|all| all.values()).filter_map(|name| name.as_str().map(str::to_owned)).collect();
+    Some(Hit { names, ..hit })
 }
 
 fn parse_coordinates(q: &str) -> Option<Hit> {
@@ -195,7 +203,7 @@ pub fn search(q: &str) -> Result<Vec<Hit>, String> {
 fn relevant(hits: Vec<Hit>, q: &str) -> Vec<Hit> {
     let wanted = words(q);
     let matches = |h: &Hit| {
-        let label = words(&h.label).join(" ");
+        let label = h.words().join(" ");
         wanted.iter().any(|w| label.contains(w.as_str()))
     };
     if hits.iter().any(matches) {
@@ -209,10 +217,10 @@ fn rank(hits: &mut [Hit], q: &str) -> bool {
     let wanted = words(q);
     let typed = q.trim().to_lowercase();
     let score = |h: &Hit| {
-        let label = words(&h.label).join(" ");
+        let label = h.words().join(" ");
         wanted.iter().filter(|w| label.contains(w.as_str())).count()
     };
-    let exact = |h: &Hit| h.name.trim().to_lowercase() == typed || h.label.to_lowercase().starts_with(&typed);
+    let exact = |h: &Hit| std::iter::once(&h.name).chain(&h.names).any(|name| name.trim().to_lowercase() == typed) || h.label.to_lowercase().starts_with(&typed);
     hits.sort_by_key(|h| (std::cmp::Reverse(exact(h)), std::cmp::Reverse(score(h))));
     let best = hits.first().map(score).unwrap_or(0);
     best == wanted.len()
