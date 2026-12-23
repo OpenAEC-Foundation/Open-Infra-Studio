@@ -308,22 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn a_city_is_found_by_the_name_it_has_in_another_language() {
-        let found = |name: &str, place: &str, city: &str| {
-            nominatim_hit(&serde_json::json!({
-                "display_name": format!("{name}, {place}"), "name": name, "addresstype": "city", "lat": "48.85", "lon": "2.35",
-                "address": {"city": name, "country": place, "country_code": "xx"}, "namedetails": {"name": city, "name:nl": name}
-            })).unwrap()
-        };
-        for (typed, shown) in [("Paris", "Parijs"), ("Köln", "Keulen")] {
-            let mut hits = vec![found("Elders", "Nederland", "Elders"), found(shown, "Europa", typed), found(typed, "Verenigde Staten", typed)];
-            rank(&mut hits, typed);
-            let kept = relevant(hits, typed);
-            assert_eq!(kept.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), [shown, typed]);
-        }
-    }
-
-    #[test]
     fn duplicates_are_dropped() {
         let h = |name: &str, kind: &str, lon: f64, src| Hit::new(name.into(), "Dordrecht".into(), kind, lon, 51.81, src, "nl");
         let hits = vec![

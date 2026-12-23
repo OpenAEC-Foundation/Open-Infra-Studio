@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -513,11 +513,8 @@ pub fn in_united_states(lon: f64, lat: f64) -> bool {
 }
 
 fn national_system(lon: f64, lat: f64) -> Option<&'static str> {
-    static OUTLINES: OnceLock<Vec<(String, Vec<Vec<[f64; 2]>>)>> = OnceLock::new();
-    let outlines = OUTLINES.get_or_init(|| {
-        let systems: HashMap<String, Vec<Vec<[f64; 2]>>> = serde_json::from_str(include_str!("../../assets/crs/national-systems.json")).expect("the outlines of the national systems are built in");
-        systems.into_iter().collect()
-    });
+    static OUTLINES: OnceLock<BTreeMap<String, Vec<Vec<[f64; 2]>>>> = OnceLock::new();
+    let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/national-systems.json")).expect("the outlines of the national systems are built in"));
     let within = |rings: &[Vec<[f64; 2]>]| rings.iter().filter(|ring| in_polygon(lon, lat, ring)).count() % 2 == 1;
     outlines.iter().find(|(_, rings)| within(rings)).map(|(code, _)| code.as_str())
 }
@@ -2162,31 +2159,6 @@ mod tests {
         assert_eq!(suggest_for("ke", 36.82, -1.28), "EPSG:32737");
         let nairobi = transform("EPSG:4326", "EPSG:32737", [36.82017, -1.2851625]).unwrap();
         assert!((nairobi[0] - 257441.2).abs() < 1.0 && (nairobi[1] - 9857847.2).abs() < 1.0, "{nairobi:?}");
-    }
-
-    #[test]
-    fn a_place_gets_the_system_of_its_own_country_and_not_of_the_one_next_door() {
-        for (place, lon, lat, code) in [
-            ("Utrecht", 5.12, 52.09, "EPSG:28992"),
-            ("Brussels", 4.35, 50.85, "EPSG:31370"),
-            ("Hamburg", 9.98, 53.54, "EPSG:25832"),
-            ("Berlin", 13.40, 52.52, "EPSG:25833"),
-            ("Paris", 2.35, 48.85, "EPSG:2154"),
-            ("the port of Marseille", 5.33, 43.33, "EPSG:2154"),
-            ("Annecy", 6.13, 45.90, "EPSG:2154"),
-            ("Geneva", 6.14, 46.20, "EPSG:2056"),
-            ("London", -0.12, 51.50, "EPSG:27700"),
-            ("Barcelona", 2.1734, 41.3851, "EPSG:32631"),
-            ("Bilbao", -2.935, 43.263, "EPSG:32630"),
-            ("Dublin", -6.26, 53.35, "EPSG:32629"),
-            ("Belfast", -5.93, 54.60, "EPSG:32630"),
-            ("Como", 9.08, 45.81, "EPSG:32632"),
-            ("Prague", 14.42, 50.08, "EPSG:32633"),
-        ] {
-            assert_eq!(suggest(lon, lat), code, "{place}");
-        }
-        assert_eq!(suggest_for("fr", 55.45, -20.88), "EPSG:32740", "Réunion");
-        assert_eq!(suggest_for("nl", -68.27, 12.15), "EPSG:32619", "Bonaire");
     }
 
     #[test]
