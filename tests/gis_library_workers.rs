@@ -31,7 +31,7 @@ impl PluginRequestSender for Drawing {
             }).collect())),
             Q::AddLayer(_) => A::OptHandle(Some(Handle::from(1000u64))),
             Q::TableOperation { .. } => A::TableResult(Ok(Handle::from(1001u64))),
-            Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+            Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
             Q::AddEntities(entities) => {
                 let mut all = self.drawn.lock().unwrap();
                 let handles = (all.len()..all.len() + entities.len()).map(|i| Handle::from(i as u64 + 1)).collect();
