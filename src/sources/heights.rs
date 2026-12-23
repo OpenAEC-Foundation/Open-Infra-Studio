@@ -474,6 +474,10 @@ pub fn form_name(form: &Form) -> String {
     form.called(language).to_owned()
 }
 
+pub fn name_of(id: &str) -> Option<String> {
+    forms().iter().find(|f| f.id == id).map(form_name)
+}
+
 pub fn datum_name(code: u32) -> Option<String> {
     include_str!("../../assets/kinds/datums.tsv").lines().skip(1).filter_map(|l| l.split_once('\t')).find(|(c, _)| c.parse() == Ok(code)).map(|(_, n)| n.trim().to_owned())
 }
