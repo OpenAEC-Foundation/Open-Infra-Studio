@@ -298,7 +298,7 @@ fn render_with_source(
     source: Option<&str>,
 ) -> Result<Rendered, String> {
     if !unit_factor.is_finite() || unit_factor <= 0. || !text_m.is_finite() || text_m <= 0. {
-        return Err("Ongeldige tekeningeenheid of teksthoogte".into());
+        return Err(crate::lang::tr("Ongeldige tekeningeenheid of teksthoogte", "Invalid drawing unit or text height").into());
     }
     site.register_crs();
     let transform = Transformer::new(&data.crs, &site.crs)?;
@@ -312,7 +312,7 @@ fn render_with_source(
         if q.iter().all(|v| v.is_finite()) {
             Ok(q)
         } else {
-            Err("Ongeldig planpunt na coördinatenomzetting".into())
+            Err(crate::lang::tr("Ongeldig planpunt na coördinatenomzetting", "Invalid plan point after coordinate conversion").into())
         }
     };
     let mut out = Rendered {
@@ -486,10 +486,10 @@ fn styled_without_record(mut entity: EntityType, weight: i16) -> EntityType {
 }
 
 pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
-    progress(format!("IMRO lezen: {}", path.display()));
+    progress(crate::lang::tr_format!("IMRO lezen: {}", "Reading IMRO: {}", path.display()));
     let file = files::read(path, None)?;
     if file.format != "IMRO" {
-        return Err("Het bestand bevat geen IMRO-plangegevens".into());
+        return Err(crate::lang::tr("Het bestand bevat geen IMRO-plangegevens", "The file contains no IMRO plan data").into());
     }
     place_with_text(
         site,
@@ -520,11 +520,11 @@ pub(crate) fn place_with_text(
     text_m: f64,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
-    let target = bridge::target().ok_or("Geen tekening actief")?;
-    progress(format!("{} IMRO-objecten omzetten", data.objects.len()));
+    let target = bridge::target().ok_or(crate::lang::tr("Geen tekening actief", "No active drawing"))?;
+    progress(crate::lang::tr_format!("{} IMRO-objecten omzetten", "Converting {} IMRO objects", data.objects.len()));
     let rendered = render_with_source(site, data, target.unit_factor, text_m, Some(source))?;
     if rendered.entities.is_empty() {
-        return Err("Geen tekenbare IMRO-objecten gevonden".into());
+        return Err(crate::lang::tr("Geen tekenbare IMRO-objecten gevonden", "No drawable IMRO objects found").into());
     }
     let service = if group == SERVICE_GROUP { bridge::Service::Named(source.to_owned()) } else { bridge::Service::File };
     let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::default() };
@@ -559,8 +559,8 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             PluginResponse::TableResult(Ok(_)) => {}
             PluginResponse::TableResult(Err(e)) if e.to_lowercase().contains("already exists") => {}
             other => {
-                return Err(format!(
-                    "Plancontourlijntype kon niet worden voorbereid: {other:?}"
+                return Err(crate::lang::tr_format!(
+                    "Plancontourlijntype kon niet worden voorbereid: {other:?}", "The plan outline line type could not be prepared: {other:?}"
                 ))
             }
         }

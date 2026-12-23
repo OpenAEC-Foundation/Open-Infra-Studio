@@ -32,6 +32,7 @@ PREFERRED = [
 
 VERSIONS = {
     "EPSG:6140": (0.1, ("EPSG:1193", "EPSG:1194", "EPSG:1195", "EPSG:1196", "EPSG:1197", "EPSG:1198", "EPSG:1365")),
+    "EPSG:6258": (0.1, ("EPSG:1407", "EPSG:1412")),
 }
 ENSEMBLES_WORTH_JOINING_METRES = 0.25
 
@@ -297,13 +298,13 @@ class Table:
             row[0]: row[1:]
             for row in self.db.execute(
                 """select original_grid_name, proj_grid_name, inverse_direction, url, open_license
-                   from grid_alternatives where proj_method in ('hgridshift', 'gridshift') and proj_grid_format = 'GTiff'"""
+                   from grid_alternatives where proj_method in ('hgridshift', 'gridshift', 'tinshift') and proj_grid_format in ('GTiff', 'JSON')"""
             )
         }
         for auth, code, name, sa, sc, ta, tc, accuracy, grid in self.db.execute(
             """select auth_name, code, name, source_crs_auth_name, source_crs_code,
                       target_crs_auth_name, target_crs_code, accuracy, grid_name
-               from grid_transformation where deprecated = 0 and auth_name in (?, ?)""",
+               from grid_transformation where deprecated = 0 and auth_name in (?, ?) and method_code <> '1137'""",
             AUTHORITIES,
         ).fetchall():
             if grid not in alternatives:

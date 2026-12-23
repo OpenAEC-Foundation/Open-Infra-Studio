@@ -118,7 +118,7 @@ impl Raw {
     }
 }
 
-fn height_in(pieces: &[Raw], x: f64, y: f64, joined: bool) -> Option<f64> {
+pub(super) fn height_in(pieces: &[Raw], x: f64, y: f64, joined: bool) -> Option<f64> {
     let beyond = |x: f64, y: f64| if joined { pieces.iter().find_map(|p| p.nearest(x, y)) } else { None };
     pieces.iter().find_map(|p| p.bilinear(x, y, &beyond))
 }
@@ -569,6 +569,9 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
             None => false,
         };
         if form.coverage.as_ref().is_some_and(|c| !(c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1])) {
+            continue;
+        }
+        if form.countries == ["NL"] && !own.contains(&form.id) && !crs::touches_netherlands(lonlat) {
             continue;
         }
         for layer in &form.layers {

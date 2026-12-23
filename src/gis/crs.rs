@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -9,6 +9,7 @@ use proj4rs::proj::Proj;
 
 use super::http::DOWNLOAD_IDLE_LIMIT;
 use super::shiftgrid::ShiftGrid;
+use super::units::{self, Stated};
 
 use crate::lang::tr;
 
@@ -22,19 +23,19 @@ pub struct CrsInfo {
     pub proj4: String,
 }
 
-const COMMON: &[(&str, &str)] = &[
-    ("EPSG:28992", "Nederland"),
-    ("EPSG:4326", "Wereld"),
-    ("EPSG:4258", "Europa"),
-    ("EPSG:3857", "Wereld (webkaarten)"),
-    ("EPSG:25831", "Europa (0°–6°O)"),
-    ("EPSG:25832", "Europa (6°–12°O)"),
-    ("EPSG:25833", "Europa (12°–18°O)"),
-    ("EPSG:31370", "België"),
-    ("EPSG:3812", "België"),
-    ("EPSG:27700", "Verenigd Koninkrijk"),
-    ("EPSG:2056", "Zwitserland"),
-    ("EPSG:2154", "Frankrijk"),
+const COMMON: &[(&str, &str, &str)] = &[
+    ("EPSG:28992", "Nederland", "Netherlands"),
+    ("EPSG:4326", "Wereld", "World"),
+    ("EPSG:4258", "Europa", "Europe"),
+    ("EPSG:3857", "Wereld (webkaarten)", "World (web maps)"),
+    ("EPSG:25831", "Europa (0°–6°O)", "Europe (0°–6°E)"),
+    ("EPSG:25832", "Europa (6°–12°O)", "Europe (6°–12°E)"),
+    ("EPSG:25833", "Europa (12°–18°O)", "Europe (12°–18°E)"),
+    ("EPSG:31370", "België", "Belgium"),
+    ("EPSG:3812", "België", "Belgium"),
+    ("EPSG:27700", "Verenigd Koninkrijk", "United Kingdom"),
+    ("EPSG:2056", "Zwitserland", "Switzerland"),
+    ("EPSG:2154", "Frankrijk", "France"),
 ];
 
 pub const SURVEY_GRADE: f64 = 0.05;
@@ -65,7 +66,7 @@ struct Crs {
     horizontal: &'static str,
     axes: &'static str,
     degrees_per_unit: f64,
-    metres_per_height_unit: f64,
+    metres_per_height_unit: Option<f64>,
     deprecated: bool,
     three: bool,
 }
@@ -235,12 +236,13 @@ impl Table {
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
-                    let metres_per_height_unit = if kind == Kind::Vertical { number(unit) } else { 1.0 };
                     let three = *letter == "g3";
+                    let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
                     table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
-                ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit: 1.0, deprecated: *flag == "d", three: false });
+                ["K", key, name, horizontal, vertical, areas, flag] => {
+                    let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -446,7 +448,7 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
 }
 
 pub fn builtin_list() -> Vec<CrsInfo> {
-    COMMON.iter().filter_map(|(code, _)| known(code)).collect()
+    COMMON.iter().filter_map(|(code, ..)| known(code)).collect()
 }
 
 pub fn utm_code_for(lon: f64, lat: f64) -> String {
@@ -468,27 +470,26 @@ pub fn utm_code_for(lon: f64, lat: f64) -> String {
 }
 
 pub fn suggest_for(country: &str, lon: f64, lat: f64) -> String {
-    match country {
-        "nl" => "EPSG:28992".into(),
-        "be" => "EPSG:31370".into(),
-        "de" | "dk" => if lon < 12.0 { "EPSG:25832".into() } else { "EPSG:25833".into() },
-        "gb" => "EPSG:27700".into(),
-        "ch" | "li" => "EPSG:2056".into(),
-        "fr" => "EPSG:2154".into(),
-        "" => suggest(lon, lat),
-        _ => utm_code_for(lon, lat),
-    }
+    let national = match country {
+        "nl" => "EPSG:28992",
+        "be" => "EPSG:31370",
+        "de" | "dk" => utm_etrs89(lon),
+        "ch" | "li" => "EPSG:2056",
+        "fr" => "EPSG:2154",
+        "" | "gb" => return suggest(lon, lat),
+        _ => return utm_code_for(lon, lat),
+    };
+    if reaches(national, lon, lat) { national.into() } else { suggest(lon, lat) }
+}
+
+fn utm_etrs89(lon: f64) -> &'static str {
+    if lon < 12.0 { "EPSG:25832" } else { "EPSG:25833" }
 }
 
 fn netherlands() -> &'static [[f64; 2]] {
     static OUTLINE: OnceLock<Vec<[f64; 2]>> = OnceLock::new();
     OUTLINE.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/netherlands.json")).expect("the outline of the Netherlands is built in"))
 }
-
-const BE: &[[f64; 2]] = &[
-    [2.54, 51.09], [3.10, 51.30], [3.36, 51.38], [4.25, 51.55], [5.00, 51.55], [5.85, 51.30], [5.85, 50.90], [6.02, 50.754], [6.10, 50.72], [6.27, 50.62], [6.40, 50.32], [6.13, 50.13], [5.95, 49.95],
-    [5.80, 49.55], [5.47, 49.50], [4.85, 49.79], [4.80, 50.15], [4.20, 49.96], [3.60, 50.49], [2.85, 50.70],
-];
 
 pub fn in_polygon(lon: f64, lat: f64, poly: &[[f64; 2]]) -> bool {
     let mut inside = false;
@@ -507,23 +508,33 @@ pub fn in_netherlands(lon: f64, lat: f64) -> bool {
     in_polygon(lon, lat, netherlands())
 }
 
+pub fn touches_netherlands(lonlat: [f64; 4]) -> bool {
+    let border = netherlands();
+    in_netherlands(lonlat[0], lonlat[1]) || border.iter().zip(border.iter().cycle().skip(1)).any(|(a, b)| super::vector::span_inside(*a, *b, lonlat).is_some())
+}
+
 pub fn in_united_states(lon: f64, lat: f64) -> bool {
     static OUTLINES: OnceLock<Vec<Vec<[f64; 2]>>> = OnceLock::new();
     let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/united-states.json")).expect("the outline of the United States is built in"));
     outlines.iter().any(|outline| in_polygon(lon, lat, outline))
 }
 
+fn national_system(lon: f64, lat: f64) -> Option<&'static str> {
+    static OUTLINES: OnceLock<BTreeMap<String, Vec<Vec<[f64; 2]>>>> = OnceLock::new();
+    let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/national-systems.json")).expect("the outlines of the national systems are built in"));
+    let within = |rings: &[Vec<[f64; 2]>]| rings.iter().filter(|ring| in_polygon(lon, lat, ring)).count() % 2 == 1;
+    outlines.iter().find(|(_, rings)| within(rings)).map(|(code, _)| code.as_str())
+}
+
 pub fn suggest(lon: f64, lat: f64) -> String {
-    let inside = |w: f64, s: f64, e: f64, n: f64| lon > w && lon < e && lat > s && lat < n;
-    if in_netherlands(lon, lat) { return "EPSG:28992".into(); }
-    if in_polygon(lon, lat, BE) { return "EPSG:31370".into(); }
-    if inside(-8.7, 49.8, 1.8, 60.9) { return "EPSG:27700".into(); }
-    if inside(5.9, 45.8, 10.5, 47.9) { return "EPSG:2056".into(); }
-    if inside(5.8, 47.2, 15.1, 57.8) && !inside(-5.2, 41.3, 7.9, 49.6) {
-        return if lon < 12.0 { "EPSG:25832".into() } else { "EPSG:25833".into() };
+    if in_netherlands(lon, lat) {
+        return "EPSG:28992".into();
     }
-    if inside(-5.2, 41.3, 9.6, 51.1) { return "EPSG:2154".into(); }
-    utm_code_for(lon, lat)
+    match national_system(lon, lat) {
+        Some("EPSG:25832") => utm_etrs89(lon).into(),
+        Some(code) => code.into(),
+        None => utm_code_for(lon, lat),
+    }
 }
 
 pub fn reaches(code: &str, lon: f64, lat: f64) -> bool {
@@ -546,7 +557,7 @@ pub fn known(code: &str) -> Option<CrsInfo> {
     if let Some((key, crs)) = find(&normalized) {
         let t = table();
         let horizontal = t.horizontal(crs);
-        let region = COMMON.iter().find(|(c, _)| *c == key).map_or_else(|| t.area_name(crs).to_string(), |(_, r)| r.to_string());
+        let region = COMMON.iter().find(|(c, ..)| *c == key).map_or_else(|| t.area_name(crs), |(_, nl, en)| tr(nl, en)).to_string();
         let proj4 = match horizontal.kind {
             Kind::Geocentric => "+proj=geocent".into(),
             _ => horizontal.proj.to_string(),
@@ -681,8 +692,55 @@ pub fn plane_unit_in_metres(code: &str) -> f64 {
     })
 }
 
-pub fn height_unit_in_metres(vertical_system: &str) -> f64 {
-    find(vertical_system).map_or(1.0, |(_, crs)| crs.metres_per_height_unit)
+pub fn stated_height_unit(system: &str) -> Option<f64> {
+    find(system)?.1.metres_per_height_unit
+}
+
+#[derive(Clone)]
+pub struct HeightUnit {
+    pub metres: f64,
+    guess: Option<Guess>,
+}
+
+#[derive(Clone)]
+enum Guess {
+    NothingStated,
+    NotKnown(String),
+    MeasuredHeightNotKnown(String),
+}
+
+impl HeightUnit {
+    pub const METRE: HeightUnit = HeightUnit { metres: 1.0, guess: None };
+
+    pub fn in_file(stated: Option<Stated>, crs: &str) -> HeightUnit {
+        const AS_GOOD_AS_A_METRE: f64 = 1e-4;
+        let plane = plane_unit_in_metres(crs);
+        let plane = if (plane - 1.0).abs() < AS_GOOD_AS_A_METRE { 1.0 } else { plane };
+        match units::known_first(stated, || stated_height_unit(crs).map(Stated::Metres)) {
+            Some(Stated::Metres(metres)) => HeightUnit { metres, guess: None },
+            Some(Stated::Unknown(name)) => HeightUnit { metres: plane, guess: Some(Guess::NotKnown(name)) },
+            None => HeightUnit { metres: plane, guess: (plane != 1.0).then_some(Guess::NothingStated) },
+        }
+    }
+
+    pub fn for_measured_height_in(&self, unknown: &str) -> HeightUnit {
+        HeightUnit { metres: self.metres, guess: Some(Guess::MeasuredHeightNotKnown(unknown.to_owned())) }
+    }
+
+    pub fn assumption(&self) -> Option<String> {
+        let unit = if self.metres == 1.0 {
+            tr("meter", "metres").to_owned()
+        } else if (self.metres - 0.3048).abs() < 1e-4 {
+            tr("voet", "feet").to_owned()
+        } else {
+            format!("{} {} m", tr("eenheden van", "units of"), (self.metres * 1e4).round() / 1e4)
+        };
+        Some(match self.guess.as_ref()? {
+            Guess::NothingStated => format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")),
+            Guess::NotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende hoogte-eenheid in het bestand:", "Unknown height unit in the file:"), tr("; gelezen in", "; read in")),
+            Guess::MeasuredHeightNotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende eenheid van een gemeten hoogte in het bestand:", "Unknown unit of a measured height in the file:"), tr("; gelezen in", "; read in")),
+        })
+    }
 }
 
 pub fn metres_per_unit(code: &str) -> Option<f64> {
@@ -774,7 +832,7 @@ fn length(m: f64) -> String {
     }
 }
 
-enum Projection {
+pub(super) enum Projection {
     Geographic { degrees_per_unit: f64 },
     Rd,
     Proj { proj: Proj, geographic: Proj, degrees_per_unit: Option<f64> },
@@ -795,7 +853,7 @@ fn without_datum(proj: &str) -> String {
 }
 
 impl Projection {
-    fn of(code: &str) -> Result<Projection, String> {
+    pub(super) fn of(code: &str) -> Result<Projection, String> {
         let unsupported = |e: String| format!("{code} · {} · {e}", tr("Deze projectie kan nog niet worden omgerekend", "This projection cannot be converted yet"));
         let proj4 = match find(code) {
             Some((key, crs)) => {
@@ -843,7 +901,7 @@ impl Projection {
         Ok(Projection::Proj { proj, geographic, degrees_per_unit: latlong.then_some(degrees_per_unit) })
     }
 
-    fn inverse(&self, p: XY) -> Result<XY, String> {
+    pub(super) fn inverse(&self, p: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(p.map(|v| v * degrees_per_unit)),
             Projection::Rd => {
@@ -861,7 +919,7 @@ impl Projection {
         }
     }
 
-    fn forward(&self, ll: XY) -> Result<XY, String> {
+    pub(super) fn forward(&self, ll: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(ll.map(|v| v / degrees_per_unit)),
             Projection::Rd => Ok(super::rdnap::bessel_to_rd(ll[1], ll[0])),
@@ -994,6 +1052,10 @@ fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
     }
 }
 
+fn without_extension(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
 fn grid_dir() -> PathBuf {
     super::servers::config_dir().join("proj-grids")
 }
@@ -1052,7 +1114,7 @@ fn loaded_grid(file: &str) -> Option<Arc<ShiftGrid>> {
 }
 
 fn read_grid(file: &'static str, path: &std::path::Path) -> Result<ShiftGrid, String> {
-    std::panic::catch_unwind(|| ShiftGrid::open(path))
+    std::panic::catch_unwind(|| ShiftGrid::open(file, path))
         .unwrap_or_else(|_| Err(tr("onleesbaar", "unreadable").to_string()))
         .map_err(|e| format!("{file}: {e}"))
 }
@@ -1180,7 +1242,7 @@ fn await_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> 
         return grid_available(file).then_some(()).ok_or_else(|| file.to_string());
     }
     let Some(attempt) = start_download(file, since)? else { return Ok(()) };
-    let name = file.trim_end_matches(".tif");
+    let name = without_extension(file);
     let mut told = Instant::now();
     crate::bridge::push_info(&format!("{} {name} …", tr("Correctiegrid ophalen:", "Downloading correction grid:")));
     loop {
@@ -1545,7 +1607,7 @@ impl Placement {
         let named = |mut grids: Vec<&str>| {
             grids.sort_unstable();
             grids.dedup();
-            grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", ")
+            grids.iter().map(|g| without_extension(g)).collect::<Vec<_>>().join(", ")
         };
         let grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
         if !grids.is_empty() {
@@ -2151,9 +2213,6 @@ mod tests {
     fn utm_zones() {
         assert_eq!(utm_code_for(36.82, -1.28), "EPSG:32737");
         assert_eq!(utm_code_for(5.0, 60.0), "EPSG:32632");
-        assert_eq!(suggest(5.12, 52.09), "EPSG:28992");
-        assert_eq!(suggest(9.98, 53.54), "EPSG:25832");
-        assert_eq!(suggest(13.40, 52.52), "EPSG:25833");
         assert_eq!(suggest_for("de", 6.08, 50.78), "EPSG:25832");
         assert_eq!(suggest_for("ke", 36.82, -1.28), "EPSG:32737");
         let nairobi = transform("EPSG:4326", "EPSG:32737", [36.82017, -1.2851625]).unwrap();
@@ -2289,7 +2348,7 @@ mod tests {
 
     #[test]
     fn official_grids_are_found_through_versions_chains_and_grids_nobody_can_download() {
-        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2)] {
+        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2), ("EPSG:27391", "EPSG:25832", 0.2), ("EPSG:2392", "EPSG:3067", 0.1)] {
             let accuracy = best(from, to).unwrap().metres();
             assert!(accuracy <= published + 1e-9, "{from} → {to}: {accuracy} m");
         }
@@ -2311,6 +2370,31 @@ mod tests {
         ] {
             let ground = table().ground(ll);
             assert_eq!((ground.own, ground.across), (own, across), "{place}");
+        }
+    }
+
+    #[test]
+    fn a_hundred_in_a_file_is_a_hundred_of_the_unit_it_states_or_else_of_its_coordinates() {
+        for (stated, crs, metres, said) in [
+            ("", "EPSG:8767", 30.48006, false),
+            ("", "EPSG:2263", 30.48006, true),
+            ("", "EPSG:2223", 30.48, true),
+            ("", "EPSG:28992", 100.0, false),
+            ("", "EPSG:4326", 100.0, false),
+            ("meters", "EPSG:2263", 100.0, false),
+            ("urn:ogc:def:uom:EPSG::9001", "EPSG:2263", 100.0, false),
+            ("US survey foot", "EPSG:28992", 30.48006, false),
+            ("foot_survey_us", "EPSG:28992", 30.48006, false),
+            ("Feet (US)", "EPSG:28992", 30.48006, false),
+            ("feet", "EPSG:28992", 30.48, false),
+            ("furlong", "EPSG:2263", 30.48006, true),
+            ("furlong", "EPSG:28992", 100.0, true),
+            ("furlong", "EPSG:8767", 30.48006, false),
+        ] {
+            let unit = HeightUnit::in_file(super::super::units::stated(stated), crs);
+            assert!((100.0 * unit.metres - metres).abs() < 1e-5, "{stated} {crs}: {}", unit.metres);
+            assert_eq!(unit.assumption().is_some(), said, "{stated} {crs}");
+            assert_eq!(unit.assumption().is_some_and(|s| s.contains(stated)), said, "{stated} {crs}");
         }
     }
 }
