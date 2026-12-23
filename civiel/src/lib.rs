@@ -222,7 +222,7 @@ impl CadModule for CivielModule {
                             ("CIV_DESIGN_CRITERIA", tr("Ontwerpcriteria", "Design criteria"), I_CRITERIA),
                             ("CIV_SIGHT_DISTANCE", tr("Zichtafstand", "Sight distance"), I_SIGHT),
                         ], "CIV_ALIGNMENT_OFFSET"),
-                        small("CIV_LENGTEPROFIEL", tr("Lengteprofiel", "Length profile"), I_PROFILE),
+                        small("CIV_LENGTEPROFIEL", tr("Lengteprofiel", "Long section"), I_PROFILE),
                         small("CIV_ONTWERPPROFIEL", tr("Ontwerpprofiel", "Design profile"), I_DESIGN),
                         small("CIV_DWARSPROFIELEN", tr("Dwarsprofielen", "Cross sections"), I_SECTIONS),
                         menu("CIV_MENU_SPOOR", tr("Spoor", "Rail"), I_RAIL, vec![
@@ -709,7 +709,7 @@ struct PlaceViewCmd {
 impl InteractiveCommand for PlaceViewCmd {
     fn prompt(&self) -> String {
         match self.what {
-            Place::LengthProfile => tr("Civiel: linkeronderhoek van het lengteprofiel", "Civil: bottom left corner of the long profile").into(),
+            Place::LengthProfile => tr("Civiel: linkeronderhoek van het lengteprofiel", "Civil: bottom left corner of the long section").into(),
             Place::CrossSections => tr("Civiel: linkerbovenhoek van de dwarsprofielen", "Civil: top left corner of the cross sections").into(),
         }
     }
@@ -1565,7 +1565,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             o.grond = civiel::GivenGround::from_args(args);
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
-                job(host, tr("Lengteprofiel", "Long profile"), id, move |p| as_profiel::length_profile(&o, h, at, p));
+                job(host, tr("Lengteprofiel", "Long section"), id, move |p| as_profiel::length_profile(&o, h, at, p));
             } else {
                 job(host, tr("Dwarsprofielen", "Cross sections"), id, move |p| as_profiel::cross_sections(&o, h, at, p));
             }
