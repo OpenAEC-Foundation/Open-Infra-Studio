@@ -188,12 +188,7 @@ pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progre
         y = base + row_h + 2.5;
     }
     let n = out.len();
-    let handles = bridge::add_entities_handles(tr("Open Infra: voertuigoverzicht", "Open Infra: vehicle catalogue"), out)?;
-    if let Some(h) = handles.first() {
-        if let Some(v) = list.first() {
-            bridge::register_object_data(*h, object_data(v));
-        }
-    }
+    bridge::add_entities_handles(tr("Open Infra: voertuigoverzicht", "Open Infra: vehicle catalogue"), out)?;
     bridge::zoom_extents();
     Ok(format!("{} {} ({} {}).", total, tr("voertuigen in het overzicht", "vehicles in the catalogue"), n, tr("objecten", "objects")))
 }

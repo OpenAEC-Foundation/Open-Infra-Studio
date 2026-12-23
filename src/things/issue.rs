@@ -673,7 +673,7 @@ pub fn new_revision() -> Result<(Json, String), String> {
     bridge::as_one_step(label, || {
         bridge::xrecords_write(&owned(place::VIEW_PATH), views.into_iter().map(|v| with_frozen(v, false)).collect())?;
         if !updated.is_empty() {
-            bridge::update_drawn_in_place(label, updated)?;
+            bridge::update_drawn(label, updated)?;
         }
         Ok::<_, String>(())
     })?;

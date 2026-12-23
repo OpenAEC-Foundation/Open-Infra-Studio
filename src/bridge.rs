@@ -1885,7 +1885,6 @@ pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<Entity
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         let result = remove_view_parts(remove).and_then(|_| layers.add_batches(add, Some(label)));
         if !remove.is_empty() || result.is_ok() {
             let _ = request(PluginRequest::SetDirty);
@@ -1919,10 +1918,6 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_in_place(label, entities)
-}
-
-fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
         return Ok(0);
@@ -2353,22 +2348,13 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         layers.write_entities_inner(entities, Some(label))
     })
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_entities)
-}
-
-pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_in_place)
-}
-
-fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        let refused = match update(label, entities.clone()) {
+        let refused = match update_entities(label, entities.clone()) {
             Ok(n) => return Ok(n),
             Err(e) => e,
         };
@@ -2379,7 +2365,7 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
         if layers.relock.is_empty() {
             return Err(refused);
         }
-        update(label, entities)
+        update_entities(label, entities)
     })
 }
 
@@ -2592,7 +2578,6 @@ pub(crate) struct ImportLayers {
     imported: Option<HashSet<String>>,
     kept_locked: BTreeMap<String, String>,
     found_locked: HashSet<String>,
-    registered: bool,
     pub(crate) group: Option<String>,
     label: String,
     origin: Origin,
@@ -2697,21 +2682,6 @@ impl ImportLayers {
                 added.extend(handles.iter().copied().filter(|h| !h.is_null()));
             }
         }
-        if !self.registered {
-            let data = chunk.iter().zip(&handles).filter(|(_, handle)| !handle.is_null())
-                .find_map(|(entity, &handle)| {
-                    entity.common().extended_data.get_record(XDATA_APP).cloned().map(|record| (handle, record))
-                });
-            if let Some((handle, record)) = data {
-                match request(PluginRequest::WriteRecord { handle, record })? {
-                    PluginResponse::Bool(true) => self.registered = true,
-                    _ => return Err(crate::lang::tr(
-                        "OCS kon de geïmporteerde objectgegevens niet registreren",
-                        "OCS could not register the imported object data",
-                    ).into()),
-                }
-            }
-        }
         if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
             return Err(self.locked_by_hand());
         }
@@ -2748,7 +2718,6 @@ fn with_layer_writes<R>(
             imported: None,
             kept_locked: BTreeMap::new(),
             found_locked: HashSet::new(),
-            registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
             origin: Origin::default(),
@@ -3090,7 +3059,7 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+        sized_batches(sized, |batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }

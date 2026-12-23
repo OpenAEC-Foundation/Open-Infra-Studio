@@ -957,7 +957,7 @@ mod tests {
             .expect("GIS-PAND must carry OPENINFRA XDATA");
         assert!(record.values.contains(&XDataValue::String("bouwjaar=1984".into())));
         assert!(record.values.contains(&XDataValue::String("identificatie=0503100000000001".into())));
-        assert_eq!(drawing.object_data_written(), vec![(Handle::new(1), record.clone())]);
+        assert!(drawing.object_data_written().is_empty());
     }
 
     #[test]
@@ -1010,6 +1010,6 @@ mod tests {
         for i in [3, 4, 6] {
             assert_eq!(records[i].unwrap().values, [XDataValue::String("active=true".into()), expected("stops")]);
         }
-        assert_eq!(drawing.object_data_written(), vec![(Handle::new(2), records[1].unwrap().clone())]);
+        assert!(drawing.object_data_written().is_empty());
     }
 }
