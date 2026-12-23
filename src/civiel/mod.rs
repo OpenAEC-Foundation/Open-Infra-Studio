@@ -288,6 +288,10 @@ impl Out {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
     }
 
+    pub(crate) fn counts(&self) -> Vec<(String, usize)> {
+        self.layers.iter().map(|(spec, e)| (spec.name.clone(), e.len())).collect()
+    }
+
     pub(crate) fn take(&mut self, other: Out) {
         for (spec, e) in other.layers {
             self.put(&spec, e);

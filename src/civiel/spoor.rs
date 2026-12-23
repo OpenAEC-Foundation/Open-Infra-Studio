@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
-use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use serde::Deserialize;
 
 use super::as_profiel::{self, Alignment, AxisInput, Seg};
@@ -322,13 +322,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         _ => Vec::new(),
     };
     let doc = super::document(&["as"], &extra)?;
-    let (mut al, src_layer) = match req.input {
+    let (mut al, along) = match req.input {
         AxisInput::Line(h) => {
-            let (al, _, layer) = as_profiel::axis(&doc, h)?;
-            (al, layer)
+            let (al, h, layer) = as_profiel::axis(&doc, h)?;
+            (al, layer.contains("-AM-AS_SPOOR").then_some(h))
         }
-        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, String::new()),
-        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, String::new()),
+        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, None),
+        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, None),
     };
     if let Some(n) = req.name {
         al.name = n;
@@ -352,8 +352,11 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         ("verkanting_mm".to_string(), cant_text),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
-    let drawn = !src_layer.contains("-AM-AS_SPOOR");
-    as_profiel::draw_axis(&ctx, &al, &axis, &axis_t, drawn, &data, &mut out)?;
+    let earlier = track_drawn(&doc, &axis, |e| match along {
+        Some(h) => e.common().handle == h,
+        None => super::data_value(e, "spoor").as_ref() == Some(&al.name) && super::data_value(e, "verschuiving_m").is_none(),
+    });
+    as_profiel::draw_axis(&ctx, &al, &axis, &axis_t, along.is_none(), &data, &mut out)?;
     for c in &plan.curves {
         let (p, dir) = al.at((c.s0 + c.s1) / 2.0 * f);
         let side = if c.left { -1.0 } else { 1.0 };
@@ -383,16 +386,18 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
-    let handles = out.write_handles(&al.name)?;
-    if drawn {
-        if let Some(h) = handles.first() {
-            super::api::note("as", super::api::handle_text(*h));
-            crate::bridge::index_add("as", &al.name, &[*h], true);
-        }
+    let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
+        let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
+        let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
+        let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
+        let mut band = Out::default();
+        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &run, &mut band)?;
+        let handles = super::rerun::replace_each(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name), vec![(run, band)])?;
+        Ok((laid, at, handles))
+    })?;
+    if let (Some(h), None) = (laid.axis, along) {
+        super::api::note("as", super::api::handle_text(h));
     }
-    let mut band = Out::default();
-    let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &mut band)?;
-    let band_handles = band.write_handles(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name))?;
     if let Some(h) = band_handles.first() {
         super::api::note("diagram", super::api::handle_text(*h));
     }
@@ -429,14 +434,27 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     } else {
         plan.breaches.iter().take(6).map(|b| format!("{} {}", station(al.start + b.s0), breach_text(b))).collect::<Vec<_>>().join("; ")
     };
-    let n = handles.len() + band_handles.len();
+    let n = laid.handles.len() + band_handles.len();
+    let after = match laid.axis.filter(|_| laid.changed) {
+        Some(h) => as_profiel::revised_note(h, &al.name, true, None, laid.unmatched),
+        None => String::new(),
+    };
     Ok(tx(
-        format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
-        format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
+        format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
+        format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
     ))
 }
 
-fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTable, at: Option<XY>, out: &mut Out) -> Result<XY, String> {
+type Drawn = ((Handle, Alignment), EntityType);
+
+fn track_drawn(doc: &CadDocument, axis: &LayerSpec, wanted: impl Fn(&EntityType) -> bool) -> Option<Drawn> {
+    doc.model_space_entities()
+        .filter(|e| e.common().layer == axis.name && wanted(e))
+        .find_map(|e| Some(((e.common().handle, Alignment::from_entity(e)?), e.clone())))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTable, at: Option<XY>, run: &str, out: &mut Out) -> Result<XY, String> {
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let top_mm = plan.line.iter().map(|p| p.1.max(p.2)).fold(t.verkanting.d_max.v, f64::max);
@@ -446,11 +464,11 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     let row = 10.0 * k;
     let head = 30.0 * k;
     let height = row + top_mm * scale;
-    let at = at.unwrap_or_else(|| {
+    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let at = at.or(super::rerun::place_of(run, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", [head + len + 10.0 * k, height + 16.0 * k], as_profiel::clear_area(ctx, al), 30.0 * k);
         [spot[0] + head, spot[1]]
     });
-    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let cant = ctx.layer("VH", "VERKANTING", Element::G)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
@@ -518,13 +536,24 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
         ));
     }
     let (mut track, [wb, ms, we]) = turnout_track(&main, s, t, left, forward, extra * f, f)?;
-    let n = crate::bridge::index_read().iter().filter(|(kind, _, _)| kind == "wissel").count() + 1;
-    let wname = name.unwrap_or_else(|| format!("W{n}"));
-    track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));
-    track.start = at_station;
     let k = ctx.k;
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
+    let zijde = if left { "links" } else { "rechts" };
+    let (_, main_dir) = main.at(s);
+    let has = |e: &EntityType, key: &str, value: &str| super::data_value(e, key).as_deref() == Some(value);
+    let earlier = track_drawn(&doc, &axis, |e| {
+        has(e, "hoofdspoor", &main.name) && super::data_value(e, "wissel").is_some()
+            && (name.as_deref().is_some_and(|name| has(e, "wissel", name))
+                || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde)
+                    && Alignment::from_entity(e).is_some_and(|al| ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward))
+    });
+    let wname = name.or_else(|| earlier.as_ref().and_then(|(_, e)| super::data_value(e, "wissel"))).unwrap_or_else(|| {
+        let taken = crate::bridge::index_read().iter().filter(|(kind, _, _)| kind == "wissel").count();
+        format!("W{}", taken + 1)
+    });
+    track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));
+    track.start = at_station;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let tp_t = ctx.layer("AM", "TANGENTPUNT", Element::T)?;
     let side = if left { crate::lang::tr("links", "left") } else { crate::lang::tr("rechts", "right") };
@@ -533,7 +562,7 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
         ("type".to_string(), t.id.clone()),
         ("hoofdspoor".to_string(), main.name.clone()),
         ("wisselbegin_station".to_string(), format!("{at_station:.3}")),
-        ("zijde".to_string(), if left { "links" } else { "rechts" }.to_string()),
+        ("zijde".to_string(), zijde.to_string()),
     ];
     let mut out = Out::default();
     as_profiel::draw_axis(&ctx, &track, &axis, &axis_t, true, &data, &mut out)?;
@@ -557,11 +586,19 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let lside = if left { 1.0 } else { -1.0 };
     let tt = ctx.text([mid[0] - dir.sin() * lside * 9.0 * k, mid[1] + dir.cos() * lside * 9.0 * k], &label, 2.5, crate::emit::readable(dir), &axis_t, None);
     out.put(&axis_t, [tt]);
-    let handles = out.write_handles(&format!("{} {wname}", crate::lang::tr("Wissel", "Turnout")))?;
-    if let Some(h) = handles.first() {
-        super::api::note("as", super::api::handle_text(*h));
-        crate::bridge::index_add("as", &track.name, &[*h], true);
-        crate::bridge::index_add("wissel", &wname, &[*h], true);
+    let laid = crate::bridge::with_import_undo(&format!("{} {wname}", crate::lang::tr("Wissel", "Turnout")), || {
+        let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
+        if let Some((h, _)) = revised.as_ref().filter(|(_, before)| before.name != track.name) {
+            crate::bridge::index_forget(&[*h].into());
+        }
+        let laid = as_profiel::lay(&ctx, &track.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), None, out)?;
+        if let Some(h) = laid.axis {
+            crate::bridge::index_add("wissel", &wname, &[h], true);
+        }
+        Ok(laid)
+    })?;
+    if let Some(h) = laid.axis {
+        super::api::note("as", super::api::handle_text(h));
     }
     let to_site = |p: XY| ctx.from_drawing(p);
     super::api::note("wissel", wname.clone());
@@ -573,7 +610,7 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     super::api::note("wisseleinde", serde_json::json!(to_site(we)));
     super::api::note("afbuigend_lengte_m", track.length() / f);
     super::api::note("bron", table.cite(&t.r));
-    let n_ent = handles.len();
+    let n_ent = laid.handles.len();
     Ok(tx(
         format!("{label}: wisselbegin {} op {}, afbuigend spoor {} m — {n_ent} elementen.", station(at_station), main.name, comma(track.length() / f, 2)),
         format!("{label}: turnout start {} on {}, diverging track {} m — {n_ent} entities.", station(at_station), main.name, comma(track.length() / f, 2)),

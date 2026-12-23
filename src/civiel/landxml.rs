@@ -344,7 +344,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
         parts.push(crate::lang::tr_format!("oppervlak {name}{} ({} driehoeken)", "surface {name}{} ({} triangles)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
-    let axis = ctx.layer("AM", "AS", Element::G)?;
+    let axis_on = ctx.layer("AM", "AS", Element::G)?;
+    let axis_text = ctx.layer("AM", "AS", Element::T)?;
     let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
     let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
@@ -356,7 +357,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let d = record(&pairs);
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
-        c.layer = axis.name.clone();
+        c.layer = axis_on.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.linetype_scale = ctx.k;
         c.extended_data.add_record(d);
@@ -376,7 +377,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 axis_handles.push(Some(h));
             }
             _ => {
-                out.put(&axis, [e]);
+                out.put(&axis_on, [e]);
                 axis_handles.push(None);
             }
         }
@@ -407,7 +408,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let mut revised_so_far: Vec<EntityType> = Vec::new();
         let (written, drawn) = crate::bridge::collect_drawn(|| -> Result<Vec<Handle>, String> {
             for (axis, new, old, name, marks) in revised.iter_mut() {
-                super::as_profiel::revise_in_place(&ctx, name, axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
+                super::as_profiel::revise_in_place(&ctx, name, (&axis_on, &axis_text), axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
                 revised_so_far.push(old.clone());
             }
             let mesh_places: Vec<(usize, String)> = out.entities().enumerate()

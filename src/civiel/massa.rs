@@ -7,7 +7,7 @@ use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment};
 use super::grading::{fmt_n, tf};
 use super::terrein::{m3, Tin};
-use super::{api, nice_step, record, station, Ctx, Maaiveld, Out};
+use super::{api, data_value, nice_step, record, station, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::{tr, DecimalMark};
@@ -261,6 +261,39 @@ fn m3km(v: f64) -> String {
     m3(v / 1000.0)
 }
 
+const HANDLES_AT_ONCE: usize = 500;
+
+fn drawn_without_a_run(axis: &str, line_layer: &str, frame_layer: &str, others: &[&str]) -> Result<Vec<Handle>, String> {
+    let mut line = None;
+    bridge::visit_query_pages(serde_json::json!({"layer": line_layer}), 500, |e| {
+        if data_value(&e, "as").as_deref() == Some(axis) {
+            line = line.max(Some(e.common().handle.value()));
+        }
+        Ok(())
+    })?;
+    let Some(line) = line else { return Ok(Vec::new()) };
+    let of_the_diagram = |e: &EntityType| e.common().layer == frame_layer || others.contains(&e.common().layer.as_str());
+    let mut in_one_go: Vec<EntityType> = Vec::new();
+    loop {
+        let next = line + 1 + in_one_go.len() as u64;
+        let asked: Vec<Handle> = (next..next + HANDLES_AT_ONCE as u64).map(Handle::new).collect();
+        let found: Vec<EntityType> = bridge::entities(&asked)?.into_iter().map_while(|e| e.filter(of_the_diagram)).collect();
+        let more = found.len() == HANDLES_AT_ONCE;
+        in_one_go.extend(found);
+        if !more {
+            break;
+        }
+    }
+    let extent = |e: &EntityType| e.as_entity().bounding_box();
+    let is_frame = |e: &&EntityType| matches!(e, EntityType::LwPolyline(l) if l.is_closed && l.common.layer == frame_layer);
+    let Some(frame) = in_one_go.iter().find(is_frame).map(extent) else { return Ok(Vec::new()) };
+    let inside = |e: &EntityType| {
+        let (b, titles) = (extent(e), frame.max.y - frame.min.y);
+        b.min.x >= frame.min.x - titles && b.max.x <= frame.max.x + titles && b.min.y >= frame.min.y - titles && b.max.y <= frame.max.y + titles
+    };
+    Ok(std::iter::once(Handle::new(line)).chain(in_one_go.iter().filter(|e| inside(e)).map(|e| e.common().handle)).collect())
+}
+
 pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
@@ -314,7 +347,17 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let head = 42.0 * k;
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let run = super::rerun::key("grondbalans", &api::handle_text(axis_h));
-    let before = super::rerun::frames(&run, &frame.name)?.first().map(|corner| [corner[0] + head, corner[1]]);
+    let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
+    let line_l = tool_layer("OI-GRONDBALANS-MASSALIJN", 30);
+    let bal_l = tool_layer("OI-GRONDBALANS-BALANS", 3);
+    let free_l = tool_layer("OI-GRONDBALANS-VRIJ", 5);
+    let fwd_l = tool_layer("OI-GRONDBALANS-VOORUIT", 41);
+    let back_l = tool_layer("OI-GRONDBALANS-TERUG", 151);
+    let mut earlier = super::rerun::drawn(&run);
+    if earlier.is_empty() && as_profiel::axes_named(&doc, &al.name).len() == 1 {
+        earlier = drawn_without_a_run(&al.name, &line_l.name, &frame.name, &[&frame_t, &bal_l, &free_l, &fwd_l, &back_l].map(|l| l.name.as_str()))?;
+    }
+    let before = super::rerun::place_among(&earlier, &frame.name, head)?;
     let at = req.at.or(before).unwrap_or_else(|| {
         let size = [head + al.length() + 10.0 * k, band + graph_h + 30.0 * k];
         let spot = bridge::layout_spot("onder", size, as_profiel::clear_area(&ctx, &al), 30.0 * k);
@@ -322,12 +365,6 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     });
     let gx = |s: f64| at[0] + (s - 0.0) * f;
     let gy = |v: f64| at[1] + band + (v - base) * vs;
-    let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
-    let line_l = tool_layer("OI-GRONDBALANS-MASSALIJN", 30);
-    let bal_l = tool_layer("OI-GRONDBALANS-BALANS", 3);
-    let free_l = tool_layer("OI-GRONDBALANS-VRIJ", 5);
-    let fwd_l = tool_layer("OI-GRONDBALANS-VOORUIT", 41);
-    let back_l = tool_layer("OI-GRONDBALANS-TERUG", 151);
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
     let mut out = Out::default();
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
@@ -452,7 +489,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         let t = ctx.text([x0, y1 + (4.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let (handles, _, _) = super::rerun::replace(&title, Some(&run), Ok, || {
+    let (handles, _, _) = super::rerun::replace(&title, Some(&run), |_| Ok(earlier), || {
         let handles = out.write_handles(&title)?;
         if let Some(first) = handles.first() {
             bridge::index_add("grondbalans", &al.name, &[*first], false);
