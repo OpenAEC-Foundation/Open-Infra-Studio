@@ -571,6 +571,9 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
         if form.coverage.as_ref().is_some_and(|c| !(c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1])) {
             continue;
         }
+        if form.countries == ["NL"] && !own.contains(&form.id) && !crs::touches_netherlands(lonlat) {
+            continue;
+        }
         for layer in &form.layers {
             let meaning = form.meaning(&layer.name);
             let layer_model = meaning.and_then(|m| m.model);

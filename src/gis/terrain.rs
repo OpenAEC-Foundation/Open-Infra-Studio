@@ -714,4 +714,16 @@ mod tests {
         assert_eq!(st[4].1, [10.0, 2.0]);
         assert_eq!(levels((0.2, 1.1), 0.5), vec![0.5, 1.0]);
     }
+
+    #[test]
+    fn dutch_heights_are_asked_only_where_a_project_touches_the_netherlands() {
+        let asked = |lonlat| heights::chosen(lonlat, Model::Ground).iter().any(|(form, _)| form.id == "ahn4");
+        for (place, lon, lat) in [("Maastricht", 5.6910, 50.8514), ("Delfzijl", 6.9180, 53.3305), ("Zwolle", 6.0944, 52.5125)] {
+            assert!(asked([lon, lat, lon + 0.004, lat + 0.003]), "{place}");
+        }
+        for (place, lon, lat) in [("Brussels", 4.3517, 50.8466), ("Cologne", 6.9583, 50.9413), ("Hamont", 5.5420, 51.2510), ("Aachen", 6.0838, 50.7753)] {
+            assert!(!asked([lon, lat, lon + 0.004, lat + 0.003]), "{place}");
+        }
+        assert!(asked([5.5420, 51.2510, 5.5900, 51.3000]), "Hamont to Budel, over the border");
+    }
 }
