@@ -13,16 +13,17 @@ pub fn dispatch(cmd: &str) {
     };
     let site = bridge::site();
     let reply = bridge::take_reply_id();
-    let path = rest.trim().trim_matches('"').to_string();
+    let (path, chosen) = crate::path_and_crs(rest);
+    let path = path.to_string();
     std::thread::spawn(move || {
         bridge::with_command_context(target, site.clone(), reply, || {
             let result = (|| -> Result<String, String> {
                 if verb == "GIS_PLAN_GML" {
                     let site = site.as_ref().ok_or(crate::lang::tr("Stel eerst GIS_SITE in", "Set GIS_SITE first"))?;
                     if path.is_empty() {
-                        return Err(crate::lang::tr("GIS_PLAN_GML <volledig pad naar GML>", "GIS_PLAN_GML <full path to the GML>").into());
+                        return Err(crate::lang::tr("GIS_PLAN_GML <volledig pad naar GML> [EPSG:code]", "GIS_PLAN_GML <full path to the GML> [EPSG:code]").into());
                     }
-                    return crate::plannen::import_path(site, std::path::Path::new(&path), &|_| {});
+                    return crate::plannen::import_path(site, std::path::Path::new(&path), chosen.as_deref(), &|_| {});
                 }
                 let client = planning::Client::new(
                     std::env::var("OPENINFRA_RP_API_KEY").unwrap_or_default(),

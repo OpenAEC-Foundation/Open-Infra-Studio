@@ -1,7 +1,7 @@
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Point};
 use open_infra::{
     bridge,
-    civiel::{doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
+    civiel::{api::Args, doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -76,6 +76,29 @@ fn a_landxml_in_another_system_lands_where_proj_puts_it() {
     near([axis[0].location.x, axis[0].location.y], [985817.2914839016, 211564.68592815165]);
     let end = axis.last().unwrap().location;
     near([end.x, end.y], [986149.1933599461, 211889.110063317]);
+}
+
+#[test]
+fn a_landxml_that_states_the_wrong_system_is_read_in_the_one_the_user_gives() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-overruled-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="31370"/>
+        <CgPoints><CgPoint name="1">425000 105000 5</CgPoint></CgPoints></LandXML>"#).unwrap();
+    let site = open_infra::gis::site::Site { crs: "EPSG:28992".into(), origin_e: 105000.0, origin_n: 425000.0, ..Default::default() };
+    let base = CivielOptions { point_labels: false, ..Default::default() };
+    let import = |typed: &str| {
+        let drawing = Arc::new(Drawing::default());
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 73009, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let options = Args::parse(typed).apply(&base, &[]).unwrap();
+        let said = bridge::with_command_context(target, Some(site.clone()), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        let entities = drawing.entities.lock().unwrap();
+        let at = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some([p.location.x, p.location.y]) } else { None }).unwrap();
+        (at, said)
+    };
+    let (stated, says_how_to_overrule) = import("overruled.xml");
+    let (given, _) = import("overruled.xml EPSG:28992");
+    std::fs::remove_file(&path).unwrap();
+    assert!(stated != [105000.0, 425000.0] && says_how_to_overrule.contains("CIV_LANDXML <file> EPSG:code"), "{stated:?} {says_how_to_overrule}");
+    assert_eq!(given, [105000.0, 425000.0]);
 }
 
 #[test]

@@ -73,6 +73,7 @@ pub struct CivielOptions {
     pub corridor_views: bool,
     pub puntenwolk: Option<puntenwolk::Grondbron>,
     pub grond: Option<GivenGround>,
+    pub source_crs: Option<String>,
 }
 
 impl Default for CivielOptions {
@@ -104,6 +105,7 @@ impl Default for CivielOptions {
             corridor_views: false,
             puntenwolk: None,
             grond: None,
+            source_crs: None,
         }
     }
 }

@@ -905,10 +905,10 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
-        Some((path, code)) if ["EPSG:", "ESRI:"].iter().any(|a| code.to_ascii_uppercase().starts_with(a)) => (path.trim().trim_matches('"'), Some(code.to_string())),
+        Some((path, code)) if gis::crs::is_code(code) => (path.trim().trim_matches('"'), Some(code.to_string())),
         _ => (rest.trim_matches('"'), None),
     }
 }

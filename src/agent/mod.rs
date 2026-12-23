@@ -318,6 +318,9 @@ fn loose(cmd: &Cmd, a: &Arg, words: &[&str]) -> Result<(), String> {
     if let Some(w) = words.iter().find(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))) {
         return refuse(&format!("'{w}' reads as a KEY=value argument"));
     }
+    if a.name == "crs" && !matches!(words, [code] if crate::gis::crs::is_code(code)) {
+        return refuse(&format!("'{}' is not an EPSG:code", words.join(" ")));
+    }
     if cmd.name == "GIS_SITE" && a.name == "name" {
         if words.iter().any(|w| w.is_empty()) {
             return refuse("no leading, trailing or double spaces");

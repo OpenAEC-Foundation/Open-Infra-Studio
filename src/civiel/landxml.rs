@@ -115,12 +115,16 @@ fn stated_systems(system: roxmltree::Node) -> Vec<String> {
         .collect()
 }
 
+fn plane_code(code: &str) -> Option<String> {
+    (crs::supported(code) && !crs::is_geographic(code)).then(|| crs::without_height(code))
+}
+
 fn plane_system(said: &str, site: &Site) -> Option<String> {
     if [&site.crs, &site.crs_name].iter().any(|own| said.eq_ignore_ascii_case(own)) {
         return Some(crs::without_height(&site.crs));
     }
     let code = if said.contains('[') { crate::gis::files::crs_from_wkt(said) } else { crate::gis::files::epsg_from_name(said).or_else(|| crs::code_for_name(said)) }?;
-    (crs::supported(&code) && !crs::is_geographic(&code)).then(|| crs::without_height(&code))
+    plane_code(&code)
 }
 
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
@@ -144,9 +148,12 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
     })
 }
 
-fn convert_to(site: &Site, x: &mut LandXml) -> Result<Option<String>, String> {
-    let Some(system) = x.stated_systems.iter().find_map(|said| plane_system(said, site)) else {
-        return Ok(Some(match x.stated_systems.first() {
+const COMMAND: &str = "CIV_LANDXML <file>";
+
+fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Option<String>, String> {
+    let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
+    let Some(system) = given.clone().or_else(|| x.stated_systems.iter().find_map(|said| plane_system(said, site))) else {
+        let said = match x.stated_systems.first() {
             Some(said) => trf!(
                 "Het bestand noemt '{}' en dat is geen bekend vlak coördinatenstelsel; gelezen als het projectstelsel {}.",
                 "The file names '{}', which is not a known plane coordinate system; read as the project's own, {}.",
@@ -157,14 +164,20 @@ fn convert_to(site: &Site, x: &mut LandXml) -> Result<Option<String>, String> {
                 "The file states no coordinate system; read as the project's own, {}.",
                 site.crs
             ),
-        }));
+        };
+        return Ok(Some(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", COMMAND))));
     };
     if system == crs::without_height(&site.crs) {
-        return Ok(None);
+        return Ok(given.map(|given| trf!("Gelezen als {}, zoals opgegeven.", "Read as {}, as given.", given)));
     }
+    let way_out = if given.is_some() { String::new() } else { crate::import::way_out(COMMAND, &system, site) };
+    converted(site, &system, x).map(|said| Some(crate::import::followed_by(said, &way_out))).map_err(|e| crate::import::followed_by(e, &way_out))
+}
+
+fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<String, String> {
     let placement = crs::Placement::start();
-    let to_site = placement.transformer(&system, &site.crs)?;
-    let (from, to) = (crs::plane_unit_in_metres(&system), crs::plane_unit_in_metres(&site.crs));
+    let to_site = placement.transformer(system, &site.crs)?;
+    let (from, to) = (crs::plane_unit_in_metres(system), crs::plane_unit_in_metres(&site.crs));
     let place = |p: XY| to_site.apply(p.map(|v| v / from)).map(|q| q.map(|v| v * to));
     for p in &mut x.points {
         [p.e, p.n] = place([p.e, p.n])?;
@@ -180,7 +193,7 @@ fn convert_to(site: &Site, x: &mut LandXml) -> Result<Option<String>, String> {
         alignment.segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<_, _>>()?;
         placement.end_object(true);
     }
-    Ok(Some(placement.note(&site.crs).unwrap_or_else(|| format!("{} {system} → {}: {}.", tr("Omgerekend", "Converted"), site.crs, crs::Accuracy::Exact.describe()))))
+    Ok(placement.note(&site.crs).unwrap_or_else(|| format!("{} {system} → {}: {}.", tr("Omgerekend", "Converted"), site.crs, crs::Accuracy::Exact.describe())))
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
@@ -376,7 +389,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         ));
     }
     let system = match &ctx.site {
-        Some(site) => convert_to(site, &mut x)?,
+        Some(site) => convert_to(site, opt.source_crs.as_deref(), &mut x)?,
+        None if opt.source_crs.is_some() => return Err(tr("stel eerst de projectlocatie in: zonder is er geen stelsel om naar om te rekenen", "set the project location first: without one there is no system to convert to").into()),
         None => None,
     };
     let existing_status = ctx.opt.nlcs.status;
@@ -576,7 +590,7 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
         return Vec::new();
     }
     let Some(mut x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
-    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, &mut x)).is_err()) {
+    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, opt.source_crs.as_deref(), &mut x)).is_err()) {
         return Vec::new();
     }
     let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();

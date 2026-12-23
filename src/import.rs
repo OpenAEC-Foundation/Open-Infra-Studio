@@ -167,6 +167,21 @@ pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site
     }
 }
 
+pub(crate) fn way_out(command: &str, stated: &str, site: &Site) -> String {
+    if crs::without_height(stated) == crs::without_height(&site.crs) {
+        return String::new();
+    }
+    crate::lang::tr_format!(
+        "Is {stated} niet het stelsel van dit bestand, geef dan het juiste mee: {command} EPSG:code. Met {} blijven de getallen zoals ze in het bestand staan.",
+        "If {stated} is not the system of this file, give the right one: {command} EPSG:code. {} takes the numbers as they stand in the file.",
+        site.crs
+    )
+}
+
+pub(crate) fn followed_by(said: String, way_out: &str) -> String {
+    if way_out.is_empty() { said } else { format!("{}. {way_out}", said.trim_end_matches('.')) }
+}
+
 fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
     let mut rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
     if raster::all_blank(images) {

@@ -485,20 +485,17 @@ fn styled_without_record(mut entity: EntityType, weight: i16) -> EntityType {
     entity
 }
 
-pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(crate::lang::tr_format!("IMRO lezen: {}", "Reading IMRO: {}", path.display()));
-    let file = files::read(path, None)?;
+    let file = files::read_in(path, None, files::Source { chosen, fallback: None })?;
     if file.format != "IMRO" {
         return Err(crate::lang::tr("Het bestand bevat geen IMRO-plangegevens", "The file contains no IMRO plan data").into());
     }
-    place_with_text(
-        site,
-        &Data::from_file_data(&file)?,
-        &bridge::file_name(path),
-        &bridge::file_source(path),
-        1.,
-        progress,
-    )
+    let data = Data::from_file_data(&file)?;
+    let way_out = if chosen.is_some() { String::new() } else { crate::import::way_out("GIS_PLAN_GML <file>", &data.crs, site) };
+    place_with_text(site, &data, &bridge::file_name(path), &bridge::file_source(path), 1., progress)
+        .map(|said| crate::import::followed_by(said, &way_out))
+        .map_err(|e| crate::import::followed_by(e, &way_out))
 }
 
 const SERVICE_GROUP: &str = "Ruimtelijke plannen";
