@@ -774,7 +774,7 @@ fn length(m: f64) -> String {
     }
 }
 
-enum Projection {
+pub(super) enum Projection {
     Geographic { degrees_per_unit: f64 },
     Rd,
     Proj { proj: Proj, geographic: Proj, degrees_per_unit: Option<f64> },
@@ -795,7 +795,7 @@ fn without_datum(proj: &str) -> String {
 }
 
 impl Projection {
-    fn of(code: &str) -> Result<Projection, String> {
+    pub(super) fn of(code: &str) -> Result<Projection, String> {
         let unsupported = |e: String| format!("{code} · {} · {e}", tr("Deze projectie kan nog niet worden omgerekend", "This projection cannot be converted yet"));
         let proj4 = match find(code) {
             Some((key, crs)) => {
@@ -843,7 +843,7 @@ impl Projection {
         Ok(Projection::Proj { proj, geographic, degrees_per_unit: latlong.then_some(degrees_per_unit) })
     }
 
-    fn inverse(&self, p: XY) -> Result<XY, String> {
+    pub(super) fn inverse(&self, p: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(p.map(|v| v * degrees_per_unit)),
             Projection::Rd => {
@@ -861,7 +861,7 @@ impl Projection {
         }
     }
 
-    fn forward(&self, ll: XY) -> Result<XY, String> {
+    pub(super) fn forward(&self, ll: XY) -> Result<XY, String> {
         match self {
             Projection::Geographic { degrees_per_unit } => Ok(ll.map(|v| v / degrees_per_unit)),
             Projection::Rd => Ok(super::rdnap::bessel_to_rd(ll[1], ll[0])),
@@ -994,6 +994,10 @@ fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
     }
 }
 
+fn without_extension(file: &str) -> &str {
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
 fn grid_dir() -> PathBuf {
     super::servers::config_dir().join("proj-grids")
 }
@@ -1052,7 +1056,7 @@ fn loaded_grid(file: &str) -> Option<Arc<ShiftGrid>> {
 }
 
 fn read_grid(file: &'static str, path: &std::path::Path) -> Result<ShiftGrid, String> {
-    std::panic::catch_unwind(|| ShiftGrid::open(path))
+    std::panic::catch_unwind(|| ShiftGrid::open(file, path))
         .unwrap_or_else(|_| Err(tr("onleesbaar", "unreadable").to_string()))
         .map_err(|e| format!("{file}: {e}"))
 }
@@ -1180,7 +1184,7 @@ fn await_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> 
         return grid_available(file).then_some(()).ok_or_else(|| file.to_string());
     }
     let Some(attempt) = start_download(file, since)? else { return Ok(()) };
-    let name = file.trim_end_matches(".tif");
+    let name = without_extension(file);
     let mut told = Instant::now();
     crate::bridge::push_info(&format!("{} {name} …", tr("Correctiegrid ophalen:", "Downloading correction grid:")));
     loop {
@@ -1545,7 +1549,7 @@ impl Placement {
         let named = |mut grids: Vec<&str>| {
             grids.sort_unstable();
             grids.dedup();
-            grids.iter().map(|g| g.trim_end_matches(".tif")).collect::<Vec<_>>().join(", ")
+            grids.iter().map(|g| without_extension(g)).collect::<Vec<_>>().join(", ")
         };
         let grids: Vec<&str> = used.iter().flat_map(|(r, _)| r.grids.iter().copied()).collect();
         if !grids.is_empty() {
@@ -2289,7 +2293,7 @@ mod tests {
 
     #[test]
     fn official_grids_are_found_through_versions_chains_and_grids_nobody_can_download() {
-        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2)] {
+        for (from, to, published) in [("EPSG:32189", "EPSG:2951", 0.2), ("EPSG:2926", "EPSG:6596", 0.1), ("EPSG:23030", "EPSG:25830", 0.2), ("EPSG:27391", "EPSG:25832", 0.2), ("EPSG:2392", "EPSG:3067", 0.1)] {
             let accuracy = best(from, to).unwrap().metres();
             assert!(accuracy <= published + 1e-9, "{from} → {to}: {accuracy} m");
         }
