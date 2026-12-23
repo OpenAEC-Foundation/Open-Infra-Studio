@@ -53,7 +53,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
 - without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
-- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When a sewer is set to AHN and AHN cannot be read, no other source takes its place: the check and the length profile go on without ground and say so, and a sewer is not updated when the ground at a manhole, or anywhere along a design pipe, is unknown.
+- `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When the height source cannot be read, no other source takes its place. A length profile is then not drawn, and a sewer is not updated when the ground at a manhole, or anywhere along a design pipe, is unknown; the check goes on without that ground and says so.
 
 A pipe is laid again only when the update reaches it: it is named, one of its properties changes, its length changes, the ground under it differs from the ground it was laid on, or the pipe it takes its level from arrives at another level. Every other pipe keeps its inverts, also in a drawing made with an earlier version. Pipes that were not named and still got other inverts are listed in the reply with their old and new inverts, the first three in the text and all of them in the data (`bob_verschoven`). `LEIDING=P101-P102` without anything else lays that pipe again by the current rules. The network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
