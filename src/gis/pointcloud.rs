@@ -518,7 +518,7 @@ pub fn file_crs(path: &Path) -> Option<String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "las" | "laz" => {
-            let reader = las::Reader::from_path(path).ok()?;
+            let reader = open_las(path).ok()?;
             las_crs::parse_las_crs(reader.header()).ok().map(|c| format!("EPSG:{}", c.horizontal))
         }
         "e57" => {
@@ -539,7 +539,7 @@ pub fn file_crs(path: &Path) -> Option<String> {
 
 pub fn stated_height_unit(path: &Path) -> Option<Stated> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
+    let own = matches!(ext.as_str(), "las" | "laz").then(|| open_las(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
     super::units::known_first(own, || super::files::prj_height_unit(path))
 }
 
@@ -555,6 +555,10 @@ fn unpacked<T>(read: impl FnOnce() -> las::Result<T>) -> Result<T, String> {
     read.map_err(|_| crate::lang::tr("onleesbare punten", "unreadable points"))?.map_err(|e| e.to_string())
 }
 
+fn open_las(path: &Path) -> Result<las::Reader, String> {
+    unpacked(|| las::Reader::from_path(path))
+}
+
 fn separate_block(reader: &mut las::Reader) -> Option<u64> {
     if !reader.header().point_format().is_compressed {
         return Some(BLOCK_POINTS);
@@ -567,7 +571,7 @@ fn separate_block(reader: &mut las::Reader) -> Option<u64> {
 fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut dyn FnMut(Sample) -> bool) -> Result<(), String> {
     let mut result = Ok(());
     let worker = || {
-        let mut reader = las::Reader::from_path(path).map_err(|e| e.to_string());
+        let mut reader = open_las(path);
         move |n: usize| -> Result<Vec<Sample>, String> {
             let reader = reader.as_mut().map_err(|e| e.clone())?;
             unpacked(|| {
@@ -614,7 +618,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
-        let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
+        let mut reader = open_las(path).map_err(|e| format!("{name}: {e}"))?;
         let total = reader.header().number_of_points();
         let index = copc_index(path).ok();
         let mut each = |s: Sample| {
