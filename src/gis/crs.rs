@@ -508,6 +508,11 @@ pub fn in_netherlands(lon: f64, lat: f64) -> bool {
     in_polygon(lon, lat, netherlands())
 }
 
+pub fn touches_netherlands(lonlat: [f64; 4]) -> bool {
+    let border = netherlands();
+    in_netherlands(lonlat[0], lonlat[1]) || border.iter().zip(border.iter().cycle().skip(1)).any(|(a, b)| super::vector::span_inside(*a, *b, lonlat).is_some())
+}
+
 pub fn in_united_states(lon: f64, lat: f64) -> bool {
     static OUTLINES: OnceLock<Vec<Vec<[f64; 2]>>> = OnceLock::new();
     let outlines = OUTLINES.get_or_init(|| serde_json::from_str(include_str!("../../assets/crs/united-states.json")).expect("the outline of the United States is built in"));
