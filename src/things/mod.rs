@@ -16,6 +16,7 @@ pub mod place;
 pub mod present;
 pub mod reconcile;
 pub mod record;
+pub mod schema;
 pub mod shape;
 pub mod store;
 pub mod update;

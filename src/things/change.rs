@@ -512,6 +512,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
                 bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
             }
             bridge::xrecords_write(&path(journal::PATH), records)?;
+            super::schema::state()?;
             let followed = match views.zip(view_added) {
                 _ if !views_locked.is_empty() => super::follow::views_locked(views_locked, &due),
                 Some((v, Ok(view_added))) => v.written(&view_added),

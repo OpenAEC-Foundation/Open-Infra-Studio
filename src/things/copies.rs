@@ -14,12 +14,12 @@ fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-fn named(name: String, text: &str) -> Named {
+pub(super) fn named(name: String, text: &str) -> Named {
     let chars: Vec<char> = text.chars().collect();
     (name, chars.chunks(250).map(|c| XRecordEntry::string(1, c.iter().collect::<String>())).collect())
 }
 
-fn text(entries: &[XRecordEntry]) -> String {
+pub(super) fn text(entries: &[XRecordEntry]) -> String {
     entries.iter().filter_map(|e| e.value.as_string()).collect()
 }
 

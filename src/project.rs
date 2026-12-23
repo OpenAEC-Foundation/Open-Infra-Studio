@@ -59,6 +59,9 @@ fn host(operation: TableOperation) -> Result<(), String> {
 }
 
 pub fn save(path: &Path) -> Result<(), String> {
+    if format(path) == Some(Format::Ifcx) {
+        crate::things::schema::state()?;
+    }
     host(TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() }).map_err(|e| format!("{}: {}: {e}", path.display(), tr("niet opgeslagen", "not saved")))
 }
 
@@ -153,6 +156,7 @@ pub fn import(from: &Path) -> Result<String, String> {
     }
     convert(from, &project)?;
     host(TableOperation::DrawingOpen { path: project.to_string_lossy().into_owned(), layout: None })?;
+    save(&project)?;
     crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
     Ok(format!("{} {}", tr("Geïmporteerd als project:", "Imported as project:"), project.display()))
 }

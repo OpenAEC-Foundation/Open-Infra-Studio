@@ -727,6 +727,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     records.push(journal::change_record(&change)?);
     records.push(journal::head(change.seq + 1));
     puts.extend(records.into_iter().map(|(name, entries)| (path(journal::PATH), name, entries)));
+    puts.extend(super::schema::missing()?.map(|(name, entries)| (path(super::schema::PATH), name, entries)));
     let before = bridge::xrecords_present(&puts.iter().map(|(p, n, _)| (p.clone(), n.clone())).collect::<Vec<_>>())?;
     let mut back = bridge::Burst { label: tr("Open Infra: bron teruggenomen", "Open Infra: source taken back").into(), ..Default::default() };
     for ((at, name, entries), old) in puts.into_iter().zip(before) {
