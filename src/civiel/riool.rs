@@ -312,13 +312,14 @@ pub struct Drawn {
     ground_parts: Option<usize>,
     supply: Option<f64>,
     on_same_ground: bool,
+    least_cover_now: Option<f64>,
     named: bool,
     lay_again: bool,
 }
 
 impl Drawn {
     fn new(bobs: (f64, f64), length: f64) -> Drawn {
-        Drawn { bobs, length, cover: None, ground_parts: None, supply: None, on_same_ground: false, named: false, lay_again: false }
+        Drawn { bobs, length, cover: None, ground_parts: None, supply: None, on_same_ground: false, least_cover_now: None, named: false, lay_again: false }
     }
 }
 
@@ -503,18 +504,17 @@ impl Net {
         (samples, first_gap)
     }
 
-    fn on_drawn_ground(&self, i: usize, parts: usize, samples: &[(f64, f64)], ground: &mut dyn FnMut(Metric) -> Option<f64>) -> bool {
+    fn on_drawn_ground(&self, i: usize, parts: usize, samples: &[(f64, f64)], ground: &mut dyn FnMut(Metric) -> Option<f64>) -> (bool, Option<f64>) {
         let l = &self.leidingen[i];
-        let Some(drawn) = &l.drawn else { return false };
-        let Some(then) = drawn.cover else {
-            return self.cover_at_ends_and_least(i, samples)[2].is_none_or(|least| least >= l.dekking_min - SAME_GROUND_M);
+        let cover_now = self.cover_at_ends_and_least(i, samples);
+        let Some((then, laid_parts)) = l.drawn.as_ref().and_then(|d| Some((d.cover?, d.ground_parts))) else {
+            return (cover_now[2].is_none_or(|least| least >= l.dekking_min - SAME_GROUND_M), cover_now[2]);
         };
         let default_parts = ground_parts(self.lengte(i), super::CivielOptions::default().step);
-        let laid_over = drawn.ground_parts.map_or_else(|| vec![parts, default_parts], |n| vec![n]);
-        laid_over.into_iter().any(|n| {
-            let now = if n == parts { self.cover_at_ends_and_least(i, samples) } else { self.cover_at_ends_and_least(i, &self.ground_along(i, n, ground).0) };
-            then.into_iter().zip(now).all(|(then, now)| same(then, now, SAME_GROUND_M))
-        })
+        let laid_over = laid_parts.map_or_else(|| vec![parts, default_parts], |n| vec![n]);
+        let covers: Vec<[Option<f64>; 3]> = laid_over.into_iter().map(|n| if n == parts { cover_now } else { self.cover_at_ends_and_least(i, &self.ground_along(i, n, ground).0) }).collect();
+        let on_same_ground = covers.iter().any(|now| then.into_iter().zip(*now).all(|(then, now)| same(then, now, SAME_GROUND_M)));
+        (on_same_ground, covers.into_iter().chain([cover_now]).filter_map(|c| c[2]).reduce(f64::min))
     }
 
     pub fn sample_ground(&mut self, ground: &mut dyn FnMut(Metric) -> Option<f64>, step: f64) -> Vec<Bevinding> {
@@ -535,9 +535,9 @@ impl Net {
             let len = a.distance(b);
             let n = ground_parts(len, step);
             let (g, first_gap) = self.ground_along(i, n, ground);
-            let on_same_ground = self.on_drawn_ground(i, n, &g, ground);
+            let compared = self.on_drawn_ground(i, n, &g, ground);
             if let Some(drawn) = &mut self.leidingen[i].drawn {
-                drawn.on_same_ground = on_same_ground;
+                (drawn.on_same_ground, drawn.least_cover_now) = compared;
             }
             if let Some(x) = first_gap {
                 let name = self.naam_leiding(i);
@@ -620,6 +620,28 @@ impl Net {
         let still_flows_in = supply.is_none_or(|z| z >= start - SAME_LEVEL_M);
         let same_supply = same(drawn.supply, supply, SAME_LEVEL_M) || (still_flows_in && !was_led_by_supply);
         (drawn.length - self.lengte(i)).abs() <= SAME_LEVEL_M && same_start && same_supply
+    }
+
+    fn kept_with_too_little_cover(&self) -> Option<String> {
+        let short: Vec<String> = self
+            .volgorde()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| self.stays_as_drawn(*i))
+            .filter_map(|i| {
+                let l = &self.leidingen[i];
+                let drawn = l.drawn.as_ref()?;
+                let (then, now, enough) = (drawn.cover?[2]?, drawn.least_cover_now?, l.dekking_min - SAME_GROUND_M);
+                (then >= enough && now < enough).then(|| t!("{} {} m (eis {} m)", "{} {} m (required {} m)", self.naam_leiding(i), dec(now, 2), dec(l.dekking_min, 2)))
+            })
+            .collect();
+        (!short.is_empty()).then(|| {
+            t!(
+                "te weinig dekking boven leidingen die bleven liggen: {}; opnieuw leggen kan met LEIDING=<naam>",
+                "too little cover above pipes that were kept as they lie: {}; lay one again with LEIDING=<name>",
+                first_few(&short)
+            )
+        })
     }
 
     fn moved(&self) -> Vec<Moved> {
@@ -711,6 +733,7 @@ impl Net {
                 }
             }
         }
+        warn.extend(self.kept_with_too_little_cover());
         Ok(warn)
     }
 
@@ -1171,24 +1194,27 @@ struct Moved {
     to: (f64, f64),
 }
 
-const MOVED_IN_REPLY: usize = 3;
+const PIPES_IN_REPLY: usize = 3;
+
+fn first_few(pipes: &[String]) -> String {
+    let more = match pipes.len().saturating_sub(PIPES_IN_REPLY) {
+        0 => String::new(),
+        n => t!(" en nog {}", " and {} more", n),
+    };
+    pipes[..pipes.len().min(PIPES_IN_REPLY)].join("; ") + &more
+}
 
 fn moved_text(moved: &[Moved]) -> String {
     if moved.is_empty() {
         return String::new();
     }
     let levels = |(van, naar): (f64, f64)| format!("{} / {}", nap(van, 3), nap(naar, 3));
-    let shown: Vec<String> = moved.iter().take(MOVED_IN_REPLY).map(|m| format!("{} {} → {}", m.pipe, levels(m.from), levels(m.to))).collect();
-    let more = match moved.len().saturating_sub(MOVED_IN_REPLY) {
-        0 => String::new(),
-        n => t!(" en nog {}", " and {} more", n),
-    };
+    let pipes: Vec<String> = moved.iter().map(|m| format!("{} {} → {}", m.pipe, levels(m.from), levels(m.to))).collect();
     t!(
-        " {} niet genoemde leiding(en) kregen een andere BOB: {}{}.",
-        " {} pipe(s) you did not name got other inverts: {}{}.",
+        " {} niet genoemde leiding(en) kregen een andere BOB: {}.",
+        " {} pipe(s) you did not name got other inverts: {}.",
         moved.len(),
-        shown.join("; "),
-        more
+        first_few(&pipes)
     )
 }
 
@@ -1236,6 +1262,7 @@ pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<sup
             if (0..now.leidingen.len()).any(|i| !now.leidingen[i].grond_onvolledig && now.leidingen[i].drawn.as_ref().is_some_and(|d| d.cover.is_some() && !d.on_same_ground)) {
                 why.push(tr("maaiveld boven een leiding gewijzigd", "ground above a pipe changed").into());
             }
+            why.extend(now.kept_with_too_little_cover());
         }
         out.push((g.net.naam, why));
     }
@@ -1308,11 +1335,10 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
-        l.drawn = l.bobs().zip(num(e, "lengte")).map(|(bobs, length)| Drawn {
-            cover: data_value(e, "dekking_berekend").map(|_| ["dekking_van", "dekking_naar", "dekking_berekend"].map(|k| num(e, k))),
-            ground_parts: data_value(e, "dekking_delen").and_then(|n| n.parse().ok()),
-            ..Drawn::new(bobs, length)
-        });
+        let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
+        let recorded = || data_value(e, "dekking_berekend").map(|_| (["dekking_van", "dekking_naar", "dekking_berekend"].map(|k| num(e, k)), None));
+        let (cover, ground_parts) = when_laid.or_else(recorded).unzip();
+        l.drawn = l.bobs().zip(num(e, "lengte")).map(|(bobs, length)| Drawn { cover, ground_parts: ground_parts.flatten(), ..Drawn::new(bobs, length) });
         for n in [&van, &naar] {
             if index(&net, n).is_none() && !missing.contains(n) {
                 missing.push(n.clone());
@@ -1487,9 +1513,22 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
     bridge::object_data(data)
 }
 
+fn cover_when_laid(cover: [Option<f64>; 3], parts: Option<usize>) -> String {
+    cover.map(|c| c.map(m).unwrap_or_default()).into_iter().chain([parts.map(|n| n.to_string()).unwrap_or_default()]).collect::<Vec<_>>().join(";")
+}
+
+fn read_cover_when_laid(text: &str) -> Option<([Option<f64>; 3], Option<usize>)> {
+    let fields: Vec<&str> = text.split(';').collect();
+    let [from, to, least, parts] = fields.as_slice() else { return None };
+    Some(([from, to, least].map(|z| z.parse().ok()), parts.parse().ok()))
+}
+
 fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) -> ExtendedDataRecord {
     let l = &net.leidingen[i];
-    let [cover_van, cover_naar, least_cover] = net.cover_at_ends_and_least(i, &l.grond).map(|c| c.map(m).unwrap_or_default());
+    let cover = net.cover_at_ends_and_least(i, &l.grond);
+    let kept = l.drawn.as_ref().filter(|_| net.stays_as_drawn(i)).and_then(|d| Some((d.cover?, d.ground_parts)));
+    let (laid_cover, laid_parts) = kept.unwrap_or((cover, l.grond_delen));
+    let [cover_van, cover_naar, least_cover] = cover.map(|c| c.map(m).unwrap_or_default());
     let len = net.lengte(i);
     let mut data = vec![
         ("riool", net.naam.clone()),
@@ -1510,7 +1549,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("dekking_van", cover_van),
         ("dekking_naar", cover_naar),
         ("dekking_berekend", least_cover),
-        ("dekking_delen", l.grond_delen.map(|n| n.to_string()).unwrap_or_default()),
+        ("dekking_gelegd", cover_when_laid(laid_cover, laid_parts)),
         ("dekking_min", m(l.dekking_min)),
         ("verhang_min", format!("{:.6}", l.verhang_min)),
         ("verhang_auto", if auto { "ja".into() } else { "nee".into() }),
