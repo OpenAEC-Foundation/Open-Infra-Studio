@@ -236,8 +236,8 @@ impl EdgeIndex<'_> {
 
         let mut segments = HashSet::new();
         let readings = readings();
-        for ((main, drawn), &reading) in routes.iter().flat_map(|route| readings.iter().map(move |reading| (route, reading))) {
-            let Ok(built) = geometry::build_at(main.item, &main.placement, reading.metres_per_unit) else {
+        for ((main, drawn), &unit) in routes.iter().flat_map(|route| readings.iter().map(move |unit| (route, unit))) {
+            let Ok(built) = geometry::build_at(main.item, &main.placement, unit) else {
                 continue;
             };
             let mut parts = built.parts.into_iter().enumerate();
@@ -245,7 +245,7 @@ impl EdgeIndex<'_> {
                 continue;
             };
             let transforms = if matches!(axis.geometry, Primitive::Poly { closed: false, .. }) {
-                let expected = drawing_entity(axis.geometry, units, reading, "", "");
+                let expected = drawing_entity(axis.geometry, units, unit, "", "");
                 axis_transforms(expected, drawn, units)
             } else {
                 vec![Transform::identity()]
@@ -254,7 +254,7 @@ impl EdgeIndex<'_> {
                 if !matches!(part.geometry, Primitive::Poly { .. }) {
                     continue;
                 }
-                let edge = drawing_entity(part.geometry, units, reading, "", "");
+                let edge = drawing_entity(part.geometry, units, unit, "", "");
                 for line in edge.explode().iter().filter_map(segment) {
                     for t in &transforms {
                         segments.insert((i, segment_key(line.map(|p| t.apply(p)), units)));
@@ -470,31 +470,17 @@ fn members<'a>(
     objects
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Reading {
-    metres_per_unit: f64,
-    metres_drawn_as_one: f64,
-}
+const COORDINATE_UNITS_AS_METRES: f64 = 1.;
 
-impl Reading {
-    fn true_size() -> Reading {
-        Reading { metres_per_unit: super::metres_per_unit(), metres_drawn_as_one: 1. }
-    }
-
-    fn coordinate_units_as_metres() -> Reading {
-        Reading { metres_per_unit: 1., metres_drawn_as_one: bridge::site().map_or(1., |s| s.metres_drawn_as_one()) }
-    }
-}
-
-fn readings() -> Vec<Reading> {
-    let mut readings = vec![Reading::true_size(), Reading::coordinate_units_as_metres()];
+fn readings() -> Vec<f64> {
+    let mut readings = vec![super::metres_per_unit(), COORDINATE_UNITS_AS_METRES];
     readings.dedup();
     readings
 }
 
-fn drawn_as(members: &Members, units: f64, reading: Reading) -> Option<bool> {
+fn drawn_as(members: &Members, units: f64, metres_per_unit: f64) -> Option<bool> {
     let previous = members.get(&0)?.1.as_ref()?;
-    let (_, expected) = entities_at(previous.item, &previous.placement, units, reading).ok()?;
+    let (_, expected) = entities_at(previous.item, &previous.placement, units, metres_per_unit).ok()?;
     if members.len() != expected.len() {
         return None;
     }
@@ -506,12 +492,12 @@ fn drawn_as(members: &Members, units: f64, reading: Reading) -> Option<bool> {
 }
 
 fn drawn_in_coordinate_units(members: &Members, units: f64) -> bool {
-    drawn_as(members, units, Reading::true_size()) == Some(false)
-        && drawn_as(members, units, Reading::coordinate_units_as_metres()) == Some(true)
+    drawn_as(members, units, super::metres_per_unit()) == Some(false)
+        && drawn_as(members, units, COORDINATE_UNITS_AS_METRES) == Some(true)
 }
 
 fn from_earlier_version(doc: &CadDocument, units: f64) -> HashSet<String> {
-    if Reading::true_size() == Reading::coordinate_units_as_metres() {
+    if super::metres_per_unit() == COORDINATE_UNITS_AS_METRES {
         return HashSet::new();
     }
     members(doc, |_, _| true)
@@ -552,10 +538,8 @@ pub fn redrawn_notice(report: &serde_json::Value) -> Option<String> {
     })
 }
 
-fn drawing_entity(geometry: Primitive, u: f64, reading: Reading, group: &str, layer: &str) -> EntityType {
+fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str, layer: &str) -> EntityType {
     let site = bridge::site();
-    let Reading { metres_per_unit, metres_drawn_as_one } = reading;
-    let size = u * metres_drawn_as_one;
     let v3 = |v: [f64; 3]| {
         let xy = site
             .as_ref()
@@ -577,7 +561,7 @@ fn drawing_entity(geometry: Primitive, u: f64, reading: Reading, group: &str, la
                 pattern.add_line(HatchPatternLine {
                     angle,
                     base_point: Vector2::new(base.x, base.y),
-                    offset: Vector2::new(-angle.sin() * spacing * size, angle.cos() * spacing * size),
+                    offset: Vector2::new(-angle.sin() * spacing * u, angle.cos() * spacing * u),
                     dash_lengths: vec![],
                 });
             }
@@ -615,7 +599,7 @@ fn drawing_entity(geometry: Primitive, u: f64, reading: Reading, group: &str, la
             }
         }
         Primitive::Circle { center, radius } => {
-            EntityType::Circle(Circle::from_center_radius(v3(center), radius * size))
+            EntityType::Circle(Circle::from_center_radius(v3(center), radius * u))
         }
         Primitive::Text {
             at,
@@ -625,7 +609,7 @@ fn drawing_entity(geometry: Primitive, u: f64, reading: Reading, group: &str, la
         } => {
             let pos = v3(at);
             let mut e =
-                crate::emit::text([pos.x, pos.y], &value, height * size, rotation, layer, None);
+                crate::emit::text([pos.x, pos.y], &value, height * u, rotation, layer, None);
             if let EntityType::Text(t) = &mut e {
                 t.insertion_point.z = at[2] * u;
             }
@@ -639,21 +623,21 @@ pub fn entities(
     p: &Placement,
     u: f64,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
-    entities_at(item, p, u, Reading::true_size())
+    entities_at(item, p, u, super::metres_per_unit())
 }
 
 fn entities_at(
     item: &Item,
     p: &Placement,
     u: f64,
-    reading: Reading,
+    metres_per_unit: f64,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
     if !u.is_finite() || u <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
-    let built = geometry::build_at(item, p, reading.metres_per_unit)?;
+    let built = geometry::build_at(item, p, metres_per_unit)?;
     let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
-    let status = nlcs::Status::from_code(&p.status).ok_or("status")?;
+    let status = nlcs::Status::from_code(&p.status).ok_or(crate::lang::tr("onbekende status", "unknown status"))?;
     let mut layers = vec![];
     let mut out = vec![];
     for (part_index, part) in built.parts.into_iter().enumerate() {
@@ -663,13 +647,13 @@ fn entities_at(
             "S" => Element::S,
             "A" => Element::A,
             "T" => Element::T,
-            _ => return Err("elementtype".into()),
+            _ => return Err(crate::lang::tr("onbekend elementtype", "unknown element type").into()),
         };
         if !nlcs::element_allowed(obj, element.code()) {
-            return Err("element niet toegestaan".into());
+            return Err(crate::lang::tr("element niet toegestaan", "element not allowed").into());
         }
         let spec = nlcs::layer(obj, status, &p.discipline, element);
-        let mut e = drawing_entity(part.geometry, u, reading, &obj.group, &spec.name);
+        let mut e = drawing_entity(part.geometry, u, metres_per_unit, &obj.group, &spec.name);
         let mut pairs = vec![
             ("infra_part".to_string(), part_index.to_string()),
             ("infra_instance".to_string(), p.instance.clone()),
@@ -703,11 +687,11 @@ fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     bridge::request(req)
 }
 pub fn place(p: Placement) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
-        return Err("instantie-ID bestaat al".into());
+        return Err(crate::lang::tr("instantie-ID bestaat al", "instance ID exists already").into());
     }
     network.placements.push(p.clone());
     let solved = connect::resolve_component(&network.placements, &p.instance)?;
@@ -766,7 +750,7 @@ fn connection_check(
     doc: &CadDocument,
     units: f64,
 ) -> impl Fn(&EntityType, &Placement, &mut geometry::Built) + '_ {
-    let now = Reading::true_size();
+    let metres_per_unit = super::metres_per_unit();
     let secondary = LazyCell::new(|| {
         let mut parts = HashMap::new();
         for e in doc.model_space_entities() {
@@ -801,7 +785,7 @@ fn connection_check(
             };
             if let (Some(e), Some(object)) = (actual, nlcs::object(part.object_id)) {
                 let expected =
-                    drawing_entity(part.geometry, units, now, &object.group, &e.common().layer);
+                    drawing_entity(part.geometry, units, metres_per_unit, &object.group, &e.common().layer);
                 if unedited(e, &expected, units) {
                     continue;
                 }
@@ -833,14 +817,14 @@ fn check_parent(
     let parent = network
         .iter()
         .find(|p| p.instance == link.instance)
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let actual = doc
         .model_space_entities()
         .find(|e| {
             placement_key(e) == Some((parent.instance.as_str(), parent.item.as_str()))
                 && primary(e).is_some()
         })
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let mut built = geometry::build(super::find(&parent.item)?, parent)?;
     connection_check(doc, units)(actual, parent, &mut built);
     let available = if link.port.starts_with("edge-") {
@@ -867,7 +851,7 @@ pub fn inspect(
     units: f64,
 ) -> Result<Vec<serde_json::Value>, String> {
     if !units.is_finite() || units <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
     let mut objects = Vec::new();
     let check = connection_check(doc, units);
@@ -896,8 +880,6 @@ pub fn inspect(
     Ok(objects)
 }
 
-const MICROMETRE: f64 = 1e-6;
-
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
     if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
         if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
@@ -910,7 +892,7 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
                 && (a.horizontal_alignment, a.vertical_alignment) == (b.horizontal_alignment, b.vertical_alignment)
                 && (crate::emit::text_anchor(a) - crate::emit::text_anchor(b)).length() <= units / 1000.
                 && a.rotation == b.rotation
-                && (a.height - b.height).abs() <= MICROMETRE * units
+                && a.height == b.height
         }
         _ => crate::hoeveelheden::shape_key(expected, units).is_some_and(|key| {
             crate::hoeveelheden::shape_key(actual, units).as_ref() == Some(&key)
@@ -953,15 +935,15 @@ pub fn update(
     values: BTreeMap<String, f64>,
     path: Option<Vec<[f64; 2]>>,
 ) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let Network { mut placements, earlier } = network(&doc, t.unit_factor)?;
     let target = placements
         .iter_mut()
         .find(|v| v.instance == instance)
-        .ok_or("instantie niet gevonden")?;
+        .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
     if values.is_empty() && path.is_none() && !earlier.contains(instance) {
-        return Err("geen gewijzigde parameters of pad".into());
+        return Err(crate::lang::tr("geen gewijzigde parameters of pad", "no changed parameters or path").into());
     }
     target.values.extend(values);
     if let Some(path) = path {
@@ -970,7 +952,7 @@ pub fn update(
             .as_ref()
             .is_some_and(|l| l.port.starts_with("edge-"))
         {
-            return Err("wijzig het bovenliggende vlak; de band volgt de rand".into());
+            return Err(crate::lang::tr("wijzig het bovenliggende vlak; de band volgt de rand", "change the parent area; the kerb follows the edge").into());
         }
         target.path = target.local_path(path);
     }
@@ -993,7 +975,7 @@ pub fn update(
         check_parent(&doc, p, &solved, t.unit_factor)?;
     }
     let incomplete =
-        || "onderdelenaantal gewijzigd of object onvolledig; update afgebroken".to_string();
+        || crate::lang::tr("aantal onderdelen gewijzigd of object onvolledig; update afgebroken", "the number of parts changed or the object is incomplete; update stopped").to_string();
     let originals = members(&doc, |id, item| affected.get(id) == Some(&item));
 
     let mut replacements = vec![];
@@ -1004,7 +986,7 @@ pub fn update(
         let item = super::find(&p.item)?;
         let members = originals.get(p.instance.as_str()).and_then(Option::as_ref).ok_or_else(incomplete)?;
         if !earlier.contains(&p.instance)
-            && !drawn_as(members, t.unit_factor, Reading::true_size()).ok_or_else(incomplete)?
+            && !drawn_as(members, t.unit_factor, super::metres_per_unit()).ok_or_else(incomplete)?
         {
             return Err(format!("{} {}", p.instance, crate::lang::tr(
                 "is in de tekening gewijzigd. Automatisch bijwerken is gestopt om uw wijzigingen te bewaren.",
@@ -1022,11 +1004,11 @@ pub fn update(
         replacements.extend(es);
     }
     match request(PluginRequest::UpdateEntitiesTransaction {
-        label: "Open Infra: verbonden infra bijwerken".into(),
+        label: crate::lang::tr("Open Infra: verbonden infra bijwerken", "Open Infra: update connected infra").into(),
         entities: replacements,
     })? {
         PluginResponse::EntityTransactionResult(Ok(())) => {}
-        r => return Err(format!("update niet bevestigd: {r:?}")),
+        r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
     }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(

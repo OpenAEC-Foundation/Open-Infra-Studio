@@ -235,7 +235,7 @@ pub fn cant_segments(al: &Alignment, f: f64, cant: &str) -> Vec<CantSeg> {
 
 pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward: bool, extra: f64, f: f64) -> Result<(Alignment, [XY; 3]), String> {
     if t.n <= 0.0 || t.r.v <= 0.0 {
-        return Err(format!("wissel {}: geen geldige geometrie", t.id));
+        return Err(crate::lang::tr_format!("wissel {}: geen geldige geometrie", "turnout {}: no valid geometry", t.id));
     }
     let (p0, mut dir) = main.at(s);
     if !forward {

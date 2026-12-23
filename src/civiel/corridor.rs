@@ -417,7 +417,15 @@ pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Ve
         .model_space_entities()
         .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
         .last()?;
-    super::labels::pvis_of(e)
+    let pts: Vec<(f64, f64)> = super::data_value(e, "pvi")?
+        .split(';')
+        .filter_map(|t| {
+            let (a, b) = t.split_once(':')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .collect();
+    let l: f64 = super::data_value(e, "boog_m").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
 }
 
 pub fn index_key(corridor: &str, axis: Handle) -> String {
@@ -444,23 +452,6 @@ struct RunSections {
     whole: bool,
     first: String,
     rows: Vec<[f64; 3]>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    true_size: bool,
-}
-
-impl RunSections {
-    fn at_true_size(mut self) -> Self {
-        let metres = if self.true_size { 1.0 } else { crate::bridge::metres_drawn_as_one() };
-        if metres != 1.0 {
-            for [station, cut, fill] in &mut self.rows {
-                *station *= metres;
-                *cut *= metres * metres;
-                *fill *= metres * metres;
-            }
-            self.true_size = true;
-        }
-        self
-    }
 }
 
 fn rounded(v: f64) -> f64 {
@@ -476,7 +467,7 @@ fn standing_sections() -> Result<Vec<RunSections>, String> {
         .collect();
     let firsts: Vec<Handle> = all.iter().map(|(_, h)| *h).collect();
     let found = if firsts.is_empty() { Vec::new() } else { crate::bridge::entities(&firsts)? };
-    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r.at_true_size()).collect())
+    Ok(all.into_iter().zip(found).filter(|(_, e)| e.is_some()).map(|((r, _), _)| r).collect())
 }
 
 fn keep_sections(new: RunSections) -> Result<(), String> {
@@ -1338,13 +1329,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let (datum_faces, formation_faces) = (datum_mesh.faces(), formation_mesh.faces());
     if asm.has_layers() {
         let dspec = ctx.layer("GW", "CUNET_BODEM", Element::G)?;
-        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
+        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", "onderkant verhardingsconstructie (subgrade)".into())]);
         let e = datum_mesh.finish(&dspec.name, None, Some(&ddata));
         other_meshes += e.len();
         out.put(&dspec, e);
         if formation_faces > 0 {
             let fspec = ctx.layer("VH", "FUNDERING", Element::G)?;
-            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
+            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", "bovenkant fundering (formatie)".into())]);
             let e = formation_mesh.finish(&fspec.name, None, Some(&fdata));
             other_meshes += e.len();
             out.put(&fspec, e);
@@ -1476,7 +1467,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let ditch_faces = solids.ditches.faces();
     if ditch_faces > 0 {
         let spec = ctx.layer("GW", "WATERGANG_SLOOT", Element::G)?;
-        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
+        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: sloot"))]);
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     let whole = req.from.is_none() && req.to.is_none();
@@ -1584,7 +1575,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, true_size: crate::bridge::metres_drawn_as_one() != 1.0 })?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows })?;
         afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;

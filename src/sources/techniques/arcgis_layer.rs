@@ -101,7 +101,7 @@ struct Layer<'a> {
 }
 
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
-    let json = server.json(url)?;
+    let json = server.json_at_any_length(url)?;
     match json.get("error") {
         Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
         Some(error) => Err(Fault::Refused(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),

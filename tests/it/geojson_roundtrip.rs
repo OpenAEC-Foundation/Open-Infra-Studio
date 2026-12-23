@@ -51,7 +51,7 @@ impl PluginRequestSender for Drawing {
 
 fn exported(feats: &[GeoFeature], site: &Site) -> String {
     let mut out = Vec::new();
-    geoexport::geojson(feats, site, &Default::default(), &mut out).unwrap();
+    geoexport::geojson(feats, &[], site, &Default::default(), &mut out).unwrap();
     String::from_utf8(out).unwrap()
 }
 

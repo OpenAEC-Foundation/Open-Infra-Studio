@@ -510,11 +510,7 @@ impl Alignment {
             let arc_sweep = delta.abs() - 2.0 * tau;
             if arc_sweep < -1e-9 {
                 let (turn, deflection) = ((2.0 * tau).to_degrees(), delta.abs().to_degrees());
-                return Err(if nl() {
-                    format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°")
-                } else {
-                    format!("curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) turn {turn:.1}° together, more than the deflection of {deflection:.1}°")
-                });
+                return Err(crate::lang::tr_format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°", "curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) together turn {turn:.1}°, more than the deflection angle of {deflection:.1}°"));
             }
             let t = if ls > 0.0 {
                 let e = clothoid_local(0.0, 1.0 / (r * ls), ls);
@@ -1385,7 +1381,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let name = if al.name.is_empty() { tr("as", "alignment").to_string() } else { al.name.clone() };
     let title = tr_format!("Lengteprofiel {name}", "Long section {name}");
     let frame_data = record(&[
-        ("lengteprofiel", title.clone()),
+        ("lengteprofiel", format!("Lengteprofiel {name}")),
         ("as", al.name.clone()),
         ("as_handle", super::api::handle_text(axis_h)),
         ("x_nul", format!("{:.6}", gx(0.0))),
@@ -1507,7 +1503,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
+    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     super::api::note("objecten_getekend", traces.len());
@@ -1795,7 +1791,7 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     if out.is_empty() {
         return Err(tr("de verschuivingen vallen binnen de kleinste boogstraal", "the offsets fall inside the smallest curve radius").into());
     }
-    let handles = out.write_handles("As verschuiven")?;
+    let handles = out.write_handles(tr("As verschuiven", "Offset alignment"))?;
     let n = handles.len();
     super::api::note("lijnen", handles.iter().take(made.len()).map(|h| super::api::handle_text(*h)).collect::<Vec<_>>());
     Ok(tr_format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", "{}: {} offset line(s) ({}) — {n} elements on {}.", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, made.len(), made.join(", "), spec.name))
@@ -1927,7 +1923,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let mut pairs = vec![("ontwerpprofiel", tr_format!("Ontwerpprofiel {as_name}", "Design profile {as_name}")), ("as", as_name.clone())];
+    let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
     let data = record(&pairs);
@@ -1977,7 +1973,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         Ok(earlier)
     };
     let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
-        let handles = out.write_handles("Ontwerpprofiel")?;
+        let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
         if let Some(h) = handles.first() {
             crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
         }

@@ -493,7 +493,7 @@ class Tester:
         if now and now != page:
             return f"opent pagina {now}"
         if status != before_status:
-            bad = re.search(r"mislukt|\berror\b|kan niet|kon niet|geen tekening actief|panicked", status.lower()) is not None
+            bad = re.search(r"mislukt|\berror\b|kan niet|kon niet|geen tekening actief|no active drawing|panicked", status.lower()) is not None
             return ("FOUT: " if bad else "melding: ") + status[:110]
         if new:
             return "toont: " + " | ".join(new)[:110]

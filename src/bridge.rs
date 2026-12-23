@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
@@ -12,7 +12,6 @@ use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
-use crate::drawn_heights::Heights;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
@@ -49,17 +48,6 @@ struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
     tab: u64,
-    metres_drawn_as_one: AtomicU64,
-}
-
-impl DrawingSender {
-    fn new(sender: Box<dyn PluginRequestSender>, tab: u64) -> Self {
-        DrawingSender { sender, closed: AtomicBool::new(false), tab, metres_drawn_as_one: AtomicU64::new(1.0f64.to_bits()) }
-    }
-
-    fn heights(&self) -> Heights {
-        Heights::drawn_with(f64::from_bits(self.metres_drawn_as_one.load(Ordering::Acquire)))
-    }
 }
 
 fn leaves_drawing_alone(req: &PluginRequest) -> bool {
@@ -86,12 +74,11 @@ impl PluginRequestSender for DrawingSender {
                 "the drawing was closed before the work was done",
             ).into()));
         }
-        let heights = self.heights();
         if leaves_drawing_alone(&req) {
-            return self.sender.request(req).map(|answer| heights.read(answer));
+            return self.sender.request(req);
         }
         forget_reads(self.tab);
-        let answer = self.sender.request(heights.written(req));
+        let answer = self.sender.request(req);
         forget_reads(self.tab);
         answer
     }
@@ -103,7 +90,7 @@ impl PluginRequestSender for DrawingSender {
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
-        self.sender.post(self.heights().written(req))
+        self.sender.post(req)
     }
 }
 
@@ -169,8 +156,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let sender = DrawingSender::new(Box::new(NeverSend), 1);
-    sender.closed.store(true, Ordering::Release);
+    let closed = AtomicBool::new(true);
+    let sender = DrawingSender { sender: Box::new(NeverSend), closed, tab: 1 };
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -397,7 +384,7 @@ pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub(crate) fn drawing_in_model_space() -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     with_writes_held(|| into_model_space(&t)).map(drop)
 }
 
@@ -471,24 +458,14 @@ struct Shared {
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
+    told_of_scale: HashSet<PathBuf>,
 }
 
 impl Shared {
-    fn measure_front(&mut self, tab: u64, insunits_per_metre: f64) {
-        if self.target.as_ref().is_some_and(|t| t.tab_id == tab) {
-            let site = self.site.clone();
-            self.measure(tab, site.as_ref(), insunits_per_metre);
-        }
-    }
-
-    fn measure(&mut self, tab: u64, site: Option<&Site>, insunits_per_metre: f64) {
-        let metres_drawn_as_one = site.map_or(1.0, Site::metres_drawn_as_one);
-        if let Some(sender) = self.drawing_senders.get(&tab) {
-            sender.metres_drawn_as_one.store(metres_drawn_as_one.to_bits(), Ordering::Release);
-        }
-        if let Some(target) = self.target.as_mut().filter(|t| t.tab_id == tab) {
-            target.unit_factor = site.map_or(insunits_per_metre, |s| s.units_per_metre(insunits_per_metre));
-        }
+    fn scale_to_tell(&mut self, site: Option<&Site>, drawing: Option<PathBuf>) -> Option<String> {
+        LISTENER.get()?;
+        let notice = site?.scale_notice()?;
+        drawing.is_none_or(|path| self.told_of_scale.insert(path)).then_some(notice)
     }
 }
 
@@ -500,15 +477,6 @@ pub(crate) fn to_drawing(p: [f64; 2]) -> [f64; 2] {
 pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
     let f = target().map_or(1.0, |t| t.unit_factor);
     site().map_or_else(|| p.map(|v| v / f), |s| s.from_drawing(p, f))
-}
-
-pub(crate) fn metres_drawn_as_one() -> f64 {
-    site().map_or(1.0, |s| s.metres_drawn_as_one())
-}
-
-pub(crate) fn heights() -> Heights {
-    let sender = target().and_then(|t| shared().lock().unwrap().drawing_senders.get(&t.tab_id).cloned());
-    sender.map_or(Heights::drawn_with(1.0), |sender| sender.heights())
 }
 
 #[derive(Default)]
@@ -559,11 +527,10 @@ pub fn attach(host: &mut dyn HostApi) {
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender::new(sender, tab_id))
+            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })
         }).clone();
+        let notice = s.scale_to_tell(stored.as_ref(), doc_path.clone());
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-        let notice = stored.as_ref().and_then(Site::scale_notice)
-            .filter(|_| !same_tab || s.site.as_ref().and_then(Site::scale_notice).is_none());
         if stored.is_some() || !same_tab { s.site = stored; }
         notice
     };
@@ -572,7 +539,9 @@ pub fn attach(host: &mut dyn HostApi) {
     }
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
-    shared().lock().unwrap().measure_front(tab_id, f);
+    if let Some(t) = shared().lock().unwrap().target.as_mut() {
+        t.unit_factor = f;
+    }
 }
 
 pub fn front(host: &mut dyn HostApi) {
@@ -583,7 +552,7 @@ pub fn front(host: &mut dyn HostApi) {
     }
     let doc_path = host.document_path(tab_id);
     let mut s = shared().lock().unwrap();
-    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
+    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
     s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
@@ -598,7 +567,7 @@ pub fn settle() {
 
 fn settle_tab(tab: u64) {
     let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
-    let sender = t.sender.clone();
+    let (sender, doc_path) = (t.sender.clone(), t.doc_path.clone());
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let site = stored_site(xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).collect());
@@ -613,12 +582,12 @@ fn settle_tab(tab: u64) {
         if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
             return;
         }
-        let notice = site.as_ref().and_then(Site::scale_notice).filter(|_| s.site.as_ref().and_then(Site::scale_notice).is_none());
+        if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
+            t.unit_factor = f;
+        }
+        let notice = s.scale_to_tell(site.as_ref(), doc_path);
         if site.is_some() {
             s.site = site;
-        }
-        if let Some(f) = unit_factor {
-            s.measure_front(tab, f);
         }
         notice
     };
@@ -682,7 +651,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender::new(sender, tab_id));
+    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id });
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -720,21 +689,6 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
     }
 }
 
-pub(crate) fn units_per_metre_of(file: &mut ocs_plugin_api::host::codec::CadDocument) -> f64 {
-    use ocs_plugin_api::host::codec::objects::{ObjectType, XRecordValue};
-    let insunits_per_metre = unit_factor_for_insunits(file.header.insertion_units as i64);
-    let site = file.objects.values().find_map(|o| match o {
-        ObjectType::XRecord(x) if x.name == SITE_RECORD => x.entries.iter().find_map(|e| match &e.value {
-            XRecordValue::String(s) if e.code == 1 => Site::from_record(s),
-            _ => None,
-        }),
-        _ => None,
-    });
-    let Some(site) = site else { return insunits_per_metre };
-    Heights::drawn_with(site.metres_drawn_as_one()).read_document(file);
-    site.units_per_metre(insunits_per_metre)
-}
-
 const UNITS_RECORD: &str = "UNITS";
 
 pub fn target() -> Option<Target> {
@@ -753,12 +707,12 @@ pub fn require_work_folder() -> Result<(), String> {
     let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
         .and_then(|p| p.canonicalize().ok())
-        .ok_or("beheerde modus zonder bestaande absolute werkmap")?;
-    let drawing = target().and_then(|t| t.doc_path).ok_or("sla de tekening eerst op in de werkmap")?;
-    let path = drawing.canonicalize().map_err(|_| "de tekening staat niet in de werkmap")?;
-    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or("de tekening staat niet in de werkmap")?;
+        .ok_or(crate::lang::tr("beheerde modus zonder bestaande absolute werkmap", "managed mode without an existing absolute work folder"))?;
+    let drawing = target().and_then(|t| t.doc_path).ok_or(crate::lang::tr("sla de tekening eerst op in de werkmap", "save the drawing in the work folder first"))?;
+    let path = drawing.canonicalize().map_err(|_| crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
+    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
     if !path.starts_with(&root) || !parent.starts_with(&root) {
-        return Err("de tekening staat niet in de werkmap".into());
+        return Err(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder").into());
     }
     Ok(())
 }
@@ -767,7 +721,7 @@ fn placed_objects() -> Result<usize, String> {
     let reader = document_reader().ok_or_else(|| crate::lang::tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string())?;
     let imported: HashSet<u64> = ImportRecord::all().iter().flat_map(ImportRecord::handles).map(|h| h.value()).collect();
     let ours = |bytes: &[u8]| bytes.windows(XDATA_APP.len()).any(|w| w == XDATA_APP.as_bytes());
-    Ok(reader.view.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
+    Ok(reader.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
 }
 
 fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
@@ -805,7 +759,7 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let site = &keep_placed_objects_in_place(site)?;
     let tab = t.tab_id;
     let written = site_written(tab);
@@ -817,27 +771,27 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
         let f = match ask(PluginRequest::GetSystemVariable { name: "INSUNITS".into() })? {
-            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or("INSUNITS niet beschikbaar")?,
+            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or(crate::lang::tr("INSUNITS niet beschikbaar", "INSUNITS not available"))?,
             PluginResponse::Error(e) => return Err(e),
-            other => return Err(format!("onverwacht antwoord: {other:?}")),
+            other => return Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         };
         COMMAND_CONTEXT.with(|c| {
             if let Some(target) = c.borrow_mut().as_mut()
                 .and_then(|ctx| ctx.target.as_mut()).filter(|target| target.tab_id == tab)
             {
-                target.unit_factor = site.units_per_metre(f);
+                target.unit_factor = f;
             }
         });
-        shared().lock().unwrap().measure(tab, Some(site), f);
+        if let Some(current) = shared().lock().unwrap().target.as_mut().filter(|t| t.tab_id == tab) { current.unit_factor = f; }
         match ask(PluginRequest::RemoveGeoLocation)? {
             PluginResponse::GeoLocationRemoved(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }?;
-        match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, site.units_per_metre(f)) })? {
+        match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, f) })? {
             PluginResponse::GeoLocationSet(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }
     });
     if grouped {
@@ -869,7 +823,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
         match traced(trace_on().then(|| "CreateXRecord SITE".into()), || t.sender.request(PluginRequest::CreateXRecord { dictionary_path: path, name: SITE_RECORD.into(), entries })) {
             Ok(PluginResponse::XRecordCreateResult(Ok(_))) => Ok(()),
             Ok(PluginResponse::XRecordCreateResult(Err(e))) | Ok(PluginResponse::Error(e)) => Err(e),
-            Ok(other) => Err(format!("onverwacht antwoord: {other:?}")),
+            Ok(other) => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             Err(e) => Err(e.to_string()),
         }?;
     }
@@ -884,7 +838,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
 }
 
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let written = site_written(t.tab_id);
     let mut written = written.lock().unwrap();
     if *written { return Ok(false); }
@@ -934,7 +888,7 @@ fn kind(req: &PluginRequest) -> String {
 }
 
 pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     request_on(&t, req)
 }
 
@@ -966,7 +920,7 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
 const REQUESTS_IN_FLIGHT: usize = 64;
 
 pub(crate) fn requests_together(requests: impl ExactSizeIterator<Item = PluginRequest> + Send) -> Result<Vec<Result<PluginResponse, String>>, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let threads = requests.len().min(REQUESTS_IN_FLIGHT);
     let queue = Mutex::new(requests.enumerate());
     let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
@@ -1180,14 +1134,8 @@ pub(crate) fn ensure_linetype(name: &str) -> Option<String> {
 
 const SNAPSHOT_SAFE: usize = 40 * 1024 * 1024;
 
-pub(crate) struct ViewReader {
-    view: SharedDocumentReader<DocumentViewDataV4>,
-    heights: Heights,
-}
-
-fn document_reader() -> Option<ViewReader> {
+fn document_reader() -> Option<SharedDocumentReader<DocumentViewDataV4>> {
     let t = target()?;
-    let heights = heights();
     {
         let tab = shared().lock().unwrap().tab_views.entry(t.tab_id).or_default().clone();
         let _guard = tab.lock().unwrap_or_else(|e| e.into_inner());
@@ -1198,46 +1146,51 @@ fn document_reader() -> Option<ViewReader> {
             _ => None,
         };
         let _ = request_on(&t, PluginRequest::CloseDocumentViewV4 { tab_id: t.tab_id });
-        view.map(|view| ViewReader { view, heights })
+        view
     }
 }
+
+pub(crate) type ViewReader = SharedDocumentReader<DocumentViewDataV4>;
 
 pub(crate) fn view_reader() -> Option<ViewReader> {
     document_reader()
 }
 
 pub(crate) fn view_count(reader: &ViewReader) -> usize {
-    reader.view.payload().map_or(0, |p| p.entities.len())
+    reader.payload().map_or(0, |p| p.entities.len())
 }
 
 pub(crate) fn view_printed(reader: &ViewReader) -> Option<Vec<(EntityType, u64)>> {
     use crate::civiel::terrein::{TERRAIN_ID, TRIANGULATION};
     let terrain: [&[u8]; 3] = [TRIANGULATION.as_bytes(), b"driehoeken=", TERRAIN_ID.as_bytes()];
     let ours = |bytes: &[u8]| bytes.windows(OURS.len()).any(|w| w == OURS) || terrain.iter().any(|m| bytes.windows(m.len()).any(|w| w == *m));
-    Some(printed_where(reader.heights, &reader.view.payload()?.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>(), ours))
+    Some(printed_where(&reader.payload()?.entities.iter().map(|e| e.data.as_slice()).collect::<Vec<_>>(), ours))
 }
 
 const OURS: &[u8] = b"OPENINFRA_";
 
 fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>, Vec<String>, usize)> {
     let reader = document_reader()?;
-    let p = reader.view.payload()?;
+    let p = reader.payload()?;
     let size: usize = p.entities.iter().map(|e| e.data.len()).sum();
     if !decode(size) {
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    let heights = reader.heights;
-    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok().map(|e| heights.of(e))).into_iter().flatten().collect();
+    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
     Some((entities, layers, size))
 }
 
-pub(crate) fn print_of(e: &EntityType) -> u64 {
-    heights().print(e)
+fn print(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3))
 }
 
-fn printed_where(heights: Heights, all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some(heights.printed(bincode::deserialize::<EntityType>(bytes).ok()?, bytes))).flatten()).into_iter().flatten().collect()
+pub(crate) fn print_of(e: &EntityType) -> u64 {
+    print(&bincode::serialize(e).unwrap_or_default())
+}
+
+fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1266,9 +1219,9 @@ pub(crate) fn adopt(doc: &mut ocs_plugin_api::host::codec::CadDocument, mut e: E
 
 pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
     let reader = document_reader()?;
-    let p = reader.view.payload()?;
+    let p = reader.payload()?;
     let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
-    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, reader.heights.of(bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?)))).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
     Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
 }
 
@@ -1301,14 +1254,14 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 }
 
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
     });
     match rx.recv_timeout(wait) {
         Ok(Ok(PluginResponse::Document(doc))) => Ok(doc),
-        Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
+        Ok(Ok(other)) => Err(crate::lang::tr_format!("onverwacht antwoord op de tekeningopvraag: {other:?}", "unexpected answer when asking for the drawing: {other:?}")),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(crate::lang::tr(
             "Open CAD Studio stuurde de tekening niet binnen een minuut. Er is niets gewijzigd; probeer het opnieuw.",
@@ -1375,7 +1328,7 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
 pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
-        other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de opvraag: {other:?}", "unexpected answer to the request: {other:?}")),
     }
 }
 
@@ -1599,7 +1552,7 @@ pub(crate) fn xrecords_put(records: Vec<Put>) -> Result<(), String> {
         return Ok(());
     }
     in_step(|| {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         for (path, name, _) in &records {
             t.sender.post(PluginRequest::CreateXRecord { dictionary_path: path.clone(), name: name.clone(), entries: Vec::new() }).map_err(|e| e.to_string())?;
         }
@@ -1670,7 +1623,7 @@ pub(crate) fn burst(b: Burst) -> Result<(), String> {
 }
 
 pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> Result<Option<Burst>, String>) -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let label = b.label.clone();
     let posts = burst_posts(b);
     let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
@@ -1863,7 +1816,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
             |_| None,
             || match request(PluginRequest::GetEntitiesBatch { handles: missing.clone() })? {
                 PluginResponse::GetEntitiesBatchResult(r) => Ok(missing.iter().copied().zip(r?).collect()),
-                other => Err(format!("onverwacht antwoord: {other:?}")),
+                other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             },
             |r, got: &HashMap<Handle, Option<EntityType>>| {
                 if r.entities.len() + got.len() <= KEPT_ENTITIES {
@@ -1878,7 +1831,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 pub fn selection() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
-        other => Err(format!("onverwacht antwoord op de selectie: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
     }
 }
 
@@ -1938,7 +1891,7 @@ pub(crate) fn follow_views(update: Vec<EntityType>, add: Vec<EntityType>, remove
         let made = adding();
         updated.join().unwrap_or_else(|_| broken()).and(removed.join().unwrap_or_else(|_| broken())).and(made)
     })?;
-    target().ok_or("geen tekening actief")?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
+    target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
     Ok(added)
 }
 
@@ -2009,7 +1962,7 @@ fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, Stri
             Ok(n)
         }
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
-        other => Err(format!("onverwacht antwoord: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
 }
 
@@ -2228,7 +2181,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         return write();
     }
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         return with_command_context(t, site(), None, || with_import_undo(label, write));
     }
     if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
@@ -3122,10 +3075,10 @@ pub(crate) fn take_folders_out() -> Result<usize, String> {
     with_import_undo(label, || {
         let unread = || crate::lang::tr("Open CAD Studio gaf de tekening niet; er is niets gewijzigd.", "Open CAD Studio did not give the drawing; nothing was changed.");
         let reader = document_reader().ok_or_else(unread)?;
-        let written: Vec<&[u8]> = reader.view.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
+        let written: Vec<&[u8]> = reader.payload().ok_or_else(unread)?.entities.iter().map(|entity| entity.data.as_slice()).collect();
         let marks = [format!("{}=", crate::plannen::SOURCE), crate::plannen::PART.to_owned(), TITLE_BLOCK.to_owned()];
         let ours = |bytes: &[u8]| marks.iter().any(|mark| bytes.windows(mark.len()).any(|window| window == mark.as_bytes()));
-        let found = printed_where(reader.heights, &written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
+        let found = printed_where(&written, ours).into_iter().map(|(entity, _)| entity).filter(shows_a_folder).collect();
         let renamed = name_by_file(label, found)?;
         let mut places = renamed.len();
         for before in ImportRecord::all() {
@@ -3458,7 +3411,7 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         }
     }
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    feed(&serde_json::to_value(heights().drawn(as_placed(entity).as_ref()).as_ref()).unwrap_or_default(), &mut hash);
+    feed(&serde_json::to_value(as_placed(entity).as_ref()).unwrap_or_default(), &mut hash);
     hash
 }
 
@@ -3674,7 +3627,7 @@ pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) ->
     };
     let occupied = {
         let reader = document_reader();
-        let view = reader.as_ref().and_then(|r| r.view.payload())
+        let view = reader.as_ref().and_then(|r| r.payload())
             .ok_or_else(|| crate::lang::tr("Kan de lagen van de tekening niet lezen.", "Cannot read the drawing layers."))?;
         if let Some(&handle) = layers.get(owner) {
             if let Some(layer) = view.layers.iter().find(|l| l.handle == handle) {
@@ -4227,7 +4180,7 @@ pub(crate) fn run_unseen(line: &str) -> Result<(), String> {
 fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
     match command_step(step)?.as_str() {
         "completed" => Ok(()),
-        _ => Err(format!("Open CAD Studio heeft '{line}' niet voltooid")),
+        _ => Err(crate::lang::tr_format!("Open CAD Studio heeft '{line}' niet voltooid", "Open CAD Studio did not finish '{line}'")),
     }
 }
 
@@ -4240,7 +4193,7 @@ pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
                 None => Ok(result.status),
             }
         }
-        other => Err(format!("onverwacht antwoord op {step:?}: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op {step:?}: {other:?}", "unexpected answer to {step:?}: {other:?}")),
     }
 }
 
@@ -4377,7 +4330,7 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
 
 pub fn execute(command: &str) -> Result<(), String> {
     match request(PluginRequest::ExecuteCommand(command.into()))? {
-        PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
+        PluginResponse::Bool(false) => Err(crate::lang::tr_format!("Open CAD Studio voerde '{}' niet uit", "Open CAD Studio did not run '{}'", command.split_whitespace().next().unwrap_or(""))),
         _ => Ok(()),
     }
 }
@@ -4442,7 +4395,7 @@ fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
 }
 
 pub fn drawing_name() -> String {
-    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "(niet opgeslagen tekening)".into())
+    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| crate::lang::tr("(niet opgeslagen tekening)", "(unsaved drawing)").into())
 }
 
 pub fn image_dir() -> PathBuf {
@@ -4454,6 +4407,15 @@ pub fn image_dir() -> PathBuf {
         }
         None => crate::gis::servers::config_dir().join("kaarten"),
     }
+}
+
+pub fn image_apart_from_drawing() -> Option<String> {
+    target().filter(|t| t.doc_path.is_none())?;
+    Some(crate::lang::tr_format!(
+        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
+        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
+        image_dir().display()
+    ))
 }
 
 #[cfg(test)]

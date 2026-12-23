@@ -57,7 +57,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let units = super::units_of(codes.iter().map(String::as_str), &req.soil.overrides)?;
     let name = req.name.clone().unwrap_or_else(|| if al.name.is_empty() { tr("Grondprofiel", "Soil profile").to_string() } else { format!("{} {}", tr("Grondprofiel", "Soil profile"), al.name) });
     let kinds: Vec<&str> = req.kinds.iter().map(|k| if *k == Kind::Cpt { "CPT" } else { "BHR-GT" }).collect();
-    let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)), true_size: false };
+    let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)) };
     progress(tr("Maaiveld langs de lijn…", "Ground along the line…").into());
     let mut ground = Maaiveld::find(&ctx, &doc)?;
     let step = (opt.step.max(0.25)).min(len / 50.0).max(0.25);

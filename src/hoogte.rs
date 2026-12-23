@@ -68,7 +68,7 @@ pub fn nap(z: f64, decimals: usize) -> String {
 }
 
 fn layer(group: &str, name: &str, opt: &NlcsOptions, el: Element) -> Result<LayerSpec, String> {
-    let obj = nlcs::object_by_name(group, name).ok_or_else(|| format!("NLCS-object {group} {name} ontbreekt"))?;
+    let obj = nlcs::object_by_name(group, name).ok_or_else(|| crate::lang::tr_format!("NLCS-object {group} {name} ontbreekt", "NLCS object {group} {name} is missing"))?;
     Ok(nlcs::layer(obj, opt.status, &opt.discipline, el))
 }
 
@@ -188,7 +188,7 @@ fn height_text(z: f64, decimals: usize, src: &Source) -> String {
 }
 
 fn target_factor() -> Result<f64, String> {
-    bridge::target().map(|t| t.unit_factor).ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
+    bridge::target().map(|t| t.unit_factor).ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
 pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
@@ -551,16 +551,15 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     let b = rd_bbox(site)?;
     let c = &opt.cloud;
     let cloud = pointcloud::fetch(b, c, progress)?;
-    progress(format!("{} punten omzetten…", cloud.xyz.len()));
+    progress(crate::lang::tr_format!("{} punten omzetten…", "converting {} points…", cloud.xyz.len()));
     let to = rd_to_drawing(site, f)?;
     let colours = pointcloud::colours(&cloud, c.colouring);
-    let heights = bridge::heights();
     let mut xyz = Vec::with_capacity(cloud.xyz.len());
     let mut cols = Vec::with_capacity(cloud.xyz.len());
     let mut inten = Vec::with_capacity(cloud.xyz.len());
     for (i, p) in cloud.xyz.iter().enumerate() {
         if let Some(q) = to([p[0], p[1]]) {
-            xyz.push([q[0], q[1], heights.to_drawing(p[2] * f)]);
+            xyz.push([q[0], q[1], p[2] * f]);
             cols.push(colours[i]);
             inten.push(cloud.intensity[i]);
         }
@@ -568,17 +567,17 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
-    progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
+    progress(lang::tr_format!("Puntenwolk schrijven ({:.0} MB)…", "Writing the point cloud ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
     let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
-    let credit = format!("{} puntenwolk (Het Waterschapshuis, CC0)", c.edition.short());
+    let credit = crate::lang::tr_format!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", c.edition.short());
     bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN", Some(credit))?;
-    let mut msg = format!(
-        "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.",
+    let mut msg = crate::lang::tr_format!(
+        "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.", "{} point cloud: {} points from {} tile(s){}, attached as {}.",
         c.edition.short(),
         xyz.len(),
         cloud.tiles,
-        if cloud.fallback_tiles > 0 { format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", cloud.fallback_tiles) } else { String::new() },
+        if cloud.fallback_tiles > 0 { crate::lang::tr_format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", " of which {} from AHN4 (AHN5 not available yet)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
     for note in missing_note(cloud.missing_tiles).into_iter().chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {

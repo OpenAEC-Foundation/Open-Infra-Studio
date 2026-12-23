@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::{EntityType, Handle, Line};
 
 use super::afgeleid;
 use super::as_profiel::Seg;
-use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, minus_triangle, Plane, Tin, P3};
+use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, m3, minus_triangle, Plane, Tin, P3};
 use super::{api, record, v3, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -29,12 +29,6 @@ pub fn dec(v: f64, d: usize) -> String {
 pub fn lvl(z: f64) -> String {
     let s = format!("{z:+.2}");
     if dutch_ui() { s.replace('.', ",") } else { s }
-}
-
-pub fn whole(v: f64) -> String {
-    let s = terrein::m3(v.abs());
-    let s = if dutch_ui() { s } else { s.replace('.', ",") };
-    if v < -0.5 { format!("-{s}") } else { s }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1352,7 +1346,6 @@ const GRADINGS: &str = "GRADINGS";
 fn own_triangles() -> HashMap<String, Vec<Tri>> {
     let Some(json) = bridge::json_record_read(GRADINGS) else { return HashMap::new() };
     let Ok(all) = serde_json::from_str::<Vec<(String, String)>>(&json) else { return HashMap::new() };
-    let heights = bridge::heights();
     all.into_iter()
         .filter_map(|(name, text)| {
             let tris: Option<Vec<Tri>> = text
@@ -1361,8 +1354,7 @@ fn own_triangles() -> HashMap<String, Vec<Tri>> {
                 .map(|t| {
                     let v: Vec<&str> = t.split(',').collect();
                     let n: Vec<f64> = v.get(..9)?.iter().map(|x| x.parse().ok()).collect::<Option<_>>()?;
-                    let corner = |i: usize| [n[i], n[i + 1], heights.from_drawing(n[i + 2])];
-                    Some(([corner(0), corner(3), corner(6)], Part::from_code(v.get(9)?)?))
+                    Some(([[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]], Part::from_code(v.get(9)?)?))
                 })
                 .collect();
             Some((name, tris?))
@@ -1371,13 +1363,12 @@ fn own_triangles() -> HashMap<String, Vec<Tri>> {
 }
 
 fn keep_own_triangles(own: &HashMap<String, Vec<Tri>>) -> Result<(), String> {
-    let heights = bridge::heights();
     let mut all: Vec<(&String, String)> = own
         .iter()
         .map(|(name, tris)| {
             let text = tris
                 .iter()
-                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| [q[0], q[1], heights.to_drawing(q[2])]).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
+                .map(|(t, p)| format!("{},{}", t.iter().flat_map(|q| q.iter()).map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(","), p.code()))
                 .collect::<Vec<_>>()
                 .join(";");
             (name, text)
@@ -1657,10 +1648,6 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         gradings,
         unknown.unwrap_or_default()
     ))
-}
-
-fn m3(v: f64) -> String {
-    whole(v)
 }
 
 fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {

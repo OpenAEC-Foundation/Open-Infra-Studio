@@ -128,16 +128,7 @@ fn language() -> &'static str {
 }
 
 fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mark = if crate::lang::current() == Lang::Nl { '.' } else { ',' };
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(mark);
-        }
-        out.push(c);
-    }
-    out
+    crate::lang::grouped(n as f64, 0)
 }
 
 fn shown(kind: &Kind) -> String {
@@ -502,7 +493,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         std::fs::rename(&part, &file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok((sha256(&bytes), back, bytes.len(), look.shown))
     })();
-    let (sha, mut back, size, shown) = written.inspect_err(|_| {
+    let (sha, back, size, shown) = written.inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
     })?;
     let mut files = vec![(name.clone(), sha.clone())];
@@ -510,7 +501,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     if ch.ifc {
         let path = file.with_extension("ifc");
         let site = bridge::site();
-        bridge::heights().read_document(&mut back);
         let src = crate::ifc::Source { doc: &back, f: target.unit_factor, site: site.as_ref(), name: name.clone(), drawing: Some(drawing_id) };
         let report = crate::ifc::write(&src, &crate::ifc::Options { things: true, ..Default::default() }, &path)?;
         let bytes = std::fs::read(&report.path).map_err(|e| format!("{}: {e}", report.path.display()))?;

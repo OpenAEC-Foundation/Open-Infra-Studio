@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 
 const SIZE_ERROR_AT_A_ZONE_EDGE: f64 = 0.001;
 
@@ -286,22 +286,35 @@ impl Site {
         matches!(&self.drawing_scale, Some(DrawingScale::Legacy(code)) if code == &self.crs)
     }
 
-    pub fn scale_notice(&self) -> Option<&'static str> {
-        self.legacy_scale().then(|| crate::lang::tr(
-            "Oude schaal. De plattegrond telt één stelseleenheid als één meter. Open Infra meet op ware grootte; andere programma's meten de plattegrond te groot. Gebruik een nieuwe tekening voor de werkelijke maat.",
-            "Legacy scale. The plan counts one CRS unit as one metre. Open Infra measures at true size; other programs measure the plan too large. Use a new drawing for true scale.",
-        ))
+    pub fn scale_notice(&self) -> Option<String> {
+        self.legacy_scale().then(|| {
+            let in_feet = (self.crs_unit_in_metres() - 0.3048).abs() < 1e-5;
+            let unit = if in_feet { "ft, ft², ft³".to_owned() } else { tr_format!("eenheden van {}", "units of {}", self.crs) };
+            tr_format!(
+                "Oude schaal: lees m, m² en m³ op de projectcoördinaten als {unit}. Werk uit LandXML staat in ware meters. Op ware maat verder: exporteer naar GeoJSON en importeer dat in een nieuwe tekening. Alleen de plattegrond komt zo mee: hoogtes houden hun getal, en terrein, profielen, corridors en LandXML maak of lees je daar opnieuw.",
+                "Legacy scale: at the project coordinates, read m, m² and m³ as {unit}. Work from LandXML is in true metres. To go on at true scale, export to GeoJSON and import that in a new drawing. Only the plan comes along: heights keep their numbers, and ground, profiles, corridors and LandXML have to be made or read in again there."
+            )
+        })
     }
 
-    pub fn metres_drawn_as_one(&self) -> f64 {
-        if self.legacy_scale() { self.crs_unit_in_metres() } else { 1.0 }
+    pub fn drawing_metres_per_unit(&self) -> f64 {
+        if self.legacy_scale() { 1.0 } else { self.crs_unit_in_metres() }
+    }
+
+    pub fn height_unit(&self, stated: Option<super::units::Stated>, crs: &str) -> crs::HeightUnit {
+        if self.legacy_scale() { crs::HeightUnit::METRE } else { crs::HeightUnit::in_file(stated, crs) }
+    }
+
+    pub fn drawing_size_in_metres(&self) -> [f64; 2] {
+        let unit = self.drawing_metres_per_unit();
+        [self.width * unit, self.height * unit]
     }
 
     pub fn names_same_place(&self, other: &Site) -> bool {
         const DEGREES: f64 = 1e-9;
         self.crs == other.crs
             && self.absolute == other.absolute
-            && self.metres_drawn_as_one() == other.metres_drawn_as_one()
+            && self.legacy_scale() == other.legacy_scale()
             && (self.lon - other.lon).abs() <= DEGREES
             && (self.lat - other.lat).abs() <= DEGREES
     }
@@ -309,15 +322,11 @@ impl Site {
     pub fn places_like(&self, other: &Site) -> bool {
         const MILLIMETRES: f64 = 0.002;
         let (here, there) = (self.offset(), other.offset());
-        let reach = MILLIMETRES / self.crs_unit_in_metres();
+        let reach = MILLIMETRES / self.drawing_metres_per_unit();
         self.crs == other.crs
-            && self.metres_drawn_as_one() == other.metres_drawn_as_one()
+            && self.legacy_scale() == other.legacy_scale()
             && (here[0] - there[0]).abs() <= reach
             && (here[1] - there[1]).abs() <= reach
-    }
-
-    pub fn units_per_metre(&self, insunits_per_metre: f64) -> f64 {
-        insunits_per_metre / self.metres_drawn_as_one()
     }
 
     pub fn metres_to_crs(&self, metres: f64) -> f64 {
@@ -340,21 +349,21 @@ impl Site {
     }
 
     pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let (o, f) = (self.offset(), unit_factor * self.crs_unit_in_metres());
+        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
         [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
     }
 
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
-        let (o, f) = (self.offset(), unit_factor * self.crs_unit_in_metres());
+        let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
         [p[0] / f + o[0], p[1] / f + o[1]]
     }
 
     pub fn metric(&self, coordinates: XY) -> Metric {
-        Metric(coordinates.map(|v| v * self.crs_unit_in_metres()))
+        Metric(coordinates.map(|v| v * self.drawing_metres_per_unit()))
     }
 
     pub fn coordinates(&self, place: Metric) -> XY {
-        place.0.map(|v| v / self.crs_unit_in_metres())
+        place.0.map(|v| v / self.drawing_metres_per_unit())
     }
 
     pub fn drawing_rect(&self, unit_factor: f64) -> [f64; 4] {

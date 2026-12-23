@@ -321,7 +321,7 @@ struct Regel {
 
 fn netwerkprobleem(e: &str) -> bool {
     let e = e.to_ascii_lowercase();
-    ["timeout", "timed out", "429", "502", "503", "504", "overbelast", "too many", "connection", "dns", "niet bereikbaar"].iter().any(|k| e.contains(k))
+    ["timeout", "timed out", "429", "502", "503", "504", "overbelast", "overloaded", "too many", "connection", "dns", "niet bereikbaar", "cannot be reached"].iter().any(|k| e.contains(k))
 }
 
 struct Rapport {

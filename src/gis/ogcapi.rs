@@ -71,7 +71,7 @@ pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filte
         Ok(page) => {
             let (name, features) = (collections[job.collection], &mut found[job.collection]);
             features.extend(page.features);
-            progress(format!("{name}: {} objecten…", features.len()));
+            progress(crate::lang::tr_format!("{name}: {} objecten…", "{name}: {} objects…", features.len()));
             if features.len() > FEATURES_PER_COLLECTION {
                 return Err(format!(
                     "{name}: {} {FEATURES_PER_COLLECTION} {}",

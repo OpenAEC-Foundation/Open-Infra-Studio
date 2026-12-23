@@ -538,19 +538,19 @@ fn same_nesting(xy: &Value, public: &Value) -> bool {
 
 fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String> {
     let pos = |c: &Value, z: &Value| -> Result<([f64; 2], Option<f64>), String> {
-        let a = c.as_array().ok_or("coördinaat")?;
-        let (x, y) = (a.first().and_then(Value::as_f64).ok_or("x")?, a.get(1).and_then(Value::as_f64).ok_or("y")?);
+        let a = c.as_array().ok_or(tr("ongeldige coördinaat", "invalid coordinate"))?;
+        let (x, y) = (a.first().and_then(Value::as_f64).ok_or(tr("ongeldige x", "invalid x"))?, a.get(1).and_then(Value::as_f64).ok_or(tr("ongeldige y", "invalid y"))?);
         Ok((shift.xy([x, y])?, z.as_f64().or_else(|| a.get(2).and_then(Value::as_f64))))
     };
     let point = |c: &Value, z: &Value| pos(c, z).map(|(xy, z)| Geom::point(xy, z));
     let line = |c: &Value, z: &Value| -> Result<Vec<P3>, String> {
-        c.as_array().ok_or("lijn")?.iter().enumerate().map(|(i, p)| {
+        c.as_array().ok_or(tr("ongeldige lijn", "invalid line"))?.iter().enumerate().map(|(i, p)| {
             let ([x, y], h) = pos(p, &z[i])?;
             Ok([x, y, h.unwrap_or(0.0)])
         }).collect()
     };
     let rings = |c: &Value, z: &Value| -> Result<Vec<Vec<P3>>, String> {
-        c.as_array().ok_or("vlak")?.iter().enumerate().map(|(i, r)| line(r, &z[i])).collect()
+        c.as_array().ok_or(tr("ongeldig vlak", "invalid polygon"))?.iter().enumerate().map(|(i, r)| line(r, &z[i])).collect()
     };
     let c = &g["coordinates"];
     Ok(match g["type"].as_str() {
@@ -579,7 +579,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let shift = Shift::new(shape_crs, &site.crs)?;
     let back = Shift::new(&site.crs, shape_crs)?;
     let exact = shift.0.is_none();
-    let site_unit = site.crs_unit_in_metres();
+    let site_unit = site.drawing_metres_per_unit();
     let shape_unit = if exact {
         site_unit
     } else {
@@ -590,6 +590,9 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let mut outer = None;
     for (nth, feat) in rings {
         let feat = feat.as_ref();
+        if let Some((0, _)) = nth {
+            outer = None;
+        }
         let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
         let b = Builder { site, f, site_unit, shape_unit, shift: &shift, back: &back, exact, from: x.frame.as_ref(), version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
         match b.placed(block) {
@@ -609,13 +612,17 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 if let Some(moved) = moved {
                     e.as_entity_mut().apply_transform(&moved);
                 }
-                match nth {
-                    Some((0, area)) => {
-                        outer = Some(identity::join_ring(&mut e, None, 0));
+                match (nth, outer) {
+                    (Some((0, new)), _) => {
+                        let area = match Part::of(&e) {
+                            Some(Part::Outline(kept)) => kept,
+                            _ => new,
+                        };
                         Part::Outline(area).mark(&mut e);
+                        outer = Some((identity::join_ring(&mut e, None, 0), area));
                     }
-                    Some((n, area)) if outer.is_some() => {
-                        identity::join_ring(&mut e, outer, n);
+                    (Some((n, _)), Some((of, area))) => {
+                        identity::join_ring(&mut e, Some(of), n);
                         Part::Hole(area).mark(&mut e);
                     }
                     _ => {}
@@ -661,7 +668,7 @@ fn added_hole(outer: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 
 pub(crate) fn rebuilt_in_place(feat: &GeoFeature, extra: Value, site: &Site, unit_factor: f64) -> (Option<EntityType>, Value) {
     let here = Shift(None);
-    let site_unit = site.crs_unit_in_metres();
+    let site_unit = site.drawing_metres_per_unit();
     let b = Builder { site, f: unit_factor, site_unit, shape_unit: site_unit, shift: &here, back: &here, exact: true, from: None, version: geoexport::FORMAT_VERSION, feat, extra, text_m: 1.0, rounding_m: 0.0 };
     (b.entity(&mut |_| true).map(|(e, _)| e), b.extra)
 }
@@ -725,7 +732,7 @@ impl Builder<'_> {
             let p = point(&self.feat.geom)?;
             let feat = GeoFeature { geom: anchor.map_or_else(|| self.feat.geom.clone(), Geom::Point), props: self.feat.props.clone() };
             let still = Shift(None);
-            let source_unit = from.site.crs_unit_in_metres();
+            let source_unit = from.site.drawing_metres_per_unit();
             let source = Builder { site: &from.site, f: from.unit_factor, site_unit: source_unit, shape_unit: source_unit, shift: &still, back: &still, exact: true, from: None, version: self.version, feat: &feat, extra: self.extra.clone(), text_m: self.text_m, rounding_m: self.rounding_m };
             let entity = georest::shaped(self.rest(), source.entity(&mut |_| true).map(|(e, _)| e))?;
             let (k, turn) = self.local();
@@ -808,6 +815,7 @@ impl Builder<'_> {
                 let c = |i: usize| self.at(r[i.min(r.len() - 1)]);
                 EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
             }
+            _ if matches!(g, Geom::Point(_) | Geom::Point2D(_)) => EntityType::Point(Point::at(self.at(point(g)?))),
             _ => self.polyline(shape)?,
         };
         Some((e, None))

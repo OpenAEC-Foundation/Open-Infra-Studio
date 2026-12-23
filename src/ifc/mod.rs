@@ -54,6 +54,24 @@ pub struct Report {
     pub things_skipped: BTreeMap<String, usize>,
 }
 
+fn left_out(reason: &str) -> &str {
+    let english = match reason {
+        "lege mesh" => "empty mesh",
+        "lege tekst" => "empty text",
+        "kaartbeeld (raster)" => "map image (raster)",
+        "arcering" => "hatch",
+        "blokverwijzing" => "block reference",
+        "maatvoering" => "dimension",
+        "ander DWG-type" => "other DWG type",
+        "tekst" => "text",
+        "profiel- en dwarsprofielweergave" => "profile and cross section views",
+        "tekenblad en profielkader" => "sheet and profile frame",
+        "profieltype" => "cross section type",
+        _ => reason,
+    };
+    crate::lang::tr(reason, english)
+}
+
 impl Report {
     pub fn objects(&self) -> usize {
         self.classes.values().sum()
@@ -76,7 +94,7 @@ impl Report {
             self.path.display()
         );
         if !self.skipped.is_empty() {
-            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{} {v}", left_out(k))).collect();
             s.push_str(&format!("; {}: {}", tr("niet in IFC", "not in IFC"), sk.join(", ")));
         }
         let listed = |m: &BTreeMap<String, usize>| m.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", ");
@@ -137,7 +155,7 @@ impl Frame {
             Some(s) => {
                 let o = s.from_drawing([0.0, 0.0], f);
                 let base = [s.origin_e, s.origin_n];
-                let unit = s.crs_unit_in_metres();
+                let unit = s.drawing_metres_per_unit();
                 (Frame { f, dx: (o[0] - base[0]) * unit, dy: (o[1] - base[1]) * unit }, base)
             }
             None => (Frame { f, dx: 0.0, dy: 0.0 }, [0.0, 0.0]),
@@ -220,7 +238,7 @@ fn mesh(verts: Vec<[f64; 3]>, faces: impl IntoIterator<Item = Vec<usize>>) -> Re
 
 fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str> {
     if v.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let pts: Vec<[f64; 3]> = v.iter().map(|(p, _)| *p).collect();
     let n = if closed { v.len() } else { v.len() - 1 };
@@ -239,7 +257,7 @@ fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str>
 
 fn polyline(pts: Vec<[f64; 3]>, closed: bool) -> Result<Geo, &'static str> {
     if pts.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let n = if closed { pts.len() } else { pts.len() - 1 };
     Ok(Geo::Curve { pts, mids: vec![None; n], closed })
@@ -413,6 +431,11 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
+fn shown(d: &Data, key: &str) -> Option<String> {
+    let object = if get(d, "corridor").is_some() { "corridor" } else { "" };
+    get(d, key).map(|v| crate::lang::shown_name(object, key, v).into_owned())
+}
+
 fn road_of(d: &Data) -> Option<String> {
     match (get(d, "corridor"), get(d, "as_handle")) {
         (Some(c), Some(axis)) => Some(format!("{c} #{}", axis.to_ascii_uppercase())),
@@ -541,7 +564,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "VH" if is_mesh && get(data, "laag").is_some() => {
             class("IfcCourse", Some(if get(data, "rol") == Some("verharding") { "PAVEMENT" } else { "USERDEFINED" }), get(data, "laag").map(str::to_string))
         }
-        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(str::to_string)) },
+        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), shown(data, "oppervlak")) },
         "GW" if o.starts_with("WATERGANG") && (is_mesh || road_of(data).is_some()) => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "VH" => match o {
             _ if o.starts_with("ONVERHARD") => class("IfcGeographicElement", Some("TERRAIN"), ot),
@@ -809,7 +832,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let name = if (unit - 1200.0 / 3937.0).abs() < 1e-12 { "US SURVEY FOOT" } else if (unit - 0.3048).abs() < 1e-12 { "FOOT" } else { "MAP UNIT" };
             let dimensions = self.step.add("IFCDIMENSIONALEXPONENTS", "1,0,0,0,0,0,0")?;
             let measure = self.step.add("IFCMEASUREWITHUNIT", &format!("IFCLENGTHMEASURE({}),{}", real(unit), self.c.metre))?;
-            (self.step.add("IFCCONVERSIONBASEDUNIT", &format!("{dimensions},.LENGTHUNIT.,{},{measure}", text(name)))?, real(1.0 / unit))
+            (self.step.add("IFCCONVERSIONBASEDUNIT", &format!("{dimensions},.LENGTHUNIT.,{},{measure}", text(name)))?, real(1.0 / site.drawing_metres_per_unit()))
         };
         let crs = self.step.add(
             "IFCPROJECTEDCRS",
@@ -1022,7 +1045,7 @@ impl<'a, W: Write> Exporter<'a, W> {
     fn psets(&mut self, object: Uuid, prefix: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
         let mut nlcs_props: Data = vec![("Laag".into(), layer.to_string())];
         if let Some(ln) = ln {
-            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.label())));
+            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.nlcs_label())));
             nlcs_props.push(("Discipline".into(), ln.discipline.clone()));
             nlcs_props.push(("Hoofdgroep".into(), format!("{} ({})", ln.group, nlcs::group_name(&ln.group))));
             nlcs_props.push(("Object".into(), ln.object.clone()));
@@ -1227,11 +1250,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                         (Role::Terrain, Some(name)) => name.to_string(),
                         (Role::Building, _) => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
                         (Role::Stratum, _) => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
-                        _ => get(&data, "naam")
-                            .or_else(|| get(&data, "name"))
-                            .or_else(|| get(&data, "put"))
-                            .or_else(|| get(&data, "leiding"))
-                            .map(str::to_string)
+                        _ => ["naam", "name", "put", "leiding"]
+                            .iter()
+                            .find_map(|key| shown(&data, key))
                             .or_else(|| match &geo {
                                 Geo::Text { value, .. } => Some(value.clone()),
                                 _ => None,
@@ -1714,11 +1735,16 @@ impl<'a, W: Write> Exporter<'a, W> {
             Err(why) if el.standing.is_some() => *report.without_body.entry(format!("{why}; {}", crate::lang::tr("de vorm boven de voet staat in het type", "its shape above its foot is in its type"))).or_insert(0) += 1,
             Err(why) => *report.without_body.entry(why.clone()).or_insert(0) += 1,
         }
+        let flat = !reps.contains_key(&("Axis", "Curve3D")) && !reps.contains_key(&("FootPrint", "Curve3D"));
+        let placement = match el.symbol.as_ref().filter(|_| flat) {
+            Some(at) => self.placement_at(at.level)?,
+            None => self.c.placement,
+        };
         let plan = self.c.plan;
         let shape = self.shape_in(&reps, plan)?;
         let g = self.gid(el.id);
         let description = format!("DWG {}", el.handles.iter().take(8).map(|h| handle_text(*h)).collect::<Vec<_>>().join(" "));
-        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), self.c.placement);
+        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), placement);
         let predefined = el.predefined.as_ref().map_or_else(|| "$".to_string(), |p| format!(".{p}."));
         let spatial = facility(&el.class, &predefined);
         let id = match &spatial {
@@ -1744,6 +1770,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
         self.quantities(el.id, &el.quantities, id)?;
         Ok((id, spatial.is_some()))
+    }
+
+    fn placement_at(&mut self, level: f64) -> io::Result<Id> {
+        let origin = self.step.add("IFCCARTESIANPOINT", &format!("(0.,0.,{})", coord(level)))?;
+        let axes = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{origin},$,$"))?;
+        self.step.add("IFCLOCALPLACEMENT", &format!("{},{axes}", self.c.placement))
     }
 
     fn stand(&mut self, el: &things_ifc::Element, solids: &[things_ifc::Solid], occurrence: Id, rgb: (u8, u8, u8), layer: &str) -> io::Result<()> {
@@ -2280,7 +2312,7 @@ pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
 }
 
 pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &dyn Fn(String)) -> Result<String, String> {
-    let t = crate::bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
+    let t = crate::bridge::target().ok_or(crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio"))?;
     progress(crate::lang::tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = crate::bridge::snapshot()?;
     let only = if selection {

@@ -52,10 +52,10 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
     progress(format!("{} {name}…", tr("Lezen:", "Reading:")));
     let (open, other) = match ext.as_str() {
         _ if project::format(path).is_some() => {
-            let mut other = project::read(path)?;
+            let other = project::read(path)?;
             let other_drawing = crate::identity::drawing_of(&other);
             let namespace = drawing.or(other_drawing).unwrap_or_else(|| crate::identity::file_drawing(&own));
-            let f = bridge::units_per_metre_of(&mut other);
+            let f = crate::gis::site::unit_factor_for_insunits(other.header.insertion_units as i64);
             (Side::read(&own, &doc, ctx.f, drawing, namespace), Side::read(&name, &other, f, other_drawing, namespace))
         }
         "ttl" | "orox" => {
