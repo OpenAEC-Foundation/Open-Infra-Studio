@@ -17,6 +17,21 @@ pub struct PlacedImage {
     pub path: PathBuf,
     pub bbox: [f64; 4],
     pub px: [u32; 2],
+    pub blank: bool,
+}
+
+impl PlacedImage {
+    pub fn of(img: &RgbaImage, path: PathBuf, bbox: [f64; 4]) -> PlacedImage {
+        PlacedImage { path, bbox, px: [img.width(), img.height()], blank: img.pixels().all(|pixel| pixel[3] == 0) }
+    }
+}
+
+pub fn all_blank(images: &[PlacedImage]) -> bool {
+    !images.is_empty() && images.iter().all(|image| image.blank)
+}
+
+pub fn blank_says() -> &'static str {
+    tr("De leverancier stuurt hier een leeg beeld.", "The supplier sends an empty picture here.")
 }
 
 pub struct Options {
@@ -567,7 +582,7 @@ fn import_wms_mosaic(
     }
     let jpeg = opt.format == "image/jpeg" && missing.is_empty() && px.iter().all(|&n| n <= u16::MAX.into());
     let path = save_wms_mosaic(&mosaic, &layer.name, out_dir, jpeg)?;
-    Ok(WmsImport { image: PlacedImage { path, bbox, px }, parts, missing })
+    Ok(WmsImport { image: PlacedImage::of(&mosaic, path, bbox), parts, missing })
 }
 
 fn save_wms_mosaic(img: &RgbaImage, layer: &str, out_dir: &Path, jpeg: bool) -> Result<PathBuf, String> {
@@ -985,7 +1000,7 @@ mod map_resolution_tests {
 
     #[test]
     fn image_resolution_names_both_axes_only_when_they_differ() {
-        let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
+        let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px, blank: false };
         assert_eq!(image_resolution(&image([2130, 2780]), [1.0; 2]), "0.100");
         assert_eq!(image_resolution(&image([2130, 1390]), [1.0; 2]), "0.100 × 0.200");
         assert_eq!(image_resolution(&image([2130, 2780]), [1200.0 / 3937.0; 2]), "0.030");
@@ -1346,13 +1361,12 @@ pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: T
     let path = out_dir.join(format!("{}_{}.png", slug(name), stamp()));
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
-        let px = [img.width(), img.height()];
-        return Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }], covered, limited, lacking });
+        return Ok(Laid { images: vec![PlacedImage::of(&img, save(&img, &path, false)?, bbox)], covered, limited, lacking });
     }
     progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }], covered, limited, lacking })
+    Ok(Laid { images: vec![PlacedImage::of(&img, save(&img, &path, false)?, bbox)], covered, limited, lacking })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1397,7 +1411,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
     progress(format!("Herprojecteren naar {}…", site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
-    Ok(Laid { images: vec![PlacedImage { path, bbox, px: [w, h] }], covered: 1.0, limited, lacking: z < deepest })
+    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, limited, lacking: z < deepest })
 }
 
 #[cfg(test)]

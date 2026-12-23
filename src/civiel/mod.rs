@@ -40,7 +40,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 use crate::basisdata::NlcsOptions;
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::bridge;
-use crate::gis::terrain::{Model, Source};
+use crate::gis::terrain::{Model, NoSource, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
@@ -432,15 +432,21 @@ pub struct Hoogtebron {
 }
 
 pub fn hoogtebron(ctx: &Ctx) -> Result<Hoogtebron, String> {
-    hoogtebron_from(ctx, Source::for_site)
+    ground_source(ctx).map_err(String::from)
+}
+
+fn ground_source(ctx: &Ctx) -> Result<Hoogtebron, NoSource> {
+    let site = height_site(ctx).map_err(NoSource::NotHere)?;
+    let src = Source::find(&site, Model::Ground)?;
+    hoogtebron_of(ctx, site, src).map_err(NoSource::NotRead)
+}
+
+fn height_site(ctx: &Ctx) -> Result<Site, String> {
+    ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())
 }
 
 pub fn hoogtebron_ahn(ctx: &Ctx) -> Result<Hoogtebron, String> {
     hoogtebron_from(ctx, Source::ahn)
-}
-
-fn hoogtebron_in_reserve(ctx: &Ctx) -> Result<Hoogtebron, String> {
-    hoogtebron_from(ctx, Source::in_reserve)
 }
 
 fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
@@ -448,8 +454,12 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 }
 
 fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) -> Result<Hoogtebron, String> {
-    let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
+    let site = height_site(ctx)?;
     let src = pick(&site, Model::Ground)?;
+    hoogtebron_of(ctx, site, src)
+}
+
+fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
     let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
     Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
@@ -457,7 +467,7 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 impl Hoogtebron {
     pub fn of_form(ctx: &Ctx, form: &crate::sources::form::Form, layer: Option<&str>) -> Result<Hoogtebron, String> {
-        let site = ctx.site.clone().ok_or_else(|| crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie): daar hangen de hoogtes aan", "set the project location first (GIS → Location): the heights depend on it").to_string())?;
+        let site = height_site(ctx)?;
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
         Ok(Hoogtebron { src, ground, surface: None, site, f: ctx.f })
