@@ -517,6 +517,12 @@
         "EPSG:2056"
       ],
       [
+        "zee voor Zuydcoote",
+        2.47,
+        51.09,
+        "EPSG:2154"
+      ],
+      [
         "zee voor De Panne",
         2.55,
         51.12,
