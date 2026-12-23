@@ -7,16 +7,18 @@ use super::as_profiel::{Alignment, Seg};
 use super::landmeten::SurveyPoint;
 use super::terrein::{Tin, P3};
 use super::uitwisseling::map_segment;
-use crate::gis::site::Metric;
+use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
-use crate::gis::crs::XY;
+use crate::gis::crs::{self, XY};
+use crate::lang::tr;
 use crate::nlcs::Element;
 use super::puntenwolk::trf;
 
 #[derive(Debug, Default)]
 pub struct LandXml {
     pub unit: f64,
+    pub stated_systems: Vec<String>,
     pub vertical: super::heights::HeightReference,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<(String, Vec<[P3; 3]>)>,
@@ -102,6 +104,83 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
         }
     };
     super::levering::Dates { survey: property("surveyDate", &file.survey), delivered: property("deliveryDate", &file.delivered) }
+}
+
+fn stated_systems(system: roxmltree::Node) -> Vec<String> {
+    ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "desc", "horizontalDatum"]
+        .into_iter()
+        .filter_map(|key| Some((key, system.attribute(key)?.trim())))
+        .filter(|(_, said)| !said.is_empty())
+        .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
+        .collect()
+}
+
+fn plane_system(said: &str, site: &Site) -> Option<String> {
+    if [&site.crs, &site.crs_name].iter().any(|own| said.eq_ignore_ascii_case(own)) {
+        return Some(site.crs.clone());
+    }
+    let code = if said.contains('[') { crate::gis::files::crs_from_wkt(said) } else { crate::gis::files::epsg_from_name(said).or_else(|| crs::code_for_name(said)) }?;
+    (crs::supported(&code) && !crs::is_geographic(&code)).then(|| crs::normalize(&code))
+}
+
+fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
+    let (start, end) = (seg.at(0.0).0, seg.at(seg.length()).0);
+    let anchor = match seg {
+        Seg::Line { a, b } => return Ok(Seg::Line { a: place(*a)?, b: place(*b)? }),
+        Seg::Arc { c, sweep, .. } if sweep.abs() > PI => *c,
+        _ => end,
+    };
+    let (placed, placed_anchor) = (place(start)?, place(anchor)?);
+    let (was, is) = ([anchor[0] - start[0], anchor[1] - start[1]], [placed_anchor[0] - placed[0], placed_anchor[1] - placed[1]]);
+    let scale = is[0].hypot(is[1]) / was[0].hypot(was[1]);
+    let turn = (was[0] * is[1] - was[1] * is[0]).atan2(was[0] * is[0] + was[1] * is[1]);
+    Ok(match *seg {
+        Seg::Line { .. } => unreachable!("a line is placed by its ends"),
+        Seg::Arc { r, a0, sweep, .. } => {
+            let (r, a0) = (r * scale, a0 + turn);
+            Seg::Arc { c: [placed[0] - r * a0.cos(), placed[1] - r * a0.sin()], r, a0, sweep }
+        }
+        Seg::Spiral { dir, len, k0, k1, .. } => Seg::Spiral { a: placed, dir: dir + turn, len: len * scale, k0: k0 / scale, k1: k1 / scale },
+    })
+}
+
+fn convert_to(site: &Site, x: &mut LandXml) -> Result<Option<String>, String> {
+    let Some(system) = x.stated_systems.iter().find_map(|said| plane_system(said, site)) else {
+        return Ok(Some(match x.stated_systems.first() {
+            Some(said) => trf!(
+                "Het bestand noemt '{}' en dat is geen bekend vlak coördinatenstelsel; gelezen als het projectstelsel {}.",
+                "The file names '{}', which is not a known plane coordinate system; read as the project's own, {}.",
+                said.chars().take(80).collect::<String>(), site.crs
+            ),
+            None => trf!(
+                "Het bestand noemt geen coördinatenstelsel; gelezen als het projectstelsel {}.",
+                "The file states no coordinate system; read as the project's own, {}.",
+                site.crs
+            ),
+        }));
+    };
+    if system == crs::normalize(&site.crs) {
+        return Ok(None);
+    }
+    let placement = crs::Placement::start();
+    let to_site = placement.transformer(&system, &site.crs)?;
+    let (from, to) = (crs::plane_unit_in_metres(&system), crs::plane_unit_in_metres(&site.crs));
+    let place = |p: XY| to_site.apply(p.map(|v| v / from)).map(|q| q.map(|v| v * to));
+    for p in &mut x.points {
+        [p.e, p.n] = place([p.e, p.n])?;
+        placement.end_object(true);
+    }
+    for (_, faces) in &mut x.surfaces {
+        for corner in faces.iter_mut().flatten() {
+            [corner[0], corner[1]] = place([corner[0], corner[1]])?;
+        }
+        placement.end_object(true);
+    }
+    for alignment in &mut x.alignments {
+        alignment.segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<_, _>>()?;
+        placement.end_object(true);
+    }
+    Ok(Some(placement.note(&site.crs).unwrap_or_else(|| format!("{} {system} → {}: {}.", tr("Omgerekend", "Converted"), site.crs, crs::Accuracy::Exact.describe()))))
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
@@ -253,8 +332,9 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
         return Err("geen punten, oppervlakken of assen in dit LandXML-bestand".into());
     }
-    if !out.points.is_empty() || !out.surfaces.is_empty() {
-        if let Some(crs) = child(root, "CoordinateSystem") {
+    if let Some(crs) = child(root, "CoordinateSystem") {
+        out.stated_systems = stated_systems(crs);
+        if !out.points.is_empty() || !out.surfaces.is_empty() {
             out.vertical = super::heights::HeightReference::new(
                 crs.attribute("verticalDatum").unwrap_or_default(),
                 crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
@@ -295,6 +375,10 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             x.surfaces.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", ")
         ));
     }
+    let system = match &ctx.site {
+        Some(site) => convert_to(site, &mut x)?,
+        None => None,
+    };
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -472,6 +556,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
     }
+    if let Some(system) = system {
+        after.push_str(&format!(" {system}"));
+    }
     Ok(format!("{file}: {} — {n} elementen.{hint}{after}", parts.join(", ")))
 }
 
@@ -488,7 +575,10 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
     if ctx.opt.nlcs.status != crate::nlcs::Status::B {
         return Vec::new();
     }
-    let Some(x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
+    let Some(mut x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
+    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, &mut x)).is_err()) {
+        return Vec::new();
+    }
     let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();
     if new.is_empty() {
         return Vec::new();

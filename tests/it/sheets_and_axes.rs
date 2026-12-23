@@ -83,6 +83,26 @@ fn a_wfs_keeps_its_objects_in_place_when_a_mirrored_place_also_lies_in_the_layer
     assert!(places([10.1, 50.1, 10.11, 50.11]).is_empty());
 }
 
+#[test]
+fn a_wfs_that_refuses_json_is_read_in_the_gml_it_offers() {
+    let host = serve(|own, target| {
+        if target.contains("GetCapabilities") {
+            return (200, format!(r#"<w:WFS_Capabilities version="2.0.0" xmlns:w="w" xmlns:o="o" xmlns:x="http://www.w3.org/1999/xlink"><o:OperationsMetadata><o:Operation name="GetFeature"><o:DCP><o:HTTP><o:Get x:href="{own}/wfs"/></o:HTTP></o:DCP><o:Parameter name="outputFormat"><o:Value>text/xml; subtype=gml/3.2.1</o:Value></o:Parameter></o:Operation></o:OperationsMetadata>
+                <w:FeatureTypeList><w:FeatureType><w:Name>house</w:Name><w:DefaultCRS>urn:ogc:def:crs:EPSG::3044</w:DefaultCRS></w:FeatureType></w:FeatureTypeList></w:WFS_Capabilities>"#));
+        }
+        if target.contains("OUTPUTFORMAT=") && !target.contains("gml") {
+            return (400, "<ExceptionReport><ExceptionText>InvalidParameterValue</ExceptionText></ExceptionReport>".into());
+        }
+        (200, r#"<w:FeatureCollection numberReturned="1" xmlns:w="w" xmlns:g="http://www.opengis.net/gml/3.2"><w:member><house g:id="h1"><use>school</use><shape><g:LineString><g:posList>5645345 356440 5645327 356442</g:posList></g:LineString></shape></house></w:member></w:FeatureCollection>"#.into())
+    });
+    let site = open_infra::gis::site::Site { crs: "EPSG:25832".into(), origin_e: 356450.0, origin_n: 5645350.0, width: 200.0, height: 200.0, ..Default::default() };
+    let caps = open_infra::gis::caps::fetch_wfs(&format!("{host}/wfs")).unwrap();
+    let got = open_infra::gis::wfs::fetch(&site, &caps, &caps.types[0], 1000, &|_| {}).unwrap();
+    let [house] = got.features.as_slice() else { panic!("{} houses", got.features.len()) };
+    assert_eq!(house.lines[0].0, [[356440.0, 5645345.0], [356442.0, 5645327.0]]);
+    assert_eq!(house.props["use"], "school");
+}
+
 fn slope(east: f64) -> f64 {
     (east - 700_000.0) / 100.0
 }

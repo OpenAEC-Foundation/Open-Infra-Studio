@@ -3994,6 +3994,14 @@ fn hit_kind_label(kind: &str) -> &str {
         "appartement" => tr("appartement", "apartment"),
         "coördinaat" => tr("coördinaat", "coordinate"),
         "hectometer" => tr("hectometer", "hectometre"),
+        "kerk" => tr("kerk", "church"),
+        "station" => tr("station", "station"),
+        "brug" => tr("brug", "bridge"),
+        "plein" => tr("plein", "square"),
+        "park" => tr("park", "park"),
+        "bezienswaardigheid" => tr("bezienswaardigheid", "sight"),
+        "water" => tr("water", "water"),
+        "plek" => tr("plek", "place"),
         _ => kind,
     }
 }
