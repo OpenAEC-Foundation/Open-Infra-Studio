@@ -269,6 +269,10 @@ impl Ground {
         self.datum.map(|d| datum_name(d).unwrap_or_else(|| format!("EPSG:{d}")))
     }
 
+    fn lies_outside(&self, [west, south, east, north]: [f64; 4]) -> bool {
+        self.coverage.extent().is_some_and(|[w, s, e, n]| east <= w || west >= e || north <= s || south >= n)
+    }
+
     fn read(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
@@ -456,8 +460,10 @@ impl Sampler {
         if !self.blocks.contains_key(&key) {
             let m = 4.0 * self.cell;
             let b = [key.0 as f64 * span - m, key.1 as f64 * span - m, (key.0 + 1) as f64 * span + m, (key.1 + 1) as f64 * span + m];
-            let pieces = match self.ground.lock().unwrap().read(b, self.cell, &never) {
+            let mut ground = self.ground.lock().unwrap();
+            let pieces = match ground.read(b, self.cell, &never) {
                 Ok(p) => p,
+                Err(_) if ground.lies_outside(b) => Vec::new(),
                 Err(e) => {
                     self.error.get_or_insert(e);
                     Vec::new()

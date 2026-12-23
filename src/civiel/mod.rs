@@ -866,6 +866,15 @@ impl Maaiveld {
     }
 
     pub fn confirm(&self) -> Result<(), String> {
+        let unread = match self {
+            Maaiveld::Tin(_) => None,
+            Maaiveld::Bron(b) => b.error().map(|why| b.src.not_answering(&why)),
+            Maaiveld::Puntenwolk(s) => s.unread(),
+        };
+        unread.map_or_else(|| self.credit(), Err)
+    }
+
+    pub fn credit(&self) -> Result<(), String> {
         match self {
             Maaiveld::Tin(g) => g.check().map(drop),
             Maaiveld::Bron(b) => {

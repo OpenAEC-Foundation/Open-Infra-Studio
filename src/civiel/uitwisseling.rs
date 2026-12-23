@@ -367,7 +367,7 @@ pub fn gather_from(
                     Maaiveld::Bron(b) => b.label(),
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
-                if let Some(why) = match g { Maaiveld::Tin(t) => t.check().err(), _ => None } {
+                if let Err(why) = g.confirm() {
                     pts.clear();
                     let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));
                     model.ground_warning = Some(match model.ground_warning.take() { Some(w) => format!("{w}. {warning}"), None => warning });
