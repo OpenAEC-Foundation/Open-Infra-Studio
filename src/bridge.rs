@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
     codec::{Color, EntityType, Handle, LineWeight},
-    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
+    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, InteractiveInputKind, LayerConfig, ObjectPickRef, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
@@ -15,8 +15,10 @@ use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
+mod asking;
 mod refresh;
 pub(crate) use refresh::{as_imported, extent, reaches, AsImported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
 #[derive(Clone)]
@@ -48,6 +50,13 @@ struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
     tab: u64,
+    asking: Asking,
+}
+
+impl DrawingSender {
+    fn new(sender: Box<dyn PluginRequestSender>, tab: u64) -> Self {
+        Self { sender, closed: AtomicBool::new(false), tab, asking: Asking::default() }
+    }
 }
 
 fn leaves_drawing_alone(req: &PluginRequest) -> bool {
@@ -75,16 +84,16 @@ impl PluginRequestSender for DrawingSender {
             ).into()));
         }
         if leaves_drawing_alone(&req) {
-            return self.sender.request(req);
+            return self.asking.ask(&*self.sender, req);
         }
         forget_reads(self.tab);
-        let answer = self.sender.request(req);
+        let answer = self.asking.ask(&*self.sender, req);
         forget_reads(self.tab);
         answer
     }
 
     fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender, &req)? {
             return self.request(req).map(|_| ());
         }
         if !leaves_drawing_alone(&req) {
@@ -156,8 +165,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let closed = AtomicBool::new(true);
-    let sender = DrawingSender { sender: Box::new(NeverSend), closed, tab: 1 };
+    let sender = DrawingSender::new(Box::new(NeverSend), 1);
+    sender.closed.store(true, Ordering::Release);
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -405,16 +414,23 @@ pub fn take_reply_id() -> Option<Reply> {
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    host.start_interactive(Box::new(BoundInteractive { command, context }));
+    host.start_interactive(Box::new(BoundInteractive { command, context, _open: OpenCommand::new() }));
 }
 
 struct BoundInteractive {
     command: Box<dyn InteractiveCommand>,
     context: CommandContext,
+    _open: OpenCommand,
 }
 
 impl BoundInteractive {
+    fn look<R>(&self, f: impl FnOnce(&dyn InteractiveCommand) -> R) -> R {
+        let _step = HostStep::begin();
+        f(self.command.as_ref())
+    }
+
     fn call<R>(&mut self, f: impl FnOnce(&mut dyn InteractiveCommand) -> R) -> R {
+        let _step = HostStep::begin();
         let (target, site, reply) = (self.context.target.clone(), self.context.site.clone(), self.context.reply.take());
         crate::gis::crs::Placement::for_interactive_step(|| with_context(target, site, reply, || {
             let out = f(self.command.as_mut());
@@ -430,21 +446,27 @@ impl BoundInteractive {
 }
 
 impl InteractiveCommand for BoundInteractive {
-    fn prompt(&self) -> String { self.command.prompt() }
+    fn prompt(&self) -> String { self.look(|c| c.prompt()) }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep { self.call(|c| c.on_point(pt)) }
     fn on_enter(&mut self) -> CommandStep { self.call(|c| c.on_enter()) }
-    fn needs_object_pick(&self) -> bool { self.command.needs_object_pick() }
+    fn needs_object_pick(&self) -> bool { self.look(|c| c.needs_object_pick()) }
     fn on_object_pick(&mut self, h: Handle, pt: [f64; 3]) -> CommandStep { self.call(|c| c.on_object_pick(h, pt)) }
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> { self.call(|c| c.on_cursor_move(pt)) }
-    fn is_selection_gathering(&self) -> bool { self.command.is_selection_gathering() }
-    fn accepts_drag_selection(&self) -> bool { self.command.accepts_drag_selection() }
+    fn is_selection_gathering(&self) -> bool { self.look(|c| c.is_selection_gathering()) }
+    fn accepts_drag_selection(&self) -> bool { self.look(|c| c.accepts_drag_selection()) }
     fn on_selection_complete(&mut self, handles: Vec<Handle>) -> CommandStep { self.call(|c| c.on_selection_complete(handles)) }
-    fn selection_rejects_locked_layers(&self) -> bool { self.command.selection_rejects_locked_layers() }
-    fn modal_dialog(&self) -> Option<ocs_plugin_api::dialog::DialogDef> { self.command.modal_dialog() }
+    fn selection_rejects_locked_layers(&self) -> bool { self.look(|c| c.selection_rejects_locked_layers()) }
+    fn modal_dialog(&self) -> Option<ocs_plugin_api::dialog::DialogDef> { self.look(|c| c.modal_dialog()) }
     fn on_dialog_response(&mut self, response: ocs_plugin_api::dialog::DialogResponse) -> CommandStep { self.call(|c| c.on_dialog_response(response)) }
     fn take_pending_panel_updates(&mut self) -> Vec<(String, std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>)> {
         self.call(|c| c.take_pending_panel_updates())
     }
+    fn on_dialog_action(&mut self, event: ocs_plugin_api::dialog::DialogEvent) -> ocs_plugin_api::dialog::DialogActionResponse { self.call(|c| c.on_dialog_action(event)) }
+    fn on_undo_step(&mut self) -> Option<CommandStep> { self.call(|c| c.on_undo_step()) }
+    fn input_kind(&self) -> InteractiveInputKind { self.look(|c| c.input_kind()) }
+    fn on_text_input(&mut self, text: &str) -> CommandStep { self.call(|c| c.on_text_input(text)) }
+    fn on_object_pick_ref(&mut self, pick: ObjectPickRef) -> CommandStep { self.call(|c| c.on_object_pick_ref(pick)) }
+    fn drafting_base(&self) -> Option<[f64; 3]> { self.look(|c| c.drafting_base()) }
 }
 
 #[derive(Default)]
@@ -490,6 +512,7 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
 }
 
 pub fn attach(host: &mut dyn HostApi) {
+    asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
     let stored = host.read_xrecord(SITE_DICT, SITE_RECORD).ok().and_then(stored_site);
@@ -508,7 +531,7 @@ pub fn attach(host: &mut dyn HostApi) {
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })
+            Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         let notice = stored.as_ref().and_then(Site::scale_notice)
@@ -527,6 +550,7 @@ pub fn attach(host: &mut dyn HostApi) {
 }
 
 pub fn front(host: &mut dyn HostApi) {
+    asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
     if shared().lock().unwrap().target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
@@ -534,7 +558,7 @@ pub fn front(host: &mut dyn HostApi) {
     }
     let doc_path = host.document_path(tab_id);
     let mut s = shared().lock().unwrap();
-    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
+    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
     s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
@@ -633,7 +657,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id });
+    let sender = Arc::new(DrawingSender::new(sender, tab_id));
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -867,11 +891,15 @@ const REQUESTS_IN_FLIGHT: usize = 64;
 pub(crate) fn requests_together(requests: impl ExactSizeIterator<Item = PluginRequest> + Send) -> Result<Vec<Result<PluginResponse, String>>, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let threads = requests.len().min(REQUESTS_IN_FLIGHT);
+    let host_waits = asking::host_waits_for_this_thread();
     let queue = Mutex::new(requests.enumerate());
     let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
     let mut answers: Vec<(usize, Result<PluginResponse, String>)> = std::thread::scope(|s| {
         let senders: Vec<_> = (0..threads)
-            .map(|_| s.spawn(|| std::iter::from_fn(next).map(|(at, req)| (at, send_on(&t, req))).collect::<Vec<_>>()))
+            .map(|_| s.spawn(|| {
+                asking::the_host_waits_for_this_thread(host_waits);
+                std::iter::from_fn(next).map(|(at, req)| (at, send_on(&t, req))).collect::<Vec<_>>()
+            }))
             .collect();
         senders.into_iter().flat_map(|sender| sender.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
     });
@@ -1201,7 +1229,9 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let host_waits = asking::host_waits_for_this_thread();
     std::thread::spawn(move || {
+        asking::the_host_waits_for_this_thread(host_waits);
         let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
     });
     match rx.recv_timeout(wait) {
