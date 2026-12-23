@@ -1207,16 +1207,13 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         unit_used.set(unit_used.get() || p[2].is_finite());
         [q[0], q[1], p[2] * height_unit.metres * f]
     });
-    let unknown_named = std::cell::Cell::new(false);
     let measured = |o: &citygml::CityObject| {
         let height = o.height?;
         Some(height * match &o.height_unit {
             Some(Stated::Metres(metres)) => *metres,
-            Some(unknown) => {
-                let unit = site.height_unit(Some(unknown.clone()), &crs);
-                super::api::note_height_unit(&unit);
-                unknown_named.set(true);
-                unit.metres
+            Some(Stated::Unknown(name)) => {
+                super::api::note_height_unit(&height_unit.for_measured_height_in(name));
+                height_unit.metres
             }
             None => {
                 unit_used.set(true);
@@ -1357,7 +1354,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         *per_theme.entry(o.theme.label()).or_default() += 1;
     }
-    if unit_used.get() && !unknown_named.get() {
+    if unit_used.get() {
         super::api::note_height_unit(&height_unit);
     }
     let done: usize = per_theme.values().sum();

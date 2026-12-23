@@ -42,10 +42,9 @@ pub fn stated_height_unit(keys: &[u64]) -> Option<Stated> {
     const VERTICAL_UNITS: u64 = 4099;
     const UNDEFINED: [u64; 2] = [0, 32767];
     let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]).filter(|code| !UNDEFINED.contains(code)).map(|code| format!("EPSG:{code}"));
-    match stated(VERTICAL_UNITS) {
-        Some(unit) => units::stated(&unit),
-        None => super::crs::stated_height_unit(&stated(VERTICAL_SYSTEM)?).map(Stated::Metres),
-    }
+    units::known_first(stated(VERTICAL_UNITS).and_then(|unit| units::stated(&unit)), || {
+        super::crs::stated_height_unit(&stated(VERTICAL_SYSTEM)?).map(Stated::Metres)
+    })
 }
 
 fn gdal_band_unit(metadata: &str) -> Option<Stated> {
@@ -65,7 +64,7 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
-    let height_unit = keys.as_deref().and_then(stated_height_unit).or_else(|| gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
+    let height_unit = units::known_first(keys.as_deref().and_then(stated_height_unit), || gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let (x0, y1, sx, sy) = match (scale, tie, transform) {
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
@@ -193,7 +192,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             match read_geotiff(&bytes) {
                 Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
-                Ok(Raster::Heights { grid, crs, height_unit }) => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: height_unit.or_else(|| super::files::prj_height_unit(path)) }),
+                Ok(Raster::Heights { grid, crs, height_unit }) => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
                 Err(e) => {
                     let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
                     let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;

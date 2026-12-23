@@ -4,8 +4,7 @@ pub const LENGTHS: &[(&str, f64)] = &[
     ("cm", 0.01), ("centimetre", 0.01), ("centimetres", 0.01), ("centimeter", 0.01), ("centimeters", 0.01),
     ("mm", 0.001), ("millimetre", 0.001), ("millimetres", 0.001), ("millimeter", 0.001), ("millimeters", 0.001),
     ("km", 1000.0), ("kilometre", 1000.0), ("kilometres", 1000.0), ("kilometer", 1000.0), ("kilometers", 1000.0),
-    ("ft", 0.3048), ("foot", 0.3048), ("feet", 0.3048), ("internationalfoot", 0.3048), ("internationalfeet", 0.3048),
-    ("usft", US_SURVEY_FOOT), ("ftus", US_SURVEY_FOOT), ("footus", US_SURVEY_FOOT), ("ussurveyfoot", US_SURVEY_FOOT), ("ussurveyfeet", US_SURVEY_FOOT),
+    ("ft", 0.3048), ("foot", 0.3048), ("feet", 0.3048), ("usft", US_SURVEY_FOOT),
 ];
 
 const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
@@ -16,8 +15,24 @@ pub enum Stated {
     Unknown(String),
 }
 
+pub fn known_first(stated: Option<Stated>, elsewhere: impl FnOnce() -> Option<Stated>) -> Option<Stated> {
+    if let Some(Stated::Metres(_)) = stated {
+        return stated;
+    }
+    match elsewhere() {
+        Some(Stated::Metres(metres)) => Some(Stated::Metres(metres)),
+        unknown => stated.or(unknown),
+    }
+}
+
 pub fn length_in_metres(name: &str) -> Option<f64> {
     let word: String = name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    let kind_of_foot = ["foot", "feet", "ft"].iter().find_map(|foot| word.split_once(foot)).map(|(before, after)| format!("{before}{after}"));
+    let word = match kind_of_foot.as_deref() {
+        Some("us" | "ussurvey" | "surveyus") => "usft",
+        Some("international") => "ft",
+        _ => &word,
+    };
     LENGTHS.iter().find(|(known, _)| *known == word).map(|(_, metres)| *metres)
 }
 

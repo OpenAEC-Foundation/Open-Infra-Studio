@@ -512,7 +512,7 @@ pub fn file_crs(path: &Path) -> Option<String> {
 pub fn stated_height_unit(path: &Path) -> Option<Stated> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
-    own.or_else(|| super::files::prj_height_unit(path))
+    super::units::known_first(own, || super::files::prj_height_unit(path))
 }
 
 fn las_height_unit(header: &las::Header) -> Option<Stated> {
