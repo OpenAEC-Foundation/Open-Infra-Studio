@@ -508,24 +508,27 @@ pub fn file_crs(path: &Path) -> Option<String> {
     }
 }
 
-fn height_unit_in_metres(header: &las::Header) -> f64 {
-    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
-    if let Some(wkt) = record(2112) {
-        let wkt = String::from_utf8_lossy(wkt);
-        let stated = wkt.split_once("VERT").and_then(|(_, vertical)| vertical.rsplit_once("UNIT[")).and_then(|(_, unit)| unit.split([',', ']']).nth(1)?.trim().parse::<f64>().ok());
-        return stated.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.0);
-    }
-    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
-    super::rasterbestand::height_unit_in_metres(&keys)
+pub fn stated_height_unit(path: &Path) -> Option<f64> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
+    own.or_else(|| super::files::prj_height_unit(path))
 }
 
-pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+fn las_height_unit(header: &las::Header) -> Option<f64> {
+    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
+    if let Some(wkt) = record(2112) {
+        return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
+    }
+    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
+    super::rasterbestand::stated_height_unit(&keys)
+}
+
+pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
         let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
-        let height_unit = height_unit_in_metres(reader.header());
         if let Ok(mut copc) = CopcReader::from_path(path) {
             let lod = if spacing > 0.0 { LodSelection::Resolution(spacing) } else { LodSelection::All };
             let sel = match bbox {
@@ -576,7 +579,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: p.xyz, class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
+        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -1062,7 +1065,7 @@ mod tests {
 
     fn collect(path: &Path) -> Vec<Sample> {
         let mut v = Vec::new();
-        stream_file(path, None, 0.0, &|_| {}, &mut |s| {
+        stream_file(path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             v.push(*s);
             true
         })
@@ -1095,7 +1098,7 @@ mod tests {
         assert!(is_point_file(&xyz) && is_point_file(&ply) && is_point_file(&txt) && !is_point_file(&csv));
         assert_eq!(collect(&txt).len(), 2);
         let mut n = 0;
-        let pass = stream_file(&ply, None, 0.0, &|_| {}, &mut |_| {
+        let pass = stream_file(&ply, None, 0.0, 1.0, &|_| {}, &mut |_| {
             n += 1;
             n < 2
         })

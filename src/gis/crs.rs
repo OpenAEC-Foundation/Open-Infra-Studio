@@ -65,7 +65,7 @@ struct Crs {
     horizontal: &'static str,
     axes: &'static str,
     degrees_per_unit: f64,
-    metres_per_height_unit: f64,
+    metres_per_height_unit: Option<f64>,
     deprecated: bool,
     three: bool,
 }
@@ -235,12 +235,13 @@ impl Table {
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
-                    let metres_per_height_unit = if kind == Kind::Vertical { number(unit) } else { 1.0 };
                     let three = *letter == "g3";
+                    let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
                     table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
-                ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit: 1.0, deprecated: *flag == "d", three: false });
+                ["K", key, name, horizontal, vertical, areas, flag] => {
+                    let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -681,8 +682,39 @@ pub fn plane_unit_in_metres(code: &str) -> f64 {
     })
 }
 
-pub fn height_unit_in_metres(vertical_system: &str) -> f64 {
-    find(vertical_system).map_or(1.0, |(_, crs)| crs.metres_per_height_unit)
+pub fn stated_height_unit(system: &str) -> Option<f64> {
+    find(system)?.1.metres_per_height_unit
+}
+
+#[derive(Clone, Copy)]
+pub struct HeightUnit {
+    pub metres: f64,
+    assumed: bool,
+}
+
+impl HeightUnit {
+    pub const METRE: HeightUnit = HeightUnit { metres: 1.0, assumed: false };
+
+    pub fn in_file(stated: Option<f64>, crs: &str) -> HeightUnit {
+        const AS_GOOD_AS_A_METRE: f64 = 1e-4;
+        if let Some(metres) = stated.or_else(|| stated_height_unit(crs)) {
+            return HeightUnit { metres, assumed: false };
+        }
+        let metres = plane_unit_in_metres(crs);
+        if (metres - 1.0).abs() < AS_GOOD_AS_A_METRE { Self::METRE } else { HeightUnit { metres, assumed: true } }
+    }
+
+    pub fn assumption(&self) -> Option<String> {
+        if !self.assumed {
+            return None;
+        }
+        let unit = if (self.metres - 0.3048).abs() < 1e-4 {
+            tr("voet", "feet").to_owned()
+        } else {
+            format!("{} {} m", tr("eenheden van", "units of"), (self.metres * 1e4).round() / 1e4)
+        };
+        Some(format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")))
+    }
 }
 
 pub fn metres_per_unit(code: &str) -> Option<f64> {
@@ -2315,6 +2347,22 @@ mod tests {
         ] {
             let ground = table().ground(ll);
             assert_eq!((ground.own, ground.across), (own, across), "{place}");
+        }
+    }
+
+    #[test]
+    fn a_hundred_in_a_file_is_a_hundred_of_the_unit_it_states_or_else_of_its_coordinates() {
+        for (stated, crs, metres, said) in [
+            (None, "EPSG:8767", 30.48006, false),
+            (None, "EPSG:2263", 30.48006, true),
+            (None, "EPSG:2223", 30.48, true),
+            (Some(1.0), "EPSG:2263", 100.0, false),
+            (None, "EPSG:28992", 100.0, false),
+            (None, "EPSG:4326", 100.0, false),
+        ] {
+            let unit = HeightUnit::in_file(stated, crs);
+            assert!((100.0 * unit.metres - metres).abs() < 1e-5, "{crs}: {}", unit.metres);
+            assert_eq!(unit.assumption().is_some(), said, "{crs}");
         }
     }
 }

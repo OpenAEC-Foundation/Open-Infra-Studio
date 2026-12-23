@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use image::{Rgba, RgbaImage};
 
 use super::terrain::{self, Grid};
-use super::crs::XY;
+use super::crs::{HeightUnit, XY};
 use super::raster::PlacedImage;
 use super::site::Site;
 use crate::bridge;
@@ -15,7 +15,7 @@ pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "l
 
 pub enum Raster {
     Image { img: RgbaImage, bbox: [f64; 4], crs: Option<String> },
-    Heights { grid: Grid, crs: Option<String> },
+    Heights { grid: Grid, crs: Option<String>, height_unit: Option<f64> },
 }
 
 fn geokey_epsg(keys: &[u64]) -> Option<String> {
@@ -36,17 +36,25 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     found
 }
 
-pub fn height_unit_in_metres(keys: &[u64]) -> f64 {
+pub fn stated_height_unit(keys: &[u64]) -> Option<f64> {
     const VERTICAL_SYSTEM: u64 = 4096;
     const VERTICAL_UNITS: u64 = 4099;
     const INTERNATIONAL_FOOT: f64 = 0.3048;
     const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
     let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]);
     match stated(VERTICAL_UNITS) {
-        Some(9001) => 1.0,
-        Some(9002) => INTERNATIONAL_FOOT,
-        Some(9003) => US_SURVEY_FOOT,
-        _ => stated(VERTICAL_SYSTEM).map_or(1.0, |code| super::crs::height_unit_in_metres(&format!("EPSG:{code}"))),
+        Some(9001) => Some(1.0),
+        Some(9002) => Some(INTERNATIONAL_FOOT),
+        Some(9003) => Some(US_SURVEY_FOOT),
+        _ => super::crs::stated_height_unit(&format!("EPSG:{}", stated(VERTICAL_SYSTEM)?)),
+    }
+}
+
+fn gdal_band_unit(metadata: &str) -> Option<f64> {
+    let (_, unit) = metadata.split_once("role=\"unittype\">")?;
+    match unit.split('<').next()?.trim() {
+        "US survey foot" => Some(1200.0 / 3937.0),
+        name => crate::civiel::landmeten::metres_per_unit(name),
     }
 }
 
@@ -62,7 +70,7 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
-    let height_unit = keys.as_deref().map_or(1.0, height_unit_in_metres);
+    let height_unit = keys.as_deref().and_then(stated_height_unit).or_else(|| gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let (x0, y1, sx, sy) = match (scale, tie, transform) {
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
@@ -73,8 +81,8 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let bbox = [x0, y1 - h as f64 * sy, x0 + w as f64 * sx, y1];
     let data = dec.read_image().map_err(err)?;
     let heights = |v: Vec<f64>| -> Raster {
-        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { (v * height_unit) as f32 }).collect();
-        Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone() }
+        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
+        Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit }
     };
     Ok(match (color, data) {
         (ColorType::Gray(_), DecodingResult::F32(v)) => heights(v.into_iter().map(f64::from).collect()),
@@ -190,7 +198,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             match read_geotiff(&bytes) {
                 Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
-                Ok(Raster::Heights { grid, crs }) => Ok(Raster::Heights { grid, crs: crs_of(crs)? }),
+                Ok(Raster::Heights { grid, crs, height_unit }) => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: height_unit.or_else(|| super::files::prj_height_unit(path)) }),
                 Err(e) => {
                     let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
                     let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;
@@ -200,7 +208,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
         }
         "asc" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)? })
+            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)?, height_unit: super::files::prj_height_unit(path) })
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
@@ -267,7 +275,19 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let summary = format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height());
             Ok(crate::import::with_note(refreshed.tell(summary), &placement, site))
         }
-        Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &bridge::file_source(path), &dir, f, progress),
+        Raster::Heights { mut grid, crs, height_unit } => {
+            let crs = crs.unwrap_or_else(|| site.crs.clone());
+            let unit = site.height_unit(height_unit, &crs);
+            grid.z.iter_mut().for_each(|z| *z = (f64::from(*z) * unit.metres) as f32);
+            Ok(with_assumption(heights(site, &grid, &crs, &name, &bridge::file_source(path), &dir, f, progress)?, unit))
+        }
+    }
+}
+
+fn with_assumption(message: String, unit: HeightUnit) -> String {
+    match unit.assumption() {
+        Some(said) => format!("{message} {said}"),
+        None => message,
     }
 }
 
@@ -354,6 +374,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let t = bridge::target().ok_or("geen tekening actief")?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path, chosen)?;
+    let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let mut stride = 1u64;
@@ -361,7 +382,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut any_rgb, mut any_class, mut any_intensity) = (false, false, false);
     progress(format!("{} …", path.display()));
-    let pass = super::pointcloud::stream_file(path, None, 0.0, progress, &mut |s| {
+    let pass = super::pointcloud::stream_file(path, None, 0.0, height_unit.metres, progress, &mut |s| {
         seen += 1;
         if !seen.is_multiple_of(stride) {
             return true;
@@ -421,7 +442,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         thinned,
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    Ok(crate::import::with_note(summary, &placement, site))
+    Ok(with_assumption(crate::import::with_note(summary, &placement, site), height_unit))
 }
 
 fn halve<T>(v: &mut Vec<T>) {

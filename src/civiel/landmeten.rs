@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument
 
 use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Maaiveld, Out};
-use crate::gis::crs::XY;
+use crate::gis::crs::{HeightUnit, XY};
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
 use crate::nlcs::Element;
@@ -320,13 +320,20 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
     import_referenced(path, opt, codes, &Default::default())
 }
 
+fn height_unit(ctx: &Ctx) -> HeightUnit {
+    ctx.site.as_ref().map_or(HeightUnit::METRE, |site| site.height_unit(None, &site.crs))
+}
+
 pub fn import_referenced(
     path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>, reference: &super::heights::HeightReference,
 ) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let parsed = parse(&text, opt.format)?;
+    let mut parsed = parse(&text, opt.format)?;
+    let height_unit = height_unit(&ctx);
+    super::api::note_height_unit(&height_unit);
+    parsed.points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z *= height_unit.metres);
     let table = match &codes {
         Some(c) => Some(CodeTable::load(c.table.as_deref())?),
         None => None,
@@ -383,7 +390,9 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["punten"], &[])?;
     let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    let points = collect(&doc, &ctx, &sel);
+    let mut points = collect(&doc, &ctx, &sel);
+    let height_unit = height_unit(&ctx);
+    points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z /= height_unit.metres);
     if points.is_empty() {
         return Err(tr("geen punten (POINT) in de tekening of de selectie", "no points (POINT) in the drawing or the selection").into());
     }

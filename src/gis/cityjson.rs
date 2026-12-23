@@ -132,6 +132,7 @@ fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> R
         theme: theme_of(&class),
         year: pick(&year),
         height: height(own).or_else(|| parent.and_then(|p| height(&p["attributes"]))),
+        height_unit: None,
         id: ident,
         look,
         class,

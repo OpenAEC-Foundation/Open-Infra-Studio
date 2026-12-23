@@ -1199,8 +1199,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let crs = model.crs.clone().unwrap_or_else(|| site.crs.clone());
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
+    let height_unit = site.height_unit(None, &crs);
+    super::api::note_height_unit(&height_unit);
     let outside = model.seen - model.objects.len();
-    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
+    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * height_unit.metres * f]);
     let roofs = spec(&ctx, "OG", "BEBOUWING")?;
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let natural = style != BagStyle::Nlcs;
@@ -1222,7 +1224,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             ("objecttype", o.class.clone()),
             ("identificatie", o.id.clone()),
             ("bouwjaar", o.year.map(|y| y.to_string()).unwrap_or_default()),
-            ("hoogte_m", o.height.map(|h| format!("{h:.2}")).unwrap_or_default()),
+            ("hoogte_m", o.height.map(|h| format!("{:.2}", h * o.height_unit.unwrap_or(height_unit.metres))).unwrap_or_default()),
         ]);
         let mut props = serde_json::Map::new();
         props.insert("fysiek_voorkomen".into(), o.look.clone().into());

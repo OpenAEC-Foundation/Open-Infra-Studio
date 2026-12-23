@@ -256,15 +256,22 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
 }
 
 const HEIGHT_SOURCE: &str = "hoogtebron_melding";
+const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
 
 fn with_height_notes(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_SOURCE].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in ["hoogtereferentie_melding", HEIGHT_SOURCE, HEIGHT_UNIT].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
         }
     }
     message
+}
+
+pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {
+    if let Some(said) = unit.assumption() {
+        note(HEIGHT_UNIT, said);
+    }
 }
 
 pub fn note_height_source(said: &str) {

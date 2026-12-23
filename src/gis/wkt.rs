@@ -205,6 +205,12 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
     Some(terms)
 }
 
+pub fn height_unit(wkt: &str) -> Option<f64> {
+    let (_, vertical) = wkt.split_once("VERT")?;
+    let (_, unit) = vertical.rsplit_once("UNIT[")?;
+    unit.split([',', ']']).nth(1)?.trim().parse().ok().filter(|m: &f64| m.is_finite() && *m > 0.0)
+}
+
 pub struct Identity {
     pub name: Option<String>,
     pub code: Option<String>,
