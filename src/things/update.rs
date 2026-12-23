@@ -1450,7 +1450,7 @@ fn kb(bytes: usize) -> String {
 
 pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let started = Instant::now();
-    let tab = bridge::target().ok_or("geen tekening actief")?.tab_id;
+    let tab = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
     let look = LOOKED.lock().unwrap().remove(&tab).ok_or_else(|| tr("Kijk eerst wat er veranderd is: GIS_UPDATE.", "First look at what changed: GIS_UPDATE.").to_string())?;
     let here = Here::read()?;
     let read_ms = started.elapsed().as_millis() as u64;

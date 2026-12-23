@@ -67,7 +67,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, bool, usize),
     let scale: Vec<f64> = t["scale"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![1.0; 3]);
     let shift: Vec<f64> = t["translate"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![0.0; 3]);
     if scale.len() != 3 || shift.len() != 3 {
-        return Err("3D BAG: onbekende transformatie".into());
+        return Err(crate::lang::tr("3D BAG: onbekende transformatie", "3D BAG: unknown transformation").into());
     }
     let mut out = Vec::new();
     for f in doc["features"].as_array().into_iter().flatten() {
@@ -145,7 +145,7 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
         let (buildings, next, objects) = answer?;
         found += buildings.len();
         pages.insert(index, buildings);
-        progress(format!("3D BAG: {found} van ongeveer {} panden…", objects / 2));
+        progress(crate::lang::tr_format!("3D BAG: {found} van ongeveer {} panden…", "3D BAG: {found} of about {} buildings…", objects / 2));
         offered = offered.max(objects.div_ceil(OBJECTS_PER_PAGE)).max(index + 1 + usize::from(next));
         let room = match index {
             _ if found >= max => 0,

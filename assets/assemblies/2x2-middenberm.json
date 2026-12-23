@@ -1,6 +1,7 @@
 {
   "naam": "2x2-middenberm",
   "omschrijving": "Weg 2×2 met een middenberm van 4,00 m (verdiept), rijstroken 3,50 m en bermen 2,50 m",
+  "omschrijving_en": "Dual carriageway 2×2 with a central reserve of 4.00 m (depressed), lanes 3.50 m and shoulders 2.50 m",
   "bronnen": ["Alle maten zijn schattingen; toets ze aan CROW Handboek wegontwerp of de ROA"],
   "talud": 3, "ingraving": 2, "reikwijdte": 60, "verkanting": 4, "uitrol": 40,
   "beide": [
