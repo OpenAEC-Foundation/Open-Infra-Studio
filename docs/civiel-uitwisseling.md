@@ -459,6 +459,8 @@ reference beside it.
 
 The check also names every corridor, junction, roundabout, sewer, mass haul
 diagram, earthwork volume and sheet set that is out of date, with the reason.
+For a sewer it compares the ground at the manholes and above each pipe that
+lies on a terrain in the drawing over its whole length.
 These you draw again with their own command. What an earlier version drew has
 no record of its sources: the check compares it with the design profile where it
 can, and otherwise says that it was not recorded.
