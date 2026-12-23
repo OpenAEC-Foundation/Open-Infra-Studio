@@ -6,6 +6,7 @@ use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
+use crate::xmldoc;
 
 pub struct Reader;
 
@@ -22,7 +23,7 @@ struct Entry {
 }
 
 fn entry(xml: &str, name: &str) -> Option<Entry> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let doc = xmldoc::parse(xml, true).ok()?;
     let child = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.tag_name().name() == tag).and_then(|c| c.text()).map(|t| t.trim().to_owned()).unwrap_or_default();
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && child(*n, "Name") == name)?;
     let mut said: Vec<String> = layer.descendants()
@@ -121,7 +122,7 @@ impl Grids for Reader {
 }
 
 fn legend(xml: &str, name: &str, caps: &WmsCaps) -> Option<String> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let doc = xmldoc::parse(xml, true).ok()?;
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && n.children().any(|c| c.tag_name().name() == "Name" && c.text().map(str::trim) == Some(name)))?;
     let given = layer.children().filter(|c| c.tag_name().name() == "Style")
         .flat_map(|s| s.descendants().filter(|n| n.tag_name().name() == "LegendURL"))
