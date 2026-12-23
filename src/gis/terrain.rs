@@ -157,7 +157,7 @@ impl Source {
 
     pub fn ahn_recorded(site: &Site, model: Model) -> Result<Source, String> {
         if !crs::in_netherlands(site.lon, site.lat) {
-            return Err(tr("het midden van het project ligt buiten Nederland", "the centre of the project lies outside the Netherlands").into());
+            return Err(tr("het AHN wordt niet gebruikt als het midden van het project buiten Nederland ligt; met AUTO kiest het programma een bron die hier hoogtes heeft", "AHN is not used when the centre of the project lies outside the Netherlands; with AUTO the program chooses a source that has heights here").into());
         }
         Self::find_ahn(site, model).map_err(|(why, _)| why)
     }
