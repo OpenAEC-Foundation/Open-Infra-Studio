@@ -609,8 +609,7 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
-    let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
-    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
 }
 
 fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
@@ -623,6 +622,11 @@ impl Hoogtebron {
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
         Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+    }
+
+    pub(crate) fn with_surface(self) -> Result<Hoogtebron, String> {
+        let surface = Source::surface_for(&self.site, &self.src).map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
+        Ok(Hoogtebron { surface, ..self })
     }
 
     pub fn source(&self) -> &Source {
@@ -669,7 +673,12 @@ impl Hoogtebron {
         }
     }
 
-    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        let points: Vec<XY> = points.into_iter().filter_map(|p| self.in_src(p)).collect();
+        self.ground.load(points);
+    }
+
+    pub(crate) fn load_small_project(&mut self) {
         const SMALLEST_TILE: f64 = 500.0;
         const MOST_TILES: usize = 25;
         let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
@@ -683,16 +692,12 @@ impl Hoogtebron {
         if spots.len() > MOST_TILES {
             return;
         }
-        let load = &|heights: &mut crate::gis::terrain::Sampler| {
-            for [x, y] in &spots {
-                heights.height(*x, *y);
-            }
-        };
+        let spots = &spots;
         std::thread::scope(|threads| {
-            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
-                threads.spawn(move || load(surface));
+            if let Some(surface) = self.surface.as_mut() {
+                threads.spawn(move || surface.load(spots.iter().copied()));
             }
-            load(&mut self.ground);
+            self.ground.load(spots.iter().copied());
         });
     }
 
@@ -859,6 +864,12 @@ impl Maaiveld {
             Maaiveld::Tin(g) => g.sample(p).map(|(_, z)| z / f),
             Maaiveld::Bron(b) => b.height(p),
             Maaiveld::Puntenwolk(s) => s.height(p),
+        }
+    }
+
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        if let Maaiveld::Bron(b) = self {
+            b.load(points);
         }
     }
 
