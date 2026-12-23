@@ -60,6 +60,9 @@ def shape_meets(coordinates, b):
 def condition(where):
     if where == "1=1":
         return lambda attributes: True
+    if " AND " in where:
+        parts = [condition(part) for part in where.split(" AND ")]
+        return lambda attributes: all(part(attributes) for part in parts)
     if listed := re.fullmatch(r"(\w+) IN \((.*)\)", where):
         field, values = listed[1], json.loads("[" + listed[2].replace("'", '"') + "]")
         return lambda attributes: attributes.get(field) in values
