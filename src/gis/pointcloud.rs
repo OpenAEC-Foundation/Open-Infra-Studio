@@ -618,7 +618,8 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
-        let mut reader = open_las(path).map_err(|e| format!("{name}: {e}"))?;
+        let damaged = |e: String| crate::lang::tr_format!("{name}: het bestand is beschadigd of niet compleet ({e})", "{name}: the file is damaged or incomplete ({e})");
+        let mut reader = open_las(path).map_err(damaged)?;
         let total = reader.header().number_of_points();
         let index = copc_index(path).ok();
         let mut each = |s: Sample| {
@@ -635,10 +636,9 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
         if let Some(index) = &index {
             let area = bbox.map(|b| las::Bounds { min: las::Vector { x: b[0], y: b[1], z: -1.0e6 }, max: las::Vector { x: b[2], y: b[3], z: 1.0e6 } });
             let nodes = index.nodes(levels_for(index.spacing, spacing), area.as_ref());
-            read_nodes(index, &nodes, area.as_ref(), height_unit, cores::count(), || part_of_file(path), each).map_err(|e| format!("{name}: {e}"))?;
+            read_nodes(index, &nodes, area.as_ref(), height_unit, cores::count(), || part_of_file(path), each).map_err(damaged)?;
             return Ok(pass);
         }
-        let damaged = |e: String| crate::lang::tr_format!("{name}: het bestand is beschadigd of niet compleet ({e})", "{name}: the file is damaged or incomplete ({e})");
         match separate_block(&mut reader) {
             Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(damaged)?,
             None => {
