@@ -8,6 +8,7 @@ use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, XRecordEntr
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::follow::UpToDate;
 use super::journal::{self, Change, Named};
 use super::kinds::{Kind, Plan};
 use super::record::Record;
@@ -457,15 +458,12 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
     let drawing = project::file()?;
     let chosen = chosen_file(ch, &drawing)?;
-    let revised = if ch.revision {
-        let (revised, _) = new_revision()?;
-        super::follow::up_to_date().map_err(|e| format!("{}: {e}", tr("Niet uitgegeven", "Not issued")))?;
-        Some(revised)
-    } else {
-        None
-    };
+    let not_issued = |e: String| format!("{}: {e}", tr("Niet uitgegeven", "Not issued"));
+    let current = super::follow::up_to_date().map_err(not_issued)?;
+    let revised = ch.revision.then(|| revise(&current)).transpose().map_err(not_issued)?;
     project::save(&drawing)?;
     let mut doc = project::read(&drawing)?;
+    drop(current);
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
@@ -629,10 +627,29 @@ fn labels(n: usize) -> String {
     }
 }
 
+fn stale_now() -> Result<Stale, String> {
+    stale(&bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?)
+}
+
+fn revise(current: &UpToDate) -> Result<Json, String> {
+    let Stale { views, labels, .. } = stale_now()?;
+    if !views.is_empty() {
+        let locked = bridge::hand_locked(&labels)?.locked;
+        if !locked.is_empty() {
+            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&locked)));
+        }
+        let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
+        bridge::as_one_step(label, || {
+            current.with_the_fixed_views()?;
+            let updated = stale_now()?.labels;
+            if updated.is_empty() { Ok(()) } else { bridge::update_drawn_in_place(label, updated).map(|_| ()) }
+        })?;
+    }
+    Ok(json!({"views": views.len(), "labels": labels.len()}))
+}
+
 pub fn new_revision() -> Result<(Json, String), String> {
-    let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
-    let Stale { views, labels: updated, .. } = stale(&doc)?;
-    drop(doc);
+    let Stale { views, labels: updated, .. } = stale_now()?;
     if views.is_empty() {
         return Ok((json!({"views": 0, "labels": 0}), tr("Er staat geen weergave vast.", "No view is fixed.").into()));
     }
