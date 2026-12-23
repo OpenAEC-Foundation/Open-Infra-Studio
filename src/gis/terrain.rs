@@ -23,7 +23,6 @@ pub struct Source {
     short: String,
     label: String,
     attribution: String,
-    stands_in: Option<String>,
 }
 
 pub(super) fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
@@ -91,7 +90,7 @@ impl Source {
         let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
         let (datum, proven_model) = (ground.datum, ground.model);
         drop(ground);
-        Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution, stands_in: None })
+        Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
     fn holds_data(&self, site: &Site) -> Result<bool, String> {
@@ -118,15 +117,7 @@ impl Source {
                 tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
             ));
         };
-        let silent = |e: String| {
-            (
-                format!("{} ({e}). {}", tr("AHN is nu niet te bereiken", "AHN cannot be reached now"), tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place.")),
-                tr(
-                    " Probeer het later opnieuw, of laat AHN weg: dan kiest het programma een hoogtebron en zegt het welke.",
-                    " Try again later, or leave AHN out: then the program chooses a height source and says which one.",
-                ),
-            )
-        };
+        let silent = |e: String| (Self::silent("AHN", &e), "");
         let src = Source::open(&form, &layer, site, model).map_err(silent)?;
         match src.holds_data(site).map_err(silent)? {
             true => Ok(src),
@@ -143,51 +134,21 @@ impl Source {
     }
 
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
-        let src = Self::in_reserve(site, model)?;
-        src.say_stands_in();
-        Ok(src)
-    }
-
-    pub fn in_reserve(site: &Site, model: Model) -> Result<Source, String> {
         let candidates = Self::candidates(site, model)?;
-        let mut why = Vec::new();
-        let mut silent = Vec::new();
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
-            let opened = Source::open(form, layer, site, model).and_then(|src| if i == last { Ok((src, true)) } else { src.holds_data(site).map(|found| (src, found)) });
-            match opened {
-                Ok((mut src, true)) => {
-                    src.stands_in = src.instead_of(&silent);
-                    return Ok(src);
-                }
-                Ok((src, false)) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
-                Err(e) => {
-                    silent.push(format!("{} ({e})", heights::form_name(form)));
-                    why.push(e);
-                }
+            let silent = |e: String| Self::silent(&heights::form_name(form), &e);
+            let src = Source::open(form, layer, site, model).map_err(silent)?;
+            if i == last || src.holds_data(site).map_err(silent)? {
+                return Ok(src);
             }
         }
-        if why.is_empty() {
-            return Err(Self::none_here(site, model));
-        }
-        Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
+        Err(Self::none_here(site, model))
     }
 
-    pub fn say_stands_in(&self) {
-        if let Some(said) = &self.stands_in {
-            crate::civiel::api::note_height_source(said);
-        }
-    }
-
-    fn instead_of(&self, silent: &[String]) -> Option<String> {
-        (!silent.is_empty()).then(|| format!(
-            "{} {}. {} {}{}.",
-            tr("Let op: niet te bereiken:", "Note: cannot be reached:"),
-            silent.join("; "),
-            tr("De hoogtes komen nu van", "The heights now come from"),
-            self.label,
-            if self.fine() { "" } else { tr(", die meters kan afwijken", ", which can be metres off") }
-        ))
+    fn silent(source: &str, why: &str) -> String {
+        format!("{source} {} ({why}). {}", tr("is nu niet te bereiken", "cannot be reached now"),
+            tr("Er is geen andere hoogtebron voor in de plaats genomen. Probeer het later opnieuw.", "No other height source was used in its place. Try again later."))
     }
 
     fn none_here(site: &Site, model: Model) -> String {
