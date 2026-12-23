@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::lang::tr;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
-use crate::things::record::{self, Read, Record};
+use crate::things::record::{self, Read};
 use crate::things::views::quantity::{rules, Rule};
 use crate::things::views::{fixed, Looks};
 use crate::{identity, library::infra::host, nlcs};
@@ -636,12 +636,12 @@ struct Things {
 }
 
 fn known_record(e: &EntityType, kinds: &Kinds) -> bool {
-    e.common().extended_data.get_record(record::APP).is_some_and(|r| matches!(Record::decode(r), Read::Thing(r) if kinds.get(&r.kind).is_some()))
+    matches!(record::of(e), Some(Read::Thing(r)) if kinds.get(&r.kind).is_some())
 }
 
 fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<Handle>>) -> Things {
     let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
-    let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && e.common().extended_data.get_record(record::APP).is_some()).collect();
+    let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && record::carried_by(e)).collect();
     if recorded.is_empty() {
         return Things { rows: Vec::new(), past_edge: 0, drawn };
     }

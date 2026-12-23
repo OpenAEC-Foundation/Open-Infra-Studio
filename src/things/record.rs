@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::lang::tr;
 
-pub use node::{carried_by, is_store, of, take_from, Node, APP};
+pub use node::{carried_by, is_store, of, take_from, Node, APP, STORES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

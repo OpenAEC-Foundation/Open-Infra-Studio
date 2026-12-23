@@ -44,6 +44,7 @@ use crate::gis::terrain::{Model, NoSource, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::record;
 
 #[derive(Clone, Debug)]
 pub struct CivielOptions {
@@ -247,9 +248,11 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
     }
     if bridge::view().is_none() {
         for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
-            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
-                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
-                    bridge::adopt(&mut out, e);
+            for store in record::STORES {
+                for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": store, "bounds": area}))? {
+                    if record::carried_by(&e) && [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                        bridge::adopt(&mut out, e);
+                    }
                 }
             }
         }

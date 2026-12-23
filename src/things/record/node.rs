@@ -107,8 +107,10 @@ pub fn carried_by(e: &EntityType) -> bool {
     e.common().extended_data.get_record(packed::APP).is_some() || data(e).is_some_and(|text| text.contains(KIND))
 }
 
+pub const STORES: [&str; 2] = [APP, packed::APP];
+
 pub fn is_store(application: &str) -> bool {
-    application == APP || application == packed::APP
+    STORES.contains(&application)
 }
 
 pub fn of(e: &EntityType) -> Option<Read> {
