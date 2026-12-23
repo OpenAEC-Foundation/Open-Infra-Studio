@@ -83,6 +83,25 @@ fn is_ahn(form: &crate::sources::form::Form) -> bool {
     form.id.starts_with("ahn")
 }
 
+pub struct Candidate {
+    form: crate::sources::form::Form,
+    layer: String,
+}
+
+impl Candidate {
+    pub fn id(&self) -> &str {
+        &self.form.id
+    }
+
+    pub fn is_ahn(&self) -> bool {
+        is_ahn(&self.form)
+    }
+
+    pub fn open(&self, site: &Site, model: Model) -> Result<Source, NoSource> {
+        Source::open(&self.form, &self.layer, site, model).map_err(|e| NoSource::NotRead(Source::silent(&heights::form_name(&self.form), &e)))
+    }
+}
+
 impl Source {
     fn open(form: &crate::sources::form::Form, layer: &str, site: &Site, model: Model) -> Result<Source, String> {
         let shared = opened(form, layer)?;
@@ -111,7 +130,11 @@ impl Source {
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
-    fn holds_data(&self, site: &Site) -> Result<bool, String> {
+    pub fn not_answering(&self, why: &str) -> String {
+        Self::silent(&self.label, why)
+    }
+
+    pub fn holds_data(&self, site: &Site) -> Result<bool, String> {
         let b = self.bbox(site)?;
         let key = (format!("{}#{}", self.reference(), self.crs), b.map(|v| v.round() as i64));
         if let Some(known) = probed().lock().unwrap().get(&key) {
@@ -136,6 +159,12 @@ impl Source {
         Ok(candidates)
     }
 
+    pub fn for_existing(site: &Site, model: Model) -> Result<Vec<Candidate>, String> {
+        let own = Self::own_choice(site, model)?;
+        let others: Vec<_> = Self::candidates(site, model)?.into_iter().filter(|(form, layer)| !own.iter().any(|(f, l)| f.id == form.id && l == layer)).collect();
+        Ok(own.into_iter().chain(others).map(|(form, layer)| Candidate { form, layer }).collect())
+    }
+
     fn find_ahn(site: &Site, model: Model) -> Result<Source, (String, &'static str)> {
         let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| is_ahn(form)) else {
             return Err((
@@ -156,9 +185,6 @@ impl Source {
     }
 
     pub fn ahn_recorded(site: &Site, model: Model) -> Result<Source, String> {
-        if !crs::in_netherlands(site.lon, site.lat) {
-            return Err(tr("het AHN wordt niet gebruikt als het midden van het project buiten Nederland ligt; met AUTO kiest het programma een bron die hier hoogtes heeft", "AHN is not used when the centre of the project lies outside the Netherlands; with AUTO the program chooses a source that has heights here").into());
-        }
         Self::find_ahn(site, model).map_err(|(why, _)| why)
     }
 
@@ -234,8 +260,8 @@ impl Source {
     }
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
-        let candidates = if ground.reference().starts_with("ahn") { Self::candidates(site, Model::Surface) } else { Self::own_choice(site, Model::Surface) }.ok()?;
-        candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site).unwrap_or(false))
+        ground.datum?;
+        Self::candidates(site, Model::Surface).ok()?.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site).unwrap_or(false))
     }
 
     pub fn bbox(&self, site: &Site) -> Result<[f64; 4], String> {
@@ -249,6 +275,14 @@ impl Source {
 
     pub fn reference(&self) -> String {
         self.ground.lock().unwrap().reference()
+    }
+
+    pub fn id(&self) -> String {
+        self.ground.lock().unwrap().form().id.clone()
+    }
+
+    pub fn is_ahn(&self) -> bool {
+        is_ahn(self.ground.lock().unwrap().form())
     }
 
     pub fn label(&self) -> String {

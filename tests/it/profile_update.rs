@@ -161,6 +161,7 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
                 gemaakt: vec![format!("{:X}", u64::from(old))],
                 snijlijnen: None,
                 tekenwijze: None,
+                maaiveld_bron: None,
             }
         })
         .collect();
