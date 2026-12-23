@@ -628,8 +628,12 @@ impl Strook {
         self.bron.attribution()
     }
 
+    pub fn unread(&self) -> Option<String> {
+        self.err.clone()
+    }
+
     pub fn error(&self) -> Option<String> {
-        self.err.clone().or_else(|| (self.points == 0).then(|| trf!("geen {} van {} langs de as", "no {} of {} along the alignment", self.g.klassen.points(self.filtered), self.bron.label())))
+        self.unread().or_else(|| (self.points == 0).then(|| trf!("geen {} van {} langs de as", "no {} of {} along the alignment", self.g.klassen.points(self.filtered), self.bron.label())))
     }
 }
 

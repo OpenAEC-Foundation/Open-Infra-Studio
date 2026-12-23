@@ -56,6 +56,7 @@ impl Tiles {
             return Ok(t.clone());
         }
         let tile = match server.get(&url_of(&self.template, z, x, y, self.scheme)) {
+            Ok(f) if f.body.is_empty() => None,
             Ok(f) => {
                 let image = image::load_from_memory(&f.body).map_err(|e| Fault::Failed(format!("{} · {e}", tr("geen leesbare hoogtetegel", "no readable height tile"))))?;
                 if image.width() as usize != TILE || image.height() as usize != TILE {
