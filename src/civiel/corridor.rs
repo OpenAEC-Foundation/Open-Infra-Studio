@@ -1302,7 +1302,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         [xy[0], xy[1], z * f]
     };
     let mut out = Out::default();
-    let data = record(&[("corridor", corridor.clone()), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone()), ground.recorded()]);
+    let [ground_source, ground_place] = ground.recorded();
+    let data = record(&[("corridor", corridor.clone()), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone()), ground_source, ground_place]);
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut meshes: BTreeMap<NlcsId, MeshBuilder> = BTreeMap::new();
     let mut datum_mesh = MeshBuilder::default();
