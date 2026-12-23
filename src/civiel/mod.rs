@@ -420,6 +420,7 @@ pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
     surface: Option<crate::gis::terrain::Sampler>,
+    to_source: Option<crs::Transformer>,
     site: Site,
     f: f64,
 }
@@ -601,7 +602,11 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
     let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
-    Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface, site, f: ctx.f })
+}
+
+fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
+    (site.crs != src.crs).then(|| crs::Transformer::new(&site.crs, &src.crs)).transpose()
 }
 
 impl Hoogtebron {
@@ -609,7 +614,7 @@ impl Hoogtebron {
         let site = height_site(ctx)?;
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
-        Ok(Hoogtebron { src, ground, surface: None, site, f: ctx.f })
+        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
     }
 
     pub fn source(&self) -> &Source {
@@ -640,7 +645,7 @@ impl Hoogtebron {
 
     fn in_src(&self, p: XY) -> Option<XY> {
         let q = self.site.from_drawing(p, self.f);
-        if self.site.crs == self.src.crs { Some(q) } else { crs::transform(&self.site.crs, &self.src.crs, q).ok() }
+        self.to_source.as_ref().map_or(Some(q), |to| to.apply(q).ok())
     }
 
     pub fn height(&mut self, p: XY) -> Option<f64> {
