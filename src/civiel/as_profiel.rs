@@ -510,11 +510,7 @@ impl Alignment {
             let arc_sweep = delta.abs() - 2.0 * tau;
             if arc_sweep < -1e-9 {
                 let (turn, deflection) = ((2.0 * tau).to_degrees(), delta.abs().to_degrees());
-                return Err(if nl() {
-                    format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°")
-                } else {
-                    format!("curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) turn {turn:.1}° together, more than the deflection of {deflection:.1}°")
-                });
+                return Err(crate::lang::tr_format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°", "curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) together turn {turn:.1}°, more than the deflection angle of {deflection:.1}°"));
             }
             let t = if ls > 0.0 {
                 let e = clothoid_local(0.0, 1.0 / (r * ls), ls);
@@ -1795,7 +1791,7 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     if out.is_empty() {
         return Err(tr("de verschuivingen vallen binnen de kleinste boogstraal", "the offsets fall inside the smallest curve radius").into());
     }
-    let handles = out.write_handles("As verschuiven")?;
+    let handles = out.write_handles(tr("As verschuiven", "Offset alignment"))?;
     let n = handles.len();
     super::api::note("lijnen", handles.iter().take(made.len()).map(|h| super::api::handle_text(*h)).collect::<Vec<_>>());
     Ok(tr_format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", "{}: {} offset line(s) ({}) — {n} elements on {}.", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, made.len(), made.join(", "), spec.name))
@@ -1977,7 +1973,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         Ok(earlier)
     };
     let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
-        let handles = out.write_handles("Ontwerpprofiel")?;
+        let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
         if let Some(h) = handles.first() {
             crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
         }

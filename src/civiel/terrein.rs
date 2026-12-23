@@ -788,7 +788,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     if count == 0 {
         return Err(tr_format!("geen hoogtelijnen met interval {interval} m (hoogteverschil {:.2} m)", "no contours at an interval of {interval} m (height difference {:.2} m)", hi - lo));
     }
-    let written = out.write("Hoogtelijnen terrein")?;
+    let written = out.write(tr("Hoogtelijnen terrein", "Terrain contours"))?;
     Ok(tr_format!("{count} hoogtelijnen van het terrein ({} driehoeken){said}, {} tot {} m om de {} m — {written} elementen.", "{count} contours of the terrain ({} triangles){said}, {} to {} m every {} m — {written} elements.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
@@ -1102,16 +1102,7 @@ fn tin_bbox(t: &Tin) -> [f64; 4] {
 }
 
 pub fn m3(v: f64) -> String {
-    let s = format!("{:.0}", v);
-    let digits: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(*c);
-    }
-    out
+    crate::lang::grouped(v, 0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1200,7 +1191,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         }
         out.put(&text_l, [t]);
     }
-    let handles = out.write_handles("Grondverzet")?;
+    let handles = out.write_handles(tr("Grondverzet", "Earthwork"))?;
     afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)?;
     let n = handles.len();
     super::api::note("afgraven_m3", w.cut);
@@ -1541,7 +1532,7 @@ mod tests {
         let w = earthwork([0.0, 0.0, 40.0, 40.0], 0.5, 1.0, |p| t.height(p), |_| Some(2.0));
         assert!((w.cut - 800.0).abs() < 1.0 && (w.fill - 800.0).abs() < 1.0, "{w:?}");
         assert!((w.cut_area - 800.0).abs() < 1.0);
-        assert_eq!(m3(1234567.4), "1.234.567");
+        assert_eq!(m3(1234567.4), tr("1.234.567", "1,234,567"));
     }
 
     #[test]
