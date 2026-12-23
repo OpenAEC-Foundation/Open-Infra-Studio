@@ -1385,7 +1385,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let name = if al.name.is_empty() { tr("as", "alignment").to_string() } else { al.name.clone() };
     let title = tr_format!("Lengteprofiel {name}", "Long section {name}");
     let frame_data = record(&[
-        ("lengteprofiel", title.clone()),
+        ("lengteprofiel", format!("Lengteprofiel {name}")),
         ("as", al.name.clone()),
         ("as_handle", super::api::handle_text(axis_h)),
         ("x_nul", format!("{:.6}", gx(0.0))),
@@ -1927,7 +1927,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
     let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let mut pairs = vec![("ontwerpprofiel", tr_format!("Ontwerpprofiel {as_name}", "Design profile {as_name}")), ("as", as_name.clone())];
+    let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
     let data = record(&pairs);
