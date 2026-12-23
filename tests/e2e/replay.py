@@ -63,6 +63,8 @@ def condition(where):
     if " AND " in where:
         parts = [condition(part) for part in where.split(" AND ")]
         return lambda attributes: all(part(attributes) for part in parts)
+    if where.endswith(" IS NULL"):
+        return lambda attributes: attributes.get(where.removesuffix(" IS NULL")) is None
     if listed := re.fullmatch(r"(\w+) IN \((.*)\)", where):
         field, values = listed[1], json.loads("[" + listed[2].replace("'", '"') + "]")
         return lambda attributes: attributes.get(field) in values
