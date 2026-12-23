@@ -1448,6 +1448,8 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             setup.frozen = false;
             setup.views.iter_mut().for_each(|v| v.frozen = false);
         }
+        let arrived = std::mem::take(&mut t.arrived);
+        t.changed.extend(arrived.into_iter().filter(|h| !t.deleted.contains(h)));
         let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
         let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
         let ordinary = !(changed.is_empty() && deleted.is_empty() && t.lost.is_empty() && !t.everything && !t.terrain_changed);
