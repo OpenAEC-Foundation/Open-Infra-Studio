@@ -1230,6 +1230,13 @@ pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<sup
                 }
             }
         }
+        if why.is_empty() {
+            let mut now = g.net.clone();
+            now.sample_ground(&mut |p| ground.sample(ctx.to_drawing(ctx.coordinates(p))).map(|(_, z)| z / ctx.f), super::settings().step.max(0.5));
+            if (0..now.leidingen.len()).any(|i| !now.leidingen[i].grond_onvolledig && now.leidingen[i].drawn.as_ref().is_some_and(|d| d.cover.is_some() && !d.on_same_ground)) {
+                why.push(tr("maaiveld boven een leiding gewijzigd", "ground above a pipe changed").into());
+            }
+        }
         out.push((g.net.naam, why));
     }
     out
