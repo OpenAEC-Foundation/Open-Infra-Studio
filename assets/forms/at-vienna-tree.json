@@ -1,0 +1,201 @@
+{
+  "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-middle",
+    "checked": "2026-12-22T11:29:37.353949696+01:00",
+    "digest": "6287fa0a5ad8d642",
+    "expect": {
+      "values": [
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "409743",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "409743",
+          "property": "trunk_circumference",
+          "tolerance": 0
+        },
+        {
+          "equals": "1814.3 339532.44",
+          "id": "409743",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "Morus alba (Weißer Maulbeerbaum)",
+          "id": "232694",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 1.06,
+          "id": "232694",
+          "property": "trunk_circumference",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "Crataegus laevigata (Weißdorn)",
+          "id": "388258",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.54,
+          "id": "388258",
+          "property": "trunk_circumference",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "48 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        1714,
+        339432,
+        1914,
+        339632
+      ],
+      "crs": "EPSG:31256"
+    }
+  },
+  "coverage": {
+    "box": [
+      16.18,
+      48.11,
+      16.58,
+      48.33
+    ]
+  },
+  "countries": ["AT"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "at-vienna-tree",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "GATTUNG_ART",
+          "op": "!=",
+          "value": "Jungbaum wird gepflanzt"
+        }
+      ],
+      "name": "ogdwien:BAUMKATOGD"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field BAUM_ID",
+        "says": "BAUM_ID"
+      },
+      "kind": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/c91a4635-8b7d-43fe-9b27-d95dec8392a7",
+        "says": "Neben Bäumen in Straßenzügen umfasst der Baumkataster auch Bäume in Parks und waldähnlichen Flächen in Wien"
+      },
+      "properties.species": {
+        "at": "field GATTUNG_ART",
+        "says": "GATTUNG_ART"
+      },
+      "properties.species.missing": {
+        "at": "field GATTUNG_ART",
+        "says": "nicht bekannt"
+      },
+      "properties.trunk_circumference": {
+        "at": "field STAMMUMFANG_TXT",
+        "says": "STAMMUMFANG_TXT"
+      },
+      "properties.trunk_circumference.missing": {
+        "at": "field STAMMUMFANG_TXT",
+        "says": "nicht bekannt"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "field STAMMUMFANG_TXT",
+        "says": "cm"
+      },
+      "status": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/c91a4635-8b7d-43fe-9b27-d95dec8392a7",
+        "says": "Neben Bäumen in Straßenzügen umfasst der Baumkataster auch Bäume in Parks und waldähnlichen Flächen in Wien"
+      }
+    },
+    "identifier": [
+      "BAUM_ID"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "properties": {
+      "species": {
+        "from": "GATTUNG_ART",
+        "missing": [
+          "nicht bekannt",
+          "unbekannt",
+          "Baumgruppe"
+        ]
+      },
+      "trunk_circumference": {
+        "from": "STAMMUMFANG_TXT",
+        "missing": [
+          "nicht bekannt"
+        ],
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "name": {
+    "de": "Baumkataster Wien",
+    "en": "Trees (Vienna)"
+  },
+  "provider": "Stadt Wien",
+  "request_crs": "EPSG:31256",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/c91a4635-8b7d-43fe-9b27-d95dec8392a7",
+        "says": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.gv.at/api/hub/search/datasets/c91a4635-8b7d-43fe-9b27-d95dec8392a7",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.wien.gv.at/daten/geo"
+}

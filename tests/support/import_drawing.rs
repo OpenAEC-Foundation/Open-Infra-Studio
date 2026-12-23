@@ -57,6 +57,7 @@ impl PluginRequestSender for Drawing {
                 None => PluginResponse::Error("geen gedeelde weergave".into()),
             },
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+            PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
             PluginRequest::DocumentSnapshot if self.tables.lock().unwrap().is_some() => {
                 PluginResponse::Document(Box::new(self.tables.lock().unwrap().as_ref().unwrap().1.clone().into()))
             }
@@ -158,7 +159,7 @@ impl PluginRequestSender for Drawing {
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(None),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
-            PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+            PluginRequest::SetDirty => PluginResponse::Ok,
             PluginRequest::GetSelection => PluginResponse::Selection(Vec::new()),
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } if line == "ZOOMEXTENTS" => {
                 PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))

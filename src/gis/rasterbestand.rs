@@ -4,18 +4,20 @@ use std::path::{Path, PathBuf};
 use image::{Rgba, RgbaImage};
 
 use super::terrain::{self, Grid};
-use super::crs::XY;
+use super::crs::{HeightUnit, XY};
 use super::raster::PlacedImage;
 use super::site::Site;
+use super::units::{self, Stated};
 use crate::bridge;
 use crate::emit;
+use crate::lang::DecimalMark;
 use crate::nlcs::{self, Element};
 
 pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "las", "laz", "e57", "ply", "pts", "xyz"];
 
 pub enum Raster {
     Image { img: RgbaImage, bbox: [f64; 4], crs: Option<String> },
-    Heights { grid: Grid, crs: Option<String> },
+    Heights { grid: Grid, crs: Option<String>, height_unit: Option<Stated> },
 }
 
 fn geokey_epsg(keys: &[u64]) -> Option<String> {
@@ -36,18 +38,19 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     found
 }
 
-pub fn height_unit_in_metres(keys: &[u64]) -> f64 {
+pub fn stated_height_unit(keys: &[u64]) -> Option<Stated> {
     const VERTICAL_SYSTEM: u64 = 4096;
     const VERTICAL_UNITS: u64 = 4099;
-    const INTERNATIONAL_FOOT: f64 = 0.3048;
-    const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
-    let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]);
-    match stated(VERTICAL_UNITS) {
-        Some(9001) => 1.0,
-        Some(9002) => INTERNATIONAL_FOOT,
-        Some(9003) => US_SURVEY_FOOT,
-        _ => stated(VERTICAL_SYSTEM).map_or(1.0, |code| super::crs::height_unit_in_metres(&format!("EPSG:{code}"))),
-    }
+    const UNDEFINED: [u64; 2] = [0, 32767];
+    let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]).filter(|code| !UNDEFINED.contains(code)).map(|code| format!("EPSG:{code}"));
+    units::known_first(stated(VERTICAL_UNITS).and_then(|unit| units::stated(&unit)), || {
+        super::crs::stated_height_unit(&stated(VERTICAL_SYSTEM)?).map(Stated::Metres)
+    })
+}
+
+fn gdal_band_unit(metadata: &str) -> Option<Stated> {
+    let (_, unit) = metadata.split_once("role=\"unittype\">")?;
+    units::stated(unit.split('<').next()?)
 }
 
 pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
@@ -62,19 +65,19 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
     let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
-    let height_unit = keys.as_deref().map_or(1.0, height_unit_in_metres);
+    let height_unit = units::known_first(keys.as_deref().and_then(stated_height_unit), || gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let (x0, y1, sx, sy) = match (scale, tie, transform) {
         (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
         (_, _, Some(m)) if m.len() >= 8 => (m[3], m[7], m[0], -m[5]),
-        _ => return Err("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt".into()),
+        _ => return Err(crate::lang::tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps").into()),
     };
     let color = dec.colortype().map_err(err)?;
     let bbox = [x0, y1 - h as f64 * sy, x0 + w as f64 * sx, y1];
     let data = dec.read_image().map_err(err)?;
     let heights = |v: Vec<f64>| -> Raster {
-        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { (v * height_unit) as f32 }).collect();
-        Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone() }
+        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
+        Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit }
     };
     Ok(match (color, data) {
         (ColorType::Gray(_), DecodingResult::F32(v)) => heights(v.into_iter().map(f64::from).collect()),
@@ -101,7 +104,7 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
             }
             Raster::Image { img, bbox, crs }
         }
-        (c, _) => return Err(format!("GeoTIFF met {c:?}-pixels wordt nog niet ondersteund")),
+        (c, _) => return Err(crate::lang::tr_format!("GeoTIFF met {c:?}-pixels wordt nog niet ondersteund", "GeoTIFF with {c:?} pixels is not supported yet")),
     })
 }
 
@@ -118,42 +121,42 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
             _ => break,
         }
     }
-    let get = |k: &str| head.get(k).copied().ok_or_else(|| format!("ASC: '{k}' ontbreekt"));
+    let get = |k: &str| head.get(k).copied().ok_or_else(|| crate::lang::tr_format!("ASC: '{k}' ontbreekt", "ASC: '{k}' is missing"));
     let dimension = |key: &str| -> Result<usize, String> {
         let value = get(key)?;
         if !value.is_finite() || value <= 0.0 || value.fract() != 0.0 || value >= usize::MAX as f64 {
-            return Err(format!("ASC: '{key}' moet een positief geheel getal zijn"));
+            return Err(crate::lang::tr_format!("ASC: '{key}' moet een positief geheel getal zijn", "ASC: '{key}' must be a positive whole number"));
         }
         Ok(value as usize)
     };
     let (w, h, cell) = (dimension("ncols")?, dimension("nrows")?, get("cellsize")?);
-    let count = w.checked_mul(h).filter(|n| *n <= isize::MAX as usize / std::mem::size_of::<f32>()).ok_or("ASC: rasterafmetingen zijn te groot")?;
+    let count = w.checked_mul(h).filter(|n| *n <= isize::MAX as usize / std::mem::size_of::<f32>()).ok_or(crate::lang::tr("ASC: rasterafmetingen zijn te groot", "ASC: the grid is too large"))?;
     if !cell.is_finite() || cell <= 0.0 {
-        return Err("ASC: cellsize moet positief en eindig zijn".into());
+        return Err(crate::lang::tr("ASC: cellsize moet positief en eindig zijn", "ASC: cellsize must be positive and finite").into());
     }
-    let x0 = head.get("xllcorner").copied().or_else(|| head.get("xllcenter").map(|c| c - cell / 2.0)).ok_or("ASC: xllcorner ontbreekt")?;
-    let y0 = head.get("yllcorner").copied().or_else(|| head.get("yllcenter").map(|c| c - cell / 2.0)).ok_or("ASC: yllcorner ontbreekt")?;
+    let x0 = head.get("xllcorner").copied().or_else(|| head.get("xllcenter").map(|c| c - cell / 2.0)).ok_or(crate::lang::tr("ASC: xllcorner ontbreekt", "ASC: xllcorner is missing"))?;
+    let y0 = head.get("yllcorner").copied().or_else(|| head.get("yllcenter").map(|c| c - cell / 2.0)).ok_or(crate::lang::tr("ASC: yllcorner ontbreekt", "ASC: yllcorner is missing"))?;
     let y1 = y0 + h as f64 * cell;
     if ![x0, y0, x0 + w as f64 * cell, y1].iter().all(|v| v.is_finite()) {
-        return Err("ASC: niet-eindige rasterbegrenzing".into());
+        return Err(crate::lang::tr("ASC: niet-eindige rasterbegrenzing", "ASC: the grid bounds are not finite").into());
     }
     let nodata = head.get("nodata_value").copied();
     let mut z = Vec::new();
     for (i, token) in lines.flat_map(|l| l.split_whitespace()).enumerate() {
         if i >= count {
-            return Err(format!("ASC: meer dan {count} rasterwaarden"));
+            return Err(crate::lang::tr_format!("ASC: meer dan {count} rasterwaarden", "ASC: more than {count} grid values"));
         }
-        let value = token.parse::<f64>().map_err(|_| format!("ASC: ongeldige rasterwaarde {}: '{token}'", i + 1))?;
+        let value = token.parse::<f64>().map_err(|_| crate::lang::tr_format!("ASC: ongeldige rasterwaarde {}: '{token}'", "ASC: invalid grid value {}: '{token}'", i + 1))?;
         if nodata.is_some_and(|n| n == value || (n.is_nan() && value.is_nan())) {
             z.push(f32::NAN);
         } else if !value.is_finite() || !(value as f32).is_finite() {
-            return Err(format!("ASC: rasterwaarde {} is niet eindig of te groot", i + 1));
+            return Err(crate::lang::tr_format!("ASC: rasterwaarde {} is niet eindig of te groot", "ASC: grid value {} is not finite or too large", i + 1));
         } else {
             z.push(value as f32);
         }
     }
     if z.len() != count {
-        return Err(format!("ASC: {} waarden, {count} verwacht", z.len()));
+        return Err(crate::lang::tr_format!("ASC: {} waarden, {count} verwacht", "ASC: {} values, {count} expected", z.len()));
     }
     Ok(Grid { x0, y1, cell, w, h, z })
 }
@@ -190,7 +193,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             match read_geotiff(&bytes) {
                 Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
-                Ok(Raster::Heights { grid, crs }) => Ok(Raster::Heights { grid, crs: crs_of(crs)? }),
+                Ok(Raster::Heights { grid, crs, height_unit }) => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
                 Err(e) => {
                     let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
                     let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;
@@ -200,21 +203,21 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
         }
         "asc" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)? })
+            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)?, height_unit: super::files::prj_height_unit(path) })
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
-            let bbox = world_file(path, img.width(), img.height()).ok_or("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden")?;
+            let bbox = world_file(path, img.width(), img.height()).ok_or(crate::lang::tr("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden", "no world file (.jgw/.pgw/.wld) next to the image: it cannot be placed without one"))?;
             Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
         }
-        _ => Err(format!("{ext}: geen rasterformaat")),
+        _ => Err(crate::lang::tr_format!("{ext}: geen rasterformaat", "{ext}: not a raster format")),
     }
 }
 
 fn image_from_tiff(bytes: &[u8]) -> Result<RgbaImage, String> {
     match read_geotiff(bytes) {
         Ok(Raster::Image { img, .. }) => Ok(img),
-        _ => Err("TIFF onleesbaar".into()),
+        _ => Err(crate::lang::tr("TIFF onleesbaar", "TIFF cannot be read").into()),
     }
 }
 
@@ -241,10 +244,10 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
     if super::pointcloud::is_point_file(path) {
         return point_cloud(site, path, chosen, progress);
     }
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
-    progress(format!("{} lezen…", path.display()));
+    progress(crate::lang::tr_format!("{} lezen…", "Reading {}…", path.display()));
     let raster = read(path, chosen)?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -255,18 +258,31 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let (img, bbox) = to_site(&placement, site, img, bbox, &crs)?;
             let file = dir.join(format!("{name}.png"));
             let file = super::raster::save(&img, &file, false)?;
-            let placed = PlacedImage { path: file.clone(), bbox, px: [img.width(), img.height()] };
+            let placed = PlacedImage::of(&img, file.clone(), bbox);
             let group = bridge::file_source(path);
             let layer = bridge::gis_layer("GIS", &name);
             let label = format!("Raster {name}");
-            let n = bridge::with_import_undo(&label, || {
+            let refreshed = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                Ok(bridge::add_imported_entities(&label, &group, emit::images(site, &[placed], &layer, f, 0))?.len())
+                bridge::refresh_import(&label, &group, emit::images(site, &[placed], &layer, f, 0), &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
             })?;
-            let summary = format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", img.width(), img.height());
-            Ok(crate::import::with_note(summary, &placement, site))
+            let n = refreshed.in_drawing();
+            let summary = crate::lang::tr_format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", "{name}: {}×{} px placed ({crs}) — {n} entity on {layer}.", img.width(), img.height());
+            Ok(crate::import::with_note(refreshed.tell(summary), &placement, site))
         }
-        Raster::Heights { grid, crs } => heights(site, &grid, &crs.unwrap_or_else(|| site.crs.clone()), &name, &bridge::file_source(path), &dir, f, progress),
+        Raster::Heights { mut grid, crs, height_unit } => {
+            let crs = crs.unwrap_or_else(|| site.crs.clone());
+            let unit = site.height_unit(height_unit, &crs);
+            grid.z.iter_mut().for_each(|z| *z = (f64::from(*z) * unit.metres) as f32);
+            Ok(with_assumption(heights(site, &grid, &crs, &name, &bridge::file_source(path), &dir, f, progress)?, &unit))
+        }
+    }
+}
+
+fn with_assumption(message: String, unit: &HeightUnit) -> String {
+    match unit.assumption() {
+        Some(said) => format!("{message} {said}"),
+        None => message,
     }
 }
 
@@ -281,8 +297,8 @@ fn to_site(placement: &super::crs::Placement, site: &Site, img: RgbaImage, bbox:
 }
 
 fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
-    let (lo, hi) = grid.range().ok_or("het hoogtemodel heeft geen waarden")?;
-    progress("Reliëf en hoogtelijnen…".into());
+    let (lo, hi) = grid.range().ok_or(crate::lang::tr("het hoogtemodel heeft geen waarden", "the elevation model has no values"))?;
+    progress(crate::lang::tr("Reliëf en hoogtelijnen…", "Relief and contours…").into());
     let cell = grid.cell * super::crs::metres_per_unit(crs).unwrap_or(1.0);
     let shade = hillshade(grid, cell);
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
@@ -291,13 +307,13 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let file = dir.join(format!("{name}_relief.png"));
     let file = super::raster::save(&shade, &file, false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
-    let mut ents = emit::images(site, &[PlacedImage { path: file, bbox: sbbox, px: [shade.width(), shade.height()] }], &relief_layer, f, 0);
+    let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
     let levels = terrain::levels((lo, hi), interval);
     let lines = terrain::contours(grid, &levels, 4.0 * grid.cell);
     let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
     let opt = crate::basisdata::NlcsOptions::default();
-    let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or("NLCS OG-HOOGTELIJN ontbreekt")?, opt.status, &opt.discipline, Element::G);
+    let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or(crate::lang::tr("NLCS OG-HOOGTELIJN ontbreekt", "NLCS OG-HOOGTELIJN is missing"))?, opt.status, &opt.discipline, Element::G);
     let k = opt.scale / 1000.0 * f;
     let mut count = 0;
     for (level, polys) in &lines {
@@ -315,22 +331,23 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
             }
         }
     }
-    let label = format!("Hoogtemodel {name}");
-    let n = bridge::with_import_undo(&label, || {
+    let label = crate::lang::tr_format!("Hoogtemodel {name}", "Elevation model {name}");
+    let refreshed = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        Ok(bridge::add_imported_entities(&label, &group, ents)?.len())
+        bridge::refresh_import(&label, group, ents, &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
     })?;
-    let summary = format!(
-        "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).",
+    let n = refreshed.in_drawing();
+    let summary = crate::lang::tr_format!(
+        "{name}: hoogtemodel {}×{} cellen van {} m, {} tot {} m — reliëf en {count} hoogtelijnen om de {} m ({n} elementen).", "{name}: elevation model {}×{} cells of {} m, {} to {} m — relief and {count} contours every {} m ({n} entities).",
         grid.w,
         grid.h,
-        format!("{}", (cell * 1e6).round() / 1e6).replace('.', ","),
+        format!("{}", (cell * 1e6).round() / 1e6).with_decimal_mark(),
         crate::hoogte::nap(lo, 2),
         crate::hoogte::nap(hi, 2),
-        format!("{interval}").replace('.', ",")
+        format!("{interval}").with_decimal_mark()
     );
-    Ok(crate::import::with_note(summary, &placement, site))
+    Ok(crate::import::with_note(refreshed.tell(summary), &placement, site))
 }
 
 const MAX_SCAN_POINTS: usize = 30_000_000;
@@ -349,9 +366,10 @@ pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>) -> Result<
 }
 
 fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path, chosen)?;
+    let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let mut stride = 1u64;
@@ -359,7 +377,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut any_rgb, mut any_class, mut any_intensity) = (false, false, false);
     progress(format!("{} …", path.display()));
-    let pass = super::pointcloud::stream_file(path, None, 0.0, progress, &mut |s| {
+    let pass = super::pointcloud::stream_file(path, None, 0.0, height_unit.metres, progress, &mut |s| {
         seen += 1;
         if !seen.is_multiple_of(stride) {
             return true;
@@ -419,7 +437,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         thinned,
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    Ok(crate::import::with_note(summary, &placement, site))
+    Ok(with_assumption(crate::import::with_note(summary, &placement, site), &height_unit))
 }
 
 fn halve<T>(v: &mut Vec<T>) {
@@ -486,7 +504,7 @@ mod tests {
         let side = 1u64 << (usize::BITS / 2);
         let text = ASC.replace("ncols 3", &format!("ncols {side}")).replace("nrows 2", &format!("nrows {side}"));
         let error = read_asc(&text).unwrap_err();
-        assert!(error.contains("rasterafmetingen zijn te groot"), "{error}");
+        assert!(error.contains(crate::lang::tr("rasterafmetingen zijn te groot", "the grid is too large")), "{error}");
     }
 
     #[test]
@@ -494,7 +512,7 @@ mod tests {
         let cells = isize::MAX as u64 / std::mem::size_of::<f32>() as u64 + 1;
         let text = ASC.replace("ncols 3", &format!("ncols {cells}")).replace("nrows 2", "nrows 1");
         let error = read_asc(&text).unwrap_err();
-        assert!(error.contains("rasterafmetingen zijn te groot"), "{error}");
+        assert!(error.contains(crate::lang::tr("rasterafmetingen zijn te groot", "the grid is too large")), "{error}");
     }
 
     #[test]

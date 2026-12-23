@@ -1,0 +1,133 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 2.0,
+  "check": {
+    "by": "checker-second",
+    "checked": "2026-12-22T11:51:25.275319691+01:00",
+    "digest": "26c87fdf5016a115",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:8357",
+          "equals": 214.66,
+          "id": "-597949 -1160451",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "22500 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598000,
+        -1160500,
+        -597700,
+        -1160200
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "coverage": {
+    "box": [
+      12.0,
+      48.5,
+      18.9,
+      51.1
+    ]
+  },
+  "countries": ["CZ"],
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": 0.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "cz-dmr5g",
+  "layers": [
+    {
+      "name": "image"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+        "says": "represents a representation of the natural or human-modified earth's surface"
+      },
+      "properties.height": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+        "says": "in the form of heights of discrete points"
+      },
+      "properties.height.datum": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+        "says": "H represents the height above sea level in the Balt height reference system after leveling (Bpv)"
+      },
+      "properties.height.unit": {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+        "says": "with a complete mean height error of 0.18 m in exposed terrain"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:8357",
+        "unit": "m"
+      }
+    }
+  },
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
+  "name": {
+    "cs": "Digitální model reliéfu 5. generace (DMR 5G)",
+    "en": "DMR 5G terrain model (Czech Republic)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_image",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+        "says": "Creative Commons CC BY 4.0 License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-DMR5G-V&mapid=8&menu=302",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer"
+}

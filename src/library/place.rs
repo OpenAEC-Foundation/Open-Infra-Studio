@@ -1,9 +1,6 @@
-use std::collections::HashSet;
-use std::sync::Mutex;
-
 use ocs_plugin_api::host::codec::{
     entities::{Insert, TextHorizontalAlignment, TextVerticalAlignment},
-    Circle, Color, EntityType, LineWeight, LwPolyline, Text, Vector2, Vector3,
+    Circle, Color, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3,
 };
 use ocs_plugin_api::host::{CommandStep, InteractiveCommand, PreviewWire, TableOperation};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
@@ -12,6 +9,7 @@ use super::draw::{self, Shape, View};
 use super::Vehicle;
 use crate::bridge;
 use crate::lang::tr;
+use crate::pointing;
 
 pub fn layer() -> &'static str {
     tr("OI-VOERTUIGEN", "OI-VEHICLES")
@@ -71,20 +69,13 @@ pub fn ensure_unit_block(v: &Vehicle, i: usize) -> Result<String, String> {
 }
 
 fn define(v: &Vehicle, name: String, shapes: impl FnOnce() -> Vec<Shape>) -> Result<String, String> {
-    static MADE: Mutex<Option<HashSet<(u64, String)>>> = Mutex::new(None);
-    let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
-    let key = (t.tab_id, name.clone());
-    if MADE.lock().unwrap().get_or_insert_with(HashSet::new).contains(&key) {
+    if bridge::block_exists(&name) {
         return Ok(name);
     }
+    let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let description = format!("{} — {} ({})", v.name_en, v.dimensions(), if v.standard.is_empty() { "Open Infra" } else { &v.standard });
-    let exists = table(TableOperation::BlockModify { name: name.clone(), description: Some(description.clone()), explodable: Some(true), scale_uniformly: None }).is_ok();
-    if !exists {
-        let geometry = entities(&shapes(), t.unit_factor);
-        let handles = bridge::add_entities_handles(&format!("Open Infra: {name}"), geometry)?;
-        table(TableOperation::BlockCreate { name: name.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
-    }
-    MADE.lock().unwrap().get_or_insert_with(HashSet::new).insert(key);
+    let handles = bridge::add_entities_handles(&format!("Open Infra: {name}"), entities(&shapes(), t.unit_factor))?;
+    table(TableOperation::BlockCreate { name: name.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
     Ok(name)
 }
 
@@ -120,11 +111,33 @@ pub fn insert_entity(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotatio
 pub fn place(v: &Vehicle, view: View, at: [f64; 2], rotation: f64, mirror: bool) -> Result<String, String> {
     let block = ensure_block(v, view)?;
     ensure_layer();
-    let handles = bridge::add_entities_handles(&format!("Open Infra: {}", v.name_en), vec![insert_entity(v, view, &block, at, rotation, mirror)])?;
-    if let Some(h) = handles.first() {
-        bridge::register_object_data(*h, object_data(v));
-    }
-    Ok(format!("{} ({}) {} {} {}.", v.name(), v.dimensions(), tr("ingevoegd als blok", "inserted as block"), block, tr("op laag", "on layer").to_string() + " " + layer()))
+    draw_vehicle(v, view, &block, at, rotation, mirror).map(|(_, message)| message)
+}
+
+fn draw_vehicle(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotation: f64, mirror: bool) -> Result<(Handle, String), String> {
+    let handles = bridge::add_entities_handles(&format!("Open Infra: {}", v.name_en), vec![insert_entity(v, view, block, at, rotation, mirror)])?;
+    let placed = *handles.first().ok_or_else(|| tr("Open CAD Studio gaf het geplaatste voertuig niet terug", "Open CAD Studio did not return the placed vehicle"))?;
+    Ok((placed, format!("{} ({}) {} {} {}.", v.name(), v.dimensions(), tr("ingevoegd als blok", "inserted as block"), block, tr("op laag", "on layer").to_string() + " " + layer())))
+}
+
+pub fn place_by_hand(v: &Vehicle, view: View) -> Result<(), String> {
+    let block = ensure_block(v, view)?;
+    ensure_layer();
+    let Some(EntityType::Insert(drawn)) = pointing::drawn_by_hand("-INSERT", &[&block, "S", "1", "R", "0"], "INSERT", |drawn| Ok(drawn.clone()))? else { return Ok(()) };
+    let front = drawn.insert_point;
+    let (placed, message) = draw_vehicle(v, view, &block, [front.x, front.y], 0.0, false)?;
+    let turned = match view {
+        View::Top => pointing::turn_by_hand(placed, [front.x, front.y, front.z]),
+        View::Side => Ok(()),
+    };
+    bridge::info(&message);
+    turned
+}
+
+pub fn catalogue_by_hand(list: &[&'static Vehicle], view: View) -> Result<(), String> {
+    let Some(EntityType::Point(corner)) = pointing::drawn_by_hand("POINT", &[], "POINT", |drawn| Ok(drawn.clone()))? else { return Ok(()) };
+    bridge::info(&catalogue(list, view, [corner.location.x, corner.location.y], &|_| {})?);
+    Ok(())
 }
 
 pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progress: &dyn Fn(String)) -> Result<String, String> {
@@ -175,12 +188,7 @@ pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progre
         y = base + row_h + 2.5;
     }
     let n = out.len();
-    let handles = bridge::add_entities_handles(tr("Open Infra: voertuigoverzicht", "Open Infra: vehicle catalogue"), out)?;
-    if let Some(h) = handles.first() {
-        if let Some(v) = list.first() {
-            bridge::register_object_data(*h, object_data(v));
-        }
-    }
+    bridge::add_entities_handles(tr("Open Infra: voertuigoverzicht", "Open Infra: vehicle catalogue"), out)?;
     bridge::zoom_extents();
     Ok(format!("{} {} ({} {}).", total, tr("voertuigen in het overzicht", "vehicles in the catalogue"), n, tr("objecten", "objects")))
 }
@@ -418,9 +426,6 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     let data = swept_data(v, &s);
     let out = swept_entities(v, &s, u, &data)?;
     let handles = bridge::add_entities_handles(&format!("{} {}", tr("Veegpad", "Swept path"), v.name_en), out)?;
-    if let Some(h) = handles.first() {
-        bridge::register_object_data(*h, data);
-    }
     let (limit, _) = articulation_limit(v, o);
     crate::civiel::api::note("lengte_m", (s.length * 100.0).round() / 100.0);
     crate::civiel::api::note("stuurhoek_max_graden", (s.max_steer_deg * 10.0).round() / 10.0);

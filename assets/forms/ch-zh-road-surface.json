@@ -1,0 +1,162 @@
+{
+  "attribution": "Kanton Zürich, Amtliche Vermessung",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-five",
+    "checked": "2026-12-22T20:16:11.785592786+01:00",
+    "digest": "d25629272cf26516",
+    "expect": {
+      "values": [
+        {
+          "equals": "2697407.4580000006 1261335.7369999997",
+          "id": "1089_79538",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "2697293.8139999993 1261214.432",
+          "id": "1089_76454",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "traffic_island",
+          "id": "1089_34233",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "traffic_island",
+          "id": "1089_101732",
+          "property": "function",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "50 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        2697200,
+        1261200,
+        2697600,
+        1261600
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      8.35,
+      47.15,
+      8.99,
+      47.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "ch-zh-road-surface",
+  "label": {
+    "nl": "Wegvlakken en verkeerseilanden (kanton Zürich)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "art",
+          "op": "in",
+          "value": [
+            "Strasse, Weg",
+            "Verkehrsinsel"
+          ]
+        }
+      ],
+      "name": "ms:ogd-0401_arv_basis_avzh_bodenbedeckung_f"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objid",
+        "says": "objid"
+      },
+      "kind": {
+        "at": "field art",
+        "says": "art"
+      },
+      "properties.function": {
+        "at": "field artzh",
+        "says": "artzh"
+      },
+      "status": {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+        "says": "Projektierte Bodenbedeckungsflächen werden als separte Datenebene geführt."
+      }
+    },
+    "identifier": [
+      "objid"
+    ],
+    "identity": "unknown",
+    "kind": "road_surface",
+    "properties": {
+      "function": {
+        "from": "artzh",
+        "map": {
+          "Verkehrsinsel befestigt": "traffic_island"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Strassen und Wege, amtliche Vermessung Kanton Zürich",
+    "en": "Road surfaces and traffic islands (Canton of Zurich, Switzerland)"
+  },
+  "provider": "Kanton Zürich, Amt für Raumentwicklung, Abteilung Geoinformation",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+        "says": "https://opendata.swiss/terms-of-use#terms_open"
+      },
+      {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Der Kanton Zürich stellt seine Verwaltungsdaten kostenlos und maschinenlesbar zur Verfügung."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendata.swiss/en/terms-of-use",
+        "says": "You may use this dataset for commercial purposes."
+      },
+      "copies": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      },
+      "public_sample": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+      "https://opendata.swiss/en/terms-of-use",
+      "https://www.zh.ch/de/politik-staat/opendata.html"
+    ]
+  },
+  "url": "https://maps.zh.ch/wfs/OGDZHWFS"
+}

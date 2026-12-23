@@ -1,0 +1,165 @@
+{
+  "attribution": "Geobasis NRW, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:29:28.014607574+01:00",
+    "digest": "a346daa7946a3aa1",
+    "expect": {
+      "values": [
+        {
+          "equals": 377,
+          "id": "DENW37AL1000qn2sFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "05495801901068______",
+          "id": "DENW37AL1000qn2sFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 6214,
+          "id": "DENW37AL1000qna9FL",
+          "property": "official_area",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "93 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        356000,
+        5645000,
+        356200,
+        5645200
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "coverage": {
+    "box": [
+      5.8,
+      50.3,
+      9.5,
+      52.6
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-nw-alkis-parcel",
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+      },
+      "properties.official_area": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "gemarkung"
+      },
+      "number": {
+        "from": "flstkennz"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "name": {
+    "de": "Flurstücke (Nordrhein-Westfalen, ALKIS)",
+    "en": "Cadastral parcels (North Rhine-Westphalia, ALKIS)"
+  },
+  "provider": "Geobasis NRW, Bezirksregierung Köln",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland – Zero"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht"
+}

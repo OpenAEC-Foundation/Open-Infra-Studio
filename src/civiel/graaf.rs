@@ -3,13 +3,16 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::Alignment;
 use super::doorsnede::{self, Cuttable};
-use super::{api, CivielOptions};
+use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
 const RECORD: &str = "GRAAF";
-const UNREADABLE: &str = "onleesbaar:";
+pub(super) const UNREADABLE: &str = "onleesbaar:";
+const LENGTH: &str = "lengteprofiel";
+const SECTIONS: &str = "dwarsprofielen";
+const OBJECTS: &str = "objecten";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Product {
@@ -22,6 +25,8 @@ pub struct Product {
     pub snijlijnen: Option<Snijlijnen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tekenwijze: Option<Tekenwijze>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maaiveld_bron: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +38,8 @@ pub struct Tekenwijze {
     pub perrij: Option<usize>,
     pub status: String,
     pub discipline: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grond: Option<GivenGround>,
 }
 
 impl Tekenwijze {
@@ -45,6 +52,7 @@ impl Tekenwijze {
             perrij: sections.then_some(opt.per_row),
             status: opt.nlcs.status.code().into(),
             discipline: opt.nlcs.discipline.clone(),
+            grond: opt.grond.filter(|g| *g != GivenGround::Auto),
         }
     }
 }
@@ -74,6 +82,7 @@ impl Product {
                     o.nlcs.status = status;
                 }
                 o.nlcs.discipline = t.discipline.clone();
+                o.grond = t.grond;
             }
             None if length && keep("OVERHOGING") => {
                 let frame = self.gemaakt.iter().filter_map(|h| handle(h)).filter_map(|h| doc.get_entity(h)).find(|e| crate::object_data::value(e, "lengteprofiel").is_some());
@@ -158,7 +167,7 @@ impl Ground {
         Ground(super::levering::Ground::read(doc, &['B']))
     }
 
-    fn fingerprint(&mut self, points: &[XY]) -> String {
+    pub(super) fn fingerprint(&mut self, points: &[XY]) -> String {
         let g = match &mut self.0 {
             Err(e) => return format!("{UNREADABLE}{e}"),
             Ok(g) if g.is_empty() => return "ahn".into(),
@@ -188,16 +197,17 @@ impl Ground {
 pub fn fingerprints(doc: &CadDocument, axis: Handle, soort: &str, opt: &CivielOptions, ground: &mut Ground) -> Option<Vec<(String, String)>> {
     let e = doc.get_entity(axis)?;
     let points = samples(&Alignment::from_entity(e)?, soort, opt);
-    Some(vec![(format!("as:{}", hex(axis)), super::labels::entity_fingerprint(e)), ("maaiveld".into(), ground.fingerprint(&points))])
+    Some(vec![(format!("as:{}", hex(axis)), super::labels::entity_fingerprint(e)), ("maaiveld".into(), if opt.grond == Some(GivenGround::Ahn) { "ahn".into() } else { ground.fingerprint(&points) })])
 }
 
-fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Option<Product> {
+fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, ground: Option<String>, made: &[Handle]) -> Option<Product> {
     let cut = cut.filter(|(s, _)| [s.afstand, s.links, s.rechts, s.eenheid].iter().all(|v| v.is_finite()));
     let mut bronnen = fingerprints(doc, axis, soort, opt, &mut Ground::read(doc))?;
-    if let Some((sn, things)) = cut {
+    if let (Some((sn, things)), true) = (cut, soort != LENGTH) {
         let lines = doc.get_entity(axis).and_then(Alignment::from_entity).map(|al| sn.lines(&al)).unwrap_or_default();
         bronnen.extend(doorsnede::cut_fingerprints(things, &lines, sn.eenheid));
     }
+    bronnen.extend(objects.map(|fp| (OBJECTS.to_string(), fp.to_string())));
     Some(Product {
         soort: soort.into(),
         as_handle: hex(axis),
@@ -206,6 +216,7 @@ fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt
         gemaakt: made.iter().map(|h| hex(*h)).collect(),
         snijlijnen: cut.map(|(s, _)| s),
         tekenwijze: Some(Tekenwijze::of(soort, opt)),
+        maaiveld_bron: ground,
     })
 }
 
@@ -215,6 +226,7 @@ fn source_name(key: &str) -> String {
         "bgt" => "BGT".into(),
         "klic" => "KLIC".into(),
         "meetpunten" => tr("meetpunten", "survey points").into(),
+        OBJECTS => tr("objecten", "objects").into(),
         _ => tr("as", "axis").into(),
     }
 }
@@ -235,8 +247,28 @@ pub fn placed(soort: &str, axis: Handle) -> Option<XY> {
     read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)).and_then(|p| p.plaats)
 }
 
-pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, made: &[Handle]) -> Result<(), String> {
-    let Some(new) = product(doc, soort, axis, Some(plaats), opt, cut, made) else { return Ok(()) };
+fn product_of(soort: &str, axis: Handle) -> Option<Product> {
+    read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis))
+}
+
+pub(super) fn laid_on(soort: &str, axis: Handle) -> Result<LaidOn, String> {
+    match product_of(soort, axis) {
+        None => Ok(LaidOn::default()),
+        Some(Product { maaiveld_bron: Some(name), .. }) => Ok(LaidOn { names: [name].into(), ..LaidOn::default() }),
+        Some(p) => Ok(LaidOn { before_names: false, ..LaidOn::drawn(&p.gemaakt.iter().filter_map(|h| handle(h)).collect::<Vec<_>>())? }),
+    }
+}
+
+pub(super) fn laid_along(axis: Handle) -> Result<LaidOn, String> {
+    Ok(laid_on(LENGTH, axis)?.or(laid_on(SECTIONS, axis)?))
+}
+
+pub(super) fn ahn_asked_for_long_section(axis: Handle) -> Option<GivenGround> {
+    product_of(LENGTH, axis)?.tekenwijze?.grond.filter(|g| *g == GivenGround::Ahn)
+}
+
+pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, ground: Option<String>, made: &[Handle]) -> Result<(), String> {
+    let Some(new) = product(doc, soort, axis, Some(plaats), opt, cut, objects, ground, made) else { return Ok(()) };
     let mut all = read();
     all.retain(|p| !(p.soort == soort && p.as_handle == new.as_handle));
     all.push(new);
@@ -259,12 +291,16 @@ fn stale_reading(doc: &CadDocument, products: &[Product], options: &[CivielOptio
             let Some(h) = handle(&p.as_handle) else { return Ok(Some(String::new())) };
             let Some(mut now) = fingerprints(doc, h, &p.soort, opt, &mut ground) else { return Ok(Some(String::new())) };
             if let Some(sn) = &p.snijlijnen {
-                let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
-                let (lines, extra) = match doc.get_entity(h).and_then(Alignment::from_entity) {
-                    Some(al) => (sn.lines(&al), doorsnede::cuttables_in(&around(sn.area(&al))?, sn.eenheid)),
-                    None => (Vec::new(), Vec::new()),
-                };
-                now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), &lines, sn.eenheid));
+                let along = doc.get_entity(h).and_then(Alignment::from_entity).map(|al| Ok::<_, String>((sn.lines(&al), sn.area(&al), around(sn.area(&al))?))).transpose()?;
+                if p.soort != LENGTH {
+                    let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));
+                    let (lines, extra) = along.as_ref().map(|(lines, _, near)| (lines.as_slice(), doorsnede::cuttables_in(near, sn.eenheid))).unwrap_or_default();
+                    now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), lines, sn.eenheid));
+                }
+                let objects = along.as_ref().and_then(|(_, area, near)| doorsnede::things_fingerprint(&doorsnede::things_along(doc, near, *area)));
+                if objects.is_some() || p.bronnen.iter().any(|(k, _)| k == OBJECTS) {
+                    now.push((OBJECTS.into(), objects.unwrap_or_default()));
+                }
             }
             Ok(reasons(p, &now))
         })
@@ -292,30 +328,45 @@ fn reasons(p: &Product, now: &[(String, String)]) -> Option<String> {
 
 pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let products = read();
-    if products.is_empty() {
+    let named: Vec<Handle> = products.iter().filter_map(|p| handle(&p.as_handle)).chain(afgeleid::objects_drawn_from()).collect();
+    let drawing = std::sync::Arc::new(super::drawing(&["tin", "ontwerpprofiel", "corridor", "kruispunt", "rotonde", "riool"], &named)?);
+    let doc = &drawing.doc;
+    let others = afgeleid::state(doc, opt)?;
+    let total = products.len() + others.total;
+    if total == 0 {
         return Ok(tr("Geen lengte- of dwarsprofielen in de afhankelijkheidsgraaf van deze tekening.", "No length profiles or cross sections in this drawing's dependency graph.").into());
     }
-    let axes: Vec<Handle> = products.iter().filter_map(|p| handle(&p.as_handle)).collect();
-    let drawing = std::sync::Arc::new(super::drawing(&["tin"], &axes)?);
-    let doc = &drawing.doc;
     let options: Vec<CivielOptions> = products.iter().map(|p| p.options(opt, given, doc)).collect();
     let state = stale_reading(doc, &products, &options, &|area| {
         drawing.missing_in(area).map_err(|e| format!("{} ({e})", tr("gesneden objecten langs de as zijn niet te lezen", "the cut objects along the axis cannot be read")))
     })?;
     let n_stale = state.iter().filter(|s| s.is_some()).count();
-    api::note("producten", products.len());
-    api::note("verouderd", n_stale);
-    let list: Vec<String> = products
-        .iter()
-        .zip(&state)
-        .filter_map(|(p, s)| s.as_ref().map(|r| format!("{} {} ({})", p.soort, p.as_handle, if r.is_empty() { tr("as verwijderd", "axis removed") } else { r.as_str() })))
-        .collect();
+    api::note("producten", total);
+    api::note("verouderd", n_stale + others.stale.len());
+    api::note("zelf_opnieuw_tekenen", others.stale.iter().map(|(name, why)| serde_json::json!({"naam": name, "reden": why})).collect::<Vec<_>>());
+    api::note("niet_vastgelegd", others.unrecorded.clone());
+    let mut rest = String::new();
+    if !others.stale.is_empty() {
+        rest.push_str(&format!(" {} {}.", tr("Verouderd en zelf opnieuw te tekenen:", "Out of date, to be drawn again by you:"), others.stale_list().join("; ")));
+    }
+    if !others.unrecorded.is_empty() {
+        rest.push_str(&format!(
+            " {} {}.",
+            tr("Niet vastgelegd waarmee dit is getekend, dus niet te zeggen of het nog klopt:", "Not recorded what this was drawn from, so whether it is still right cannot be said:"),
+            others.unrecorded.join("; ")
+        ));
+    }
+    if n_stale == 0 && rest.is_empty() {
+        return Ok(format!("{total} {}", tr("producten, alle actueel.", "products, all up to date.")));
+    }
     if only_check || n_stale == 0 {
-        return Ok(if n_stale == 0 {
-            format!("{} {}", products.len(), tr("producten, alle actueel.", "products, all up to date."))
-        } else {
-            format!("{n_stale}/{} {}: {}", products.len(), tr("verouderd", "out of date"), list.join("; "))
-        });
+        let list: Vec<String> = products
+            .iter()
+            .zip(&state)
+            .filter_map(|(p, s)| s.as_ref().map(|r| format!("{} {} ({})", p.soort, p.as_handle, if r.is_empty() { tr("as verwijderd", "axis removed") } else { r.as_str() })))
+            .collect();
+        let count = format!("{}/{total} {}", n_stale + others.stale.len(), tr("verouderd", "out of date"));
+        return Ok(if list.is_empty() { format!("{count}.{rest}") } else { format!("{count}: {}.{rest}", list.join("; ")) });
     }
     let mut order: Vec<usize> = (0..products.len()).filter(|i| state[*i].is_some()).collect();
     order.sort_by_key(|i| (products[*i].soort != "lengteprofiel") as u8);
@@ -384,6 +435,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
                 )
             ));
         }
+        message.push_str(&rest);
         Ok(message)
     })
 }
@@ -400,7 +452,7 @@ mod tests {
         p.add_point_with_bulge(Vector2::new(0.0, 0.0), 0.0);
         p.add_point_with_bulge(Vector2::new(100.0, 0.0), 0.0);
         let h = doc.add_entity(EntityType::LwPolyline(p)).unwrap();
-        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h, "lengteprofiel", &CivielOptions::default(), &mut Ground::read(&doc)).unwrap(), gemaakt: vec![], snijlijnen: None, tekenwijze: None };
+        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h, "lengteprofiel", &CivielOptions::default(), &mut Ground::read(&doc)).unwrap(), gemaakt: vec![], snijlijnen: None, tekenwijze: None, maaiveld_bron: None };
         assert_eq!(stale(&doc, std::slice::from_ref(&product)), vec![None]);
         if let Some(EntityType::LwPolyline(p)) = doc.get_entity_mut(h) {
             p.vertices[1].location.x = 120.0;
@@ -468,11 +520,11 @@ mod tests {
     fn cross_sections_of(doc: &CadDocument, axis: Handle) -> Product {
         let layout = Snijlijnen { afstand: 20.0, links: 10.0, rechts: 10.0, eenheid: 1.0 };
         let opt = CivielOptions { section_every: 20.0, left: 10.0, right: 10.0, ..CivielOptions::default() };
-        product(doc, "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), &[]).unwrap()
+        product(doc, "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), None, None, &[]).unwrap()
     }
 
     fn length_profile_of(doc: &CadDocument, axis: Handle) -> Product {
-        product(doc, "lengteprofiel", axis, None, &CivielOptions::default(), None, &[]).unwrap()
+        product(doc, "lengteprofiel", axis, None, &CivielOptions::default(), None, None, None, &[]).unwrap()
     }
 
     fn set_z(doc: &mut CadDocument, h: Handle, z: &str) {
@@ -545,7 +597,7 @@ mod tests {
     fn an_infinite_layout_keeps_the_graph_readable() {
         let s = site();
         let layout = Snijlijnen { afstand: f64::INFINITY, links: 10.0, rechts: 10.0, eenheid: 1.0 };
-        let p = product(&s.doc, "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), &[]).unwrap();
+        let p = product(&s.doc, "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), None, None, &[]).unwrap();
         let back: Vec<Product> = serde_json::from_str(&serde_json::to_string(&[p]).unwrap()).expect("the graph still reads");
         assert_eq!(back.len(), 1);
         assert!(stale(&s.doc, &back)[0].is_some());

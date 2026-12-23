@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::crs::{self, Transformer, XY};
+use super::ground_claim::GroundClaim;
 use super::site::{envelope, Site};
 use crate::lang::tr;
 pub use crate::sources::form::Model;
@@ -24,7 +25,7 @@ pub struct Source {
     attribution: String,
 }
 
-fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
+pub(super) fn scale_at(code: &str, lon: f64, lat: f64) -> Option<f64> {
     let utm = crs::utm_code_for(lon, lat);
     let centre = crs::transform("EPSG:4326", &utm, [lon, lat]).ok()?;
     let to = Transformer::new(&utm, code).ok()?;
@@ -64,6 +65,43 @@ fn opened(form: &crate::sources::form::Form, layer: &str) -> Result<Arc<Mutex<Gr
     Ok(ground)
 }
 
+#[derive(Clone, Debug)]
+pub enum NoSource {
+    NotHere(String),
+    NotRead(String),
+}
+
+impl From<NoSource> for String {
+    fn from(e: NoSource) -> String {
+        match e {
+            NoSource::NotHere(why) | NoSource::NotRead(why) => why,
+        }
+    }
+}
+
+fn is_ahn(form: &crate::sources::form::Form) -> bool {
+    form.id.starts_with("ahn")
+}
+
+pub struct Candidate {
+    form: crate::sources::form::Form,
+    layer: String,
+}
+
+impl Candidate {
+    pub fn id(&self) -> &str {
+        &self.form.id
+    }
+
+    pub fn is_ahn(&self) -> bool {
+        is_ahn(&self.form)
+    }
+
+    pub fn open(&self, site: &Site, model: Model) -> Result<Source, NoSource> {
+        Source::open(&self.form, &self.layer, site, model).map_err(|e| NoSource::NotRead(Source::silent(&heights::form_name(&self.form), &e)))
+    }
+}
+
 impl Source {
     fn open(form: &crate::sources::form::Form, layer: &str, site: &Site, model: Model) -> Result<Source, String> {
         let shared = opened(form, layer)?;
@@ -92,16 +130,20 @@ impl Source {
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
-    fn holds_data(&self, site: &Site) -> bool {
-        let Ok(b) = self.bbox(site) else { return false };
+    pub fn not_answering(&self, why: &str) -> String {
+        Self::silent(&self.label, why)
+    }
+
+    pub fn holds_data(&self, site: &Site) -> Result<bool, String> {
+        let b = self.bbox(site)?;
         let key = (format!("{}#{}", self.reference(), self.crs), b.map(|v| v.round() as i64));
         if let Some(known) = probed().lock().unwrap().get(&key) {
-            return *known;
+            return Ok(*known);
         }
         let cell = ((b[2] - b[0]).max(b[3] - b[1]) / PROBE_CELLS).max(self.native);
-        let found = self.fetch(b, cell, &|_| {}).is_ok_and(|g| g.z.iter().any(|z| z.is_finite()));
+        let found = self.fetch(b, cell, &|_| {})?.z.iter().any(|z| z.is_finite());
         probed().lock().unwrap().insert(key, found);
-        found
+        Ok(found)
     }
 
     fn candidates(site: &Site, model: Model) -> Result<Vec<(crate::sources::form::Form, String)>, String> {
@@ -109,25 +151,81 @@ impl Source {
         Ok(heights::chosen(lonlat, model))
     }
 
+    fn own_choice(site: &Site, model: Model) -> Result<Vec<(crate::sources::form::Form, String)>, String> {
+        let mut candidates = Self::candidates(site, model)?;
+        if !crs::in_netherlands(site.lon, site.lat) {
+            candidates.retain(|(form, _)| !is_ahn(form));
+        }
+        Ok(candidates)
+    }
+
+    pub fn for_existing(site: &Site, model: Model) -> Result<Vec<Candidate>, String> {
+        let own = Self::own_choice(site, model)?;
+        let others: Vec<_> = Self::candidates(site, model)?.into_iter().filter(|(form, layer)| !own.iter().any(|(f, l)| f.id == form.id && l == layer)).collect();
+        Ok(own.into_iter().chain(others).map(|(form, layer)| Candidate { form, layer }).collect())
+    }
+
+    fn find_ahn(site: &Site, model: Model) -> Result<Source, (String, &'static str)> {
+        let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| is_ahn(form)) else {
+            return Err((
+                tr("AHN dekt deze plek niet, alleen Nederland.", "AHN does not cover this place, only the Netherlands.").into(),
+                tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
+            ));
+        };
+        let silent = |e: String| (Self::silent("AHN", &e), "");
+        let src = Source::open(&form, &layer, site, model).map_err(silent)?;
+        match src.holds_data(site).map_err(silent)? {
+            true => Ok(src),
+            false => Err((format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area")), "")),
+        }
+    }
+
+    pub fn ahn(site: &Site, model: Model) -> Result<Source, String> {
+        Self::find_ahn(site, model).map_err(|(why, advice)| why + advice)
+    }
+
+    pub fn ahn_recorded(site: &Site, model: Model) -> Result<Source, String> {
+        Self::find_ahn(site, model).map_err(|(why, _)| why)
+    }
+
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
-        let candidates = Self::candidates(site, model)?;
-        let mut why = Vec::new();
+        Self::find(site, model).map_err(String::from)
+    }
+
+    pub fn find(site: &Site, model: Model) -> Result<Source, NoSource> {
+        let candidates = Self::own_choice(site, model).map_err(NoSource::NotHere)?;
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
-            match Source::open(form, layer, site, model) {
-                Ok(src) if i == last || src.holds_data(site) => return Ok(src),
-                Ok(src) => why.push(format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area"))),
-                Err(e) => why.push(e),
+            let silent = |e: String| NoSource::NotRead(Self::silent(&heights::form_name(form), &e));
+            let src = Source::open(form, layer, site, model).map_err(silent)?;
+            if i == last || src.holds_data(site).map_err(silent)? {
+                return Ok(src);
             }
         }
-        if why.is_empty() {
-            return Err(tr(
-                "geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier dekt haar. Vul er een in (GIS_FORM_DRAFT), laat het controleren (GIS_FORM_CHECK) en bewaar het (GIS_FORM_SAVE), of kies er een met BRON=<formulier>.",
-                "no height source for this place: no checked heights form covers it. Fill one in (GIS_FORM_DRAFT), have it checked (GIS_FORM_CHECK) and save it (GIS_FORM_SAVE), or name one with BRON=<form>.",
-            )
-            .into());
+        Err(NoSource::NotHere(Self::none_here(site, model)))
+    }
+
+    fn silent(source: &str, why: &str) -> String {
+        format!("{source} {} ({why}). {}", tr("geeft nu geen hoogtes", "gives no heights now"),
+            tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
+    }
+
+    fn none_here(site: &Site, model: Model) -> String {
+        let fill_in = tr(
+            "Vul er een in (GIS_FORM_DRAFT), laat het controleren (GIS_FORM_CHECK) en bewaar het (GIS_FORM_SAVE).",
+            "Fill one in (GIS_FORM_DRAFT), have it checked (GIS_FORM_CHECK) and save it (GIS_FORM_SAVE).",
+        );
+        let surface = (model == Model::Ground).then(|| Self::candidates(site, Model::Surface).ok()?.into_iter().next()).flatten();
+        match surface {
+            Some((form, _)) => format!(
+                "{} {} {} CIV_TIN BRON={}. {fill_in}",
+                tr("geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier geeft hier het maaiveld.", "no height source for this place: no checked heights form gives the ground here."),
+                heights::form_name(&form),
+                tr("geeft wel de bovenkant van daken en bomen:", "does give the top of roofs and trees:"),
+                form.id,
+            ),
+            None => format!("{} {fill_in}", tr("geen hoogtebron voor deze plek: geen gecontroleerd hoogteformulier dekt haar.", "no height source for this place: no checked heights form covers it.")),
         }
-        Err(format!("{} {}", tr("geen hoogtebron voor deze plek:", "no height source for this place:"), why.join("; ")))
     }
 
     pub fn of_form(form: &crate::sources::form::Form, layer: Option<&str>, site: &Site) -> Result<Source, String> {
@@ -162,8 +260,8 @@ impl Source {
     }
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
-        let candidates = Self::candidates(site, Model::Surface).ok()?;
-        candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site))
+        ground.datum?;
+        Self::candidates(site, Model::Surface).ok()?.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site).unwrap_or(false))
     }
 
     pub fn bbox(&self, site: &Site) -> Result<[f64; 4], String> {
@@ -177,6 +275,14 @@ impl Source {
 
     pub fn reference(&self) -> String {
         self.ground.lock().unwrap().reference()
+    }
+
+    pub fn id(&self) -> String {
+        self.ground.lock().unwrap().form().id.clone()
+    }
+
+    pub fn is_ahn(&self) -> bool {
+        is_ahn(self.ground.lock().unwrap().form())
     }
 
     pub fn label(&self) -> String {
@@ -193,6 +299,19 @@ impl Source {
             Some(Model::Surface) => format!("{} {}", self.short, tr("oppervlak (DSM)", "surface (DSM)")),
             None => self.label.clone(),
         }
+    }
+
+    pub fn claim(&self) -> GroundClaim {
+        GroundClaim::of_model(self.proven_model)
+    }
+
+    pub fn model_said(&self) -> String {
+        let model = match self.proven_model {
+            Some(Model::Ground) => tr("maaiveld (DTM)", "ground (DTM)"),
+            Some(Model::Surface) => tr("oppervlak (DSM)", "surface (DSM)"),
+            None => return self.claim().caveat().unwrap_or_default().to_owned(),
+        };
+        self.claim().after(model.to_owned())
     }
 
     pub fn attribution(&self) -> &str {

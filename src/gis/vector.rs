@@ -13,7 +13,68 @@ pub struct Feature {
     pub areas: Vec<std::ops::Range<usize>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AreaId(pub u64);
+
+impl AreaId {
+    pub fn of<'a>(rings: impl IntoIterator<Item = &'a Vec<XY>>) -> AreaId {
+        const FNV_OFFSET: AreaId = AreaId(0xcbf2_9ce4_8422_2325);
+        let numbers = rings.into_iter().flat_map(|ring| std::iter::once(ring.len() as u64).chain(ring.iter().flatten().map(|v| v.to_bits())));
+        FNV_OFFSET.and(numbers.flat_map(u64::to_le_bytes))
+    }
+
+    pub fn of_object<'a>(self, data: impl IntoIterator<Item = &'a str>) -> AreaId {
+        self.and(data.into_iter().flat_map(|text| text.bytes().chain([0])))
+    }
+
+    fn and(self, bytes: impl Iterator<Item = u8>) -> AreaId {
+        const FNV_PRIME: u64 = 0x0100_0000_01b3;
+        AreaId(bytes.fold(self.0, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    Open,
+    Closed,
+    Outline(AreaId),
+    Hole(AreaId),
+}
+
+impl Stroke {
+    pub fn is_closed(self) -> bool {
+        self != Stroke::Open
+    }
+
+    pub fn of_ring(area: AreaId, place_in_its_area: usize) -> Stroke {
+        if place_in_its_area == 0 { Stroke::Outline(area) } else { Stroke::Hole(area) }
+    }
+}
+
+impl From<bool> for Stroke {
+    fn from(closed: bool) -> Stroke {
+        if closed { Stroke::Closed } else { Stroke::Open }
+    }
+}
+
+pub type Drawn = Vec<(Vec<XY>, Stroke)>;
+
 impl Feature {
+    pub fn push_areas(&mut self, outlines: Vec<Vec<XY>>, holes: Vec<Vec<XY>>) -> Vec<Vec<XY>> {
+        let size = |r: &[XY]| if r.len() > 2 { signed_area(r).abs() } else { 0.0 };
+        let mut areas: Vec<Vec<Vec<XY>>> = outlines.into_iter().map(|outline| vec![outline]).collect();
+        let mut astray = Vec::new();
+        for hole in holes {
+            let around = label_point(&hole).and_then(|p| areas.iter_mut().filter(|a| point_in_ring(p, &a[0])).min_by(|a, b| size(&a[0]).total_cmp(&size(&b[0]))));
+            match around {
+                Some(area) => area.push(hole),
+                None => astray.push(hole),
+            }
+        }
+        areas.into_iter().for_each(|area| self.push_area(area));
+        astray
+    }
+
     pub fn push_area(&mut self, rings: impl IntoIterator<Item = Vec<XY>>) {
         let start = self.lines.len();
         self.lines.extend(rings.into_iter().map(|r| (r, true)));
@@ -134,9 +195,9 @@ pub fn preview_lines(site: &Site, data_crs: &str, features: &[Feature], clip: bo
     let mut out = Vec::new();
     for feat in features {
         let (lines, points) = feature_to_drawing(site, feat, &*to_site, 1.0, clip);
-        for (line, closed) in &lines {
+        for (line, stroke) in &lines {
             let mut pts: Vec<XY> = line.iter().filter_map(on_map).collect();
-            if *closed && pts.len() > 2 && pts.first() != pts.last() {
+            if stroke.is_closed() && pts.len() > 2 && pts.first() != pts.last() {
                 pts.push(pts[0]);
             }
             if pts.len() > 1 {
@@ -266,6 +327,10 @@ pub(crate) fn signed_area(r: &[XY]) -> f64 {
 }
 
 pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
+    clip_rings(AreaId::of(rings), rings, r).into_iter().map(|(ring, _)| ring).collect()
+}
+
+fn clip_rings(area: AreaId, rings: &[Vec<XY>], r: Rect) -> Drawn {
     let tidy = |mut ring: Vec<XY>| {
         ring.dedup();
         while ring.len() > 1 && ring.first() == ring.last() {
@@ -343,7 +408,7 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         }
     }
     if !used.contains(&true) {
-        return clipped.into_iter().filter(|c| c.len() > 2).collect();
+        return clipped.into_iter().enumerate().filter(|(_, c)| c.len() > 2).map(|(i, c)| (c, Stroke::of_ring(area, i))).collect();
     }
     let mut from: std::collections::HashMap<K, Vec<usize>> = std::collections::HashMap::new();
     for i in (0..edges.len()).filter(|i| !used[*i]) {
@@ -391,10 +456,20 @@ pub fn clip_area(rings: &[Vec<XY>], r: Rect) -> Vec<Vec<XY>> {
         }
         let ring = tidy(ring);
         if ring.len() > 2 && signed_area(&ring).abs() > 0.0 {
-            out.push(ring);
+            let stroke = if signed_area(&ring) > 0.0 { Stroke::Outline(area) } else { Stroke::Hole(area) };
+            out.push((ring, stroke));
         }
     }
     out
+}
+
+pub fn oriented(rings: &[Vec<XY>]) -> Vec<Vec<XY>> {
+    rings
+        .iter()
+        .filter(|ring| ring.len() > 2)
+        .enumerate()
+        .map(|(i, ring)| if (signed_area(ring) > 0.0) == (i == 0) { ring.clone() } else { ring.iter().rev().copied().collect() })
+        .collect()
 }
 
 pub fn polygons_of(rings: Vec<Vec<XY>>) -> Vec<Vec<Vec<XY>>> {
@@ -432,15 +507,15 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
     }
 }
 
-pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
+pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
     drawing(site, f, to_site, unit_factor, clip, true)
 }
 
-pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
+pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
     drawing(site, f, to_site, unit_factor, clip, false)
 }
 
-fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool, whole: bool) -> (Vec<(Vec<XY>, bool)>, Vec<XY>) {
+fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool, whole: bool) -> (Drawn, Vec<XY>) {
     let rect = site.drawing_rect(unit_factor);
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
     let converted: Vec<Option<Vec<XY>>> = f
@@ -455,7 +530,9 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
         })
         .collect();
     let mut area_of: Vec<Option<std::ops::Range<usize>>> = vec![None; f.lines.len()];
+    let mut ids: std::collections::HashMap<usize, AreaId> = std::collections::HashMap::new();
     for a in &f.areas {
+        ids.insert(a.start, AreaId::of(f.lines.get(a.clone()).into_iter().flatten().map(|(ring, _)| ring)));
         for i in a.clone().filter(|i| f.lines.get(*i).is_some_and(|l| l.1)) {
             area_of[i] = Some(a.clone());
         }
@@ -463,22 +540,27 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
     let mut lines = Vec::new();
     for (i, ((_, closed), pts)) in f.lines.iter().zip(&converted).enumerate() {
         let Some(pts) = pts else { continue };
+        let stroke = match &area_of[i] {
+            _ if !*closed => Stroke::Open,
+            Some(area) => Stroke::of_ring(ids[&area.start], i - area.start),
+            None => Stroke::Closed,
+        };
         if !clip {
-            lines.push((pts.clone(), *closed));
+            lines.push((pts.clone(), stroke));
         } else if !*closed {
-            lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, false)));
+            lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, stroke)));
         } else if !whole {
             let r = clip_ring(pts, rect);
             if r.len() > 2 {
-                lines.push((r, true));
+                lines.push((r, stroke));
             }
         } else if let Some(a) = &area_of[i] {
             if i == a.start {
                 let rings: Vec<Vec<XY>> = a.clone().filter(|j| area_of.get(*j).is_some_and(|b| b.as_ref() == Some(a))).filter_map(|j| converted[j].clone()).collect();
-                lines.extend(clip_area(&rings, rect).into_iter().map(|r| (r, true)));
+                lines.extend(clip_rings(ids[&a.start], &rings, rect));
             }
         } else {
-            lines.extend(clip_area(std::slice::from_ref(pts), rect).into_iter().map(|r| (r, true)));
+            lines.extend(clip_area(std::slice::from_ref(pts), rect).into_iter().map(|r| (r, stroke)));
         }
     }
     let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| !clip || inside(*q, rect)).collect();

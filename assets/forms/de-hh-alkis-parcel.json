@@ -1,0 +1,160 @@
+{
+  "attribution": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east4",
+    "checked": "2026-12-22T19:36:51.631212797+01:00",
+    "digest": "df24a3075bf9e7e1",
+    "expect": {
+      "values": [
+        {
+          "equals": 550.0,
+          "id": "DEHHALKAJ0000PIBFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "50",
+          "id": "DEHHALKAJ0000PIBFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "566075.835 5934142.013",
+          "id": "DEHHALKAJ0000PIBFL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "31 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        566000,
+        5934000,
+        566150,
+        5934150
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      8.3,
+      53.3,
+      10.4,
+      54.05
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-hh-alkis-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Hamburg, ALKIS)"
+  },
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksnummer - Zähler"
+      },
+      "properties.official_area": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "gemarkung"
+      },
+      "number": {
+        "from": "flstnrzae"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Hamburg, ALKIS)",
+    "en": "Cadastral parcels (Hamburg, ALKIS)"
+  },
+  "provider": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page http://www.metaver.de/csw?Service=CSW&Request=GetRecordById&Version=2.0.2&id=18E405F7-4566-42DF-BFD7-EC777C97923B&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full",
+        "says": "Datenlizenz Deutschland Namensnennung 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "http://www.metaver.de/csw?Service=CSW&Request=GetRecordById&Version=2.0.2&id=18E405F7-4566-42DF-BFD7-EC777C97923B&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://geodienste.hamburg.de/WFS_HH_ALKIS_vereinfacht"
+}

@@ -459,6 +459,8 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         wanted.extend(names.iter().map(String::as_str));
         let mut j = journal::read(&bridge::xrecords_read(&path(journal::PATH), &wanted)?)?;
         let person = super::person()?;
+        let new_here = writes.iter().filter_map(|w| Some((w.id, w.record.as_ref()?.kind.as_str()))).filter(|(id, kind)| j.checkpoint.kind_of(id) != Some(*kind)).map(|(_, kind)| kind).collect();
+        let definitions = copies::definitions(&new_here)?;
         let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
         let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
         bridge::open_step(label)?;
@@ -506,8 +508,11 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             let view_added = views.as_ref().map(|v| bridge::replace_view_parts(label, &v.remove, v.add.clone()));
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
-            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            bridge::entity_batches(update, |batch| bridge::update_drawn(label, batch).map(drop))?;
             also()?;
+            if !definitions.is_empty() {
+                bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
+            }
             bridge::xrecords_write(&path(journal::PATH), records)?;
             let followed = match views.zip(view_added) {
                 _ if !views_locked.is_empty() => super::follow::views_locked(views_locked, &due),

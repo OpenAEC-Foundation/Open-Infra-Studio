@@ -7,19 +7,24 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
 use crate::gis::http;
+use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
+use crate::sources::sheets::Index;
 use crate::sources::{gml, recognise};
 
 pub struct Reader;
 
 const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx"];
 const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
+const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
 const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
+const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
+const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct About {
@@ -31,8 +36,11 @@ struct About {
     etag: Option<String>,
     modified: Option<String>,
     content_type: String,
+    #[serde(default)]
+    companions_refused: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Copy {
     folder: PathBuf,
     about: About,
@@ -44,8 +52,10 @@ impl Copy {
         self.folder.join(&self.about.file)
     }
 
-    fn note(&self) -> Note {
-        Note::Copy { from: self.about.from.clone(), at: self.about.at.clone(), size: self.about.size, fresh: self.fresh }
+    fn notes(&self) -> Vec<Note> {
+        let copy = Note::Copy { from: self.about.from.clone(), at: self.about.at.clone(), size: self.about.size, fresh: self.fresh };
+        let refused = Some(self.about.companions_refused.clone()).filter(|files| !files.is_empty());
+        std::iter::once(copy).chain(refused.map(|files| Note::CompanionsRefused { files })).collect()
     }
 }
 
@@ -80,6 +90,9 @@ fn file_name(url: &str) -> String {
 fn sniffed(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"PK\x03\x04") {
         return Some("zip");
+    }
+    if super::geotiff::is_tiff(head) {
+        return Some("tif");
     }
     if head.starts_with(b"SQLite format 3") {
         return Some("gpkg");
@@ -121,6 +134,28 @@ fn fault(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn companion(shapefile: &str, ending: &str) -> Option<String> {
+    let path = &shapefile[..shapefile.find(['?', '#']).unwrap_or(shapefile.len())];
+    let (stem, written) = path.rsplit_once('.').filter(|(_, written)| written.eq_ignore_ascii_case("shp"))?;
+    let ending = if written == "SHP" { ending.to_ascii_uppercase() } else { ending.to_owned() };
+    Some(format!("{stem}.{ending}{}", &shapefile[path.len()..]))
+}
+
+fn fetch_companions(server: &Server, shapefile: &str, folder: &Path) -> Result<Vec<String>, Fault> {
+    let mut refused = Vec::new();
+    for ending in COMPANIONS {
+        let Some(address) = companion(shapefile, ending) else { continue };
+        let arriving = folder.join(format!("arriving.{ending}"));
+        let _ = std::fs::remove_file(&arriving);
+        match server.download(&address, &[], &arriving) {
+            Ok(_) | Err(Fault::Answered { status: 404 | 410, .. }) => {}
+            Err(Fault::Locked | Fault::Withheld(_)) => refused.push(file_name(&address)),
+            Err(fault) => return Err(fault.told(|says| format!("{} · {says}", file_name(&address)))),
+        }
+    }
+    Ok(refused)
+}
+
 fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
     let folder = folder_for(&url);
@@ -156,7 +191,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         let path = path_of(address);
         suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
     };
-    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || e == "json");
+    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json");
     let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
         (Some("zip"), Some(named), _) if named == "kmz" => named,
         (Some(found), _, _) => found.to_owned(),
@@ -164,19 +199,20 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         (None, Some(named), None) => named,
         (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")).into()),
     };
+    let beside = [&url, &got.from].into_iter().find(|address| kind == "shp" && companion(address, "dbf").is_some());
+    let companions_refused = beside.map(|shapefile| fetch_companions(server, shapefile, &folder)).transpose()?.unwrap_or_default();
     if let Some(old) = known {
         let _ = std::fs::remove_file(folder.join(&old.file));
     }
     let _ = std::fs::remove_dir_all(folder.join("unpacked"));
     let file = format!("data.{kind}");
     std::fs::rename(&partial, folder.join(&file)).map_err(fault)?;
-    if kind == "shp" {
-        for sibling in ["dbf", "shx", "prj", "cpg"] {
-            let address = match url.rsplit_once('.') {
-                Some((stem, _)) => format!("{stem}.{sibling}"),
-                None => continue,
-            };
-            let _ = server.download(&address, &[], &folder.join(format!("data.{sibling}")));
+    for ending in COMPANIONS {
+        let kept = folder.join(format!("data.{ending}"));
+        let _ = std::fs::remove_file(&kept);
+        let arrived = folder.join(format!("arriving.{ending}"));
+        if beside.is_some() && arrived.exists() {
+            std::fs::rename(arrived, kept).map_err(fault)?;
         }
     }
     let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
@@ -189,6 +225,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         etag: got.etag,
         modified: got.modified,
         content_type: got.content_type,
+        companions_refused,
     };
     std::fs::write(&about_path, serde_json::to_vec_pretty(&about).map_err(fault)?).map_err(fault)?;
     Ok(Copy { folder, about, fresh: true })
@@ -283,14 +320,18 @@ fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
     Ok((found, said.join("\n")))
 }
 
-fn layer(copy: &Copy, name: &str) -> Result<(Layer, String), String> {
+fn layers_called(copy: &Copy, name: &str) -> Result<(Vec<Layer>, String), String> {
     let (found, said) = layers(copy)?;
     let names: Vec<String> = found.iter().map(|l| l.name.clone()).collect();
     let alone = !matches!(suffix(&copy.about.file).as_deref(), Some("zip" | "gpkg"));
-    match found.into_iter().find(|l| alone || l.name == name || pattern(&l.name) == name) {
-        Some(layer) => Ok((layer, said)),
-        None if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
-        None => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
+    let mut called: Vec<Layer> = found.into_iter().filter(|l| alone || (name.is_empty() && names.len() == 1) || l.name == name || pattern(&l.name) == name).collect();
+    if !name.contains('#') {
+        called.truncate(1);
+    }
+    match called.len() {
+        1.. => Ok((called, said)),
+        0 if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
+        0 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
     }
 }
 
@@ -342,8 +383,16 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
+pub(crate) fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
     e.is_some_and(|e| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
+}
+
+pub(super) fn overlap(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+    meets(Some(a), b).then(|| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
+}
+
+pub(super) fn around_both(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
@@ -356,7 +405,7 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
-fn bounds(geometry: &Json) -> Option<[f64; 4]> {
+pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
     let mut e = None;
     extent(&geometry["coordinates"], &mut e);
     for g in geometry["geometries"].as_array().into_iter().flatten() {
@@ -370,9 +419,9 @@ fn bounds(geometry: &Json) -> Option<[f64; 4]> {
 
 enum Source {
     Package { path: PathBuf, table: String, geometry: String },
-    Shapes { path: PathBuf },
+    Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
-    Whole { features: Vec<Json> },
+    Whole { features: Vec<Json>, unread: u64 },
 }
 
 struct Opened {
@@ -401,7 +450,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
         }
         ("shp", _) => {
             let crs = std::fs::read_to_string(layer.path.with_extension("prj")).ok().as_deref().and_then(files::crs_from_wkt);
-            plain(Source::Shapes { path: layer.path.clone() }, crs)
+            plain(Source::Shapes { path: layer.path.clone(), text: Text::of(&layer.path) }, crs)
         }
         ("geojson" | "json", _) => {
             let mut crs = None;
@@ -413,9 +462,9 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
             let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
             let code = named.as_deref().map(crs::normalize);
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
-            let page = gml::read(&text, &metres)?;
+            let page = gml::read(&text, &metres, None)?;
             let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
-            Ok(Opened { source: Source::Whole { features: page.features }, crs: code, north_first })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
         }
         _ => {
             let data = match ext.as_str() {
@@ -426,7 +475,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let crs = data.crs.clone().or(data.source_crs.clone());
-            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect() }, crs)
+            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect(), unread: data.skipped as u64 }, crs)
         }
     }
 }
@@ -537,18 +586,33 @@ fn package_shape(blob: &[u8]) -> Result<Json, String> {
     ))
 }
 
+fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite::Result<Option<String>> {
+    let index = format!("rtree_{table}_{geometry}");
+    let known: i64 = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get(0))?;
+    Ok((known > 0).then_some(index))
+}
+
+fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>) -> Result<u64, String> {
+    let count = || -> rusqlite::Result<u64> {
+        let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let Some(index) = index_of(&db, table, geometry)?.filter(|_| area.is_some()) else { return Ok(0) };
+        let sql = format!("SELECT count(*) FROM {} WHERE rowid NOT IN (SELECT id FROM {})", files::sql_name(table), files::sql_name(&index));
+        db.query_row(&sql, [], |r| r.get::<_, i64>(0)).map(i64::unsigned_abs)
+    };
+    count().map_err(|e| format!("GeoPackage: {e}"))
+}
+
 fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let index = format!("rtree_{table}_{geometry}");
-    let indexed = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get::<_, i64>(0)).map_err(err)? > 0;
+    let index = index_of(&db, table, geometry).map_err(err)?;
     let mut sql = format!("SELECT * FROM {}", files::sql_name(table));
-    if let (Some(_), true) = (area, indexed) {
-        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(&index)));
+    if let (Some(_), Some(index)) = (area, &index) {
+        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(index)));
     }
     let mut statement = db.prepare(&sql).map_err(err)?;
     let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
-    let mut rows = match area.filter(|_| indexed) {
+    let mut rows = match area.filter(|_| index.is_some()) {
         Some(b) => statement.query(b),
         None => statement.query([]),
     }.map_err(err)?;
@@ -583,12 +647,12 @@ fn clockwise(ring: &[Json]) -> bool {
     }).sum::<f64>() > 0.0
 }
 
-fn shapes(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
+fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
     use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile: {e}"))?;
+    let mut reader = shapefile_text::open(path).map_err(|e| format!("Shapefile: {e}"))?;
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
-        let properties: Map<String, Json> = record.into_iter().map(|(k, v)| (k, files::dbf_value(&v))).collect();
+        let properties = text.properties(record);
         let xy = |x: f64, y: f64| position(&[x, y]);
         let xyz = |x: f64, y: f64, z: f64| position(&[x, y, z]);
         let polygons = |rings: Vec<Vec<Json>>| {
@@ -623,28 +687,36 @@ fn shapes(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String>
     Ok(())
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
-    let mut within = |feature: Json| if area.is_none_or(|b| meets(bounds(&feature["geometry"]), b)) { each(feature) } else { true };
+fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, String> {
+    let mut nowhere = 0;
+    let mut within = |feature: Json| {
+        let bounds = bounds(&feature["geometry"]);
+        nowhere += u64::from(bounds.is_none());
+        if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
+    };
     match source {
-        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within),
-        Source::Shapes { path } => shapes(path, &mut within),
-        Source::Stream { path } => stream(path, &mut within),
-        Source::Whole { features } => {
+        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area).and_then(|unread| {
+            package(path, table, geometry, area, &mut within)?;
+            Ok(unread)
+        }),
+        Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
+        Source::Stream { path } => stream(path, &mut within).map(|()| 0),
+        Source::Whole { features, unread } => {
             for feature in features {
                 if !within(feature.clone()) {
                     break;
                 }
             }
-            Ok(())
+            Ok(*unread)
         }
-    }
+    }.map(|unread| unread + nowhere)
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
     let mut fields: Vec<Field> = Vec::new();
     for feature in sample {
-        for (name, value) in feature["properties"].as_object().into_iter().flatten() {
-            let at = match fields.iter().position(|f| &f.name == name) {
+        for (name, value) in flat(feature["properties"].as_object().cloned().unwrap_or_default()) {
+            let at = match fields.iter().position(|f| f.name == name) {
                 Some(at) => at,
                 None => {
                     fields.push(Field { name: name.clone(), number: true, ..Field::default() });
@@ -667,12 +739,40 @@ struct Opening<'a> {
     form_crs: Option<&'a str>,
 }
 
-fn opening<'a>(server: &'a Server, url: &str) -> Result<Opening<'a>, Fault> {
+fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault> {
     let copy = copy(server, url)?;
-    let (layer, said) = layer(&copy, &server.layer.name)?;
+    let (layers, said) = layers_called(&copy, &server.layer.name)?;
     let form_crs = server.form.crs.as_deref();
-    let opened = open_layer(&layer, form_crs)?;
-    Ok(Opening { copy, layer, opened, said, form_crs })
+    layers.into_iter().map(|layer| {
+        let opened = open_layer(&layer, form_crs)?;
+        Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
+    }).collect()
+}
+
+pub(super) struct GridFile {
+    pub path: PathBuf,
+    pub ending: String,
+}
+
+fn grid_ending(name: &str) -> Option<String> {
+    suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
+}
+
+pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> {
+    let copy = copy(server, url)?;
+    let kind = suffix(&copy.about.file).unwrap_or_default();
+    if kind != "zip" {
+        let ending = grid_ending(&copy.about.file).or_else(|| [url, &copy.about.from].into_iter().find_map(|address| grid_ending(&path_of(address)))).unwrap_or(kind);
+        return Ok(vec![GridFile { path: copy.data(), ending }]);
+    }
+    let root = unpacked(&copy)?;
+    let mut members = Vec::new();
+    walk(&root, &root, &mut members);
+    let found: Vec<GridFile> = members.into_iter().filter_map(|m| suffix(&m.to_string_lossy()).filter(|e| GRIDS.contains(&e.as_str())).map(|ending| GridFile { path: root.join(m), ending })).collect();
+    if found.is_empty() {
+        return Err(format!("{} · {} {}", file_name(url), tr("bevat geen hoogteraster; lezen kunnen we", "holds no height grid; we can read"), GRIDS.join(", ")).into());
+    }
+    Ok(found)
 }
 
 impl Opening<'_> {
@@ -685,12 +785,17 @@ impl Opening<'_> {
     }
 }
 
-pub(super) struct Download<'a> {
+struct Download<'a> {
     opening: Opening<'a>,
     crs: String,
+    nowhere: u64,
 }
 
 impl Technique for Reader {
+    fn formats(&self) -> &'static [&'static str] {
+        SUFFIXES
+    }
+
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         let plain = address.split('#').next().unwrap_or(address).to_owned();
         let path = path_of(address);
@@ -720,12 +825,22 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        described(server, &server.form.url)
+        let Some(first) = sheets_here(server)? else { return described(server, &server.form.url) };
+        let first = first.first().ok_or_else(|| tr("De index noemt hier geen bestand.", "The index names no file here."))?;
+        let described = described(server, first)?;
+        Ok(Offered { name: pattern(&described.name), title: pattern(&described.title), count: None, extent: None, ..described })
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
-        Ok(Box::new(downloaded(server, &server.form.url)?))
+        let urls = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+        if urls.is_empty() {
+            return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
+        }
+        if urls.len() > MOST_FILES {
+            return Err(format!("{} {} {MOST_FILES}.", urls.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
+        }
+        Ok(Box::new(several(server, &urls)?))
     }
 }
 
@@ -735,14 +850,74 @@ pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 
-pub(super) fn downloaded<'a>(server: &'a Server, url: &str) -> Result<Download<'a>, Fault> {
-    let opening = opening(server, url)?;
-    let crs = opening.crs()?;
-    Ok(Download { opening, crs })
+fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
+    let Some(sheets) = &server.form.sheets else { return Ok(None) };
+    let sample = || server.form.check.as_ref().and_then(|c| c.sample.as_ref()).map(|s| Area { crs: s.crs.clone(), bbox: s.area });
+    let area = server.area.clone().or_else(sample).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
+    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
+}
+
+pub(super) struct Several<'a> {
+    parts: Vec<Download<'a>>,
+    crs: String,
+}
+
+pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several<'a>, Fault> {
+    let mut parts = Vec::new();
+    for url in urls {
+        for opening in openings(server, url)? {
+            let crs = opening.crs()?;
+            parts.push(Download { opening, crs, nowhere: 0 });
+        }
+    }
+    let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
+    if let Some(other) = parts.iter().map(|p| &p.crs).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
+        return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
+    }
+    if parts.iter().any(|p| p.north_first() != parts[0].north_first()) {
+        return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
+    }
+    Ok(Several { parts, crs })
+}
+
+impl Session for Several<'_> {
+    fn crs(&self) -> &str {
+        &self.crs
+    }
+
+    fn north_first(&self) -> bool {
+        self.parts.first().is_some_and(|p| p.north_first())
+    }
+
+    fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
+        for part in &mut self.parts {
+            let got = part.fetch(bbox, room.saturating_sub(whole.features.len() as u64));
+            whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
+            whole.features.extend(got.features);
+            if got.end != End::All {
+                whole.end = got.end;
+                if matches!(whole.end, End::Failed(_) | End::Cancelled) {
+                    break;
+                }
+            }
+        }
+        whole
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        let mut notes: Vec<Note> = Vec::new();
+        for note in self.parts.iter().flat_map(Session::notes) {
+            if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        notes
+    }
 }
 
 pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
-    let opening = opening(server, url)?;
+    let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
     read(&opening.opened.source, None, &mut |feature| {
@@ -800,13 +975,20 @@ impl Session for Download<'_> {
         });
         let end = match read {
             Err(error) => End::Failed(error.into()),
-            Ok(()) if matched > room => End::Capped,
-            Ok(()) => End::All,
+            Ok(nowhere) => {
+                self.nowhere = nowhere;
+                if matched > room { End::Capped } else { End::All }
+            }
         };
         Part { features, matched: Some(matched), end }
     }
 
     fn notes(&self) -> Vec<Note> {
-        vec![self.opening.copy.note()]
+        let assumed = match &self.opening.opened.source {
+            Source::Shapes { text, .. } => text.assumed.clone(),
+            _ => None,
+        };
+        let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
+        self.opening.copy.notes().into_iter().chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

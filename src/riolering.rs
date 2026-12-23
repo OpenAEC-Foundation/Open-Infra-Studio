@@ -95,7 +95,7 @@ fn off(p: XY, a: XY, b: XY) -> f64 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
-fn reaches_further(drawn: &[&EntityType], now: &[(Vec<XY>, bool)], tol: f64) -> bool {
+fn reaches_further(drawn: &[&EntityType], now: &vector::Drawn, tol: f64) -> bool {
     let Some(before) = polylines_of(drawn) else { return false };
     let on_now = |p: &XY| now.iter().any(|(l, _)| l.windows(2).any(|w| off(*p, w[0], w[1]) <= tol));
     before.iter().flatten().all(on_now) && now.iter().map(|(l, _)| length(l)).sum::<f64>() > before.iter().map(|l| length(l)).sum::<f64>() + tol
@@ -169,7 +169,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if stated.is_none() && !outgrows {
                 unstated += 1;
             }
-            let total = |ls: &[(Vec<XY>, bool)]| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
+            let total = |ls: &vector::Drawn| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
             let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
             let mut d = opt.object_data.then(|| record(feat));
             if let (Some(d), Some(g)) = (d.as_mut().filter(|_| cut), &line_layer) {

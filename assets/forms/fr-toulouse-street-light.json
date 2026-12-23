@@ -1,0 +1,126 @@
+{
+  "attribution": "Toulouse Métropole, points lumineux (Licence Ouverte 2.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west30",
+    "checked": "2026-12-22T20:27:15.548855517+01:00",
+    "digest": "e0011c5dd1b5d273",
+    "expect": {
+      "values": [
+        {
+          "equals": "1.44350308 43.60288785",
+          "id": "29599262",
+          "property": "position",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "1.44288185 43.60409432",
+          "id": "29626754",
+          "property": "position",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "235 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        1.44,
+        43.602,
+        1.444,
+        43.605
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      1.34,
+      43.52,
+      1.52,
+      43.68
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-toulouse-street-light",
+  "label": {
+    "en": "Street lights (Toulouse)",
+    "nl": "Straatverlichting (Toulouse)"
+  },
+  "layers": [
+    {
+      "name": "points-lumineux"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field oid",
+        "says": "oid"
+      },
+      "kind": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
+        "says": "Localisation des points lumineux du réseau d'éclairage public"
+      },
+      "status": {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
+        "says": "Localisation des points lumineux du réseau d'éclairage public"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street lights of Toulouse",
+    "fr": "Points lumineux de Toulouse"
+  },
+  "provider": "Toulouse Métropole",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
+        "says": "Licence Ouverte v2.0 (Etalab)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.toulouse-metropole.fr"
+}

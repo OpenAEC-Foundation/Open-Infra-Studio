@@ -1,0 +1,962 @@
+{
+  "attribution": "Gemeente Eindhoven",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:24:32.016859105+01:00",
+    "digest": "03d1fc97aeb9530b",
+    "expect": {
+      "values": [
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "122984",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Fagus sylvatica",
+          "id": "64007",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "163094.58 385449.41",
+          "id": "64007",
+          "property": "position",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "Quercus robur",
+          "id": "67120",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "163062.30 385477.73",
+          "id": "67120",
+          "property": "position",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "Fagus sylvatica",
+          "id": "1166",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "163099.96 385439.59",
+          "id": "1166",
+          "property": "position",
+          "tolerance": 0.5
+        }
+      ]
+    },
+    "result": "47 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        163014,
+        385429,
+        163134,
+        385549
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      5.35,
+      51.39,
+      5.68,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-eindhoven-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eindbeeld",
+          "op": "!=",
+          "value": "Gerooid"
+        }
+      ],
+      "name": "bomen"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field boomnummer",
+        "says": "Uniek identificatienummer waarmee de boom herkend kan worden."
+      },
+      "kind": {
+        "at": "page https://data.eindhoven.nl/api/explore/v2.1/catalog/datasets/bomen",
+        "says": "Alle bomen in beheer van Gemeente Eindhoven zijn onderdeel van deze dataverzameling."
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.02,
+          "first": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/vegetatieobject_punt/items?bbox=161123,383178,161643,383698&bbox-crs=http://www.opengis.net/def/crs/EPSG/0/28992&crs=http://www.opengis.net/def/crs/EPSG/0/28992&limit=1000&f=json"
+            },
+            "by": "datum-audit",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "52179",
+                "reference": [
+                  5.4810520693,
+                  51.4402554244
+                ],
+                "value": [
+                  5.481052063576,
+                  51.440255435687
+                ]
+              },
+              {
+                "id": "188189",
+                "reference": [
+                  5.4785048211,
+                  51.4411267175
+                ],
+                "value": [
+                  5.478504815181,
+                  51.441126728816
+                ]
+              },
+              {
+                "id": "188233",
+                "reference": [
+                  5.4799812047,
+                  51.4404427168
+                ],
+                "value": [
+                  5.47998119899,
+                  51.440442728124
+                ]
+              },
+              {
+                "id": "188249",
+                "reference": [
+                  5.4804656148,
+                  51.4399972377
+                ],
+                "value": [
+                  5.480465608978,
+                  51.43999724895
+                ]
+              },
+              {
+                "id": "188261",
+                "reference": [
+                  5.4808486223,
+                  51.4396798638
+                ],
+                "value": [
+                  5.480848616438,
+                  51.43967987503
+                ]
+              },
+              {
+                "id": "670",
+                "reference": [
+                  5.478796505,
+                  51.4389253155
+                ],
+                "value": [
+                  5.478796498938,
+                  51.438925326668
+                ]
+              },
+              {
+                "id": "188221",
+                "reference": [
+                  5.479973843,
+                  51.4403660853
+                ],
+                "value": [
+                  5.479973837303,
+                  51.44036609657
+                ]
+              },
+              {
+                "id": "188201",
+                "reference": [
+                  5.4791780907,
+                  51.4407333107
+                ],
+                "value": [
+                  5.479178085031,
+                  51.44073332202
+                ]
+              },
+              {
+                "id": "63843",
+                "reference": [
+                  5.4804583815,
+                  51.4420379595
+                ],
+                "value": [
+                  5.480458375263,
+                  51.442037970665
+                ]
+              },
+              {
+                "id": "188240",
+                "reference": [
+                  5.4803118521,
+                  51.4403721704
+                ],
+                "value": [
+                  5.480311846425,
+                  51.440372181704
+                ]
+              },
+              {
+                "id": "188243",
+                "reference": [
+                  5.4803816116,
+                  51.4401904356
+                ],
+                "value": [
+                  5.480381605868,
+                  51.440190446839
+                ]
+              },
+              {
+                "id": "14598",
+                "reference": [
+                  5.4805051448,
+                  51.4418917482
+                ],
+                "value": [
+                  5.480505138613,
+                  51.441891759451
+                ]
+              },
+              {
+                "id": "15572",
+                "reference": [
+                  5.4817850685,
+                  51.4411264177
+                ],
+                "value": [
+                  5.481785062584,
+                  51.441126429005
+                ]
+              },
+              {
+                "id": "63782",
+                "reference": [
+                  5.4780195187,
+                  51.4408506685
+                ],
+                "value": [
+                  5.478019512814,
+                  51.440850679876
+                ]
+              },
+              {
+                "id": "188194",
+                "reference": [
+                  5.4787216901,
+                  51.4409408143
+                ],
+                "value": [
+                  5.478721684283,
+                  51.440940825634
+                ]
+              },
+              {
+                "id": "73612",
+                "reference": [
+                  5.4805666351,
+                  51.4419347187
+                ],
+                "value": [
+                  5.480566628945,
+                  51.441934729926
+                ]
+              },
+              {
+                "id": "105450",
+                "reference": [
+                  5.4778819888,
+                  51.4412414683
+                ],
+                "value": [
+                  5.477881982689,
+                  51.441241479623
+                ]
+              },
+              {
+                "id": "14121",
+                "reference": [
+                  5.4809987511,
+                  51.4402968243
+                ],
+                "value": [
+                  5.480998745367,
+                  51.440296835541
+                ]
+              },
+              {
+                "id": "188200",
+                "reference": [
+                  5.4791195459,
+                  51.4407588128
+                ],
+                "value": [
+                  5.47911954027,
+                  51.440758824181
+                ]
+              },
+              {
+                "id": "188205",
+                "reference": [
+                  5.4793516188,
+                  51.4407322386
+                ],
+                "value": [
+                  5.479351613206,
+                  51.440732249965
+                ]
+              },
+              {
+                "id": "188574",
+                "reference": [
+                  5.4809579949,
+                  51.4393894507
+                ],
+                "value": [
+                  5.480957988983,
+                  51.439389461846
+                ]
+              },
+              {
+                "id": "26859",
+                "reference": [
+                  5.4817464162,
+                  51.4411864935
+                ],
+                "value": [
+                  5.481746410301,
+                  51.441186504718
+                ]
+              },
+              {
+                "id": "20310",
+                "reference": [
+                  5.4793362179,
+                  51.4403493334
+                ],
+                "value": [
+                  5.479336212247,
+                  51.440349344715
+                ]
+              },
+              {
+                "id": "40335",
+                "reference": [
+                  5.4783010057,
+                  51.4401364425
+                ],
+                "value": [
+                  5.478300999753,
+                  51.440136453763
+                ]
+              },
+              {
+                "id": "188202",
+                "reference": [
+                  5.4792741612,
+                  51.4407651984
+                ],
+                "value": [
+                  5.479274155619,
+                  51.440765209793
+                ]
+              },
+              {
+                "id": "188244",
+                "reference": [
+                  5.4803982019,
+                  51.4401797707
+                ],
+                "value": [
+                  5.48039819619,
+                  51.440179781981
+                ]
+              },
+              {
+                "id": "194574",
+                "reference": [
+                  5.4755309849,
+                  51.4404031139
+                ],
+                "value": [
+                  5.475530978482,
+                  51.440403125269
+                ]
+              },
+              {
+                "id": "188279",
+                "reference": [
+                  5.4817170206,
+                  51.438869822
+                ],
+                "value": [
+                  5.481717014496,
+                  51.43886983309
+                ]
+              },
+              {
+                "id": "188219",
+                "reference": [
+                  5.4790537471,
+                  51.4409675368
+                ],
+                "value": [
+                  5.479053741321,
+                  51.440967548092
+                ]
+              },
+              {
+                "id": "188208",
+                "reference": [
+                  5.4795358148,
+                  51.44064377
+                ],
+                "value": [
+                  5.47953580919,
+                  51.440643781319
+                ]
+              }
+            ],
+            "result": "The municipality also delivers its trees to the national BGT, kept in RD (EPSG 28992). RD was brought to ETRS89 with the RDNAPTRANS grid. 99 of the 100 trees in this area have a BGT tree within 1.5 m; half of those lie within 0.001 m and nine in ten within 0.001 m of it. The published numbers are ETRS89, copied without a shift. The municipality keeps its data in RD, not in ETRS89: EPSG 4258 stands here for a step the program cannot name, from RD to WGS 84 through RDNAPTRANS.",
+            "sample": {
+              "area": [
+                161123.0,
+                383178.0,
+                161643.0,
+                383698.0
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/vegetatieobject_punt/items"
+            },
+            "by": "checker-datum",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "65736",
+                "reference": [
+                  5.4757892504,
+                  51.4677983751
+                ],
+                "value": [
+                  5.475789234333579,
+                  51.46779838458139
+                ]
+              },
+              {
+                "id": "187037",
+                "reference": [
+                  5.4752355928,
+                  51.466590549
+                ],
+                "value": [
+                  5.475235576148536,
+                  51.46659055852393
+                ]
+              },
+              {
+                "id": "74943",
+                "reference": [
+                  5.4711661871,
+                  51.4680510475
+                ],
+                "value": [
+                  5.471166169614049,
+                  51.46805105643949
+                ]
+              },
+              {
+                "id": "75803",
+                "reference": [
+                  5.4717455518,
+                  51.467843161
+                ],
+                "value": [
+                  5.4717455344303865,
+                  51.46784317006748
+                ]
+              },
+              {
+                "id": "43094",
+                "reference": [
+                  5.4720172226,
+                  51.4675504996
+                ],
+                "value": [
+                  5.472017205201787,
+                  51.46755050864801
+                ]
+              },
+              {
+                "id": "187060",
+                "reference": [
+                  5.4761990361,
+                  51.4674457703
+                ],
+                "value": [
+                  5.476199020264914,
+                  51.46744577980045
+                ]
+              },
+              {
+                "id": "192367",
+                "reference": [
+                  5.4763912841,
+                  51.4675747362
+                ],
+                "value": [
+                  5.476391268390947,
+                  51.467574745747
+                ]
+              },
+              {
+                "id": "78017",
+                "reference": [
+                  5.4710964252,
+                  51.4683292696
+                ],
+                "value": [
+                  5.471096407796774,
+                  51.46832927859749
+                ]
+              },
+              {
+                "id": "160204",
+                "reference": [
+                  5.4755064251,
+                  51.4686653929
+                ],
+                "value": [
+                  5.475506408968466,
+                  51.468665402241335
+                ]
+              },
+              {
+                "id": "80142",
+                "reference": [
+                  5.5170234532,
+                  51.4268041201
+                ],
+                "value": [
+                  5.517023454636541,
+                  51.426804133178706
+                ]
+              },
+              {
+                "id": "13230",
+                "reference": [
+                  5.5177423215,
+                  51.4268385252
+                ],
+                "value": [
+                  5.517742322667526,
+                  51.426838538148424
+                ]
+              },
+              {
+                "id": "156575",
+                "reference": [
+                  5.5192350479,
+                  51.4269083113
+                ],
+                "value": [
+                  5.519235048564919,
+                  51.42690832413672
+                ]
+              },
+              {
+                "id": "33330",
+                "reference": [
+                  5.5168982305,
+                  51.4268749017
+                ],
+                "value": [
+                  5.516898231887518,
+                  51.42687491480252
+                ]
+              },
+              {
+                "id": "157250",
+                "reference": [
+                  5.5218242859,
+                  51.4268010509
+                ],
+                "value": [
+                  5.521824286585069,
+                  51.426801063722124
+                ]
+              },
+              {
+                "id": "161722",
+                "reference": [
+                  5.5195310717,
+                  51.4268628341
+                ],
+                "value": [
+                  5.519531072302741,
+                  51.426862846918766
+                ]
+              },
+              {
+                "id": "23143",
+                "reference": [
+                  5.5167289349,
+                  51.4247741554
+                ],
+                "value": [
+                  5.51672893693188,
+                  51.42477416881349
+                ]
+              },
+              {
+                "id": "33428",
+                "reference": [
+                  5.5182863842,
+                  51.4248207537
+                ],
+                "value": [
+                  5.518286385595859,
+                  51.42482076690276
+                ]
+              },
+              {
+                "id": "2473",
+                "reference": [
+                  5.51702864,
+                  51.4248540366
+                ],
+                "value": [
+                  5.5170286419137975,
+                  51.42485405004033
+                ]
+              },
+              {
+                "id": "126252",
+                "reference": [
+                  5.4400107189,
+                  51.4493375288
+                ],
+                "value": [
+                  5.4400107053508595,
+                  51.44933753862036
+                ]
+              },
+              {
+                "id": "198983",
+                "reference": [
+                  5.4368965624,
+                  51.4485607544
+                ],
+                "value": [
+                  5.436896548197003,
+                  51.44856076398434
+                ]
+              },
+              {
+                "id": "125686",
+                "reference": [
+                  5.4399095262,
+                  51.4493091257
+                ],
+                "value": [
+                  5.439909512732088,
+                  51.44930913545246
+                ]
+              },
+              {
+                "id": "126328",
+                "reference": [
+                  5.4393384288,
+                  51.4490429054
+                ],
+                "value": [
+                  5.439338415622717,
+                  51.44904291520562
+                ]
+              },
+              {
+                "id": "177093",
+                "reference": [
+                  5.4389588912,
+                  51.4486335605
+                ],
+                "value": [
+                  5.438958878011597,
+                  51.448633570332085
+                ]
+              },
+              {
+                "id": "198986",
+                "reference": [
+                  5.4371885306,
+                  51.4483264114
+                ],
+                "value": [
+                  5.437188516598276,
+                  51.44832642102997
+                ]
+              },
+              {
+                "id": "198973",
+                "reference": [
+                  5.4358974234,
+                  51.4490175144
+                ],
+                "value": [
+                  5.435897408487059,
+                  51.44901752379116
+                ]
+              },
+              {
+                "id": "198974",
+                "reference": [
+                  5.4360162419,
+                  51.4489850154
+                ],
+                "value": [
+                  5.436016227079158,
+                  51.44898502482529
+                ]
+              },
+              {
+                "id": "345",
+                "reference": [
+                  5.4395990172,
+                  51.4481607123
+                ],
+                "value": [
+                  5.439599004425888,
+                  51.44816072222755
+                ]
+              },
+              {
+                "id": "158040",
+                "reference": [
+                  5.5076912595,
+                  51.4690006877
+                ],
+                "value": [
+                  5.507691248800804,
+                  51.46900069634661
+                ]
+              },
+              {
+                "id": "39934",
+                "reference": [
+                  5.5036830903,
+                  51.4694350956
+                ],
+                "value": [
+                  5.503683079385783,
+                  51.46943510477145
+                ]
+              },
+              {
+                "id": "163610",
+                "reference": [
+                  5.5050142409,
+                  51.4708661896
+                ],
+                "value": [
+                  5.505014230243969,
+                  51.470866198622154
+                ]
+              },
+              {
+                "id": "77634",
+                "reference": [
+                  5.5035936399,
+                  51.4700587551
+                ],
+                "value": [
+                  5.503593629032977,
+                  51.47005876429387
+                ]
+              },
+              {
+                "id": "25037",
+                "reference": [
+                  5.5042862306,
+                  51.4694682884
+                ],
+                "value": [
+                  5.504286219721601,
+                  51.46946829751171
+                ]
+              },
+              {
+                "id": "128705",
+                "reference": [
+                  5.5023372641,
+                  51.4685019545
+                ],
+                "value": [
+                  5.502337253093955,
+                  51.46850196382173
+                ]
+              },
+              {
+                "id": "22625",
+                "reference": [
+                  5.5028318667,
+                  51.4687237362
+                ],
+                "value": [
+                  5.502831855699684,
+                  51.468723745473206
+                ]
+              },
+              {
+                "id": "75790",
+                "reference": [
+                  5.5043855904,
+                  51.4694224362
+                ],
+                "value": [
+                  5.504385579569462,
+                  51.46942244534372
+                ]
+              },
+              {
+                "id": "79676",
+                "reference": [
+                  5.5025560556,
+                  51.4710682872
+                ],
+                "value": [
+                  5.502556044824535,
+                  51.47106829662482
+                ]
+              }
+            ],
+            "result": "Four other parts of Eindhoven (around RD 161000 386500, 164200 381800, 158500 384500 and 163200 386800): 708 of 729 trees lie within 2 cm of a BGT tree, 703 of them within 2 mm. Undoing EPSG 15934 instead of using RDNAPTRANS would leave 0.1 m. The other 21 have no common offset. The position is right to read as ETRS89 (EPSG 4258): that is what was published. It does not say that the municipality keeps its own register in ETRS89; the match with the BGT shows a source in RD, brought over with RDNAPTRANS.",
+            "sample": {
+              "area": [
+                158299,
+                381599,
+                164401,
+                387001
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.species": {
+        "at": "field boomsoort",
+        "says": "Latijnse naam die de soort boom beschrijft."
+      },
+      "properties.species.missing": {
+        "at": "field boomsoort",
+        "says": "Onbekend"
+      },
+      "status": {
+        "at": "page https://data.eindhoven.nl/api/explore/v2.1/catalog/datasets/bomen",
+        "says": "Alle bomen in beheer van Gemeente Eindhoven zijn onderdeel van deze dataverzameling."
+      }
+    },
+    "identifier": [
+      "boomnummer"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:4258",
+      "published_by": "none"
+    },
+    "properties": {
+      "species": {
+        "from": "boomsoort",
+        "missing": [
+          "Onbekend"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Eindhoven",
+    "nl": "Bomen van Eindhoven"
+  },
+  "provider": "Gemeente Eindhoven",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.eindhoven.nl/api/explore/v2.1/catalog/datasets/bomen",
+        "says": "Publiek domein"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/mark/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://creativecommons.org/publicdomain/mark/1.0/",
+      "https://data.eindhoven.nl/api/explore/v2.1/catalog/datasets/bomen"
+    ]
+  },
+  "url": "https://data.eindhoven.nl"
+}

@@ -6,9 +6,9 @@ use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument
 
 use super::heights::{HeightReference, HeightReferences};
 use super::{record, v3, Ctx, Maaiveld, Out};
-use crate::gis::crs::XY;
+use crate::gis::crs::{HeightUnit, XY};
 use crate::hoogte::nap;
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::nlcs::Element;
 use crate::object_data::DrawingPoint;
 
@@ -19,19 +19,6 @@ pub struct SurveyPoint {
     pub n: f64,
     pub z: Option<f64>,
     pub code: String,
-}
-
-pub(crate) fn metres_per_unit(unit: &str) -> Option<f64> {
-    Some(match unit.trim().to_ascii_lowercase().as_str() {
-        "meter" | "metre" | "m" => 1.0,
-        "millimeter" | "millimetre" | "mm" => 0.001,
-        "centimeter" | "centimetre" | "cm" => 0.01,
-        "decimeter" | "decimetre" | "dm" => 0.1,
-        "kilometer" | "kilometre" | "km" => 1000.0,
-        "foot" | "internationalfoot" | "ft" => 0.3048,
-        "ussurveyfoot" | "us-ft" => 1200.0 / 3937.0,
-        _ => return None,
-    })
 }
 
 mod earlier;
@@ -58,10 +45,10 @@ impl Format {
 
     pub fn label(self) -> &'static str {
         match self {
-            Format::Auto => "Automatisch",
-            Format::Pnezd => "PNEZD (punt, noord, oost, Z, code)",
-            Format::Penzd => "PENZD (punt, X, Y, Z, code)",
-            Format::Nezd => "NEZD (noord, oost, Z, code)",
+            Format::Auto => crate::lang::tr("Automatisch", "Automatic"),
+            Format::Pnezd => crate::lang::tr("PNEZD (punt, noord, oost, Z, code)", "PNEZD (point, northing, easting, Z, code)"),
+            Format::Penzd => crate::lang::tr("PENZD (punt, X, Y, Z, code)", "PENZD (point, X, Y, Z, code)"),
+            Format::Nezd => crate::lang::tr("NEZD (noord, oost, Z, code)", "NEZD (northing, easting, Z, code)"),
             Format::Enzd => "ENZD (X, Y, Z, code)",
         }
     }
@@ -174,7 +161,7 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
         }
     }
     if rows.is_empty() {
-        return Err("geen punten gevonden (verwacht: puntnummer, X, Y, Z, code per regel)".into());
+        return Err(tr("geen punten gevonden (verwacht: puntnummer, X, Y, Z, code per regel)", "no points found (expected: point number, X, Y, Z, code per line)").into());
     }
     let named = rows.iter().filter(|r| r.0.is_some()).count() * 2 >= rows.len();
     let north_first = match format {
@@ -320,13 +307,22 @@ pub fn import_coded(path: &std::path::Path, opt: &super::CivielOptions, codes: O
     import_referenced(path, opt, codes, &Default::default())
 }
 
+fn height_unit(ctx: &Ctx) -> HeightUnit {
+    ctx.site.as_ref().map_or(HeightUnit::METRE, |site| site.height_unit(None, &site.crs))
+}
+
 pub fn import_referenced(
     path: &std::path::Path, opt: &super::CivielOptions, codes: Option<CodeOptions>, reference: &super::heights::HeightReference,
 ) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
-    let parsed = parse(&text, opt.format)?;
+    let mut parsed = parse(&text, opt.format)?;
+    let height_unit = height_unit(&ctx);
+    if parsed.points.iter().any(|p| p.z.is_some()) {
+        super::api::note_height_unit(&height_unit);
+    }
+    parsed.points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z *= height_unit.metres);
     let table = match &codes {
         Some(c) => Some(CodeTable::load(c.table.as_deref())?),
         None => None,
@@ -334,7 +330,7 @@ pub fn import_referenced(
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut out = Out::default();
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
-    let label = format!("Punten {name}");
+    let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (written, coded) = crate::bridge::with_import_undo(&label, || {
         let handles = out.write_import(&label, "Landmeten")?;
         let points = index_points(&handles, n);
@@ -355,14 +351,15 @@ pub fn import_referenced(
         String::new()
     } else {
         let (lo, hi) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
-        format!(", {} tot {} m", nap(lo, 2), nap(hi, 2))
+        tr_format!(", {} tot {} m", ", {} to {} m", nap(lo, 2), nap(hi, 2))
     };
-    Ok(format!(
+    Ok(tr_format!(
         "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
+        "{n} points from {name} ({}{range}){}{} — {written} elements{}.{coded}",
         parsed.format.short(),
         if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
-        if parsed.skipped > 0 { format!(", {} regels overgeslagen", parsed.skipped) } else { String::new() },
-        if ctx.site.is_none() { "; zonder projectlocatie: coördinaten zoals ze zijn" } else { "" }
+        if parsed.skipped > 0 { tr_format!(", {} regels overgeslagen", ", {} lines skipped", parsed.skipped) } else { String::new() },
+        if ctx.site.is_none() { tr("; zonder projectlocatie: coördinaten zoals ze zijn", "; without a project location: coordinates as they are") } else { "" }
     ))
 }
 
@@ -382,16 +379,18 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> R
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["punten"], &[])?;
     let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    let points = collect(&doc, &ctx, &sel);
+    let mut points = collect(&doc, &ctx, &sel);
+    let height_unit = height_unit(&ctx);
+    points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z /= height_unit.metres);
     if points.is_empty() {
-        return Err("geen punten (POINT) in de tekening of de selectie".into());
+        return Err(tr("geen punten (POINT) in de tekening of de selectie", "no points (POINT) in the drawing or the selection").into());
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("punten.csv"));
     let format = if opt.format == Format::Auto { Format::Penzd } else { opt.format };
     let path = crate::output::write(&path, write(&points, format))?;
     super::api::note("punten", points.len());
     super::api::note("bestand", path.to_string_lossy().into_owned());
-    Ok(format!("{} punten ({}) opgeslagen in {}.", points.len(), format.short(), path.display()))
+    Ok(crate::lang::tr_format!("{} punten ({}) opgeslagen in {}.", "{} points ({}) saved in {}.", points.len(), format.short(), path.display()))
 }
 
 pub fn next_number(doc: &CadDocument) -> usize {
@@ -447,7 +446,7 @@ impl Placer {
         let (height, source, reference) = match ground.as_deref_mut() {
             Some(g) => match g.height(at, self.ctx.f) {
                 Some(h) => {
-                    g.confirm()?;
+                    g.credit()?;
                     (Some(h), g.label(), g.reference())
                 }
                 None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
@@ -459,12 +458,12 @@ impl Placer {
         let mut out = Out::default();
         let origin = if z.is_none() && height.is_some() { source.as_str() } else { "CIV_POINT" };
         draw_referenced(&self.ctx, std::slice::from_ref(&p), origin, &reference, &mut out)?;
-        let handles = out.append(&format!("Punt {}", p.name))?;
+        let handles = out.append(&tr_format!("Punt {}", "Point {}", p.name))?;
         index_points(&handles, 1);
         self.next = Some(next + 1);
         Ok(match height {
-            Some(h) => format!("Punt {}: {} m ({source}).", p.name, nap(h, 2)),
-            None => format!("Punt {}: geen hoogte op deze plek ({source}).", p.name),
+            Some(h) => tr_format!("Punt {}: {} m ({source}).", "Point {}: {} m ({source}).", p.name, nap(h, 2)),
+            None => tr_format!("Punt {}: geen hoogte op deze plek ({source}).", "Point {}: no height at this place ({source}).", p.name),
         })
     }
 }

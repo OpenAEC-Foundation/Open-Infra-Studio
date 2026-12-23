@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::as_profiel::{self, Alignment, AxisInput, Seg};
 use super::ontwerpcriteria::Value;
 use super::{record, station, Ctx, Out};
+use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
 
@@ -234,7 +235,7 @@ pub fn cant_segments(al: &Alignment, f: f64, cant: &str) -> Vec<CantSeg> {
 
 pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward: bool, extra: f64, f: f64) -> Result<(Alignment, [XY; 3]), String> {
     if t.n <= 0.0 || t.r.v <= 0.0 {
-        return Err(format!("wissel {}: geen geldige geometrie", t.id));
+        return Err(crate::lang::tr_format!("wissel {}: geen geldige geometrie", "turnout {}: no valid geometry", t.id));
     }
     let (p0, mut dir) = main.at(s);
     if !forward {
@@ -276,7 +277,7 @@ fn tx(nl_text: String, en_text: String) -> String {
 }
 
 fn comma(v: f64, d: usize) -> String {
-    format!("{v:.d$}").replace('.', ",")
+    format!("{v:.d$}").with_decimal_mark()
 }
 
 fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignment) -> EntityType {

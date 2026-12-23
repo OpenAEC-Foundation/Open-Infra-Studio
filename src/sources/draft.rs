@@ -3,26 +3,13 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 
 use crate::lang::tr;
-use crate::sources::fetch::{Area, Offered};
+use crate::gis::crs;
+use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{Delivery, Form, Layer, Meaning};
-use crate::sources::meaning;
+use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
 use crate::things::kinds::{Kind, Property, Quantity, ValueType};
-
-pub const DATUMS: &[(&str, &str)] = &[
-    ("EPSG:5703", "NAVD88"),
-    ("EPSG:5711", "Australian Height Datum (AHD)"),
-    ("EPSG:5709", "NAP"),
-    ("EPSG:5720", "NGF-IGN69"),
-    ("EPSG:5621", "EVRF2007"),
-    ("EPSG:7837", "DHHN2016"),
-    ("EPSG:5701", "ODN (Newlyn)"),
-    ("EPSG:6647", "CGVD2013"),
-    ("EPSG:3855", "EGM2008"),
-    ("EPSG:5773", "EGM96"),
-    ("EPSG:5714", "Mean sea level"),
-];
 
 pub fn language() -> &'static str {
     if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }
@@ -64,10 +51,13 @@ pub fn start(spot: &Spot) -> Form {
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,
         name: BTreeMap::new(),
+        label: BTreeMap::new(),
+        finest: None,
         provider: None,
         subject: None,
         group: None,
         coverage: None,
+        countries: Vec::new(),
         attribution: String::new(),
         updated: None,
         terms: None,
@@ -76,11 +66,14 @@ pub fn start(spot: &Spot) -> Form {
         technique: spot.technique.to_owned(),
         url: spot.url.clone(),
         layers: Vec::new(),
+        alternatives: Vec::new(),
+        note: Default::default(),
         filter: Vec::new(),
         request_crs: None,
         axis_order: Default::default(),
         limits: Default::default(),
         tiles: None,
+        sheets: None,
         encoding: None,
         crs: None,
         cell: None,
@@ -98,9 +91,7 @@ pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {
     if form.name.get("en").is_none_or(|n| n.trim().is_empty()) && !offered.title.is_empty() {
         form.name.insert("en".into(), offered.title.clone());
     }
-    if form.technique == "ogcapi_features" {
-        form.request_crs = here.map(|h| h.crs.clone()).filter(|c| offered.crs.contains(c));
-    }
+    form.request_crs = here.and_then(|h| techniques::find(&form.technique).ok()?.request_crs(offered, h));
     if form.coverage.is_none() {
         form.coverage = offered.extent.filter(|[w, s, e, n]| w < e && s < n && *w >= -180.0 && *e <= 180.0 && *s >= -90.0 && *n <= 90.0)
             .map(|bbox| crate::sources::form::Coverage { bbox });
@@ -135,7 +126,7 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
         Value::Number(n) if matches!(quantity, Some(Quantity::Length | Quantity::Elevation)) => format!("{} m", number(*n)),
         Value::Number(n) => number(*n),
         Value::Elevation(e) => match e.datum() {
-            Some(d) => format!("{} m {}", number(e.in_datum(d).unwrap_or_default()), datum_name(&format!("EPSG:{d}"))),
+            Some(d) => format!("{} m {}", number(e.in_datum(d).unwrap_or_default()), crate::things::views::datum_name(d)),
             None => format!("{} m {}", number(e.without_reference().unwrap_or_default()), tr("zonder peil", "without reference")),
         },
         Value::Text(t) => t.clone(),
@@ -143,10 +134,6 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(r) => format!("{} ({})", tr("onbekend", "unknown"), reason(r)),
     }
-}
-
-pub fn datum_name(code: &str) -> String {
-    DATUMS.iter().find(|(c, _)| *c == code).map_or_else(|| code.to_owned(), |(_, n)| (*n).to_owned())
 }
 
 pub fn number(n: f64) -> String {
@@ -182,4 +169,22 @@ pub fn distinct(sample: &[Json], field: &str, offered: &[String]) -> Vec<String>
     }
     values.truncate(40);
     values
+}
+
+const ROUNDED: f64 = 0.05;
+
+pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(String, fetch::Delivery)> {
+    let blur = fetch::rounding(&delivery.features, &delivery.crs);
+    if blur <= ROUNDED || request.form.request_crs.as_ref().is_some_and(|c| *c == delivery.crs) {
+        return None;
+    }
+    let [w, s, e, n] = request.area.lonlat()?;
+    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest((w + e) / 2.0, (s + n) / 2.0)];
+    grids.dedup();
+    grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
+    grids.into_iter().find_map(|grid| {
+        let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled }).ok()?;
+        (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
+    })
 }

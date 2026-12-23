@@ -1,0 +1,170 @@
+{
+  "attribution": "Ville de Paris, Direction des Espaces Verts et de l'Environnement (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west4",
+    "checked": "2026-12-22T12:09:29.228035136+01:00",
+    "digest": "219806b54aa6ed7b",
+    "expect": {
+      "values": [
+        {
+          "equals": 15,
+          "id": "261947",
+          "property": "height",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.8,
+          "id": "261947",
+          "property": "trunk_circumference",
+          "tolerance": 0
+        },
+        {
+          "equals": "Platanus x hispanica",
+          "id": "261947",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "37 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        2.3345,
+        48.8573,
+        2.3365,
+        48.8585
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "coverage": {
+    "box": [
+      2.2,
+      48.74,
+      2.48,
+      48.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-paris-tree",
+  "layers": [
+    {
+      "name": "les-arbres"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field idbase",
+        "says": "idbase"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "arbres"
+      },
+      "properties.height": {
+        "at": "field hauteurenm",
+        "says": "hauteurenm"
+      },
+      "properties.height.unit": {
+        "at": "field hauteurenm",
+        "says": "hauteurenm"
+      },
+      "properties.species": {
+        "at": "field genre",
+        "says": "genre"
+      },
+      "properties.trunk_circumference": {
+        "at": "field circonferenceencm",
+        "says": "circonferenceencm"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "field circonferenceencm",
+        "says": "circonferenceencm"
+      },
+      "status": {
+        "at": "layer",
+        "says": "arbres"
+      }
+    },
+    "identifier": [
+      "idbase"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "height": {
+        "from": "hauteurenm",
+        "unit": "m"
+      },
+      "species": {
+        "missing": [
+          {
+            "field": "genre",
+            "values": [
+              "Non spécifié"
+            ]
+          }
+        ],
+        "template": "{genre} {espece}"
+      },
+      "trunk_circumference": {
+        "from": "circonferenceencm",
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "countries": ["FR"],
+  "name": {
+    "en": "Trees of the city of Paris",
+    "fr": "Les arbres de Paris"
+  },
+  "provider": "Ville de Paris",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/les-arbres",
+        "says": "Open Database License (ODbL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/les-arbres",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://opendata.paris.fr"
+}

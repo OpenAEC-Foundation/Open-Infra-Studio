@@ -1,3 +1,6 @@
+use super::doorsnede::Label;
+use crate::lang::{tr, tr_format, DecimalMark};
+use crate::things::views::section::Nearby;
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -480,7 +483,7 @@ impl Alignment {
 
     pub fn from_layout(pis: &[XY], radii: &[f64], transitions: &[Transition]) -> Result<Alignment, String> {
         if pis.len() < 2 {
-            return Err("een as heeft minstens twee punten nodig".into());
+            return Err(tr("een as heeft minstens twee punten nodig", "an alignment needs at least two points").into());
         }
         let mut segs = Vec::new();
         let mut from = pis[0];
@@ -507,11 +510,7 @@ impl Alignment {
             let arc_sweep = delta.abs() - 2.0 * tau;
             if arc_sweep < -1e-9 {
                 let (turn, deflection) = ((2.0 * tau).to_degrees(), delta.abs().to_degrees());
-                return Err(if nl() {
-                    format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°")
-                } else {
-                    format!("curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) turn {turn:.1}° together, more than the deflection of {deflection:.1}°")
-                });
+                return Err(crate::lang::tr_format!("boog {i} (R = {r:.0}): de overgangsbogen (L = {ls:.1}) draaien samen {turn:.1}°, meer dan de hoek van {deflection:.1}°", "curve {i} (R = {r:.0}): the transition curves (L = {ls:.1}) together turn {turn:.1}°, more than the deflection angle of {deflection:.1}°"));
             }
             let t = if ls > 0.0 {
                 let e = clothoid_local(0.0, 1.0 / (r * ls), ls);
@@ -523,7 +522,7 @@ impl Alignment {
             };
             let len_in = (p[0] - a[0]).hypot(p[1] - a[1]);
             if prev_t + t > len_in + 1e-6 {
-                return Err(format!("boog {i} (R = {r:.0}) past niet: raaklijn {:.1} m, beschikbaar {:.1} m", t, len_in - prev_t));
+                return Err(tr_format!("boog {i} (R = {r:.0}) past niet: raaklijn {:.1} m, beschikbaar {:.1} m", "curve {i} (R = {r:.0}) does not fit: tangent {:.1} m, available {:.1} m", t, len_in - prev_t));
             }
             let bc = [p[0] - d_in.cos() * t, p[1] - d_in.sin() * t];
             if (bc[0] - from[0]).hypot(bc[1] - from[1]) > 1e-9 {
@@ -553,7 +552,7 @@ impl Alignment {
         let last = pis[pis.len() - 1];
         let len_last = (last[0] - pis[pis.len() - 2][0]).hypot(last[1] - pis[pis.len() - 2][1]);
         if prev_t > len_last + 1e-6 {
-            return Err(format!("de laatste boog past niet: raaklijn {prev_t:.1} m, rechtstand {len_last:.1} m"));
+            return Err(tr_format!("de laatste boog past niet: raaklijn {prev_t:.1} m, rechtstand {len_last:.1} m", "the last curve does not fit: tangent {prev_t:.1} m, straight {len_last:.1} m"));
         }
         if (last[0] - from[0]).hypot(last[1] - from[1]) > 1e-9 {
             segs.push(Seg::Line { a: from, b: last });
@@ -675,8 +674,8 @@ fn pieces(v: &[(XY, f64)], closed: bool) -> Vec<Seg> {
 
 pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
     if let Some(h) = handle {
-        let e = doc.get_entity(h).ok_or_else(|| format!("geen element met handle {}", super::api::handle_text(h)))?;
-        let al = Alignment::from_entity(e).ok_or_else(|| format!("{} is geen polylijn, lijn of boog", super::api::handle_text(h)))?;
+        let e = doc.get_entity(h).ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
+        let al = Alignment::from_entity(e).ok_or_else(|| tr_format!("{} is geen polylijn, lijn of boog", "{} is not a polyline, line or arc", super::api::handle_text(h)))?;
         return Ok((al, h, e.common().layer.clone()));
     }
     let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
@@ -686,9 +685,9 @@ pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Han
         .filter_map(|e| Alignment::from_entity(e).map(|a| (e, a)))
         .collect();
     match found.len() {
-        0 => Err("selecteer eerst één as: een polylijn, lijn of boog".into()),
+        0 => Err(tr("selecteer eerst één as: een polylijn, lijn of boog", "select one alignment first: a polyline, line or arc").into()),
         1 => Ok((found[0].1.clone(), found[0].0.common().handle, found[0].0.common().layer.clone())),
-        n => Err(format!("{n} lijnen geselecteerd: selecteer er één als as")),
+        n => Err(tr_format!("{n} lijnen geselecteerd: selecteer er één als as", "{n} lines selected: select one of them as the alignment")),
     }
 }
 
@@ -811,7 +810,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         out.put(&tp_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
     }
     let mut drawing = AxisDrawing { curves: 0, spirals: Vec::new() };
-    let comma = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
+    let comma = |v: f64, d: usize| format!("{v:.d$}").with_decimal_mark();
     for seg in &al.segs {
         let (p, dir) = seg.at(seg.length() / 2.0);
         let n = normal(dir);
@@ -959,10 +958,11 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     super::api::note("overgangsbogen", drawing.spirals.iter().map(|(a, l)| serde_json::json!({"A": a, "L": l})).collect::<Vec<_>>());
     super::api::note("raakpunten", al.marks().iter().map(|m| serde_json::json!({"code": m.code, "station": al.start + m.s / f})).collect::<Vec<_>>());
     let spirals = if drawing.spirals.is_empty() { String::new() } else { format!(", {} {}", drawing.spirals.len(), crate::lang::tr("overgangsbogen", "transition curves")) };
-    Ok(format!(
+    Ok(tr_format!(
         "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.{after}",
+        "{}: {} m, {} curve(s){spirals}, stations {} to {} — {written} elements.{after}",
         al.name,
-        format!("{:.2}", len / f).replace('.', ","),
+        format!("{:.2}", len / f).with_decimal_mark(),
         curves,
         station(al.start),
         station(al.start + len / f)
@@ -1255,7 +1255,9 @@ pub(super) struct PreparedProfile {
     title: String,
     summary: String,
     suffix: String,
-    cut_from: Option<(super::graaf::Snijlijnen, Vec<super::doorsnede::Cuttable>)>,
+    cut_from: (super::graaf::Snijlijnen, Vec<super::doorsnede::Cuttable>),
+    things: Option<String>,
+    ground: Option<String>,
     opt: super::CivielOptions,
 }
 
@@ -1304,11 +1306,15 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.at, &p.opt, p.cut_from.as_ref().map(|(s, t)| (*s, t.as_slice())), &made)?;
-            done.push(format!("{}, {} elementen.{}", p.summary, handles.len(), p.suffix));
+            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
+            done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
     })
+}
+
+fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, String> {
+    drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
 pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
@@ -1316,23 +1322,45 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
-    let mut ground = Maaiveld::find(&ctx, &drawing.doc)?;
+    let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
-    progress(format!("Hoogtes langs {} ({}) …", if al.name.is_empty() { "de as" } else { &al.name }, ground.label()));
+    progress(tr_format!("Hoogtes langs {} ({}) …", "Heights along {} ({}) …", if al.name.is_empty() { tr("de as", "the alignment") } else { &al.name }, ground.label()));
     let pts: Vec<XY> = ss.iter().map(|s| al.at(*s).0).collect();
     let zs = heights(&mut ground, &pts, f);
     ground.confirm()?;
     let known: Vec<f64> = zs.iter().flatten().copied().collect();
     if known.is_empty() {
-        return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
+        return Err(ground.error().unwrap_or_else(|| tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
     }
     let (zmin, zmax) = known.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
     let v = opt.exaggeration.max(1.0);
-    let hstep = nice_step(((zmax - zmin) / 6.0).max(0.1));
-    let base = (zmin / hstep).floor() * hstep - hstep;
-    let top = (zmax / hstep).ceil() * hstep + hstep;
+    let (layout, _) = section_layout(&opt, f);
+    let around = read_around(&drawing, layout.area(&al))?;
+    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let station_at = {
+        let mut run = vec![0.0];
+        for w in pts.windows(2) {
+            run.push(run[run.len() - 1] + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+        }
+        let ss = ss.clone();
+        move |d: f64| {
+            let i = run.partition_point(|r| *r <= d).clamp(1, run.len() - 1);
+            let part = run[i] - run[i - 1];
+            ss[i - 1] + if part > 0.0 { (d - run[i - 1]) / part * (ss[i] - ss[i - 1]) } else { 0.0 }
+        }
+    };
+    let strip = Nearby { any: f, levelled: layout.links.max(layout.rechts) * f, alongside: true };
+    let (mut traces, untraced) = things.trace(&pts, strip);
+    let named: Vec<Label> = traces.iter_mut().filter_map(|t| t.label.take()).map(|(at, words)| Label { at: [station_at(at[0]), at[1]], words }).collect();
+    let named = super::doorsnede::stacked(named, 1.1 * k, 2.6 * k / (v * f));
+    let missing = super::doorsnede::not_drawn(&untraced);
+    let (low, high) = traces.iter().flat_map(|t| t.lines.iter().flatten()).chain(named.iter().map(|l| &l.at)).fold((zmin, zmax), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let hstep = nice_step(((high - low) / 6.0).max(0.1));
+    let base = (low / hstep).floor() * hstep - hstep;
+    let top = (high / hstep).ceil() * hstep + hstep;
     let row = 14.0 * k;
     let bands = 3.0;
     let band = bands * row;
@@ -1352,10 +1380,10 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let tag = record(&[("rol", "profiel".into())]);
     let pl = |pts: Vec<XY>, closed: bool, spec: &LayerSpec| crate::emit::polylines(&[(pts, closed)], &spec.name, k, Some(&tag));
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
-    let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    let title = format!("Lengteprofiel {name}");
+    let name = if al.name.is_empty() { tr("as", "alignment").to_string() } else { al.name.clone() };
+    let title = tr_format!("Lengteprofiel {name}", "Long section {name}");
     let frame_data = record(&[
-        ("lengteprofiel", title.clone()),
+        ("lengteprofiel", format!("Lengteprofiel {name}")),
         ("as", al.name.clone()),
         ("as_handle", super::api::handle_text(axis_h)),
         ("x_nul", format!("{:.6}", gx(0.0))),
@@ -1371,7 +1399,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
         out.put(&frame, pl(vec![[x0, y0 + r as f64 * row], [x1, y0 + r as f64 * row]], false, &frame));
     }
     out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], false, &frame));
-    for (r, title) in ["Stationering", "Maaiveld (m)", "Alignement"].iter().enumerate() {
+    for (r, title) in [tr("Stationering", "Station"), tr("Maaiveld (m)", "Ground level (m)"), tr("Alignement", "Alignment")].iter().enumerate() {
         let y = y0 + band - (r as f64 + 0.5) * row;
         let t = ctx.text([x0 + 2.0 * k, y], title, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -1462,16 +1490,31 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     if run_pts.len() > 1 {
         out.put(&ground_l, pl(run_pts, false, &ground_l));
     }
+    for t in &traces {
+        for line in &t.lines {
+            out.put(&t.layer, pl(line.iter().map(|p| [gx(station_at(p[0])), gy(p[1])]).collect(), false, &t.layer));
+        }
+    }
+    for l in &named {
+        let t = ctx.text([gx(l.at[0]), gy(l.at[1]) + 0.6 * k], &l.words, 1.5, 0.0, &frame_t, None);
+        out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
+    }
+    for (i, words) in missing.iter().enumerate() {
+        let t = ctx.text([x0, y0 - (3.0 + 3.0 * i as f64) * k], words, 1.8, 0.0, &frame_t, None);
+        out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+    }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", ground.label(), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
-    let t = ctx.text([x0, y1 + 4.0 * k], &sub.replace('.', ","), 1.8, 0.0, &frame_t, None);
+    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
+    let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+    super::api::note("objecten_getekend", traces.len());
+    super::api::note("niet_getekend", missing.clone());
     super::api::note("maaiveld_min", zmin);
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
-    let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).replace('.', ","), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: String::new(), cut_from: None, opt })
+    let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1484,22 +1527,21 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
-    let mut ground = Maaiveld::find(&ctx, &drawing.doc)?;
+    let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);
     if sections.len() > 400 {
-        return Err(format!("{} dwarsprofielen is te veel: kies een grotere afstand", sections.len()));
+        return Err(tr_format!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger spacing", sections.len()));
     }
     let (left, right) = (layout.links, layout.rechts);
-    let around = drawing.missing_in(layout.area(&al)).map_err(|e| {
-        format!("{} ({e})", crate::lang::tr("dwarsprofielen niet gemaakt: BGT, KLIC en meetpunten langs de as zijn niet te lezen", "cross sections not made: BGT, KLIC and survey points along the axis cannot be read"))
-    })?;
-    progress(format!("{} dwarsprofielen ({}) …", sections.len(), ground.label()));
+    let around = read_around(&drawing, layout.area(&al))?;
+    progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
     let mut views = Vec::new();
     for (i, (s, points, p)) in sections.iter().enumerate() {
         if i % 10 == 0 {
-            progress(format!("Dwarsprofiel {}/{}…", i + 1, sections.len()));
+            progress(tr_format!("Dwarsprofiel {}/{}…", "Cross section {}/{}…", i + 1, sections.len()));
         }
         let zs: Vec<(f64, Option<f64>)> = offsets.iter().zip(points).map(|(d, q)| (*d, ground.height(*q, f))).collect();
         let axis_z = ground.height(*p, f);
@@ -1507,32 +1549,59 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     }
     ground.confirm()?;
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
-        return Err(ground.error().unwrap_or_else(|| format!("geen hoogtes langs de as ({})", ground.label())));
+        return Err(ground.error().unwrap_or_else(|| tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
     }
     let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
-    let (outlines, texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
+    let (mut outlines, mut texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
+    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let mut untraced = Vec::new();
+    let mut traced = 0;
+    for ((v, outlines), texts) in views.iter().zip(&mut outlines).zip(&mut texts) {
+        let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: f, levelled: f, alongside: false });
+        let mut labels: Vec<Label> = Vec::new();
+        for t in traces {
+            traced += 1;
+            outlines.extend(t.lines.into_iter().map(|line| (t.layer.clone(), line.into_iter().map(|p| (p[0] / f - left, p[1])).collect())));
+            labels.extend(t.label.map(|(at, words)| Label { at: [at[0] / f - left, at[1]], words }));
+        }
+        let vertical = f * opt.section_exaggeration.max(1.0);
+        texts.extend(super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true)));
+        untraced.extend(missing);
+    }
+    let missing = super::doorsnede::not_drawn(&untraced);
     SECTION_OUTLINES.with(|o| *o.borrow_mut() = outlines);
     SECTION_TEXTS.with(|o| *o.borrow_mut() = texts);
     let mut out = Out::default();
     let label = ground.label();
-    let drawn = draw_section_views(&ctx, &al, &views, left, right, at, &label, "", &mut out);
+    let drawn = draw_section_views(&ctx, &al, &views, left, right, at, &format!("{label} · {}", placed.heights_said(&ground)), "", &mut out);
     SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
     SECTION_TEXTS.with(|o| o.borrow_mut().clear());
-    let (rows, at) = drawn?;
-    let title = format!("Dwarsprofielen {}", if al.name.is_empty() { "as" } else { &al.name });
+    let (rows, at, foot) = drawn?;
+    let notes = ctx.layer("AL", "PROFIELBALK", Element::T)?;
+    for (i, words) in missing.iter().enumerate() {
+        let t = ctx.text([at[0], foot - (3.0 + 3.0 * i as f64) * ctx.k], words, 1.8, 0.0, &notes, None);
+        out.put(&notes, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+    }
+    super::api::note("objecten_getekend", traced);
+    super::api::note("niet_getekend", missing.clone());
+    let title = tr_format!("Dwarsprofielen {}", "Cross sections {}", if al.name.is_empty() { tr("as", "alignment") } else { &al.name });
     super::api::note("dwarsprofielen", views.len());
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     super::api::note("gesneden_bgt", surfaces);
     super::api::note("klic_kruisingen", crossings);
     super::api::note("meetpunten_in_profiel", measured);
     let cut = if surfaces + crossings + measured > 0 {
-        format!(" Gesneden: {surfaces} BGT-vlakdelen, {crossings} kabel- en leidingkruisingen (KLIC, op aangenomen diepte), {measured} meetpunten binnen 1 m.")
+        tr_format!(
+            " Gesneden: {surfaces} BGT-vlakdelen, {crossings} kabel- en leidingkruisingen (KLIC, op aangenomen diepte), {measured} meetpunten binnen 1 m.",
+            " Cut: {surfaces} BGT surfaces, {crossings} cable and pipe crossings (KLIC, at an assumed depth), {measured} survey points within 1 m."
+        )
     } else {
         String::new()
     };
-    let summary = format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut, cut_from: Some((layout, things)), opt })
+    let cut = cut + &super::doorsnede::told(traced, &missing);
+    let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
+    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
@@ -1564,7 +1633,7 @@ thread_local! {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left: f64, right: f64, at: Option<XY>, source: &str, what: &str, out: &mut Out) -> Result<(usize, XY), String> {
+pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left: f64, right: f64, at: Option<XY>, source: &str, what: &str, out: &mut Out) -> Result<(usize, XY, f64), String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
     let extra = |i: usize| -> Vec<f64> {
@@ -1669,10 +1738,10 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
             let t = ctx.text([gx(0.0) + 1.0 * k, gy(zc) + 2.0 * k], &nap(zc, 2), 1.8, 0.0, &frame_t, None);
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         }
-        let t = ctx.text([(x0 + x1) / 2.0, y1 + 4.0 * k], &format!("Dwarsprofiel {st}"), 2.5, 0.0, &frame_t, None);
+        let t = ctx.text([(x0 + x1) / 2.0, y1 + 4.0 * k], &tr_format!("Dwarsprofiel {st}", "Cross section {st}"), 2.5, 0.0, &frame_t, None);
         out.put(&frame_t, [t]);
         if let (Some(c), Some(fl)) = (sct.cut, sct.fill) {
-            let t = ctx.text([x0 + 2.0 * k, y1 - 3.0 * k], &format!("afgraven {} m² · ophogen {} m²", format!("{c:.2}").replace('.', ","), format!("{fl:.2}").replace('.', ",")), 1.8, 0.0, &frame_t, None);
+            let t = ctx.text([x0 + 2.0 * k, y1 - 3.0 * k], &tr_format!("afgraven {} m² · ophogen {} m²", "cut {} m² · fill {} m²", format!("{c:.2}").with_decimal_mark(), format!("{fl:.2}").with_decimal_mark()), 1.8, 0.0, &frame_t, None);
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         }
         let d = record(&[("dwarsprofiel", st.clone()), ("as", al.name.clone())]);
@@ -1683,18 +1752,19 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
         out.put(&sec_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
     }
     let rows = views.len().div_ceil(per_row);
-    let title = format!("Dwarsprofielen {}{what}", if al.name.is_empty() { "as" } else { &al.name });
+    let title = tr_format!("Dwarsprofielen {}{what}", "Cross sections {}{what}", if al.name.is_empty() { tr("as", "alignment") } else { &al.name });
     let t = ctx.text([at[0], at[1] + 6.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = format!(
+    let sub = tr_format!(
         "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {vex}×)",
+        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {vex}×)",
         opt.section_every,
         opt.nlcs.scale,
         (opt.nlcs.scale / vex).round(),
     );
-    let t = ctx.text([at[0], at[1] + 2.0 * k], &sub.replace('.', ","), 1.8, 0.0, &frame_t, None);
+    let t = ctx.text([at[0], at[1] + 2.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    Ok((rows, at))
+    Ok((rows, at, at[1] - rows as f64 * cell_h + 10.0 * k))
 }
 
 pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<String, String> {
@@ -1703,7 +1773,7 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     let doc = super::document(&[], &handle.into_iter().collect::<Vec<_>>())?;
     let (al, _, _) = axis(&doc, handle)?;
     if opt.offsets.is_empty() {
-        return Err("geen afstanden ingesteld (Instellingen → As verschuiven)".into());
+        return Err(tr("geen afstanden ingesteld (Instellingen → As verschuiven)", "no distances set (Settings → Offset alignment)").into());
     }
     let spec = ctx.layer("AM", "STRING_HULP", Element::G)?;
     let spec_t = ctx.layer("AM", "STRING_HULP", Element::T)?;
@@ -1711,8 +1781,8 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     let mut made = Vec::new();
     for d in &opt.offsets {
         let Some(lw) = al.offset_polyline(d * ctx.f) else { continue };
-        let side = if *d < 0.0 { "links" } else { "rechts" };
-        let label = format!("{} m {side}", format!("{:.2}", d.abs()).replace('.', ","));
+        let side = if *d < 0.0 { tr("links", "left") } else { tr("rechts", "right") };
+        let label = format!("{} m {side}", format!("{:.2}", d.abs()).with_decimal_mark());
         let data = record(&[("as", al.name.clone()), ("verschuiving_m", format!("{d:.3}"))]);
         out.put(&spec, [styled(EntityType::LwPolyline(lw), &spec, ctx.k, Some(&data))]);
         let (p, dir) = al.at(0.0);
@@ -1722,18 +1792,18 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
         made.push(label);
     }
     if out.is_empty() {
-        return Err("de verschuivingen vallen binnen de kleinste boogstraal".into());
+        return Err(tr("de verschuivingen vallen binnen de kleinste boogstraal", "the offsets fall inside the smallest curve radius").into());
     }
-    let handles = out.write_handles("As verschuiven")?;
+    let handles = out.write_handles(tr("As verschuiven", "Offset alignment"))?;
     let n = handles.len();
     super::api::note("lijnen", handles.iter().take(made.len()).map(|h| super::api::handle_text(*h)).collect::<Vec<_>>());
-    Ok(format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", if al.name.is_empty() { "As" } else { &al.name }, made.len(), made.join(", "), spec.name))
+    Ok(tr_format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", "{}: {} offset line(s) ({}) — {n} elements on {}.", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, made.len(), made.join(", "), spec.name))
 }
 
 pub fn station_offset_text(al: &Alignment, p: XY, f: f64) -> String {
     let (s, off) = al.station_offset(p);
-    let side = if off.abs() < 0.005 * f { "op de as".to_string() } else { format!("{} m {}", format!("{:.2}", off.abs() / f).replace('.', ","), if off < 0.0 { "links" } else { "rechts" }) };
-    format!("{} {} · {side}", if al.name.is_empty() { "As" } else { &al.name }, station(al.start + s / f))
+    let side = if off.abs() < 0.005 * f { tr("op de as", "on the alignment").to_string() } else { format!("{} m {}", format!("{:.2}", off.abs() / f).with_decimal_mark(), if off < 0.0 { tr("links", "left") } else { tr("rechts", "right") }) };
+    format!("{} {} · {side}", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, station(al.start + s / f))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1796,7 +1866,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 .iter()
                 .rev()
                 .find(|(e, _)| made_for(e, h, &al.name))
-                .ok_or_else(|| format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", if al.name.is_empty() { "deze as" } else { &al.name }))?;
+                .ok_or_else(|| tr_format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", "make a long section of {} first (CIV_LONG_PROFILE)", if al.name.is_empty() { tr("deze as", "this alignment") } else { &al.name }))?;
             (*frame, true, list)
         }
         None => {
@@ -1812,15 +1882,15 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                     EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
                     _ => None,
                 })
-                .ok_or("selecteer de ontwerplijn: een polylijn getekend in een lengteprofiel (of geef PVI=station:hoogte;…)")?;
+                .ok_or(tr("selecteer de ontwerplijn: een polylijn getekend in een lengteprofiel (of geef PVI=station:hoogte;…)", "select the design line: a polyline drawn in a long section (or give PVI=station:level;…)"))?;
             let (frame, _) = frames
                 .iter()
                 .find(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
-                .ok_or("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)")?;
+                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line does not lie in a long section of Open Infra (Profiles → Long section)"))?;
             (*frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };
-    let get = |k: &str| data_f64(frame, k).ok_or_else(|| format!("het lengteprofiel mist '{k}'"));
+    let get = |k: &str| data_f64(frame, k).ok_or_else(|| tr_format!("het lengteprofiel mist '{k}'", "the long section lacks '{k}'"));
     let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
     let as_name = super::data_value(frame, "as").unwrap_or_default();
     let as_handle = super::data_value(frame, "as_handle");
@@ -1832,7 +1902,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
     if pts.len() < 2 {
-        return Err("de ontwerplijn heeft minstens twee punten op verschillende stations nodig".into());
+        return Err(tr("de ontwerplijn heeft minstens twee punten op verschillende stations nodig", "the design line needs at least two points at different stations").into());
     }
     let pvis = fit_curves(&pts, opt.vertical_curve.max(0.0));
     let k = ctx.k;
@@ -1870,7 +1940,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let ang = (g * v).atan();
         let p = to(mid, design_z(&pvis, mid));
         let at = [p[0] - ang.sin() * 2.5 * k, p[1] + ang.cos() * 2.5 * k];
-        let label = format!("{:+.2} %", g * 100.0).replace('.', ",");
+        let label = format!("{:+.2} %", g * 100.0).with_decimal_mark();
         out.put(&spec_t, [ctx.text(at, &label, 1.8, ang, &spec_t, Some(&tag))]);
     }
     for (j, p) in pvis.iter().enumerate() {
@@ -1880,7 +1950,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         if p.l > 0.0 {
             let (g1, g2) = (grade(&pvis[j - 1], p), grade(p, &pvis[j + 1]));
             let dg = (g2 - g1).abs();
-            let kind = if g2 < g1 { "topboog" } else { "voetboog" };
+            let kind = if g2 < g1 { tr("topboog", "crest curve") } else { tr("voetboog", "sag curve") };
             if dg > 1e-9 {
                 label.push_str(&format!(" · {kind} L {:.0} R {:.0}", p.l, p.l / dg));
             }
@@ -1906,7 +1976,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         Ok(earlier)
     };
     let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
-        let handles = out.write_handles("Ontwerpprofiel")?;
+        let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
         if let Some(h) = handles.first() {
             crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
         }
@@ -1918,8 +1988,8 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     }
     super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
-    let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).replace('.', ",")).collect();
-    Ok(format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", pvis.len(), grades.join(" / ")))
+    let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
+    Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
 }
 
 pub fn sections_extent(al: &Alignment, opt: &super::CivielOptions, f: f64) -> (f64, f64) {

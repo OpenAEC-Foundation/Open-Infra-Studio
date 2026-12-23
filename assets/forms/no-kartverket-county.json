@@ -1,0 +1,157 @@
+{
+  "attribution": "© Kartverket (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east25",
+    "checked": "2026-12-22T21:15:25.252518869+01:00",
+    "digest": "fcab51540b68a3e1",
+    "expect": {
+      "values": [
+        {
+          "equals": "Oslo",
+          "id": "6fa6cac4-9f86-4cbf-9ae4-716eb5059541",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "03",
+          "id": "6fa6cac4-9f86-4cbf-9ae4-716eb5059541",
+          "property": "code",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "1 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        262000,
+        6649500,
+        262200,
+        6649700
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "NO"
+  ],
+  "coverage": {
+    "box": [
+      4.0,
+      57.8,
+      31.6,
+      71.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "no-kartverket-county",
+  "label": {
+    "nl": "Provincies (Noorwegen)"
+  },
+  "layers": [
+    {
+      "name": "app:Fylke"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field identifikasjon.Identifikasjon.lokalId",
+        "says": "lokalId"
+      },
+      "kind": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
+        "says": "Datasettet viser fylkesinndelingen i landet"
+      },
+      "properties.code": {
+        "at": "field fylkesnummer",
+        "says": "fylkesnummer"
+      },
+      "properties.level": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
+        "says": "Datasettet viser fylkesinndelingen i landet"
+      },
+      "properties.name": {
+        "at": "field fylkesnavn",
+        "says": "fylkesnavn"
+      },
+      "status": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
+        "says": "Datasettet viser fylkesinndelingen i landet"
+      }
+    },
+    "identifier": [
+      "identifikasjon.Identifikasjon.lokalId"
+    ],
+    "identity": "unknown",
+    "kind": "boundary",
+    "position": null,
+    "properties": {
+      "code": {
+        "from": "fylkesnummer"
+      },
+      "level": {
+        "value": "region"
+      },
+      "name": {
+        "from": "fylkesnavn"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Counties (Norway)",
+    "no": "Fylker (Kartverket)"
+  },
+  "provider": "Kartverket",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "admin",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
+        "says": "Creative Commons BY 4.0 (CC BY 4.0)"
+      },
+      {
+        "at": "page https://www.kartverket.no/api-og-data/vilkar-for-bruk",
+        "says": "Kartverkets gratisprodukt er lisensierte etter"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
+      "https://www.kartverket.no/api-og-data/vilkar-for-bruk",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs.geonorge.no/skwms1/wfs.administrative_enheter"
+}

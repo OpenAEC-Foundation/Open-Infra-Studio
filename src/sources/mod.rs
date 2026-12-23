@@ -1,4 +1,4 @@
-pub mod catalogue;
+pub mod beyond;
 pub mod draft;
 pub mod fetch;
 pub mod form;
@@ -9,8 +9,10 @@ pub mod heights;
 pub mod image;
 pub mod measure;
 pub mod meaning;
+pub mod portals;
 pub mod propose;
 pub mod recognise;
+pub mod sheets;
 pub mod store;
 pub mod techniques;
 pub mod update;

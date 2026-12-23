@@ -1,0 +1,137 @@
+{
+  "attribution": "© BEV, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-middle",
+    "checked": "2026-12-22T11:29:44.450733572+01:00",
+    "digest": "267b7acd7cdfd715",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:9274",
+          "equals": 173.4,
+          "id": "4794050 2809050",
+          "layer": "dtm",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40200 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        4794000,
+        2809000,
+        4794300,
+        2809300
+      ],
+      "crs": "EPSG:3035"
+    }
+  },
+  "coverage": {
+    "box": [
+      9.5,
+      46.3,
+      17.2,
+      49.1
+    ]
+  },
+  "crs": "EPSG:3035",
+  "countries": ["AT"],
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "at-bev-als-dtm",
+  "layers": [
+    {
+      "name": "dtm"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://data.bev.gv.at/geonetwork/srv/api/records/5f1a1cd9-1690-4b48-87ba-81016ce006fd/formatters/xml",
+        "says": "natürlicher Boden, ohne Bewuchs"
+      },
+      "properties.height": {
+        "at": "page https://data.bev.gv.at/geonetwork/srv/api/records/5f1a1cd9-1690-4b48-87ba-81016ce006fd/formatters/xml",
+        "says": "Das digitale Geländehöhenmodell (DGM, engl.: DTM) beschreibt die Erdoberfläche"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html",
+        "says": "EVRF2000 Austria, orthometrische Höhen (EPSG:9274)"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.bev.gv.at/Services/Produkte/Digitales-Gelaendehoehenmodell/ALS-Hoehenraster.html",
+        "says": "Die Höhengenauigkeit beträgt grundsätzlich ± 0,50 m"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:9274",
+        "unit": "m"
+      }
+    }
+  },
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
+  "name": {
+    "de": "ALS-DGM Höhenraster 1 m",
+    "en": "ALS terrain model 1 m (Austria)"
+  },
+  "provider": "Bundesamt für Eich- und Vermessungswesen (BEV)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.bev.gv.at/geonetwork/srv/api/records/5f1a1cd9-1690-4b48-87ba-81016ce006fd/formatters/xml",
+        "says": "gilt die Standardlizenz CC-BY-4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.bev.gv.at/geonetwork/srv/api/records/5f1a1cd9-1690-4b48-87ba-81016ce006fd/formatters/xml",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "tiles": {
+    "span": 50000.0
+  },
+  "url": "https://data.bev.gv.at/download/ALS/DTM/20250915/ALS_DTM_CRS3035RES50000mN{south}E{west}.tif"
+}

@@ -1,3 +1,5 @@
+use super::units::Stated;
+
 const DEGREE: f64 = std::f64::consts::PI / 180.0;
 
 enum Value {
@@ -203,6 +205,12 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
     terms.push(if unit == 1.0 { "+units=m".into() } else { format!("+to_meter={unit}") });
     terms.extend(geographic_terms(geogcs)?);
     Some(terms)
+}
+
+pub fn height_unit(wkt: &str) -> Option<Stated> {
+    let (_, vertical) = wkt.split_once("VERT")?;
+    let (_, unit) = vertical.rsplit_once("UNIT[")?;
+    unit.split([',', ']']).nth(1)?.trim().parse().ok().filter(|m: &f64| m.is_finite() && *m > 0.0).map(Stated::Metres)
 }
 
 pub struct Identity {

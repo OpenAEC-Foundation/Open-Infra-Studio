@@ -453,8 +453,8 @@ Beside the drawing, unless the command is given a path.
 | **Point cloud** | `.rcs`, attached to the drawing | `GIS_POINT_CLOUD`, LAS/LAZ import |
 | **Survey points** | CSV as PENZD (default), PNEZD, NEZD or ENZD: `punten.csv` | `CIV_POINTS_EXPORT` |
 | **Mass balance** | CSV per corridor: `corridor_<name>.csv` | `CIV_CORRIDOR` |
-| **Quantities** | CSV: `hoeveelheden.csv`, or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
-| **NLCS check** | Markdown report: `nlcs-controle.md` | `GIS_NLCS_REPORT` |
+| **Quantities** | CSV: `quantities.csv` (`hoeveelheden.csv` in Dutch), or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
+| **NLCS check** | Markdown report: `nlcs-check.md` (`nlcs-controle.md` in Dutch) | `GIS_NLCS_REPORT` |
 | **NLCS++ delivery** | V12.1 XML `nlcspp.xml` and the check `nlcspp-controle.md` | `GIS_NLCSPP_EXPORT`, `GIS_NLCSPP_CHECK` |
 | **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg`. What a length profile, cross section, design profile or sewer profile draws is a view, not an object in the world: they mark it in its object data (`rol=profiel`), and it stays out, as it does from the quantities. Profile graphics of a drawing made before that mark are exported as before; the message names, by handle, what lies in a profile frame (`AL-PROFIELBALK`) without the mark, so the profile can be made again. Opening such a file in Open Infra puts the drawing back (see below). | `GIS_EXPORT`, Output → Export |
 | **Sewer for hydraulic models** | GWSW-HydX: the ten CSV files in `<sewer>_hydx/` | `CIV_SEWER_EXPORT FORMAAT=HYDX` |
@@ -486,7 +486,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
 | **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
-| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids | the most accurate datum transformation where it needs a grid |
+| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids, triangle files (JSON) of Norway and Finland | the most accurate datum transformation where it needs a grid |
 
 ### Not yet
 
@@ -654,7 +654,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 
 ## Data sources and licences
 
-- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). Credit the source; the title block does this for the imports.
+- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. The outlines of France, Great Britain, Belgium, Switzerland with Liechtenstein, and Germany with Denmark come from Natural Earth (1:10m, public domain), simplified to 200 m and widened by 0.1 degree over sea, no further than the nearest coast is theirs. Credit the source; the title block does this for the imports.
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).
@@ -665,6 +665,8 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - GWSW-HydX column codes as in the test set of `nens/hydxlib` (Stichting RIONED, GWSW-Hyd).
 - 3D BAG: 3D geoinformation group, TU Delft, CC BY 4.0 (api.3dbag.nl).
 - Aerial photos: Beeldmateriaal.nl via PDOK, CC BY 4.0.
+- Every source form in [`assets/forms`](assets/forms) keeps a few of the supplier's own values as proof that it reads them right. Those values stay the supplier's and under the supplier's licence, which the form records under `terms` with the page it stands on. For some that is a share-alike licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) for São Paulo (GeoSampa), Córdoba in Argentina (IDECOR), the Dutch water authorities and Sopó in Colombia (Alcaldía de Sopó, Cundinamarca); [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) for Paris, Rennes Métropole and the benches of Métropole de Lyon.
+- The parish corners kept as proof in [`lisbon-parish.json`](assets/forms/lisbon-parish.json): Fonte: Direção-Geral do Território (DGT), CAOP, a selection of 60 corners, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - BRO cone penetration tests and boreholes (Basisregistratie Ondergrond, TNO): open data (CC0), via publiek.broservices.nl.
 
 Licence: GPL-3.0-only ([LICENSE](LICENSE)), the same as the Open CAD Studio plugin API.

@@ -93,7 +93,7 @@ fn the_examples_written_as_v12_1() {
         let back = nlcspp::xml::read(&x).unwrap();
         assert_eq!(back.objects.len(), d.objects.iter().filter(|o| nlcspp::model::model().object(&o.kind).is_some()).count());
         std::fs::write(out.join(format!("{name}-v12.1.xml")), x).unwrap();
-        let findings = nlcspp::check::check(&d, Some(op));
+        let findings = nlcspp::check::check(&d, Some(op), nlcspp::check::Language::Dutch);
         let list_errors: Vec<String> = findings.iter().filter(|f| f.level == nlcspp::Level::Fout && f.message.contains("keuzelijst")).map(|f| format!("{}/{}", f.object, f.field)).collect();
         std::fs::write(out.join(format!("{name}-keuzelijstfouten.json")), serde_json::to_string(&list_errors).unwrap()).unwrap();
     }
@@ -133,7 +133,7 @@ impl ocs_plugin_api::host::PluginRequestSender for Drawing {
                 self.records.lock().unwrap().insert(name, entries);
                 A::XRecordCreateResult(Ok(Handle::from(1002u64)))
             }
-            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
             Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::WriteRecord { .. } => A::Bool(true),
@@ -217,6 +217,6 @@ fn import_then_export_keeps_relations_and_their_references() {
     }
     assert_eq!(back.objects.iter().filter(|o| o.kind == "AbestandBijlage").count(), 4, "{x}");
     assert!(!back.objects.iter().any(|o| o.kind == "AmantelbuisInhoud" || o.kind == "Amantelbuis"), "{x}");
-    let left_out = findings.iter().filter(|f| f.level == nlcspp::Level::Waarschuwing && f.field.is_empty() && f.message.contains("niet geleverd")).count();
+    let left_out = findings.iter().filter(|f| f.level == nlcspp::Level::Waarschuwing && f.field.is_empty() && f.message.contains(open_infra::lang::tr("niet geleverd", "not delivered"))).count();
     assert_eq!(left_out, 4, "a warning per relation left out: {findings:#?}");
 }

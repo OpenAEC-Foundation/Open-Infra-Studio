@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment;
@@ -5,7 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::identity::{Identities, State as IdState};
-use crate::lang::tr;
+use crate::lang::{shown_name, stored_name, tr};
 
 pub const TOLERANCE_M: f64 = 0.001;
 
@@ -175,8 +176,8 @@ impl Side {
             parts.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
             let mut fields = BTreeMap::new();
             for (_, e) in &parts {
-                for (k, v) in crate::object_data::fields(e) {
-                    fields.entry(k.to_string()).or_insert_with(|| v.to_string());
+                for (k, v) in named_fields(e, shown_name) {
+                    fields.entry(k).or_insert(v);
                 }
             }
             expand_library(&mut fields);
@@ -189,8 +190,7 @@ impl Side {
                 shapes.insert(part, shape_of(e, f));
             }
             let first = parts[0].1;
-            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| compared_field(k)).unwrap_or("").to_string();
-            let (kind, name, group) = describe(&fields, &key, &first.common().layer);
+            let (kind, name, group) = describe(&fields, first_field(first).unwrap_or(""), &first.common().layer);
             let mut s = State::new(id, kind, name, group, fields, shapes);
             s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
             s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
@@ -288,10 +288,18 @@ fn match_sheet_copies(before: &mut Side, after: &mut Side) {
     }
 }
 
+fn first_field(e: &EntityType) -> Option<&str> {
+    crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))
+}
+
+fn named_fields(e: &EntityType, name: for<'a> fn(&str, &str, &'a str) -> Cow<'a, str>) -> impl Iterator<Item = (String, String)> + '_ {
+    let object = first_field(e).unwrap_or("");
+    crate::object_data::fields(e).map(move |(k, v)| (k.to_string(), name(object, k, v).into_owned()))
+}
+
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
-    let fields: BTreeMap<String, String> = crate::object_data::fields(e).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let key = crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))?;
-    let (kind, name, group) = describe(&fields, key, &e.common().layer);
+    let fields = named_fields(e, stored_name).collect();
+    let (kind, name, group) = describe(&fields, first_field(e)?, &e.common().layer);
     Some(crate::identity::derive(namespace, &format!("described:{kind}|{group}|{name}")))
 }
 
@@ -411,7 +419,7 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
         "riool/leiding" => match field {
             "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
             "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
-            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
+            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "dekking_gelegd" | "wanddikte" | "binnendiameter" | "type" => true,
             _ => false,
         },
         "as" => field == "lengte_m",
@@ -429,7 +437,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT)
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
@@ -1323,6 +1331,7 @@ fn field_info(key: &str) -> FieldInfo {
         "dekking_van" => i("dekking begin", "cover start", Unit::Metre),
         "dekking_naar" => i("dekking eind", "cover end", Unit::Metre),
         "dekking_berekend" => i("kleinste dekking", "least cover", Unit::Metre),
+        "dekking_gelegd" => i("dekking bij het leggen", "cover when laid", Unit::Text),
         "dekking_min" => i("minimale dekking", "minimum cover", Unit::Metre),
         "van" => i("van put", "from manhole", Unit::Text),
         "naar" => i("naar put", "to manhole", Unit::Text),

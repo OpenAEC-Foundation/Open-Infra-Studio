@@ -213,6 +213,15 @@ impl Border {
         Ok(Border { outline: Outline::Bent(Box::new(bent)), seen })
     }
 
+    pub(crate) fn runs_through(&self, p: XY) -> bool {
+        let onto_the_sides = |[x, y]: XY, [x0, y0, x1, y1]: Rect| [[x0, y], [x1, y], [x, y0], [x, y1]];
+        let close = |q: XY| apart(p, q) <= 2.0 * self.seen;
+        match &self.outline {
+            Outline::Straight(r) => onto_the_sides(p, *r).into_iter().any(close),
+            Outline::Bent(b) => b.there(p).is_ok_and(|there| onto_the_sides(there, b.rect).into_iter().any(|q| b.drawn(q).is_ok_and(close))),
+        }
+    }
+
     pub(crate) fn holds(&self, placed: &Placed) -> Result<bool, String> {
         let holds_path = |path: &[XY], closed: bool| -> Result<bool, String> {
             match &self.outline {
@@ -245,14 +254,13 @@ impl Border {
     pub(crate) fn cut_areas(&self, polygons: &[Vec<Vec<XY>>]) -> Result<Vec<Vec<Vec<XY>>>, String> {
         let mut out = Vec::new();
         for rings in polygons {
+            let rings = vector::oriented(rings);
             let mut cut = match &self.outline {
-                Outline::Straight(r) => vector::clip_area(rings, *r),
-                Outline::Bent(b) => b.cut_area(rings, self.seen)?,
+                Outline::Straight(r) => vector::clip_area(&rings, *r),
+                Outline::Bent(b) => b.cut_area(&rings, self.seen)?,
             };
             cut.retain(|r| r.len() > 2 && mean_width(r) > self.seen);
-            if !cut.is_empty() {
-                out.push(cut);
-            }
+            out.extend(vector::polygons_of(cut));
         }
         Ok(out)
     }

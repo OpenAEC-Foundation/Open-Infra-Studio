@@ -1,0 +1,127 @@
+{
+  "attribution": "Source: the Government of the Hong Kong SAR, CSDI Portal; Highways Department",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-three",
+    "checked": "2026-12-22T18:56:37.075593159+01:00",
+    "digest": "a5c73e644297cb21",
+    "expect": {
+      "count": [
+        199,
+        299
+      ],
+      "values": [
+        {
+          "equals": "835416.070 820010.705",
+          "id": "GR2347E1309",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835397.800 820068.560",
+          "id": "GR1560078I",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835335.083 820046.781",
+          "id": "GR1570078I",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "835374.812 820024.595",
+          "id": "GR2305E1309",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "249 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        835242,
+        819914,
+        835442,
+        820114
+      ],
+      "crs": "EPSG:2326"
+    }
+  },
+  "coverage": {
+    "box": [
+      113.83,
+      22.13,
+      114.45,
+      22.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "hk-road-gully",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/view/common/30c6fe7ee4dc6107194bc193e8ded1e19e359eec619994683d91536539506ce5",
+        "says": "Unique identifier of grating/gully"
+      },
+      "kind": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/view/common/30c6fe7ee4dc6107194bc193e8ded1e19e359eec619994683d91536539506ce5",
+        "says": "Unique identifier of grating/gully"
+      }
+    },
+    "identifier": [
+      "GR_UID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "GR_UID",
+      "LVL"
+    ],
+    "kind": "gully"
+  },
+  "name": {
+    "en": "Road gullies and gratings of Hong Kong (Highways Department)"
+  },
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "CSDI Portal is an online one-stop geospatial information service"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "copies": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "public_sample": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC"
+    ]
+  },
+  "url": "https://portal.csdi.gov.hk/server/rest/services/common/hyd_rcd_1632358819546_92952/FeatureServer"
+}

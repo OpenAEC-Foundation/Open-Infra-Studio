@@ -1,0 +1,209 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east22",
+    "checked": "2026-12-22T20:58:54.682259662+01:00",
+    "digest": "0d8c4abd12f9ace3",
+    "expect": {
+      "values": [
+        {
+          "equals": "asphalt",
+          "id": "56690",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "asphalt",
+          "id": "96265",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "385679.441 6672193.832",
+          "id": "56690",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "12 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        385621,
+        6672001,
+        385841,
+        6672221
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-cycleway",
+  "label": {
+    "nl": "Fietspaden (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Erotettu pyörätie",
+            "Pyöräilyalue/kaista",
+            "Erotettu pyörätie (Silta)",
+            "Pyöräilyalue/kaista (Silta)"
+          ]
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_kevytliikenne_alue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "field alatyyppi",
+        "says": "Erotettu pyörätie"
+      },
+      "properties.function": {
+        "at": "field alatyyppi",
+        "says": "Erotettu pyörätie"
+      },
+      "properties.surface": {
+        "at": "field materiaali",
+        "says": "Asfalttibetoni"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "road_surface",
+    "position": null,
+    "properties": {
+      "function": {
+        "value": "cycleway"
+      },
+      "surface": {
+        "from": "materiaali",
+        "map": {
+          "Asfalttibetoni": "asphalt",
+          "Asfalttibetoni, hiljainen": "asphalt",
+          "Asfalttibetoni, korotettu": "asphalt",
+          "Asfalttibetoni, maalattu": "asphalt",
+          "Asfalttibetoni, väri": "asphalt",
+          "Betoni - korotettu": "concrete",
+          "Betoni - valettu": "concrete",
+          "Betonielementti": "concrete_elements",
+          "Betonikivi": "block_paving",
+          "Betonikivi - korotettu": "block_paving",
+          "Betonilaatta": "tiles",
+          "Graniittikivi": "natural_stone",
+          "Graniittikivi - R22": "natural_stone",
+          "Graniittikivi - korotettu": "natural_stone",
+          "Graniittilaatta": "natural_stone",
+          "Hiekka": "sand",
+          "Hiekkatekonurmi": "synthetic",
+          "Kenttäkivi": "natural_stone",
+          "Kivituhka": "semi_paved",
+          "Kuorikate": "bark",
+          "Liuskekivi": "natural_stone",
+          "Luonnonkivi": "natural_stone",
+          "Luonnonkivi - korotettu": "natural_stone",
+          "Luonnonkivilaatta": "natural_stone",
+          "Luonnonsora": "gravel",
+          "Maatiili": "brick",
+          "Mukulakivi": "natural_stone",
+          "Murske": "gravel",
+          "Noppakivi": "natural_stone",
+          "Noppakivi - korotettu": "natural_stone",
+          "Nupukivi": "natural_stone",
+          "Nupukivi - korotettu": "natural_stone",
+          "Nurmikivi": "grass_pavers",
+          "Sepeli": "gravel",
+          "Sora": "gravel",
+          "Valuasfaltti": "asphalt"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cycleways (Helsinki)",
+    "fi": "Pyörätiet (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

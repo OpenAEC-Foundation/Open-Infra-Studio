@@ -1,0 +1,142 @@
+{
+  "attribution": "Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east6",
+    "checked": "2026-12-22T19:36:11.897136030+01:00",
+    "digest": "c9dbcb2678ed1a1d",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 517.184,
+          "id": "691050.5 5334050.5",
+          "layer": "dgm1",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40200 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        691000,
+        5334000,
+        691300,
+        5334300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      8.87,
+      46.96,
+      14.21,
+      50.74
+    ]
+  },
+  "crs": "EPSG:25832",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-by-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Beieren)"
+  },
+  "layers": [
+    {
+      "name": "dgm1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.ldbv.bayern.de/produkte/landschaftsinformationen/gelaende.html",
+        "says": "Ein Digitales Geländemodell (DGM) beschreibt die Erdoberfläche ohne Vegetation und Bebauung"
+      },
+      "properties.height": {
+        "at": "page https://www.ldbv.bayern.de/produkte/landschaftsinformationen/gelaende.html",
+        "says": "Ein Digitales Geländemodell (DGM) beschreibt die Erdoberfläche ohne Vegetation und Bebauung"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.ldbv.bayern.de/produkte/landschaftsinformationen/gelaende.html",
+        "says": "Höhenbezugssystem DHHN2016"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.ldbv.bayern.de/produkte/landschaftsinformationen/gelaende.html",
+        "says": "0,2 m"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Bayern)",
+    "en": "DGM1 terrain model 1 m (Bavaria)"
+  },
+  "provider": "Landesamt für Digitalisierung, Breitband und Vermessung (Bayern)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html",
+        "says": "Creative Commons Namensnennung 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "span": 1000.0
+  },
+  "url": "https://download1.bayernwolke.de/a/dgm/dgm1/{west:/1000}_{south:/1000}.tif"
+}
