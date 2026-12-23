@@ -1,6 +1,7 @@
 use ocs_plugin_api::host::{codec::EntityType, ExtendedDataRecord, XDataValue};
 
 use crate::gis::vector::AreaId;
+use crate::lang::as_shown;
 
 pub const PART_APP: &str = "OPENINFRA-PART";
 
@@ -63,7 +64,7 @@ pub(crate) fn value<'a>(e: &'a EntityType, key: &str) -> Option<&'a str> {
 }
 
 pub fn data(e: &EntityType) -> std::collections::BTreeMap<String, String> {
-    fields(e).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    fields(e).map(|(k, v)| (k.to_owned(), as_shown(v).into_owned())).collect()
 }
 
 pub(crate) struct DrawingPoint<'a> {
