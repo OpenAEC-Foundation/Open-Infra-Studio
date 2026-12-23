@@ -1463,8 +1463,13 @@ def sheet_active_draws_in_model(root):
         send("select", handles=[axis])
         sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
         on_sheets = {space for h, space in spaces().items() if h not in ahead and h not in drawn}
+        frames = lambda: sorted(str(e["vertices"]) for e in send("query")["entities"] if e["layer"].endswith("PROFIELBALK-G") and e["space"] == "*Model_Space")
+        first_frames = frames()
+        command(f"CIV_SHEETS AS={axis} FORMAAT=A3 SCHAAL=1:100", "sheets_again", part=None)
+        second_frames = frames()
     assert drawn and set(drawn.values()) == {"*Model_Space"}, ("a model command on a sheet draws in model space", drawn)
     assert stays == "Layout1", ("the person stays on the sheet", stays)
+    assert first_frames and second_frames == first_frames, ("a sheet set made again leaves its profiles where they were", first_frames[:2], second_frames[:2])
     assert len(sheets["layouts"]) > 1 and len(on_sheets - {"*Model_Space"}) == len(sheets["layouts"]), ("the sheet set draws on its sheets", sheets["layouts"], on_sheets)
 
 
