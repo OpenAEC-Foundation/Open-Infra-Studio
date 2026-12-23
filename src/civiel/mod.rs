@@ -462,11 +462,38 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 const SAME_GROUND_M: f64 = 0.0055;
 const TIN: &str = "tin";
 pub(crate) const GROUND_RECORD: &str = "maaiveld_bron";
+pub(crate) const GROUND_PLACE_RECORD: &str = "maaiveld_plaats";
 const LABELS_BEFORE_NAMES: [(&str, &str); 2] = [("AHN4 maaiveld (DTM)", "ahn4"), ("Terrain Tiles (SRTM/NASA, USGS 3DEP)", "terrain-tiles")];
 
-#[derive(Clone, Debug, Default)]
-struct LaidOn {
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectArea([f64; 4]);
+
+impl ProjectArea {
+    fn of(site: &Site) -> Option<ProjectArea> {
+        site.bbox_lonlat().ok().map(ProjectArea)
+    }
+
+    fn recorded_on(e: &EntityType) -> Option<ProjectArea> {
+        let sides: Vec<f64> = data_value(e, GROUND_PLACE_RECORD)?.split(';').filter_map(|side| side.parse().ok()).collect();
+        sides.try_into().ok().map(ProjectArea)
+    }
+
+    fn overlaps(&self, other: &ProjectArea) -> bool {
+        let ([w, s, e, n], [west, south, east, north]) = (self.0, other.0);
+        w <= east && west <= e && s <= north && south <= n
+    }
+}
+
+impl std::fmt::Display for ProjectArea {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.map(|side| format!("{side:.6}")).join(";"))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaidOn {
     names: BTreeSet<String>,
+    areas: Vec<ProjectArea>,
     reference: heights::HeightReference,
     levels: Vec<(XY, f64)>,
     before_names: bool,
@@ -483,7 +510,7 @@ impl LaidOn {
             };
             let name = data_value(e, GROUND_RECORD).filter(|name| !name.is_empty()).or_else(|| text.and_then(name_in_label).map(str::to_owned));
             if let Some(name) = name {
-                return LaidOn { names: [name].into(), ..LaidOn::default() };
+                return LaidOn { names: [name].into(), areas: ProjectArea::recorded_on(e).into_iter().collect(), ..LaidOn::default() };
             }
             was.before_names |= source.is_none();
         }
@@ -503,7 +530,7 @@ impl LaidOn {
     }
 
     fn or(&self, other: LaidOn) -> LaidOn {
-        if self.is_unknown() { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
+        if self.is_unknown() || !self.names_the_ground_here(bridge::site().as_ref()) { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
     }
 
     fn other_ground(&self, now: &Maaiveld) -> Option<String> {
@@ -512,6 +539,14 @@ impl LaidOn {
             let from: Vec<String> = self.names.iter().map(|name| ground_name(name)).collect();
             tr_format!(" Let op: het maaiveld kwam uit {} en komt nu uit {}.", " Note: the ground came from {} and now comes from {}.", from.join(" + "), now.label())
         })
+    }
+
+    fn names_the_ground_here(&self, site: Option<&Site>) -> bool {
+        let Some(site) = site else { return false };
+        match self.areas.is_empty() {
+            true => self.names.contains(TIN) || self.names.iter().any(|name| chosen_by_v2026_52(site, name)),
+            false => ProjectArea::of(site).is_some_and(|here| self.areas.iter().any(|area| area.overlaps(&here))),
+        }
     }
 
     fn is_unknown(&self) -> bool {
@@ -550,8 +585,7 @@ impl LaidOn {
     }
 
     fn chosen_before_names(&self, ctx: &Ctx, site: &Site, candidates: &[crate::gis::terrain::Candidate]) -> Result<Option<Hoogtebron>, NoSource> {
-        let ahn = crs::in_netherlands_of_v2026_52(site.lon, site.lat);
-        let Some(chosen) = candidates.iter().find(|c| if ahn { c.is_ahn() } else { c.id() == "terrain-tiles" }) else { return Ok(None) };
+        let Some(chosen) = candidates.iter().find(|c| chosen_by_v2026_52(site, c.id())) else { return Ok(None) };
         let mut bron = hoogtebron_of(ctx, site.clone(), chosen.open(site, Model::Ground)?).map_err(NoSource::NotRead)?;
         Ok(self.has_heights(&mut bron)?.then_some(bron))
     }
@@ -570,10 +604,10 @@ impl LaidOn {
             let src = candidate.open(&site, Model::Ground)?;
             hoogtebron_of(ctx, site.clone(), src).map_err(NoSource::NotRead)
         };
-        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())) {
+        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())).filter(|_| self.names_the_ground_here(Some(&site))) {
             return open(named).map(Some);
         }
-        if self.names.contains(TIN) {
+        if self.names.contains(TIN) || (!self.proves_a_reference() && self.levels.is_empty()) {
             return Ok(None);
         }
         let mut silent = None;
@@ -587,6 +621,10 @@ impl LaidOn {
         }
         silent.map_or(Ok(None), Err)
     }
+}
+
+fn chosen_by_v2026_52(site: &Site, source: &str) -> bool {
+    if crs::in_netherlands_of_v2026_52(site.lon, site.lat) { source.starts_with("ahn") } else { source == "terrain-tiles" }
 }
 
 fn name_in_label(text: &str) -> Option<&'static str> {
@@ -847,8 +885,12 @@ impl Maaiveld {
         }
     }
 
-    fn recorded(&self) -> (&'static str, String) {
-        (GROUND_RECORD, self.id().unwrap_or_default())
+    fn recorded(&self) -> [(&'static str, String); 2] {
+        let area = match self {
+            Maaiveld::Bron(b) => ProjectArea::of(&b.site),
+            Maaiveld::Tin(_) | Maaiveld::Puntenwolk(_) => None,
+        };
+        [(GROUND_RECORD, self.id().unwrap_or_default()), (GROUND_PLACE_RECORD, area.map(|area| area.to_string()).unwrap_or_default())]
     }
 
     fn id(&self) -> Option<String> {
