@@ -1352,6 +1352,26 @@ fn current(tab: u64, revision: &Revision) -> bool {
     TABS.lock().unwrap().get(&tab).is_some_and(|t| revision.matches(t) && !t.refresh)
 }
 
+pub fn up_to_date() -> Result<(), String> {
+    let tab = here()?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        drop(caught_up()?);
+        match TABS.lock().unwrap().get(&tab) {
+            Some(Tab { held: Some(held), .. }) => return Err(locked_says(&held.witnesses)),
+            Some(t) if t.everything => {}
+            _ => return Ok(()),
+        }
+        if on_sheet() {
+            return Err(tr("labels en doorsneden worden alleen in de modelruimte bijgewerkt; ga daar eerst heen", "labels and sections are brought up to date in model space only; go there first").into());
+        }
+        if Instant::now() > until {
+            return Err(unavailable());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     let one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
     let tab = here()?;
@@ -1393,7 +1413,6 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
             return Ok(None);
         }
         let Some(setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
-        t.met.retain(|view, _| !setup.views.iter().any(|v| v.frozen && v.id == *view));
         let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
         let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
         let ordinary = !(changed.is_empty() && deleted.is_empty() && t.lost.is_empty() && !t.everything && !t.terrain_changed);

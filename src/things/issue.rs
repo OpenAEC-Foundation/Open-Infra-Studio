@@ -156,13 +156,6 @@ fn frozen(entries: &[XRecordEntry]) -> bool {
     entries.get(1).and_then(|e| e.value.as_bool()).unwrap_or(false)
 }
 
-fn with_frozen((name, mut entries): Named, on: bool) -> Named {
-    if let Some(e) = entries.get_mut(1) {
-        e.value = XRecordValue::Bool(on);
-    }
-    (name, entries)
-}
-
 fn parts(path: &[String]) -> Vec<&str> {
     path.iter().map(String::as_str).collect()
 }
@@ -340,7 +333,7 @@ pub fn prepare(doc: &mut CadDocument, c: &Contents, ch: &Choices) -> Result<Sent
         withheld.push(d.id);
     }
     remove(doc, &["OPENINFRA"], "ISSUE");
-    journal::put_in(doc, place::VIEW_PATH, c.views.iter().cloned().map(|v| with_frozen(v, true)).collect())?;
+    journal::put_in(doc, place::VIEW_PATH, c.views.iter().cloned().map(|v| views::with_frozen(v, true)).collect())?;
     for f in &mut doc.file_dependencies {
         f.file_name = file_name(&f.file_name);
         f.found_path.clear();
@@ -473,11 +466,15 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
     let drawing = project::file()?;
     let chosen = chosen_file(ch, &drawing)?;
+    let revised = if ch.revision {
+        let (revised, _) = new_revision()?;
+        super::follow::up_to_date().map_err(|e| format!("{}: {e}", tr("Niet uitgegeven", "Not issued")))?;
+        Some(revised)
+    } else {
+        None
+    };
     project::save(&drawing)?;
     let mut doc = project::read(&drawing)?;
-    if ch.revision {
-        revise_copy(&mut doc)?;
-    }
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
@@ -526,20 +523,10 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     }
     drop(back);
     let time = now();
-    let frozen_views: Vec<Named> = c.views.iter().cloned().map(|v| with_frozen(v, true)).collect();
-    let (revised, unrevised) = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
-        let revised = match ch.revision.then(new_revision) {
-            Some(Ok((revised, _))) => (Some(revised), None),
-            Some(Err(why)) => (None, Some(why)),
-            None => (None, None),
-        };
+    bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
-        if !frozen_views.is_empty() {
-            bridge::xrecords_write(&owned(place::VIEW_PATH), frozen_views)?;
-        }
-        Ok::<_, String>(revised)
+        if c.views.is_empty() { Ok(()) } else { views::set_frozen(c.views.clone(), true) }
     })?;
-    super::follow::forget_here();
     let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
@@ -564,7 +551,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
-        "unrevised": unrevised,
         "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
@@ -584,14 +570,9 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     Ok((report, says))
 }
 
-fn still_to_do(report: &Json) -> Vec<String> {
-    [
-        ("unrevised", tr("De labels in de tekening zelf zijn niet bijgewerkt, in de kopie wel. Kies later opnieuw een nieuwe revisie:", "The labels in the drawing itself were not brought up to date, those in the copy were. Choose a new revision again later:")),
-        ("unsaved", tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")),
-    ]
-    .into_iter()
-    .filter_map(|(what, says)| Some(format!("{says} {}", report[what].as_str()?)))
-    .collect()
+fn still_to_do(report: &Json) -> Option<String> {
+    let says = tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:");
+    Some(format!("{says} {}", report["unsaved"].as_str()?))
 }
 
 fn frozen_says(n: usize) -> String {
@@ -657,18 +638,6 @@ fn labels(n: usize) -> String {
     }
 }
 
-fn revise_copy(doc: &mut CadDocument) -> Result<(), String> {
-    let updated = stale(doc)?.labels;
-    let layers: Vec<String> = updated.iter().map(|e| e.common().layer.clone()).collect();
-    bridge::refuse_locked(tr("Open Infra: nieuwe revisie", "Open Infra: new revision"), &layers)?;
-    for label in updated {
-        if let Some(e) = doc.get_entity_mut(label.common().handle) {
-            *e = label;
-        }
-    }
-    Ok(())
-}
-
 pub fn new_revision() -> Result<(Json, String), String> {
     let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
     let Stale { views, labels: updated, .. } = stale(&doc)?;
@@ -680,13 +649,11 @@ pub fn new_revision() -> Result<(Json, String), String> {
     let redrawn = updated.len();
     let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
     bridge::as_one_step(label, || {
-        bridge::xrecords_write(&owned(place::VIEW_PATH), views.into_iter().map(|v| with_frozen(v, false)).collect())?;
         if !updated.is_empty() {
             bridge::update_drawn_in_place(label, updated)?;
         }
-        Ok::<_, String>(())
+        views::set_frozen(views, false)
     })?;
-    super::follow::forget_here();
     Ok((
         json!({"views": count, "labels": redrawn}),
         format!("{}: {} {}.", tr("Nieuwe revisie", "New revision"), labels(redrawn), tr("bijgewerkt naar de gegevens van nu", "brought up to date")),
@@ -750,8 +717,8 @@ fn issued(outcome: Result<(Json, String), String>) {
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
             let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
             match still_to_do(v) {
-                left if left.is_empty() => (TextStyle::Success, done),
-                left => (TextStyle::Warning, format!("{done}. {}", left.join(" "))),
+                None => (TextStyle::Success, done),
+                Some(left) => (TextStyle::Warning, format!("{done}. {left}")),
             }
         }
         Err(e) => (TextStyle::Danger, e.clone()),
