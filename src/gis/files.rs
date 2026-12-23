@@ -181,7 +181,7 @@ pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
     crs_from_wkt(&wkt).map(Some).ok_or_else(|| wkt_name(&wkt))
 }
 
-pub(crate) fn prj_height_unit(path: &Path) -> Option<f64> {
+pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {
     super::wkt::height_unit(&prj_text(path).ok()?)
 }
 

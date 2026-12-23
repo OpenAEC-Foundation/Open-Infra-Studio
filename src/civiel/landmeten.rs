@@ -21,19 +21,6 @@ pub struct SurveyPoint {
     pub code: String,
 }
 
-pub(crate) fn metres_per_unit(unit: &str) -> Option<f64> {
-    Some(match unit.trim().to_ascii_lowercase().as_str() {
-        "meter" | "metre" | "m" => 1.0,
-        "millimeter" | "millimetre" | "mm" => 0.001,
-        "centimeter" | "centimetre" | "cm" => 0.01,
-        "decimeter" | "decimetre" | "dm" => 0.1,
-        "kilometer" | "kilometre" | "km" => 1000.0,
-        "foot" | "internationalfoot" | "ft" => 0.3048,
-        "ussurveyfoot" | "us-ft" => 1200.0 / 3937.0,
-        _ => return None,
-    })
-}
-
 mod earlier;
 use earlier::EarlierPoint;
 
@@ -332,7 +319,9 @@ pub fn import_referenced(
     let text = String::from_utf8_lossy(&bytes);
     let mut parsed = parse(&text, opt.format)?;
     let height_unit = height_unit(&ctx);
-    super::api::note_height_unit(&height_unit);
+    if parsed.points.iter().any(|p| p.z.is_some()) {
+        super::api::note_height_unit(&height_unit);
+    }
     parsed.points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z *= height_unit.metres);
     let table = match &codes {
         Some(c) => Some(CodeTable::load(c.table.as_deref())?),

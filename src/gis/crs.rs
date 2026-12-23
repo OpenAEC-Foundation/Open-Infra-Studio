@@ -9,6 +9,7 @@ use proj4rs::proj::Proj;
 
 use super::http::DOWNLOAD_IDLE_LIMIT;
 use super::shiftgrid::ShiftGrid;
+use super::units::Stated;
 
 use crate::lang::tr;
 
@@ -686,34 +687,44 @@ pub fn stated_height_unit(system: &str) -> Option<f64> {
     find(system)?.1.metres_per_height_unit
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct HeightUnit {
     pub metres: f64,
-    assumed: bool,
+    guess: Option<Guess>,
+}
+
+#[derive(Clone)]
+enum Guess {
+    NothingStated,
+    NotKnown(String),
 }
 
 impl HeightUnit {
-    pub const METRE: HeightUnit = HeightUnit { metres: 1.0, assumed: false };
+    pub const METRE: HeightUnit = HeightUnit { metres: 1.0, guess: None };
 
-    pub fn in_file(stated: Option<f64>, crs: &str) -> HeightUnit {
+    pub fn in_file(stated: Option<Stated>, crs: &str) -> HeightUnit {
         const AS_GOOD_AS_A_METRE: f64 = 1e-4;
-        if let Some(metres) = stated.or_else(|| stated_height_unit(crs)) {
-            return HeightUnit { metres, assumed: false };
+        let plane = plane_unit_in_metres(crs);
+        let plane = if (plane - 1.0).abs() < AS_GOOD_AS_A_METRE { 1.0 } else { plane };
+        match stated.or_else(|| stated_height_unit(crs).map(Stated::Metres)) {
+            Some(Stated::Metres(metres)) => HeightUnit { metres, guess: None },
+            Some(Stated::Unknown(name)) => HeightUnit { metres: plane, guess: Some(Guess::NotKnown(name)) },
+            None => HeightUnit { metres: plane, guess: (plane != 1.0).then_some(Guess::NothingStated) },
         }
-        let metres = plane_unit_in_metres(crs);
-        if (metres - 1.0).abs() < AS_GOOD_AS_A_METRE { Self::METRE } else { HeightUnit { metres, assumed: true } }
     }
 
     pub fn assumption(&self) -> Option<String> {
-        if !self.assumed {
-            return None;
-        }
-        let unit = if (self.metres - 0.3048).abs() < 1e-4 {
+        let unit = if self.metres == 1.0 {
+            tr("meter", "metres").to_owned()
+        } else if (self.metres - 0.3048).abs() < 1e-4 {
             tr("voet", "feet").to_owned()
         } else {
             format!("{} {} m", tr("eenheden van", "units of"), (self.metres * 1e4).round() / 1e4)
         };
-        Some(format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")))
+        Some(match self.guess.as_ref()? {
+            Guess::NothingStated => format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")),
+            Guess::NotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende hoogte-eenheid in het bestand:", "Unknown height unit in the file:"), tr("; gelezen in", "; read in")),
+        })
     }
 }
 
@@ -2353,16 +2364,22 @@ mod tests {
     #[test]
     fn a_hundred_in_a_file_is_a_hundred_of_the_unit_it_states_or_else_of_its_coordinates() {
         for (stated, crs, metres, said) in [
-            (None, "EPSG:8767", 30.48006, false),
-            (None, "EPSG:2263", 30.48006, true),
-            (None, "EPSG:2223", 30.48, true),
-            (Some(1.0), "EPSG:2263", 100.0, false),
-            (None, "EPSG:28992", 100.0, false),
-            (None, "EPSG:4326", 100.0, false),
+            ("", "EPSG:8767", 30.48006, false),
+            ("", "EPSG:2263", 30.48006, true),
+            ("", "EPSG:2223", 30.48, true),
+            ("", "EPSG:28992", 100.0, false),
+            ("", "EPSG:4326", 100.0, false),
+            ("meters", "EPSG:2263", 100.0, false),
+            ("urn:ogc:def:uom:EPSG::9001", "EPSG:2263", 100.0, false),
+            ("US survey foot", "EPSG:28992", 30.48006, false),
+            ("feet", "EPSG:28992", 30.48, false),
+            ("furlong", "EPSG:2263", 30.48006, true),
+            ("furlong", "EPSG:28992", 100.0, true),
         ] {
-            let unit = HeightUnit::in_file(stated, crs);
-            assert!((100.0 * unit.metres - metres).abs() < 1e-5, "{crs}: {}", unit.metres);
-            assert_eq!(unit.assumption().is_some(), said, "{crs}");
+            let unit = HeightUnit::in_file(super::super::units::stated(stated), crs);
+            assert!((100.0 * unit.metres - metres).abs() < 1e-5, "{stated} {crs}: {}", unit.metres);
+            assert_eq!(unit.assumption().is_some(), said, "{stated} {crs}");
+            assert_eq!(unit.assumption().is_some_and(|s| s.contains(stated)), said, "{stated} {crs}");
         }
     }
 }

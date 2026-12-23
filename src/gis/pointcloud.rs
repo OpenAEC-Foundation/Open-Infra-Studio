@@ -6,6 +6,7 @@ use std::sync::Arc;
 use copc_rs::{BoundsSelection, CopcReader, LodSelection, Vector};
 
 use super::http;
+use super::units::Stated;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
@@ -508,13 +509,13 @@ pub fn file_crs(path: &Path) -> Option<String> {
     }
 }
 
-pub fn stated_height_unit(path: &Path) -> Option<f64> {
+pub fn stated_height_unit(path: &Path) -> Option<Stated> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
     own.or_else(|| super::files::prj_height_unit(path))
 }
 
-fn las_height_unit(header: &las::Header) -> Option<f64> {
+fn las_height_unit(header: &las::Header) -> Option<Stated> {
     let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
     if let Some(wkt) = record(2112) {
         return super::wkt::height_unit(&String::from_utf8_lossy(wkt));

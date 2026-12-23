@@ -7,6 +7,7 @@ use super::terrain::{self, Grid};
 use super::crs::{HeightUnit, XY};
 use super::raster::PlacedImage;
 use super::site::Site;
+use super::units::{self, Stated};
 use crate::bridge;
 use crate::emit;
 use crate::nlcs::{self, Element};
@@ -15,7 +16,7 @@ pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "l
 
 pub enum Raster {
     Image { img: RgbaImage, bbox: [f64; 4], crs: Option<String> },
-    Heights { grid: Grid, crs: Option<String>, height_unit: Option<f64> },
+    Heights { grid: Grid, crs: Option<String>, height_unit: Option<Stated> },
 }
 
 fn geokey_epsg(keys: &[u64]) -> Option<String> {
@@ -36,26 +37,20 @@ fn geokey_epsg(keys: &[u64]) -> Option<String> {
     found
 }
 
-pub fn stated_height_unit(keys: &[u64]) -> Option<f64> {
+pub fn stated_height_unit(keys: &[u64]) -> Option<Stated> {
     const VERTICAL_SYSTEM: u64 = 4096;
     const VERTICAL_UNITS: u64 = 4099;
-    const INTERNATIONAL_FOOT: f64 = 0.3048;
-    const US_SURVEY_FOOT: f64 = 1200.0 / 3937.0;
-    let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]);
+    const UNDEFINED: [u64; 2] = [0, 32767];
+    let stated = |key: u64| keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == 0).map(|k| k[3]).filter(|code| !UNDEFINED.contains(code)).map(|code| format!("EPSG:{code}"));
     match stated(VERTICAL_UNITS) {
-        Some(9001) => Some(1.0),
-        Some(9002) => Some(INTERNATIONAL_FOOT),
-        Some(9003) => Some(US_SURVEY_FOOT),
-        _ => super::crs::stated_height_unit(&format!("EPSG:{}", stated(VERTICAL_SYSTEM)?)),
+        Some(unit) => units::stated(&unit),
+        None => super::crs::stated_height_unit(&stated(VERTICAL_SYSTEM)?).map(Stated::Metres),
     }
 }
 
-fn gdal_band_unit(metadata: &str) -> Option<f64> {
+fn gdal_band_unit(metadata: &str) -> Option<Stated> {
     let (_, unit) = metadata.split_once("role=\"unittype\">")?;
-    match unit.split('<').next()?.trim() {
-        "US survey foot" => Some(1200.0 / 3937.0),
-        name => crate::civiel::landmeten::metres_per_unit(name),
-    }
+    units::stated(unit.split('<').next()?)
 }
 
 pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
@@ -279,12 +274,12 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let unit = site.height_unit(height_unit, &crs);
             grid.z.iter_mut().for_each(|z| *z = (f64::from(*z) * unit.metres) as f32);
-            Ok(with_assumption(heights(site, &grid, &crs, &name, &bridge::file_source(path), &dir, f, progress)?, unit))
+            Ok(with_assumption(heights(site, &grid, &crs, &name, &bridge::file_source(path), &dir, f, progress)?, &unit))
         }
     }
 }
 
-fn with_assumption(message: String, unit: HeightUnit) -> String {
+fn with_assumption(message: String, unit: &HeightUnit) -> String {
     match unit.assumption() {
         Some(said) => format!("{message} {said}"),
         None => message,
@@ -442,7 +437,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         thinned,
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    Ok(with_assumption(crate::import::with_note(summary, &placement, site), height_unit))
+    Ok(with_assumption(crate::import::with_note(summary, &placement, site), &height_unit))
 }
 
 fn halve<T>(v: &mut Vec<T>) {
