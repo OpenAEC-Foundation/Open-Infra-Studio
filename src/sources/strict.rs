@@ -62,11 +62,14 @@ fn written(b: [f64; 4]) -> String {
 }
 
 pub fn covers(form: [f64; 4], layers: &[(&str, Result<Option<[f64; 4]>, String>)]) -> (Option<Covers>, Judged) {
-    let unknown: Vec<String> = layers.iter().filter_map(|(layer, extent)| match extent {
-        Ok(Some(extent)) if on_earth(*extent) => None,
-        Ok(Some(extent)) => Some(format!("{layer}: {} {}", tr("het vak van de leverancier ligt niet op aarde:", "the supplier's box is not on earth:"), written(*extent))),
-        Ok(None) => Some(format!("{layer}: {}", tr("de leverancier noemt geen vak", "the supplier names no box"))),
-        Err(why) => Some(format!("{layer}: {why}")),
+    let unknown: Vec<String> = layers.iter().filter_map(|(layer, extent)| {
+        let why = match extent {
+            Ok(Some(extent)) if on_earth(*extent) => return None,
+            Ok(Some(extent)) => format!("{} {}", tr("het vak van de leverancier ligt niet op aarde:", "the supplier's box is not on earth:"), written(*extent)),
+            Ok(None) => tr("de leverancier noemt geen vak", "the supplier names no box").to_owned(),
+            Err(why) => why.clone(),
+        };
+        Some(format!("{} {layer}: {why}", tr("laag", "layer")))
     }).collect();
     let supplier = layers.iter().filter_map(|(_, extent)| extent.as_ref().ok().copied().flatten()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
     let Some(supplier) = supplier.filter(|_| unknown.is_empty()) else {
