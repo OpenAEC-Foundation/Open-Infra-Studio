@@ -717,7 +717,7 @@ fn closed_ring(e: &EntityType) -> Option<Ring> {
 fn hash_of_data(e: &EntityType) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for record in e.common().extended_data.records().iter().filter(|r| r.application_name != identity::APP) {
+    for record in e.common().extended_data.records().iter().filter(|r| ![identity::APP, crate::object_data::PART_APP].contains(&r.application_name.as_str())) {
         format!("{record:?}").hash(&mut h);
     }
     h.finish()
