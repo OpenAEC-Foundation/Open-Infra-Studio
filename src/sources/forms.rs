@@ -168,7 +168,7 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
         let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| meaning::names(&expected.id, id))) else {
             return at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into());
         };
-        let to_sample = match form.placing(layer, &Placement::default(), &delivered[layer], &sample.crs) {
+        let to_sample = match form.placing(layer, &Placement::default(), delivered[layer].as_str().into(), &sample.crs) {
             Ok(transformer) => transformer,
             Err(why) => return at(why),
         };
@@ -182,7 +182,7 @@ fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area)
     let delivered = delivery.crs.as_str();
     let [w, s, e, n] = project.bbox;
     let centre = Transformer::new(&project.crs, delivered).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0])).ok();
-    let certainty = form.placing(layer, &Placement::default(), delivered, &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
+    let certainty = form.placing(layer, &Placement::default(), delivery.served(), &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
         Some(Ok(_)) => {
             t.rounded_to(fetch::rounding(&delivery.features, delivered));
             t.accuracy()
@@ -915,6 +915,14 @@ fn unknown_because(reason: Reason) -> &'static str {
     }
 }
 
+fn map_sheets_help() -> Json {
+    json!({
+        "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "index": "a source spread over many files, with an index that says which file covers which area: url = the address of the index, technique = how the sheets are read (cog for heights, file for objects), and \"sheets\": {\"link\": \"<the field of the index with the address of a sheet, or an address with {field} in it>\", \"technique\": \"<how the index is read: file (default), wfs, arcgis_layer, ogcapi_features …>\", \"layers\": [\"<the layers of the index, such as one per year; not needed for a file with one layer>\"], \"crs\": \"<only where the index does not say it>\", \"newest\": \"<field with the date or year; the newest sheet goes on top>\", \"filter\": [<as elsewhere, to choose a resolution, a system or an edition>]}. Heights need crs, the system the heights are given in; a sheet in another one is turned into it. A GeoTIFF names its own system; for .asc and .xyz sheets in more than one system give \"sheet_crs\": {\"field\": \"<field of the index>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}. A sheet may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the sheets of tiles.span",
+        "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the sheets of an index",
+    })
+}
+
 fn kinds_answer() -> Json {
     json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
@@ -939,7 +947,7 @@ fn kinds_answer() -> Json {
         "delivered_twice": "areas that equal another one in all but the identifier are taken as one by themselves. For points and lines the answer notes how many lie on an equal one (same-place); say layers[].one_per_place: true only when the supplier delivers one thing twice, not where two things can stand on one place, such as two lamps on a mast",
         "beyond_the_sample": "GIS_FORM_CHECK asks the service, outside the sample too, which words the mapped fields and the filters hold and which numbers and days lie below or above those of the sample. Give a word that means something its place in the map; a number that stands for nothing (999, 1900-01-01) belongs in missing. A word that stays out of the form stays unknown in the drawing",
         "large_areas": "the program splits an area by itself when the service refuses it, cuts it off or stays silent. limits.max_area (m2) is only needed when a service leaves things out of a large area without a sign",
-        "map_sheets": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "map_sheets": map_sheets_help(),
         "techniques": techniques::names(),
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
@@ -949,7 +957,7 @@ fn kinds_answer() -> Json {
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
-                "shape": {"accuracy": "metres within which a level or datum holds; required for a level", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
+                "shape": {"accuracy": "metres within which a level, datum or position holds; required for a level. For a position people see it, on top of the conversion's own accuracy: widen it when the data could also be in a neighbouring system", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
                 "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
                 "recomputed": "the check recomputes rows and points. For position: at least 20 points, 80% within expect metres after undoing published_by, while copied numbers and the usual conversion fit at most half as well. For rows: at least 20, 80% within expect, every other length unit and every alternative at most half as good. For a missing value (properties.<name>.missing): at least 20 rows holding it and 20 holding other values; the others fit 80% within expect, the missing value at most half as well. Each marker with 20 rows or more is judged alone. A marker that means empty only together with another field is {\"value\": 0, \"where\": {\"other_field\": [0, 0]}} (from and to) or {\"other_field\": [\"a text\", null]}, null meaning empty; give only its rows where that holds. Without rows it tests what the sample itself shows: a size against the kind's plausible range, the line's start by where neighbouring lines meet",
             },
@@ -1351,6 +1359,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Some(why) = delivery.nothing_here() {
         return Err(Failed { message: format!("{why} {}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
     }
+    if let Some(short) = delivery.short.iter().find(|s| matches!(s, fetch::Short::Failed { error: fetch::Fault::Axes(_) })) {
+        form.questions.push(question("axis_order", short.says(), Vec::new()));
+    }
     if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
@@ -1367,7 +1378,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
             format!("{doubt:.2}"), tr("m, en zo onzeker blijft de ligging.", "m, and the position stays that uncertain.")),
             seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
-    let whole = !delivery.short.iter().any(|s| matches!(s, fetch::Short::Limit { .. }));
+    let whole = delivery.complete;
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
     propose_meaning(&mut d, &kind);
     let Drafted { mut form, described, sample, area, count } = d;

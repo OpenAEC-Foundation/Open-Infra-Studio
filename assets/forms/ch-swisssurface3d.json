@@ -1,0 +1,164 @@
+{
+  "attribution": "swissSURFACE3D Raster (© swisstopo)",
+  "axis_order": "auto",
+  "cell": 0.5,
+  "check": {
+    "by": "checker-ceuk-five",
+    "checked": "2026-12-22T20:16:55.912233237+01:00",
+    "digest": "3150abdbefa85039",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5728",
+          "equals": 428.11,
+          "id": "2683020.25 1247979.75",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5728",
+          "equals": 408.36,
+          "id": "2683050.25 1247849.75",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5728",
+          "equals": 430.58,
+          "id": "2683100.25 1247939.75",
+          "property": "height",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "40000 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        2683000,
+        1247840,
+        2683160,
+        1248000
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      5.9,
+      45.8,
+      10.5,
+      47.85
+    ]
+  },
+  "crs": "EPSG:2056",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "ch-swisssurface3d",
+  "label": {
+    "nl": "swissSURFACE3D oppervlaktemodel 50 cm, met daken en bomen (Zwitserland)"
+  },
+  "layers": [
+    {
+      "asset": {
+        "eo:gsd": 0.5
+      },
+      "name": "ch.swisstopo.swisssurface3d-raster"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "accuracy": {
+      "horizontal": 0.2,
+      "vertical": 0.1
+    },
+    "complete": "unknown",
+    "evidence": {
+      "accuracy": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster",
+        "says": "Planimetric accuracy: +/- 20cm (1 Sigma) Altimetric accuracy: +/- 10cm (1 Sigma)"
+      },
+      "model": {
+        "at": "layer",
+        "says": "represents the earth's surface including all stable and visible landscape elements"
+      },
+      "properties.height": {
+        "at": "layer",
+        "says": "swissSURFACE3D Raster is a digital surface model (DSM)"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster",
+        "says": "Coordinate system : LV95 - LN02"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster",
+        "says": "Coordinate system : LV95 - LN02"
+      }
+    },
+    "identity": "unknown",
+    "model": "surface",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:5728",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "swissSURFACE3D Raster Oberflächenmodell",
+    "en": "swissSURFACE3D surface model 50 cm, roofs and trees included (Switzerland)"
+  },
+  "provider": "Federal Office of Topography swisstopo",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d-raster",
+        "says": "Federal Office of Topography swisstopo"
+      },
+      {
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+        "says": "Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden."
+      },
+      "copies": {
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden."
+      },
+      "public_sample": {
+        "at": "page https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+        "says": "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d-raster",
+      "https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster",
+      "https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste"
+    ]
+  },
+  "url": "https://data.geo.admin.ch/api/stac/v0.9"
+}

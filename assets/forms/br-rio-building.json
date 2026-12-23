@@ -1,0 +1,566 @@
+{
+  "attribution": "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:43:08.687127864+01:00",
+    "digest": "5c7785930013ec38",
+    "expect": {
+      "count": [
+        104,
+        157
+      ],
+      "values": [
+        {
+          "equals": 105.661,
+          "id": "2298501",
+          "property": "ground_level",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 104.62,
+          "id": "2330326",
+          "property": "ground_level",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "130 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        685466.0,
+        7463707.0,
+        685666.0,
+        7463907.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -43.8,
+      -23.09,
+      -43.09,
+      -22.74
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-rio-building",
+  "label": {
+    "en": "Buildings with ground level (Rio de Janeiro)",
+    "nl": "Gebouwen met maaiveldhoogte (Rio de Janeiro)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tipo",
+          "op": "in",
+          "value": [
+            "A101 - EDIFICACAO",
+            "A102 - EDIFICACAO_FAVELA"
+          ]
+        },
+        {
+          "field": "base",
+          "op": ">",
+          "value": 0
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/349b709f998e4489a12c6a0d8e4ad2f0?f=json",
+        "says": "Camada de edificações gerada a partir da vetorização sobre a ortofoto 2019."
+      },
+      "properties.ground_level": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/124f1607b57d4292af5c0dfc2ff8572c?f=json",
+        "says": "Cota altimétrica da base da edificação."
+      },
+      "properties.ground_level.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam2",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "result": "base of the buildings in Santa Teresa: terrain (Terrarium tiles, zoom 14) minus the value lies within -60.0 to 60.0 m for 100% of 30 read as metres, 13% as feet, 3% as centimetres; median 5.91 m.",
+            "rows": [
+              {
+                "id": "2321412",
+                "reference": 96.52,
+                "value": 93.47
+              },
+              {
+                "id": "2297482",
+                "reference": 111.88,
+                "value": 104.249
+              },
+              {
+                "id": "2304304",
+                "reference": 86.97,
+                "value": 80.869
+              },
+              {
+                "id": "2327846",
+                "reference": 119.06,
+                "value": 125.38
+              },
+              {
+                "id": "2322284",
+                "reference": 132.42,
+                "value": 117.61
+              },
+              {
+                "id": "2320646",
+                "reference": 83.21,
+                "value": 73.17
+              },
+              {
+                "id": "2260937",
+                "reference": 78.21,
+                "value": 65.99
+              },
+              {
+                "id": "2320404",
+                "reference": 54.23,
+                "value": 53.43
+              },
+              {
+                "id": "2297460",
+                "reference": 91.89,
+                "value": 86.69
+              },
+              {
+                "id": "2322278",
+                "reference": 140.96,
+                "value": 130.35
+              },
+              {
+                "id": "2261629",
+                "reference": 99.85,
+                "value": 90.27
+              },
+              {
+                "id": "2262314",
+                "reference": 114.37,
+                "value": 118.04
+              },
+              {
+                "id": "2261758",
+                "reference": 86.63,
+                "value": 80.54
+              },
+              {
+                "id": "2318872",
+                "reference": 68.25,
+                "value": 58.24
+              },
+              {
+                "id": "2320413",
+                "reference": 66.82,
+                "value": 51.23
+              },
+              {
+                "id": "2297452",
+                "reference": 92.48,
+                "value": 87.25
+              },
+              {
+                "id": "2319073",
+                "reference": 105.77,
+                "value": 103.669
+              },
+              {
+                "id": "2320680",
+                "reference": 124.62,
+                "value": 118.88
+              },
+              {
+                "id": "2261735",
+                "reference": 86.57,
+                "value": 72.04
+              },
+              {
+                "id": "2320771",
+                "reference": 112.52,
+                "value": 96.47
+              },
+              {
+                "id": "1802195",
+                "reference": 175.77,
+                "value": 171.9
+              },
+              {
+                "id": "2330071",
+                "reference": 133.31,
+                "value": 111.16
+              },
+              {
+                "id": "2290647",
+                "reference": 102.43,
+                "value": 101.14
+              },
+              {
+                "id": "2319448",
+                "reference": 108.21,
+                "value": 108.15
+              },
+              {
+                "id": "2297547",
+                "reference": 118.02,
+                "value": 102.11
+              },
+              {
+                "id": "2262864",
+                "reference": 157.47,
+                "value": 144.31
+              },
+              {
+                "id": "2319166",
+                "reference": 88.9,
+                "value": 94.59
+              },
+              {
+                "id": "2262319",
+                "reference": 92.81,
+                "value": 94.22
+              },
+              {
+                "id": "2261670",
+                "reference": 91.24,
+                "value": 88.18
+              },
+              {
+                "id": "2262233",
+                "reference": 138.63,
+                "value": 141.66
+              }
+            ],
+            "sample": {
+              "area": [
+                685266.0,
+                7463507.0,
+                685866.0,
+                7464107.0
+              ],
+              "crs": "EPSG:31983"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "opus-check-ground",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "base of 40 other buildings drawn at random in another part of the city, chosen because its ground lies high enough to tell metres from feet: terrain (Terrarium tiles, zoom 14) minus the value lies within -60.0 to 60.0 m for 100% read as metres, 0% as feet, 0% as centimetres; median 5.55 m. 582 buildings drawn at random over the whole city against zoom 12: all within 60 m as metres.",
+            "rows": [
+              {
+                "id": "2229067",
+                "reference": 248.73,
+                "value": 243.44
+              },
+              {
+                "id": "2248772",
+                "reference": 255.64,
+                "value": 248.49
+              },
+              {
+                "id": "2171007",
+                "reference": 246.21,
+                "value": 243.98
+              },
+              {
+                "id": "2162582",
+                "reference": 269.48,
+                "value": 263.93
+              },
+              {
+                "id": "2246425",
+                "reference": 249.86,
+                "value": 249.37
+              },
+              {
+                "id": "2162756",
+                "reference": 255.25,
+                "value": 248.11
+              },
+              {
+                "id": "2170804",
+                "reference": 253.35,
+                "value": 243.21
+              },
+              {
+                "id": "2170773",
+                "reference": 248.74,
+                "value": 245.37
+              },
+              {
+                "id": "2162759",
+                "reference": 248.6,
+                "value": 248.2
+              },
+              {
+                "id": "2170756",
+                "reference": 245.4,
+                "value": 238.14
+              },
+              {
+                "id": "2256607",
+                "reference": 248.77,
+                "value": 243.5
+              },
+              {
+                "id": "2255515",
+                "reference": 250.06,
+                "value": 245.05
+              },
+              {
+                "id": "2229058",
+                "reference": 246.07,
+                "value": 240.27
+              },
+              {
+                "id": "2170779",
+                "reference": 256.69,
+                "value": 254.68
+              },
+              {
+                "id": "2229141",
+                "reference": 249.45,
+                "value": 243.6
+              },
+              {
+                "id": "2256696",
+                "reference": 247.72,
+                "value": 243.5
+              },
+              {
+                "id": "2219095",
+                "reference": 247.12,
+                "value": 242.73
+              },
+              {
+                "id": "2212011",
+                "reference": 308.68,
+                "value": 290.29
+              },
+              {
+                "id": "2162747",
+                "reference": 253.19,
+                "value": 246.7
+              },
+              {
+                "id": "2170807",
+                "reference": 252.49,
+                "value": 244.03
+              },
+              {
+                "id": "2255513",
+                "reference": 250.27,
+                "value": 245.33
+              },
+              {
+                "id": "2250516",
+                "reference": 306.72,
+                "value": 300.2
+              },
+              {
+                "id": "2162554",
+                "reference": 257.84,
+                "value": 247.08
+              },
+              {
+                "id": "2229046",
+                "reference": 246.99,
+                "value": 243.85
+              },
+              {
+                "id": "2244076",
+                "reference": 264.73,
+                "value": 260.42
+              },
+              {
+                "id": "2162761",
+                "reference": 249.03,
+                "value": 249.76
+              },
+              {
+                "id": "2256902",
+                "reference": 250.82,
+                "value": 245.37
+              },
+              {
+                "id": "2244074",
+                "reference": 254.61,
+                "value": 245.51
+              },
+              {
+                "id": "2168929",
+                "reference": 244.98,
+                "value": 237.09
+              },
+              {
+                "id": "2162770",
+                "reference": 246.05,
+                "value": 246.71
+              },
+              {
+                "id": "2218013",
+                "reference": 246.51,
+                "value": 238.83
+              },
+              {
+                "id": "2229108",
+                "reference": 248.42,
+                "value": 243.42
+              },
+              {
+                "id": "2162581",
+                "reference": 269.7,
+                "value": 265.75
+              },
+              {
+                "id": "2229130",
+                "reference": 250.85,
+                "value": 245.81
+              },
+              {
+                "id": "2256608",
+                "reference": 249.33,
+                "value": 243.74
+              },
+              {
+                "id": "2170810",
+                "reference": 254.24,
+                "value": 243.95
+              },
+              {
+                "id": "2171018",
+                "reference": 246.9,
+                "value": 242.29
+              },
+              {
+                "id": "2168923",
+                "reference": 244.31,
+                "value": 236.67
+              },
+              {
+                "id": "2162753",
+                "reference": 254.09,
+                "value": 247.36
+              },
+              {
+                "id": "2162626",
+                "reference": 256.46,
+                "value": 248.07
+              }
+            ],
+            "sample": {
+              "area": [
+                675600.0,
+                7458100.0,
+                676000.0,
+                7458500.0
+              ],
+              "crs": "EPSG:31983"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/349b709f998e4489a12c6a0d8e4ad2f0?f=json",
+        "says": "Camada de edificações gerada a partir da vetorização sobre a ortofoto 2019."
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "properties": {
+      "ground_level": {
+        "from": "base",
+        "unit": "m"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings 2019 with ground level, Rio de Janeiro",
+    "pt": "Edificações 2019, Rio de Janeiro"
+  },
+  "provider": "Instituto Pereira Passos, Prefeitura da Cidade do Rio de Janeiro",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/349b709f998e4489a12c6a0d8e4ad2f0?f=json",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/349b709f998e4489a12c6a0d8e4ad2f0?f=json",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://siurb.rio/portal/sharing/rest/content/items/349b709f998e4489a12c6a0d8e4ad2f0?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/CadLog/Edificacoes_2019/MapServer"
+}

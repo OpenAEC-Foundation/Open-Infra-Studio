@@ -380,6 +380,7 @@ pub fn number(value: f64, language: &str) -> String {
 #[derive(Clone)]
 pub struct Shown {
     pub id: Uuid,
+    pub stored: Uuid,
     pub record: Record,
     pub geometry: Geometry,
     pub length: f64,
@@ -425,7 +426,8 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
     })?;
     parts.sort_by_key(|(part, ..)| *part);
     let (length, area) = amounts(parts);
-    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+    let stored = parts.first().and_then(|(.., e)| crate::identity::stored_id(e)).unwrap_or(id);
+    Some(Shown { id, stored, record, geometry: geometry(parts)?, length, area })
 }
 
 pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
@@ -543,11 +545,22 @@ pub fn drawn_by(doc: &CadDocument, view: Uuid) -> Vec<Handle> {
 pub struct Drawn {
     pub entities: Vec<(LayerSpec, EntityType)>,
     pub report: Json,
+    pub things: Vec<Uuid>,
+}
+
+#[derive(Default)]
+pub struct Levels {
+    pub marked: HashSet<Uuid>,
+    pub ground: u64,
 }
 
 pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType {
     e.common_mut().extended_data.add_record(crate::identity::thing_view(thing, what, view));
     e
+}
+
+fn facts(told: impl IntoIterator<Item = String>) -> u64 {
+    told.into_iter().fold(0, |all, one| all.wrapping_add(crate::identity::hash(&one)))
 }
 
 pub(super) type ViewPrint = (u64, u64, String);
@@ -566,6 +579,7 @@ fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn
 
 fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json, String> {
     let old = drawn_by(doc, view);
+    super::follow::met_here(view, &drawn.things);
     if unchanged(old.iter().filter_map(|h| doc.get_entity(*h)), &drawn) {
         let mut report = drawn.report;
         report["view"] = json!(view.simple().to_string().to_uppercase());
@@ -598,7 +612,7 @@ fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json,
 }
 
 pub fn looks(scale: f64) -> Result<Looks, String> {
-    let target = bridge::target().ok_or("geen tekening actief")?;
+    let target = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let region = bridge::site().map_or(crate::localisation::Region::International, |s| s.region);
     Ok(Looks::new(region, scale, target.unit_factor))
 }
@@ -615,12 +629,12 @@ pub fn draw(view: &Stored, doc: &CadDocument, kinds: &Kinds) -> Result<Drawn, St
     }
 }
 
-fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> HashSet<Uuid> {
+fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> Levels {
     if !quantity::needs_levels(view, kinds) {
-        return HashSet::new();
+        return Levels::default();
     }
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect()
+    Levels { marked: crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect(), ground: crate::things::ground::print(doc.entities()) }
 }
 
 pub fn show(view: &Stored, fresh: Vec<EntityType>) -> Result<Json, String> {

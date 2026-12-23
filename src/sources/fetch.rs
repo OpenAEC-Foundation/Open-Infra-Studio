@@ -20,6 +20,7 @@ const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
+const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
@@ -106,6 +107,7 @@ impl Short {
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
             Short::NeverSent => tr("De server telt meer objecten dan hij stuurt, ook voor kleine stukken van het gebied. Wat hij niet stuurt, ontbreekt.", "The server counts more objects than it sends, also for small parts of the area. What it does not send is missing.").to_owned(),
+            Short::Failed { error: Fault::Axes(says) } => says.clone(),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -201,6 +203,7 @@ pub struct Delivery {
     pub form: String,
     pub layer: String,
     pub crs: String,
+    pub stored: Option<String>,
     pub asked: Asked,
     pub at: String,
     pub updated: Option<String>,
@@ -234,6 +237,12 @@ pub struct Offered {
     pub count: Option<u64>,
     pub size: Option<u64>,
     pub said: String,
+}
+
+impl Delivery {
+    pub fn served(&self) -> crs::Served<'_> {
+        crs::Served { crs: &self.crs, stored: self.stored.as_deref() }
+    }
 }
 
 impl Offered {
@@ -317,6 +326,9 @@ pub trait Session {
     fn crs(&self) -> &str;
     fn area_crs(&self) -> &str {
         self.crs()
+    }
+    fn stored(&self) -> Option<&str> {
+        None
     }
     fn north_first(&self) -> bool;
     fn filtered_there(&self) -> Vec<&Filter> {
@@ -545,6 +557,15 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
+    pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
+        Server { caller: self.caller.clone(), ..Server::new(form, layer, None, self.cancelled).within(Some(area)) }
+    }
+
+    pub fn heard_from(&self, other: &Server) {
+        self.requests.set(self.requests.get() + other.requests.get());
+        self.urls.borrow_mut().extend(other.urls.borrow().iter().cloned());
+    }
+
     pub fn sharing(self, together: &'a Together) -> Self {
         Server { together: Some(together), ..self }
     }
@@ -621,6 +642,7 @@ impl<'a> Server<'a> {
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some()),
+            ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("cell", form.cell.is_some()),
             ("limits.max_pixels", form.limits.max_pixels.is_some()),
@@ -756,7 +778,25 @@ impl<'a> Server<'a> {
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
-        let fetched = self.get(url)?;
+        self.readable(url, self.get(url)?)
+    }
+
+    pub fn json_at_any_length(&self, url: &str) -> Result<Json, Fault> {
+        if url.len() <= LONGEST_ADDRESS {
+            return self.json(url);
+        }
+        let settled = |answer: &Result<Json, Fault>| match answer {
+            Ok(json) => json.get("error").is_none(),
+            Err(fault) => matches!(fault, Fault::Cancelled | Fault::Answered { status: 429, .. }),
+        };
+        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")])).and_then(|fetched| self.readable(url, fetched));
+        if settled(&posted) {
+            return posted;
+        }
+        Some(self.json(url)).filter(settled).unwrap_or(posted)
+    }
+
+    fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 
@@ -1012,15 +1052,15 @@ fn square_metres(b: [f64; 4], crs: &str) -> Option<f64> {
     Some(size(b) * crs::metres_per_unit(crs)?.powi(2) * across)
 }
 
-fn reach(request: &Request, delivered: &str) -> Area {
+fn reach(request: &Request, served: crs::Served) -> Area {
     let area = &request.area;
     let [w, s, e, n] = area.bbox;
     let centre = [(w + e) / 2.0, (s + n) / 2.0];
     let Some(metres_per_unit) = crs::metres_per_unit(&area.crs) else { return area.clone() };
-    let Ok(at) = Transformer::new(&area.crs, delivered).and_then(|t| t.probe(centre)) else { return area.clone() };
-    let doubt = Transformer::new(delivered, &area.crs).map_or(0.0, |t| t.doubt_near(at));
-    let published = request.form.placing(request.layer, &Placement::default(), delivered, &area.crs)
-        .and_then(|t| t.probe(at))
+    let Ok(at) = Transformer::new(&area.crs, served.crs).and_then(|t| t.probe(centre)) else { return area.clone() };
+    let placing = request.form.placing(request.layer, &Placement::default(), served, &area.crs);
+    let doubt = placing.as_ref().map_or(0.0, |t| t.doubt_near(at));
+    let published = placing.and_then(|t| t.probe(at))
         .map_or(0.0, |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) * metres_per_unit);
     let margin = doubt.max(published) / metres_per_unit;
     let across = if crs::is_geographic(&area.crs) { margin / centre[1].to_radians().cos().max(0.01) } else { margin };
@@ -1484,7 +1524,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
     let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
-    let reach = reach(&request, &crs);
+    let stored = session.stored().map(str::to_owned);
+    let served = crs::Served { crs: &crs, stored: stored.as_deref() };
+    let reach = reach(&request, served);
     let (boxes, approximate) = boxes_in(&reach, &area_crs)?;
     let (keep, approximately) = if area_crs == crs { (boxes.clone(), approximate) } else { boxes_in(&reach, &crs)? };
     let mut run = Run {
@@ -1570,7 +1612,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             "De coördinaten komen met omgedraaide assen: geen enkel object ligt in het gebied, omgedraaid wel. Zet axis_order in het formulier.",
             "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form."))));
     }
-    let into_area = request.form.placing(request.layer, &Placement::default(), &crs, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
+    let into_area = request.form.placing(request.layer, &Placement::default(), served, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
             let mut e = None;
@@ -1641,6 +1683,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         form: format!("{}@{}", form.id, form.revision),
         layer: layer.name.clone(),
         crs,
+        stored,
         asked,
         at,
         updated,

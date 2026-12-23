@@ -1,0 +1,93 @@
+{
+  "attribution": "IDEuy, Ortoimagen de cobertura nacional 2017-2018. Licencia de Datos Abiertos - Uruguay",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-uruguay",
+    "checked": "2026-12-22T20:19:47.373585410+01:00",
+    "digest": "f86a245dfd31ca88",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://mapas.ide.uy/geoserver-raster/ows?service=WMS&version=1.3.0&request=GetMap&layers=ortofotos:ORTOFOTOS_2019&styles=&crs=EPSG:3857&bbox=-6228395,-4098859,-6228139,-4098603&width=512&height=512&format=image/png",
+          "id": "-6228395 -4098859 -6228139 -4098603",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -6228395.0,
+        -4098859.0,
+        -6228139.0,
+        -4098603.0
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -58.5,
+      -35.1,
+      -53.0,
+      -30.0
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "uy-ide-orthophoto",
+  "label": {
+    "en": "Aerial photo 2017-2018 (Uruguay)",
+    "nl": "Luchtfoto 2017-2018 (Uruguay)"
+  },
+  "layers": [
+    {
+      "name": "ortofotos:ORTOFOTOS_2019"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial images 2017-2018, Uruguay",
+    "es": "Ortoimágenes 2017-2018, Uruguay"
+  },
+  "provider": "Infraestructura de Datos Espaciales de Uruguay (IDEuy)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-ortoimagen-mdt-de-cobertura-nacional",
+        "says": "Licencia de DAG de Uruguay"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "comercial y no comercial podrán ser"
+      },
+      "copies": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      },
+      "public_sample": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-ortoimagen-mdt-de-cobertura-nacional",
+      "https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf"
+    ]
+  },
+  "url": "https://mapas.ide.uy/geoserver-raster/ows?service=WMS"
+}

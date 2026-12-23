@@ -1,0 +1,144 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east19",
+    "checked": "2026-12-22T20:36:06.894503507+01:00",
+    "digest": "29219c87221ca496",
+    "expect": {
+      "values": [
+        {
+          "equals": "Lohkva kraav",
+          "id": "6924163",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Lohkva kraav",
+          "id": "1962875",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "661342.000 6473079.220",
+          "id": "6924163",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "3 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        660892,
+        6472877,
+        661421,
+        6473154
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-river",
+  "label": {
+    "nl": "Waterlopen breder dan 8 m (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "name": "etak:e_203_vooluveekogu_a"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "watercourse (wider than 8 meter)"
+      },
+      "properties.name": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "nimetus – name of the object"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "watercourse (wider than 8 meter)"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "nimetus"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Watercourses wider than 8 m (Estonia, ETAK)",
+    "et": "Vooluveekogud laiemad kui 8 m (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

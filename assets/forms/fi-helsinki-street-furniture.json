@@ -1,0 +1,261 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east25",
+    "checked": "2026-12-22T21:15:39.431145058+01:00",
+    "digest": "68266ae47fba5edd",
+    "expect": {
+      "values": [
+        {
+          "equals": "bin",
+          "id": "153471",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "bollard",
+          "id": "153474",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "385707.527 6672216.683",
+          "id": "153471",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "37 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        385621,
+        6672001,
+        385841,
+        6672221
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-street-furniture",
+  "label": {
+    "nl": "Straat- en parkmeubilair (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Kiintopenkki",
+            "Irtopenkki",
+            "Yhdenistuttava penkki",
+            "Jäteastiat",
+            "Pöytä-penkki yhdistelmä",
+            "Pysäkkikatos",
+            "Suihkulähde",
+            "Yleisökäymälä",
+            "Jakokaappi",
+            "Kesäkukkalaatikko",
+            "Kulkuesteet (pollarit, puomit)",
+            "Jousilelu",
+            "Keinu",
+            "Kiipeilyteline",
+            "Liukumäki",
+            "Karuselli",
+            "Leikkiväline",
+            "Monitoimiteline"
+          ]
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_eiliikenne_piste"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Pistemäisinä tallennetut osat ovat usein kalusteita tai varusteita, kuten penkkejä, leikkivälineitä tai jäteastioita."
+      },
+      "properties.furniture_type": {
+        "at": "field materiaali",
+        "says": "Metallipollari"
+      },
+      "properties.furniture_type.missing": {
+        "at": "field materiaali",
+        "says": "Muu este"
+      },
+      "properties.furniture_type.otherwise": {
+        "at": "field alatyyppi",
+        "says": "Jakokaappi"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "furniture",
+    "position": null,
+    "properties": {
+      "furniture_type": {
+        "from": "materiaali",
+        "map": {
+          "HKI - B1, metallipollari": "bollard",
+          "HKI - B1, metallipollari, iso": "bollard",
+          "HKI - B2, teräspollari": "bollard",
+          "HKI - B2, teräspollari, iso": "bollard",
+          "HKI - B3, maahan painuva pollari": "bollard",
+          "HKI - B4, kivipollari, suorakulmainen": "bollard",
+          "HKI - B5, kivipollari, väliaikainen": "bollard",
+          "HKI - B6, kivipollari, sylinteri, suorakaide": "bollard",
+          "HKI - B8, ajoestepuomi": "barrier",
+          "Kivipollari": "bollard",
+          "Metallipollari": "bollard",
+          "Puomi": "barrier",
+          "Puutolppa": "bollard",
+          "Satamapollari": "bollard"
+        },
+        "missing": [
+          {
+            "field": "alatyyppi",
+            "values": [
+              "Kiintopenkki",
+              "Irtopenkki",
+              "Yhdenistuttava penkki",
+              "Jäteastiat",
+              "Pöytä-penkki yhdistelmä",
+              "Pysäkkikatos",
+              "Suihkulähde",
+              "Yleisökäymälä",
+              "Jakokaappi",
+              "Kesäkukkalaatikko",
+              "Jousilelu",
+              "Keinu",
+              "Kiipeilyteline",
+              "Liukumäki",
+              "Karuselli",
+              "Leikkiväline",
+              "Monitoimiteline"
+            ]
+          },
+          "Betoni - valettu",
+          "Ei tiedossa",
+          "Muu este",
+          "HKI - liikenne-este, irtain",
+          "Graniittikivi",
+          "Paasikivi",
+          "HKR - kilpikonna",
+          "Liikenteenohjaus",
+          "Valurauta"
+        ],
+        "otherwise": {
+          "from": "alatyyppi",
+          "map": {
+            "Irtopenkki": "bench",
+            "Jakokaappi": "cabinet",
+            "Jousilelu": "play_equipment",
+            "Jäteastiat": "bin",
+            "Karuselli": "play_equipment",
+            "Keinu": "play_equipment",
+            "Kesäkukkalaatikko": "planter",
+            "Kiintopenkki": "bench",
+            "Kiipeilyteline": "play_equipment",
+            "Leikkiväline": "play_equipment",
+            "Liukumäki": "play_equipment",
+            "Monitoimiteline": "play_equipment",
+            "Pysäkkikatos": "shelter",
+            "Pöytä-penkki yhdistelmä": "picnic_table",
+            "Suihkulähde": "fountain",
+            "Yhdenistuttava penkki": "bench",
+            "Yleisökäymälä": "toilet"
+          }
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        },
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Erityisesti pistemäisten kohteiden, kuten kalusteiden ja varusteiden, tiedot eivät välttämättä vastaa todellista tilannetta maastossa."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street and park furniture (Helsinki)",
+    "fi": "Kadun ja puiston kalusteet (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "structures",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

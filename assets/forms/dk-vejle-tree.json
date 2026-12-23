@@ -1,0 +1,182 @@
+{
+  "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east27",
+    "checked": "2026-12-22T21:27:45.646601207+01:00",
+    "digest": "b5967d7097e55420",
+    "expect": {
+      "values": [
+        {
+          "equals": "lind",
+          "id": "1552",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraxinus (ask)",
+          "id": "2776",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Acer pseudoplatanus (Ahorn)",
+          "id": "6653",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "516103.758 6195924.550",
+          "id": "1552",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "6 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        516044,
+        6195924,
+        516124,
+        6196004
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      9.05,
+      55.57,
+      9.8,
+      55.95
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-vejle-tree",
+  "label": {
+    "nl": "Bomen (Vejle)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ELTTYPE",
+          "op": "in",
+          "value": [
+            "Fuldkronede træer",
+            "Formede træer",
+            "Fuldkronet træ",
+            "Historisk træ",
+            "Fuldkronede træer "
+          ]
+        }
+      ],
+      "name": "30"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-traeer",
+        "says": "Datasættet viser formede og fritvoksende træer (punkter), som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
+      },
+      "properties.species": {
+        "at": "field BotaniskNavn",
+        "says": "Artnavn og evt. sort (Botanisk navn)"
+      },
+      "properties.species.missing": {
+        "at": "page https://kortservice.vejle.dk/gis/rest/services/OPENDATA/Vejle/MapServer/30/query?where=DanskNavn%3D%27_andet%27&outFields=DanskNavn&returnGeometry=false&resultRecordCount=1&f=json",
+        "says": "_andet"
+      },
+      "properties.species.otherwise": {
+        "at": "field DanskNavn",
+        "says": "Dansk navn"
+      },
+      "status": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-traeer",
+        "says": "Datasættet viser formede og fritvoksende træer (punkter), som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "BotaniskNavn",
+        "missing": [
+          "?",
+          "P_",
+          "S"
+        ],
+        "otherwise": {
+          "from": "DanskNavn",
+          "missing": [
+            "_andet"
+          ]
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Træer (Vejle)",
+    "en": "Trees (Vejle)"
+  },
+  "provider": "Vejle Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-traeer",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-traeer",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kortservice.vejle.dk/gis/rest/services/OPENDATA/Vejle/MapServer"
+}

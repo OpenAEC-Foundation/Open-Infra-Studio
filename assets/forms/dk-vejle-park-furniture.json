@@ -1,0 +1,174 @@
+{
+  "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east27",
+    "checked": "2026-12-22T21:27:48.155189401+01:00",
+    "digest": "4ea08378165ae8be",
+    "expect": {
+      "values": [
+        {
+          "equals": "bench",
+          "id": "1598064",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "picnic_table",
+          "id": "1600546",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "bin",
+          "id": "1602605",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "533207.059 6174303.628",
+          "id": "1598064",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "4 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        533146,
+        6174244,
+        533266,
+        6174364
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      9.05,
+      55.57,
+      9.8,
+      55.95
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-vejle-park-furniture",
+  "label": {
+    "nl": "Parkmeubilair (Vejle)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ELTTYPE",
+          "op": "in",
+          "value": [
+            "Bænk",
+            "Affaldsspand",
+            "Blomsterkumme",
+            "Bord- og bænkesæt",
+            "legeudstyr",
+            "Legeudstyr",
+            "Springvand"
+          ]
+        }
+      ],
+      "name": "12"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
+        "says": "Punkter er enkeltstående elementer, eks. træ , legeredskab, affaldsspand, mindesten, bænk mv"
+      },
+      "properties.furniture_type": {
+        "at": "field ELTTYPE",
+        "says": "ELTTYPE"
+      },
+      "status": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
+        "says": "Punkter er enkeltstående elementer, eks. træ , legeredskab, affaldsspand, mindesten, bænk mv"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "furniture",
+    "position": null,
+    "properties": {
+      "furniture_type": {
+        "from": "ELTTYPE",
+        "map": {
+          "Affaldsspand": "bin",
+          "Blomsterkumme": "planter",
+          "Bord- og bænkesæt": "picnic_table",
+          "Bænk": "bench",
+          "Legeudstyr": "play_equipment",
+          "Springvand": "fountain",
+          "legeudstyr": "play_equipment"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Parkudstyr (Vejle)",
+    "en": "Park furniture (Vejle)"
+  },
+  "provider": "Vejle Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kortservice.vejle.dk/gis/rest/services/OPENDATA/Vejle/MapServer"
+}

@@ -228,6 +228,50 @@ pub struct Tiles {
     pub index: Option<String>,
 }
 
+fn in_a_file() -> String {
+    "file".to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sheets {
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_crs: Option<FieldMap<String>>,
+    #[serde(default = "in_a_file")]
+    pub technique: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<Filter>,
+}
+
+impl Sheets {
+    pub fn index_of(&self, form: &Form) -> Form {
+        Form {
+            technique: self.technique.clone(),
+            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
+            filter: self.filter.clone(),
+            crs: self.crs.clone(),
+            request_crs: None,
+            axis_order: AxisOrder::Auto,
+            delivery: Delivery::Objects,
+            limits: Limits { max_pixels: None, ..form.limits.clone() },
+            alternatives: Vec::new(),
+            meaning: None,
+            tiles: None,
+            sheets: None,
+            encoding: None,
+            cell: None,
+            ..form.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Rgb24 {
@@ -1046,6 +1090,8 @@ pub struct Form {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Tiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<Sheets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,
@@ -1234,10 +1280,33 @@ impl Form {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
     }
 
-    pub fn placing(&self, layer: &str, placement: &crs::Placement, from: &str, to: &str) -> Result<crs::Transformer, String> {
+    pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
         match self.meaning(layer).and_then(|m| m.position.as_ref()) {
-            Some(position) => placement.published(from, &position.kept_in, &position.publishing()?, to),
-            None => placement.transformer(from, to),
+            Some(position) => placement.published(served, &position.kept_in, &position.publishing()?, to),
+            None => placement.unexplained(served, to),
+        }
+    }
+
+    fn position_measured_within(&self, layer: &str) -> Option<f64> {
+        let meaning = self.meaning(layer).filter(|m| m.position.is_some())?;
+        meaning.evidence.get("position")?.measured.as_ref()?.accuracy
+    }
+
+    pub fn position_doubt(&self, layer: &str) -> Option<String> {
+        self.position_measured_within(layer).map(|metres| format!("{} {metres} m; {}", tr("de positie bij de leverancier zelf is gemeten tot op", "the supplier's own position was measured to within"), tr("dat komt bij de omzetting", "that comes on top of the conversion")))
+    }
+
+    pub fn with_position_doubt(&self, layer: &str, converted: String) -> String {
+        match self.position_doubt(layer) {
+            Some(doubt) => format!("{}; {doubt}.", converted.trim_end_matches('.')),
+            None => converted,
+        }
+    }
+
+    pub fn accuracy(&self, layer: &str, converted: crs::Accuracy) -> crs::Accuracy {
+        match (self.position_measured_within(layer), converted) {
+            (None, _) | (_, crs::Accuracy::Unknown) => converted,
+            (Some(within), _) => crs::Accuracy::Within(converted.metres() + within),
         }
     }
 
@@ -1348,6 +1417,23 @@ impl Form {
         }
         if self.cell.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
             p.add("cell", format!("{:?}", self.cell), tr("meters per cel, boven 0", "metres per cell, above 0"));
+        }
+        if let Some(sheets) = &self.sheets {
+            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
+                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
+            }
+            if sheets.link.trim().is_empty() {
+                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
+            }
+            if crate::sources::techniques::find(&sheets.technique).is_err() {
+                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
+            }
+            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
+                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
+            }
+            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
+                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
+            }
         }
         if let Some(tiles) = &self.tiles {
             if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {

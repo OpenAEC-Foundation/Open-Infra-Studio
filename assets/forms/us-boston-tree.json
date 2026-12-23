@@ -1,0 +1,169 @@
+{
+  "attribution": "City of Boston, BPRD Trees (PDDL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "check-forms",
+    "checked": "2026-12-22T23:14:12.160852700+01:00",
+    "digest": "53daa77c4ace04d0",
+    "expect": {
+      "count": [
+        401,
+        401
+      ],
+      "values": [
+        {
+          "equals": "Zelkova serrata",
+          "id": "578",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Tilia cordata",
+          "id": "2393",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraxinus pennsylvanica",
+          "id": "29027",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Pyrus calleryana",
+          "id": "28776",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "401 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        -71.07649,
+        42.3411065,
+        -71.07102,
+        42.344411
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -71.2,
+      42.22,
+      -70.98,
+      42.41
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-boston-tree",
+  "label": {
+    "en": "Public trees (Boston)",
+    "nl": "Openbare bomen (Boston)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "dbh",
+          "op": "!=",
+          "value": "0.00000000"
+        },
+        {
+          "field": "spp_bot",
+          "op": "!=",
+          "value": "Empty Pit/Planting Site"
+        },
+        {
+          "field": "spp_bot",
+          "op": "notstarts",
+          "value": "Scheduled Planting Site"
+        },
+        {
+          "field": "spp_bot",
+          "op": "!=",
+          "value": "Stump"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "unique id"
+      },
+      "kind": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "This includes both park and street trees."
+      },
+      "properties.species": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "botanical species name*"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "spp_com",
+      "dbh",
+      "dbh_range"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "spp_bot"
+      }
+    }
+  },
+  "name": {
+    "en": "Park and street trees of the Parks and Recreation Department, Boston"
+  },
+  "provider": "Boston Parks and Recreation Department",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "Open Data Commons Public Domain Dedication and License (PDDL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "Recipients may use this work commercially"
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+      "https://opendatacommons.org/licenses/pddl/1-0/"
+    ]
+  },
+  "url": "https://services.arcgis.com/sFnw0xNflSi8J0uh/arcgis/rest/services/BPRD_Trees/FeatureServer"
+}
