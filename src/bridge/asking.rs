@@ -64,26 +64,6 @@ fn comes_from_a_stand_in(answer: &PluginResponse) -> bool {
     asks_to_send_again(answer) || matches!(answer, PluginResponse::UpdateXRecordsResult(Err(e)) if e.contains("not supported by this host"))
 }
 
-fn nothing_happened(answer: &PluginResponse) -> bool {
-    use PluginResponse as A;
-    match answer {
-        A::Ok | A::Error(_) | A::Bool(false) | A::OptHandle(None) | A::Record(None) | A::SystemVariable(None) | A::DocumentPath(None) => true,
-        A::PanelRegistered(false) | A::PanelUpdated(false) | A::PanelToggled(false) | A::StatusTextSet(false) => true,
-        A::Handle(handle) => handle.is_null(),
-        A::Handles(handles) => handles.iter().all(|handle| handle.is_null()),
-        A::Bools(each) => !each.contains(&true),
-        A::Selection(handles) => handles.is_empty(),
-        A::Document(document) => document.entities().next().is_none(),
-        A::EntityPage(Err(_)) | A::GetEntitiesBatchResult(Err(_)) | A::EntityTransactionResult(Err(_)) => true,
-        A::XRecordEntries(Err(_)) | A::XRecordNames(Err(_)) | A::ReadXRecordsResult(Err(_)) | A::ListXRecordsWithEntriesResult(Err(_)) => true,
-        A::XRecordCreateResult(Err(_)) | A::XRecordUpdateResult(Err(_)) | A::XRecordDeleteResult(Err(_)) | A::UpdateXRecordsResult(Err(_)) => true,
-        A::SelectionResult(Err(_)) | A::SystemVariableResult(Err(_)) | A::SetDrawOrderResult(Err(_)) => true,
-        A::TableResult(Err(_)) | A::CommandResult(Err(_)) | A::SolidResult(Err(_)) => true,
-        A::GeoLocationSet(Err(_)) | A::GeoLocationRemoved(Err(_)) | A::PanelSnapshot(Err(_)) => true,
-        _ => false,
-    }
-}
-
 fn not_done() -> PluginRequestError {
     PluginRequestError(crate::lang::tr(
         "de tekening was bezet met een ander commando, dus dit is niet gedaan. Rond dat commando af en probeer het opnieuw",
@@ -106,14 +86,13 @@ impl Asking {
         let mut first = Some(req);
         let started = Instant::now();
         loop {
-            let steps = STEPS_ENDED.load(SeqCst);
-            if is_message || self.reaches_the_drawing(sender, steps)? {
+            if is_message || self.reaches_the_drawing(sender)? {
                 let req = match first.take() {
                     Some(req) => req,
                     None => bincode::deserialize(&once_more).map_err(|e| PluginRequestError(e.to_string()))?,
                 };
                 let answer = sender.request(req)?;
-                if !asks_to_send_again(&answer) && (is_message || !nothing_happened(&answer) || undisturbed(sender, steps)?) {
+                if !asks_to_send_again(&answer) {
                     return Ok(answer);
                 }
             }
@@ -125,11 +104,11 @@ impl Asking {
     }
 
     pub(super) fn arrives_unanswered(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
-        let steps = STEPS_ENDED.load(SeqCst);
-        Ok(COMMANDS_OPEN.load(SeqCst) == 0 && self.reaches_the_drawing(sender, steps)?)
+        Ok(COMMANDS_OPEN.load(SeqCst) == 0 && self.reaches_the_drawing(sender)?)
     }
 
-    fn reaches_the_drawing(&self, sender: &dyn PluginRequestSender, steps: u64) -> Result<bool, PluginRequestError> {
+    fn reaches_the_drawing(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
+        let steps = STEPS_ENDED.load(SeqCst);
         if self.reached_after.load(SeqCst) == steps {
             return Ok(true);
         }
@@ -139,10 +118,6 @@ impl Asking {
         }
         Ok(reached)
     }
-}
-
-fn undisturbed(sender: &dyn PluginRequestSender, steps: u64) -> Result<bool, PluginRequestError> {
-    Ok((COMMANDS_OPEN.load(SeqCst) == 0 || drawing_answers(sender)?) && STEPS_ENDED.load(SeqCst) == steps)
 }
 
 fn drawing_answers(sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
