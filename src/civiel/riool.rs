@@ -252,11 +252,12 @@ pub struct Put {
     pub bestaand: bool,
     pub stelsel_iri: Option<String>,
     pub bron_naam: Option<String>,
+    ground_names: BTreeSet<String>,
 }
 
 impl Put {
     pub fn new(naam: String, xy: Metric, stelsel: Stelsel, maat: [f64; 2]) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, ground_names: BTreeSet::new() }
     }
 
     fn ground_label(&self, z: f64) -> String {
@@ -302,6 +303,7 @@ pub struct Leiding {
     pub bob_geschat: [bool; 2],
     pub bob_gegeven: [Option<f64>; 2],
     pub drawn: Option<Drawn>,
+    ground_names: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -329,7 +331,7 @@ fn ground_parts(length: f64, step: f64) -> usize {
 
 impl Leiding {
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], drawn: None }
+        Leiding { van, naar, dn, materiaal, stelsel, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -364,7 +366,6 @@ pub struct Net {
     pub putten: Vec<Put>,
     pub leidingen: Vec<Leiding>,
     pub references: HeightReferences,
-    pub(super) ground_names: BTreeSet<String>,
 }
 
 fn near(ground: &mut dyn FnMut(Metric) -> Option<f64>, p: Metric) -> Vec<(Metric, f64)> {
@@ -589,6 +590,10 @@ impl Net {
             });
         }
         findings
+    }
+
+    fn ground_names(&self) -> BTreeSet<String> {
+        self.putten.iter().map(|p| &p.ground_names).chain(self.leidingen.iter().map(|l| &l.ground_names)).flatten().cloned().collect()
     }
 
     fn lies_on(&self, ground: &mut dyn FnMut(Metric) -> Option<f64>) -> bool {
@@ -966,7 +971,6 @@ pub struct Grond {
     referentie: Referentie,
     fill: Option<bool>,
     used: BTreeSet<String>,
-    names: BTreeSet<String>,
     references: HeightReferences,
     f: f64,
     site: Option<crate::gis::site::Site>,
@@ -1011,16 +1015,16 @@ impl Grond {
         let mut tins = super::levering::Ground::read(doc, g.referentie.statuses())?;
         let bron = match g.referentie {
             Referentie::Ahn if g.choose_anew => super::hoogtebron_ahn_recorded(ctx).map_err(NoSource::NotRead),
-            Referentie::Ahn => Self::ahn_again(ctx, &g.laid_on(ctx, &mut tins)),
+            Referentie::Ahn => Self::ahn_again(ctx, &g.laid_on(ctx, &mut tins)).map_err(NoSource::NotRead),
             Referentie::Auto | Referentie::Ontwerp if g.choose_anew => super::ground_source(ctx),
             Referentie::Auto | Referentie::Ontwerp => Self::source_again(ctx, g, &mut tins),
         };
         tins.reset();
-        Ok(Grond { tins, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), names: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     fn source_again(ctx: &Ctx, g: &Gelezen, tins: &mut super::levering::Ground) -> Result<Hoogtebron, NoSource> {
-        if g.laid.ground_names.is_empty() && !tins.is_empty() && g.laid.lies_on(&mut |p| drawn_height(ctx, tins, p)) {
+        if g.laid.ground_names().is_empty() && !tins.is_empty() && g.laid.lies_on(&mut |p| drawn_height(ctx, tins, p)) {
             return super::ground_source(ctx);
         }
         let was = g.laid_on(ctx, tins);
@@ -1038,16 +1042,15 @@ impl Grond {
         super::ground_source(ctx)
     }
 
-    fn ahn_again(ctx: &Ctx, was: &super::LaidOn) -> Result<Hoogtebron, NoSource> {
-        let ahn = || super::hoogtebron_ahn_recorded(ctx).map_err(NoSource::NotRead);
+    fn ahn_again(ctx: &Ctx, was: &super::LaidOn) -> Result<Hoogtebron, String> {
         if !was.names.is_empty() || was.proves_a_reference() {
-            return ahn();
+            return super::hoogtebron_ahn_recorded(ctx);
         }
         match was.source(ctx)? {
             Some(bron) if bron.source().is_ahn() => Ok(bron),
-            Some(bron) => Err(NoSource::NotRead(t!("het is gelegd op {}, niet op het AHN", "it was laid on {}, not on AHN", bron.label()))),
-            None if super::ahn_is_own_choice(ctx) => ahn(),
-            None => Err(NoSource::NotRead(tr("de hoogtes waarop het is gelegd komen niet uit het AHN", "the heights it was laid on do not come from AHN").into())),
+            Some(bron) => Err(t!("het is gelegd op {}, niet op het AHN", "it was laid on {}, not on AHN", bron.label())),
+            None if super::ahn_is_own_choice(ctx) => super::hoogtebron_ahn_recorded(ctx),
+            None => Err(tr("de hoogtes waarop het is gelegd komen niet uit het AHN", "the heights it was laid on do not come from AHN").into()),
         }
     }
 
@@ -1055,7 +1058,6 @@ impl Grond {
         self.references = HeightReferences::default();
         self.tins.reset();
         self.used.clear();
-        self.names.clear();
         self.gaps = false;
     }
 
@@ -1089,7 +1091,6 @@ impl Grond {
         let d = drawn_at(self.site.as_ref(), self.f, p);
         if let Some((c, z)) = self.tins.sample(d) {
             self.used.insert(format!("TIN {c}"));
-            self.names.insert(super::TIN.into());
             self.references.extend(self.tins.references());
             return Some(z / self.f);
         }
@@ -1099,10 +1100,33 @@ impl Grond {
         let b = self.bron.as_mut().ok()?;
         let z = b.height(d);
         if z.is_some() && self.used.insert(b.described()) {
-            self.names.insert(b.id());
             self.references.add(b.reference());
         }
         z
+    }
+
+    fn name_at(&mut self, p: Metric) -> Option<String> {
+        let at = drawn_at(self.site.as_ref(), self.f, p);
+        if self.tins.sample(at).is_some() {
+            return Some(super::TIN.into());
+        }
+        self.bron.as_mut().ok().filter(|_| self.fill == Some(true)).and_then(|b| b.height(at).map(|_| b.id()))
+    }
+
+    fn names_at_manhole(&mut self, p: &Put) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        if !p.maaiveld_vast {
+            let mut read = |at| self.name_at(at).map(|name| names.insert(name)).map(|_| 0.0);
+            if read(p.xy).is_none() {
+                near(&mut read, p.xy);
+            }
+        }
+        names
+    }
+
+    fn names_along_pipe(&mut self, net: &Net, i: usize, parts: usize) -> BTreeSet<String> {
+        let (a, b) = (net.putten[net.leidingen[i].van].xy, net.putten[net.leidingen[i].naar].xy);
+        (0..=parts).filter_map(|q| self.name_at(a.towards(b, q as f64 / parts as f64))).collect()
     }
 
     fn validate(&self, mut inputs: HeightReferences) -> Result<HeightReference, String> {
@@ -1124,7 +1148,12 @@ impl Grond {
             inputs.unspecified();
         }
         net.references = self.validate(inputs)?.into();
-        net.ground_names = self.names.clone();
+        for k in 0..net.putten.len() {
+            net.putten[k].ground_names = self.names_at_manhole(&net.putten[k]);
+        }
+        for i in 0..net.leidingen.len() {
+            net.leidingen[i].ground_names = self.names_along_pipe(net, i, ground_parts(net.lengte(i), step));
+        }
         Ok(findings.into_iter().map(|b| b.tekst).collect())
     }
 
@@ -1135,46 +1164,99 @@ impl Grond {
             Err(NoSource::NotRead(why)) => why.clone(),
             _ => return None,
         };
+        Some(self.refusal(sewer, &why))
+    }
+
+    fn refusal(&self, sewer: &str, why: &str) -> String {
         if self.referentie != Referentie::Ahn {
-            return Some(t!("het maaiveld van {} is niet te lezen: {}", "the ground of {} cannot be read: {}", sewer, why.trim_end_matches('.')));
+            return t!("het maaiveld van {} is niet te lezen: {}", "the ground of {} cannot be read: {}", sewer, why.trim_end_matches('.'));
         }
-        Some(t!(
+        t!(
             "het maaiveld van {} staat op het AHN (REFERENTIE=AHN) en dat is niet te gebruiken: {}; een andere bron kies je met CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO of REFERENTIE=ONTWERP",
             "the ground of {} is set to AHN (REFERENTIE=AHN), which cannot be used: {}; choose another source with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO or REFERENTIE=ONTWERP",
             sewer,
             why.trim_end_matches('.'),
             sewer
-        ))
+        )
     }
 
     fn unread_for(&self, net: &Net) -> Result<Option<String>, String> {
-        match self.unread(&net.naam) {
+        let ahn_gives_nothing = self.referentie == Referentie::Ahn && self.used.is_empty() && net.putten.iter().any(|p| !p.maaiveld_vast);
+        let why = self.unread(&net.naam).or_else(|| ahn_gives_nothing.then(|| self.refusal(&net.naam, tr("het geeft hier geen hoogtes", "it gives no heights here"))));
+        match why {
             Some(why) if net.lacks_ground() => Err(why),
             why => Ok(why),
         }
     }
 
     fn other_ground(&mut self, g: &Gelezen) -> Option<String> {
-        let was = &g.laid.ground_names;
-        let from = if was.is_empty() {
-            let bron = self.bron.as_mut().ok().filter(|b| self.used.contains(&b.described()))?;
-            let moved = g.laid.putten.iter().filter(|p| !p.maaiveld_vast).any(|p| {
-                let at = drawn_at(self.site.as_ref(), self.f, p.xy);
-                self.tins.sample(at).is_none() && p.direct_ground().zip(bron.height(at)).is_some_and(|(then, now)| (then - now).abs() > SAME_GROUND_M)
-            });
-            if !moved {
-                return None;
-            }
-            match g.laid.references.resolve() {
-                Ok(r) if r.known() => t!("een bron in {}", "a source in {}", r.name()),
-                _ => tr("een bron die niet is vastgelegd", "a source that was not recorded").into(),
-            }
-        } else if self.names.is_empty() || *was == self.names {
-            return None;
-        } else {
-            was.iter().map(|id| super::ground_name(id)).collect::<Vec<_>>().join(" + ")
+        let (from, to) = if g.laid.ground_names().is_empty() { self.other_levels(g) } else { self.other_names(g) }?;
+        Some(t!("het maaiveld van {} kwam uit {} en komt nu uit {}", "the ground of {} came from {} and now comes from {}", g.net.naam, from, to))
+    }
+
+    fn other_levels(&mut self, g: &Gelezen) -> Option<(String, String)> {
+        let bron = self.bron.as_mut().ok().filter(|b| self.used.contains(&b.described()))?;
+        let moved = g.laid.putten.iter().filter(|p| !p.maaiveld_vast).any(|p| {
+            let at = drawn_at(self.site.as_ref(), self.f, p.xy);
+            self.tins.sample(at).is_none() && p.direct_ground().zip(bron.height(at)).is_some_and(|(then, now)| (then - now).abs() > SAME_GROUND_M)
+        });
+        let from = match g.laid.references.resolve() {
+            Ok(r) if r.known() => t!("een bron in {}", "a source in {}", r.name()),
+            _ => tr("een bron die niet is vastgelegd", "a source that was not recorded").into(),
         };
-        Some(t!("het maaiveld van {} kwam uit {} en komt nu uit {}", "the ground of {} came from {} and now comes from {}", g.net.naam, from, self.label()))
+        moved.then(|| (from, self.label()))
+    }
+
+    fn other_names(&mut self, g: &Gelezen) -> Option<(String, String)> {
+        let step = super::settings().step.max(0.5);
+        let manholes: Vec<_> = g.laid.putten.iter().map(|p| (p.ground_names.clone(), self.names_at_manhole(p))).collect();
+        let pipes: Vec<_> = (0..g.laid.leidingen.len()).map(|i| (g.laid.leidingen[i].ground_names.clone(), self.names_along_pipe(&g.laid, i, ground_parts(g.laid.lengte(i), step)))).collect();
+        let (from, to): (Vec<_>, Vec<_>) = manholes.into_iter().chain(pipes).filter(|(then, now)| !then.is_empty() && !now.is_subset(then)).unzip();
+        let named = |names: Vec<BTreeSet<String>>| names.into_iter().flatten().collect::<BTreeSet<_>>().iter().map(|id| super::ground_name(id)).collect::<Vec<_>>().join(" + ");
+        (!from.is_empty()).then(|| (named(from), named(to)))
+    }
+
+    fn fetches_for(&mut self, net: &Net) -> bool {
+        let step = super::settings().step.max(0.5);
+        let mut places: Vec<Metric> = net.putten.iter().filter(|p| !p.maaiveld_vast).map(|p| p.xy).collect();
+        for (i, l) in net.leidingen.iter().enumerate() {
+            let parts = ground_parts(net.lengte(i), step);
+            places.extend((0..=parts).map(|q| net.putten[l.van].xy.towards(net.putten[l.naar].xy, q as f64 / parts as f64)));
+        }
+        places.into_iter().any(|p| self.tins.sample(drawn_at(self.site.as_ref(), self.f, p)).is_none())
+    }
+
+    fn source_name(&self) -> String {
+        match &self.bron {
+            Ok(b) => b.label(),
+            Err(why) => why.clone().into(),
+        }
+    }
+
+    fn for_joined(ctx: &Ctx, doc: &CadDocument, sewers: &[&Gelezen]) -> Result<Grond, String> {
+        let mut joined: Option<(Grond, &str)> = None;
+        for g in sewers {
+            let mut own = Grond::new(ctx, doc, g)?;
+            if !own.fetches_for(&g.laid) {
+                continue;
+            }
+            match &joined {
+                None => joined = Some((own, &g.net.naam)),
+                Some((first, name)) if first.source_name() != own.source_name() => return Err(t!(
+                    "Riolen {} en {} liggen op verschillend maaiveld ({} en {}). Kies eerst dezelfde bron met CIV_SEWER_UPDATE RIOOL=<naam> REFERENTIE=AUTO|ONTWERP|AHN.",
+                    "Sewers {} and {} are laid on different ground ({} and {}). Choose the same source first with CIV_SEWER_UPDATE RIOOL=<name> REFERENTIE=AUTO|ONTWERP|AHN.",
+                    name, g.net.naam, first.source_name(), own.source_name()
+                )),
+                Some(_) => {}
+            }
+        }
+        match joined {
+            Some((mut ground, _)) => {
+                ground.reset();
+                Ok(ground)
+            }
+            None => Grond::new(ctx, doc, sewers[0]),
+        }
     }
 
     fn next_update(&mut self, g: &Gelezen, step: f64) -> Vec<String> {
@@ -1290,7 +1372,7 @@ impl Gelezen {
             .filter(|p| !p.maaiveld_vast && drawn_height(ctx, tins, p.xy).is_none())
             .filter_map(|p| Some((drawn_at(ctx.site.as_ref(), ctx.f, p.xy), p.direct_ground()?)))
             .collect();
-        super::LaidOn { names: self.laid.ground_names.clone(), reference: self.laid.references.resolve().unwrap_or_default(), levels }
+        super::LaidOn { names: self.laid.ground_names(), reference: self.laid.references.resolve().unwrap_or_default(), levels, ..super::LaidOn::default() }
     }
 }
 
@@ -1394,6 +1476,14 @@ pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<sup
     out
 }
 
+fn recorded_ground_names(e: &EntityType) -> BTreeSet<String> {
+    data_value(e, super::GROUND_RECORD).iter().flat_map(|names| names.split('+')).filter(|n| !n.is_empty()).map(str::to_owned).collect()
+}
+
+fn joined_names(names: &BTreeSet<String>) -> String {
+    names.iter().cloned().collect::<Vec<_>>().join("+")
+}
+
 fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let handles: Vec<Handle> = es.iter().map(|e| e.common().handle).collect();
     let mut net = Net { naam, ..Net::default() };
@@ -1426,7 +1516,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.bestaand = yes(e, "bestaand");
         p.stelsel_iri = data_value(e, "stelsel_uri");
         p.bron_naam = data_value(e, "bron_naam");
-        net.ground_names.extend(data_value(e, "maaiveld_bron").iter().flat_map(|names| names.split('+')).filter(|n| !n.is_empty()).map(str::to_owned));
+        p.ground_names = recorded_ground_names(e);
         let shift = rec.map_or(0.0, |r| r.distance(cur));
         let is_moved = shift > 1e-3;
         if is_moved {
@@ -1461,6 +1551,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.bob_referentie = HeightReference::fixed(e);
+        l.ground_names = recorded_ground_names(e);
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
         let recorded = || data_value(e, "dekking_berekend").map(|_| (["dekking_van", "dekking_naar", "dekking_berekend"].map(|k| num(e, k)), None));
         let (cover, ground_parts) = when_laid.or_else(recorded).unzip();
@@ -1486,6 +1577,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             }
             up.2.bob_naar = down.2.bob_naar;
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
+            up.2.ground_names.extend(down.2.ground_names.iter().cloned());
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
                 _ => None,
@@ -1629,7 +1721,7 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
         ("type", "Inspectieput".into()),
         ("bestaand", if p.bestaand { "ja".into() } else { String::new() }),
         ("referentie", referentie.code().into()),
-        ("maaiveld_bron", net.ground_names.iter().cloned().collect::<Vec<_>>().join("+")),
+        (super::GROUND_RECORD, joined_names(&p.ground_names)),
     ];
     if let Some(iri) = &p.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));
@@ -1685,6 +1777,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("verhang_min", format!("{:.6}", l.verhang_min)),
         ("verhang_auto", if auto { "ja".into() } else { "nee".into() }),
         ("bestaand", if l.bestaand { "ja".into() } else { String::new() }),
+        (super::GROUND_RECORD, joined_names(&l.ground_names)),
     ];
     if let Some(iri) = &l.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));
@@ -2359,7 +2452,8 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         }
     }
     if let Some(r) = w.referentie {
-        (g.referentie, g.choose_anew) = (r, true);
+        g.choose_anew = r != Referentie::Ontwerp || g.referentie == Referentie::Ahn;
+        g.referentie = r;
         done.push(t!("maaiveld uit {}", "ground level from {}", r.code()));
     }
     Ok(done)
@@ -4279,9 +4373,10 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             ));
         }
         let mut joined_ground;
-        let ground = match (earlier.first(), &mut new_ground) {
-            (Some(&n), _) => {
-                joined_ground = Grond::new(&ctx, &doc, &existing[n])?;
+        let joined: Vec<&Gelezen> = earlier.iter().map(|&n| &existing[n]).collect();
+        let ground = match (joined.first(), &mut new_ground) {
+            (Some(_), _) => {
+                joined_ground = Grond::for_joined(&ctx, &doc, &joined)?;
                 &mut joined_ground
             }
             (None, Some(ground)) => ground,
@@ -4293,7 +4388,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         }
         let mut warnings = ground.recalculate(&mut net, opt.step.max(0.5))?;
         warnings.extend(if earlier.is_empty() { ground.unread(&net.naam) } else { ground.unread_for(&net)? });
-        warnings.extend(earlier.first().and_then(|&n| ground.other_ground(&existing[n])));
+        warnings.extend(joined.iter().filter_map(|g| ground.other_ground(g)));
         sources.extend(ground.attribution());
         warnings.extend(net.bereken()?);
         for &i in &given {

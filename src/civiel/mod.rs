@@ -35,7 +35,7 @@ pub mod geotechnics;
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 
-use ocs_plugin_api::host::codec::{EntityType, Vector3};
+use ocs_plugin_api::host::codec::{EntityType, Handle, Vector3};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::basisdata::NlcsOptions;
@@ -460,6 +460,7 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 
 const SAME_GROUND_M: f64 = 0.0055;
 const TIN: &str = "tin";
+const GROUND_RECORD: &str = "maaiveld_bron";
 const LABELS_BEFORE_NAMES: [(&str, &str); 2] = [("AHN4 maaiveld (DTM)", "ahn4"), ("Terrain Tiles (SRTM/NASA, USGS 3DEP)", "terrain-tiles")];
 
 #[derive(Clone, Debug, Default)]
@@ -467,9 +468,43 @@ struct LaidOn {
     names: BTreeSet<String>,
     reference: heights::HeightReference,
     levels: Vec<(XY, f64)>,
+    before_names: bool,
 }
 
 impl LaidOn {
+    fn of<'a>(drawn: impl IntoIterator<Item = &'a EntityType>) -> LaidOn {
+        let mut was = LaidOn::default();
+        for e in drawn {
+            let source = data_value(e, "bron");
+            let text = match e {
+                EntityType::Text(t) => Some(t.value.as_str()),
+                _ => source.as_deref(),
+            };
+            let name = data_value(e, GROUND_RECORD).filter(|name| !name.is_empty()).or_else(|| text.and_then(name_in_label).map(str::to_owned));
+            if let Some(name) = name {
+                return LaidOn { names: [name].into(), ..LaidOn::default() };
+            }
+            was.before_names |= source.is_none();
+        }
+        was
+    }
+
+    fn drawn(handles: &[Handle]) -> Result<LaidOn, String> {
+        let mut entities = Vec::with_capacity(handles.len());
+        for part in handles.chunks(500) {
+            entities.extend(crate::bridge::entities(part)?.into_iter().flatten());
+        }
+        Ok(Self::of(&entities))
+    }
+
+    fn indexed(kind: &str, name: &str) -> Result<LaidOn, String> {
+        Self::drawn(&crate::bridge::index_read().into_iter().filter(|(k, n, _)| k == kind && n == name).flat_map(|(_, _, handles)| handles).collect::<Vec<_>>())
+    }
+
+    fn or(&self, other: LaidOn) -> LaidOn {
+        if self.is_unknown() { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
+    }
+
     fn other_ground(&self, now: &Maaiveld) -> Option<String> {
         let id = now.id()?;
         (!self.names.is_empty() && !self.names.contains(&id)).then(|| {
@@ -488,7 +523,7 @@ impl LaidOn {
 
     fn fits(&self, bron: &mut Hoogtebron) -> Result<bool, NoSource> {
         if self.proves_a_reference() {
-            return Ok(self.reference.agrees(&bron.reference()));
+            return Ok(self.reference.agrees(&bron.reference()) && self.has_heights(bron)?);
         }
         let same = self.levels.iter().filter(|(p, then)| bron.height(*p).is_some_and(|now| (then - now).abs() <= SAME_GROUND_M)).count();
         match bron.error() {
@@ -498,12 +533,38 @@ impl LaidOn {
         }
     }
 
+    fn has_heights(&self, bron: &mut Hoogtebron) -> Result<bool, NoSource> {
+        if self.levels.is_empty() {
+            return bron.src.holds_data(&bron.site).map_err(|e| NoSource::NotRead(bron.src.not_answering(&e)));
+        }
+        let found = self.levels.iter().any(|(p, _)| bron.height(*p).is_some());
+        match bron.error() {
+            Some(why) if !found => Err(NoSource::NotRead(why)),
+            _ => Ok(found),
+        }
+    }
+
+    fn was_fetched(&self) -> bool {
+        self.names.iter().any(|name| name != TIN) || (self.names.is_empty() && self.proves_a_reference() && !self.levels.is_empty())
+    }
+
+    fn chosen_before_names(&self, ctx: &Ctx, site: &Site, candidates: &[crate::gis::terrain::Candidate]) -> Result<Option<Hoogtebron>, NoSource> {
+        let ahn = crs::in_netherlands_of_v2026_52(site.lon, site.lat);
+        let Some(chosen) = candidates.iter().find(|c| if ahn { c.is_ahn() } else { c.id() == "terrain-tiles" }) else { return Ok(None) };
+        let mut bron = hoogtebron_of(ctx, site.clone(), chosen.open(site, Model::Ground)?).map_err(NoSource::NotRead)?;
+        Ok(self.has_heights(&mut bron)?.then_some(bron))
+    }
+
     fn source(&self, ctx: &Ctx) -> Result<Option<Hoogtebron>, NoSource> {
-        if self.is_unknown() {
+        if self.is_unknown() && !self.before_names {
             return Ok(None);
         }
-        let site = height_site(ctx).map_err(NoSource::NotHere)?;
-        let candidates = Source::for_existing(&site, Model::Ground).map_err(NoSource::NotHere)?;
+        let no_place = |why| if self.was_fetched() { NoSource::NotRead(why) } else { NoSource::NotHere(why) };
+        let site = height_site(ctx).map_err(no_place)?;
+        let candidates = Source::for_existing(&site, Model::Ground).map_err(no_place)?;
+        if self.is_unknown() {
+            return self.chosen_before_names(ctx, &site, &candidates);
+        }
         let open = |candidate: &crate::gis::terrain::Candidate| {
             let src = candidate.open(&site, Model::Ground)?;
             hoogtebron_of(ctx, site.clone(), src).map_err(NoSource::NotRead)
@@ -774,6 +835,10 @@ impl Maaiveld {
                 None => Ok(Maaiveld::Bron(hoogtebron(ctx)?)),
             },
         }
+    }
+
+    fn recorded(&self) -> (&'static str, String) {
+        (GROUND_RECORD, self.id().unwrap_or_default())
     }
 
     fn id(&self) -> Option<String> {

@@ -1323,7 +1323,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (al, axis_h, _) = axis(&doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
@@ -1528,7 +1528,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (al, axis_h, _) = axis(&doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);

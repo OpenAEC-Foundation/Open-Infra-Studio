@@ -130,7 +130,11 @@ impl Source {
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
     }
 
-    fn holds_data(&self, site: &Site) -> Result<bool, String> {
+    pub fn not_answering(&self, why: &str) -> String {
+        Self::silent(&self.label, why)
+    }
+
+    pub fn holds_data(&self, site: &Site) -> Result<bool, String> {
         let b = self.bbox(site)?;
         let key = (format!("{}#{}", self.reference(), self.crs), b.map(|v| v.round() as i64));
         if let Some(known) = probed().lock().unwrap().get(&key) {

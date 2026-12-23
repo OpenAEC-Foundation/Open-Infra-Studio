@@ -1,9 +1,9 @@
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, Handle};
 use serde::{Deserialize, Serialize};
 
 use super::as_profiel::Alignment;
 use super::doorsnede::{self, Cuttable};
-use super::{afgeleid, api, CivielOptions, GivenGround};
+use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::tr;
@@ -11,6 +11,7 @@ use crate::lang::tr;
 const RECORD: &str = "GRAAF";
 pub(super) const UNREADABLE: &str = "onleesbaar:";
 const LENGTH: &str = "lengteprofiel";
+const SECTIONS: &str = "dwarsprofielen";
 const OBJECTS: &str = "objecten";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -246,19 +247,24 @@ pub fn placed(soort: &str, axis: Handle) -> Option<XY> {
     read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)).and_then(|p| p.plaats)
 }
 
-pub(super) fn laid_on(soort: &str, axis: Handle) -> Result<super::LaidOn, String> {
-    let Some(p) = read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis)) else { return Ok(super::LaidOn::default()) };
-    let name = match p.maaiveld_bron {
-        Some(name) => Some(name),
-        None => {
-            let handles: Vec<Handle> = p.gemaakt.iter().filter_map(|h| handle(h)).collect();
-            bridge::entities(&handles)?.iter().flatten().find_map(|e| match e {
-                EntityType::Text(t) => super::name_in_label(&t.value).map(str::to_owned),
-                _ => None,
-            })
-        }
-    };
-    Ok(super::LaidOn { names: name.into_iter().collect(), ..super::LaidOn::default() })
+fn product_of(soort: &str, axis: Handle) -> Option<Product> {
+    read().into_iter().find(|p| p.soort == soort && p.as_handle == hex(axis))
+}
+
+pub(super) fn laid_on(soort: &str, axis: Handle) -> Result<LaidOn, String> {
+    match product_of(soort, axis) {
+        None => Ok(LaidOn::default()),
+        Some(Product { maaiveld_bron: Some(name), .. }) => Ok(LaidOn { names: [name].into(), ..LaidOn::default() }),
+        Some(p) => Ok(LaidOn { before_names: false, ..LaidOn::drawn(&p.gemaakt.iter().filter_map(|h| handle(h)).collect::<Vec<_>>())? }),
+    }
+}
+
+pub(super) fn laid_along(axis: Handle) -> Result<LaidOn, String> {
+    Ok(laid_on(LENGTH, axis)?.or(laid_on(SECTIONS, axis)?))
+}
+
+pub(super) fn ahn_asked_for_long_section(axis: Handle) -> Option<GivenGround> {
+    product_of(LENGTH, axis)?.tekenwijze?.grond.filter(|g| *g == GivenGround::Ahn)
 }
 
 pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, ground: Option<String>, made: &[Handle]) -> Result<(), String> {
