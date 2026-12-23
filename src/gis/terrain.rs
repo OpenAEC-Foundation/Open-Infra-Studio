@@ -128,6 +128,14 @@ impl Source {
         Ok(heights::chosen(lonlat, model))
     }
 
+    fn own_choice(site: &Site, model: Model) -> Result<Vec<(crate::sources::form::Form, String)>, String> {
+        let mut candidates = Self::candidates(site, model)?;
+        if !crs::in_netherlands(site.lon, site.lat) {
+            candidates.retain(|(form, _)| !is_ahn(form));
+        }
+        Ok(candidates)
+    }
+
     fn find_ahn(site: &Site, model: Model) -> Result<Source, (String, &'static str)> {
         let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| is_ahn(form)) else {
             return Err((
@@ -148,6 +156,9 @@ impl Source {
     }
 
     pub fn ahn_recorded(site: &Site, model: Model) -> Result<Source, String> {
+        if !crs::in_netherlands(site.lon, site.lat) {
+            return Err(tr("het midden van het project ligt buiten Nederland", "the centre of the project lies outside the Netherlands").into());
+        }
         Self::find_ahn(site, model).map_err(|(why, _)| why)
     }
 
@@ -156,10 +167,7 @@ impl Source {
     }
 
     pub fn find(site: &Site, model: Model) -> Result<Source, NoSource> {
-        let mut candidates = Self::candidates(site, model).map_err(NoSource::NotHere)?;
-        if !crs::in_netherlands(site.lon, site.lat) {
-            candidates.retain(|(form, _)| !is_ahn(form));
-        }
+        let candidates = Self::own_choice(site, model).map_err(NoSource::NotHere)?;
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
             let silent = |e: String| NoSource::NotRead(Self::silent(&heights::form_name(form), &e));
@@ -226,7 +234,7 @@ impl Source {
     }
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
-        let candidates = Self::candidates(site, Model::Surface).ok()?;
+        let candidates = if ground.reference().starts_with("ahn") { Self::candidates(site, Model::Surface) } else { Self::own_choice(site, Model::Surface) }.ok()?;
         candidates.iter().filter_map(|(form, layer)| Source::open(form, layer, site, Model::Surface).ok()).find(|s| s.proven_model == Some(Model::Surface) && s.datum.is_some() && s.datum == ground.datum && s.holds_data(site).unwrap_or(false))
     }
 
