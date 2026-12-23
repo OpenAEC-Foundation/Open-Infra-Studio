@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
@@ -212,7 +212,7 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
     let mut ground_warning = None;
-    let mut ground = Ground::new(Box::new(|| match Maaiveld::find(ctx, &doc) {
+    let mut ground = Ground::new(Box::new(|names| match names.clone().and_then(|names| Maaiveld::find_again(ctx, &doc, &super::LaidOn { names, ..super::LaidOn::default() })) {
         Ok(g) => Some(g),
         Err(why) => {
             ground_warning = Some(format!("{} ({why})", tr("Maaiveldprofiel weggelaten", "Ground profile omitted")));
@@ -227,20 +227,26 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
 }
 
 pub struct Ground<'a> {
-    make: Box<dyn FnMut() -> Option<Maaiveld> + 'a>,
-    made: Option<Option<Maaiveld>>,
+    make: Make<'a>,
+    made: Vec<(Names, Option<Maaiveld>)>,
 }
 
+type Names = Result<BTreeSet<String>, String>;
+type Make<'a> = Box<dyn FnMut(&Names) -> Option<Maaiveld> + 'a>;
+
 impl<'a> Ground<'a> {
-    pub fn new(make: Box<dyn FnMut() -> Option<Maaiveld> + 'a>) -> Ground<'a> {
-        Ground { make, made: None }
+    pub fn new(make: Make<'a>) -> Ground<'a> {
+        Ground { make, made: Vec::new() }
     }
 
-    pub fn get(&mut self) -> Option<&mut Maaiveld> {
-        if self.made.is_none() {
-            self.made = Some((self.make)());
-        }
-        self.made.as_mut().and_then(Option::as_mut)
+    pub fn along(&mut self, axis: Handle) -> Option<&mut Maaiveld> {
+        let names = super::graaf::laid_along(axis).map(|was| was.names);
+        let known = self.made.iter().position(|(n, _)| *n == names).unwrap_or_else(|| {
+            let ground = (self.make)(&names);
+            self.made.push((names, ground));
+            self.made.len() - 1
+        });
+        self.made[known].1.as_mut()
     }
 }
 
@@ -344,7 +350,7 @@ pub fn gather_from(
         let framed = doc.model_space_entities().any(|x| data_value(x, "lengteprofiel").is_some() && super::as_profiel::made_for(x, e.common().handle, &al.name));
         let mut profile = None;
         if has_b_tin || framed {
-            if let Some(g) = ground.get() {
+            if let Some(g) = ground.along(e.common().handle) {
                 progress(format!("{} {name}…", tr("Maaiveld langs", "Ground along")));
                 let step = ctx.opt.step.max(0.5) * f;
                 if let Maaiveld::Tin(t) = g {
@@ -361,7 +367,7 @@ pub fn gather_from(
                     Maaiveld::Bron(b) => b.label(),
                     Maaiveld::Puntenwolk(p) => p.label(),
                 };
-                if let Some(why) = match g { Maaiveld::Tin(t) => t.check().err(), _ => None } {
+                if let Err(why) = g.confirm() {
                     pts.clear();
                     let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));
                     model.ground_warning = Some(match model.ground_warning.take() { Some(w) => format!("{w}. {warning}"), None => warning });
@@ -567,7 +573,7 @@ mod tests {
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
         let existing = super::super::levering::Ground::read(&doc, &['B']).unwrap();
         let mut existing = Some(existing);
-        let mut ground = Ground::new(Box::new(move || existing.take().map(Maaiveld::Tin)));
+        let mut ground = Ground::new(Box::new(move |_| existing.take().map(Maaiveld::Tin)));
         let m = gather_from(&ctx, &doc, &Scope::everything(), &index, &mut ground, &|_| {}).unwrap();
         assert_eq!(m.surfaces.len(), 1);
         let s = &m.surfaces[0];
@@ -591,7 +597,7 @@ mod tests {
         assert!((c.lines[0].offset.unwrap() + 3.0).abs() < 1e-9, "left is negative");
         assert_eq!(c.lines[0].name, format!("Corridor As 1 {} {}", tr("Kant verharding", "Pavement edge"), tr("links", "left")));
         let only = Scope { all: false, selection: [axis].into_iter().collect() };
-        let m = gather_from(&ctx, &doc, &only, &index, &mut Ground::new(Box::new(|| None)), &|_| {}).unwrap();
+        let m = gather_from(&ctx, &doc, &only, &index, &mut Ground::new(Box::new(|_| None)), &|_| {}).unwrap();
         assert_eq!((m.axes.len(), m.surfaces.len(), m.corridors.len()), (1, 0, 0));
     }
 

@@ -1223,7 +1223,11 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             )
         })?),
     };
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
+    let axis_hex = super::api::handle_text(axis_h);
+    let corridor = format!("Corridor {name}");
+    let was = super::LaidOn::of(doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str()) && super::data_value(e, "as_handle").is_none_or(|h| h == axis_hex)));
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
     let (lo, hi) = (req.from.map(|v| (v - al.start).max(0.0)).unwrap_or(0.0), req.to.map(|v| (v - al.start).min(len_m)).unwrap_or(len_m));
     if hi - lo < 0.5 {
@@ -1294,9 +1298,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         [xy[0], xy[1], z * f]
     };
     let mut out = Out::default();
-    let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    let axis_hex = super::api::handle_text(axis_h);
-    let data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone())]);
+    let data = record(&[("corridor", corridor.clone()), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone()), ground.recorded()]);
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut meshes: BTreeMap<NlcsId, MeshBuilder> = BTreeMap::new();
     let mut datum_mesh = MeshBuilder::default();
@@ -1471,7 +1473,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     let whole = req.from.is_none() && req.to.is_none();
-    let corridor = format!("Corridor {name}");
     let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
     let mut earlier = super::rerun::drawn(&run);
@@ -1769,7 +1770,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
         },
         unknown_t + &overlap_t
-    ))
+    ) + &was.other_ground(&ground).unwrap_or_default())
 }
 
 fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {
