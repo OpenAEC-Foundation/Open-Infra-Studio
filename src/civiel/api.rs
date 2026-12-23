@@ -231,31 +231,19 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
         Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
     });
     let data = take();
-    (r.map(|message| with_height_notes(message, &data)), data)
+    (r.map(|message| with_height_note(message, &data)), data)
 }
 
-const HEIGHT_SOURCE: &str = "hoogtebron_melding";
-
-fn with_height_notes(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_SOURCE].iter().filter_map(|k| data.get(*k)?.as_str()) {
-        if !message.contains(note) {
-            message.push(' ');
-            message.push_str(note);
-        }
+fn with_height_note(mut message: String, data: &Map<String, Value>) -> String {
+    if let Some(note) = data.get("hoogtereferentie_melding").and_then(Value::as_str).filter(|note| !message.contains(note)) {
+        message.push(' ');
+        message.push_str(note);
     }
     message
 }
 
-pub fn note_height_source(said: &str) {
-    let again = DATA.with(|d| d.borrow().get(HEIGHT_SOURCE).and_then(|v| v.as_str()) == Some(said));
-    if !again {
-        crate::bridge::post_info(said);
-        note(HEIGHT_SOURCE, said);
-    }
-}
-
 pub fn with_notes(message: String) -> String {
-    DATA.with(|d| with_height_notes(message, &d.borrow()))
+    DATA.with(|d| with_height_note(message, &d.borrow()))
 }
 
 pub fn result_dir() -> PathBuf {
