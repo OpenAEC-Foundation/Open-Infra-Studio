@@ -102,24 +102,45 @@ macro_rules! tr_format {
 
 pub(crate) use tr_format;
 
-const STORED_IN_DUTCH: [(&str, &str); 4] = [
-    ("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)"),
-    ("bovenkant fundering (formatie)", "top of the foundation (formation)"),
-    (": sloot", ": ditch"),
-    ("zettingskaart", "settlement map"),
+const PROGRAM_NAMES: [(&str, &str, &str, &str); 8] = [
+    ("corridor", "oppervlak", "onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)"),
+    ("corridor", "oppervlak", "bovenkant fundering (formatie)", "top of the foundation (formation)"),
+    ("corridor", "naam", "*: sloot", "*: ditch"),
+    ("zetting", "zetting", "zettingskaart", "settlement map"),
+    ("ontwerpprofiel", "ontwerpprofiel", "Ontwerpprofiel *", "Design profile *"),
+    ("lengteprofiel", "lengteprofiel", "Lengteprofiel *", "Long section *"),
+    ("kruispunt", "kruispunt", "Kruispunt * / *", "Junction * / *"),
+    ("rotonde", "rotonde", "Rotonde * / *", "Roundabout * / *"),
 ];
 
-fn exchanged(text: &str, to: Lang) -> Cow<'_, str> {
-    let words = STORED_IN_DUTCH.iter().map(|&(nl, en)| if to == Lang::Nl { (en, nl) } else { (nl, en) });
-    words.into_iter().find_map(|(from, into)| Some(Cow::Owned(format!("{}{into}", text.strip_suffix(from)?)))).unwrap_or(Cow::Borrowed(text))
+fn filled_in<'a>(pattern: &str, value: &'a str) -> Option<Vec<&'a str>> {
+    let Some((start, others)) = pattern.split_once('*') else { return (pattern == value).then(Vec::new) };
+    let mut rest = value.strip_prefix(start)?;
+    let mut found = Vec::new();
+    let mut others = others.split('*').peekable();
+    while let Some(piece) = others.next() {
+        let (part, after) = if others.peek().is_some() { rest.split_once(piece)? } else { (rest.strip_suffix(piece)?, "") };
+        found.push(part);
+        rest = after;
+    }
+    Some(found)
 }
 
-pub fn as_stored(text: &str) -> Cow<'_, str> {
-    exchanged(text, Lang::Nl)
+fn name_in<'a>(lang: Lang, object: &str, field: &str, value: &'a str) -> Cow<'a, str> {
+    PROGRAM_NAMES
+        .iter()
+        .filter(|(of, key, ..)| (*of, *key) == (object, field))
+        .map(|&(_, _, nl, en)| if lang == Lang::Nl { (en, nl) } else { (nl, en) })
+        .find_map(|(other, wanted)| filled_in(other, value).map(|parts| wanted.split('*').zip(parts.into_iter().chain([""])).flat_map(|(own, part)| [own, part]).collect()))
+        .map_or(Cow::Borrowed(value), Cow::Owned)
 }
 
-pub fn as_shown(text: &str) -> Cow<'_, str> {
-    exchanged(text, current())
+pub fn stored_name<'a>(object: &str, field: &str, value: &'a str) -> Cow<'a, str> {
+    name_in(Lang::Nl, object, field, value)
+}
+
+pub fn shown_name<'a>(object: &str, field: &str, value: &'a str) -> Cow<'a, str> {
+    name_in(current(), object, field, value)
 }
 
 #[cfg(test)]

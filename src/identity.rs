@@ -642,18 +642,25 @@ struct Described {
 
 impl Described {
     fn of(data: &ExtendedDataRecord) -> Described {
+        let object = match data.values.first() {
+            Some(XDataValue::String(s)) => s.split_once('=').map_or("", |(k, _)| k),
+            _ => "",
+        };
         let values: Vec<String> = data
             .values
             .iter()
             .map(|v| match v {
-                XDataValue::String(s) => crate::lang::as_stored(s).into_owned(),
+                XDataValue::String(s) => match s.split_once('=') {
+                    Some((k, v)) => format!("{k}={}", crate::lang::stored_name(object, k, v)),
+                    None => s.clone(),
+                },
                 other => format!("{other:?}"),
             })
             .collect();
         let name = values
             .iter()
             .enumerate()
-            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k)))
+            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k) && (object, k) != ("grading", "naar")))
             .map(|(_, v)| v.as_str())
             .collect::<Vec<_>>()
             .join("\u{1f}");
