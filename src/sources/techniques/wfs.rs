@@ -669,7 +669,7 @@ impl Session for Features<'_> {
         let (_, geometry) = self.filter.as_ref()?;
         let mut params = self.params(Some(bbox), None, 0, true, true);
         params.iter_mut().find(|(name, _)| *name == "FILTER")?.1 = self.filter_in(filters, geometry, Some(bbox));
-        self.counted(&params)
+        self.counted(&params).filter(|count| !may_be_cut_off(*count, u64::MAX))
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
