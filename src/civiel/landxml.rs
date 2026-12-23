@@ -117,10 +117,10 @@ fn stated_systems(system: roxmltree::Node) -> Vec<String> {
 
 fn plane_system(said: &str, site: &Site) -> Option<String> {
     if [&site.crs, &site.crs_name].iter().any(|own| said.eq_ignore_ascii_case(own)) {
-        return Some(site.crs.clone());
+        return Some(crs::without_height(&site.crs));
     }
     let code = if said.contains('[') { crate::gis::files::crs_from_wkt(said) } else { crate::gis::files::epsg_from_name(said).or_else(|| crs::code_for_name(said)) }?;
-    (crs::supported(&code) && !crs::is_geographic(&code)).then(|| crs::normalize(&code))
+    (crs::supported(&code) && !crs::is_geographic(&code)).then(|| crs::without_height(&code))
 }
 
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
@@ -159,7 +159,7 @@ fn convert_to(site: &Site, x: &mut LandXml) -> Result<Option<String>, String> {
             ),
         }));
     };
-    if system == crs::normalize(&site.crs) {
+    if system == crs::without_height(&site.crs) {
         return Ok(None);
     }
     let placement = crs::Placement::start();

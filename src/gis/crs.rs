@@ -447,6 +447,13 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
         .or_else(|| is_web_mercator(&code).then(|| t.crs("EPSG:3857")).flatten())
 }
 
+pub fn without_height(code: &str) -> String {
+    match find(code) {
+        Some((_, crs)) if matches!(crs.kind, Kind::Compound) => crs.horizontal.to_owned(),
+        _ => normalize(code),
+    }
+}
+
 pub fn builtin_list() -> Vec<CrsInfo> {
     COMMON.iter().filter_map(|(code, ..)| known(code)).collect()
 }
