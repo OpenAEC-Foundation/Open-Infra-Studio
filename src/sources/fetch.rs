@@ -20,6 +20,7 @@ const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
+const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
@@ -830,7 +831,25 @@ impl<'a> Server<'a> {
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
-        let fetched = self.get(url)?;
+        self.readable(url, self.get(url)?)
+    }
+
+    pub fn json_at_any_length(&self, url: &str) -> Result<Json, Fault> {
+        if url.len() <= LONGEST_ADDRESS {
+            return self.json(url);
+        }
+        let settled = |answer: &Result<Json, Fault>| match answer {
+            Ok(json) => json.get("error").is_none(),
+            Err(fault) => matches!(fault, Fault::Cancelled | Fault::Answered { status: 429, .. }),
+        };
+        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")])).and_then(|fetched| self.readable(url, fetched));
+        if settled(&posted) {
+            return posted;
+        }
+        Some(self.json(url)).filter(settled).unwrap_or(posted)
+    }
+
+    fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 

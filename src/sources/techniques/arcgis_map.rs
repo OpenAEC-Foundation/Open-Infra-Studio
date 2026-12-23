@@ -100,7 +100,7 @@ pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &
     let reference = &json["fullExtent"]["spatialReference"];
     let wkid = reference["latestWkid"].as_u64().or_else(|| reference["wkid"].as_u64());
     let notes = wkid.filter(|w| beyond(extent, &arcgis::wkid_crs(*w), site)).map(|_| Note::Partial).into_iter().collect();
-    Ok(Pictured { images: vec![PlacedImage { path, bbox: placed, px }], legends: Vec::new(), notes })
+    Ok(Pictured { images: vec![PlacedImage::of(&canvas, path, placed)], legends: Vec::new(), notes })
 }
 
 const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
