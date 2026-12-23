@@ -1,0 +1,160 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east19",
+    "checked": "2026-12-22T20:34:45.322093571+01:00",
+    "digest": "28f7c77ef8ca5df8",
+    "expect": {
+      "values": [
+        {
+          "equals": "train",
+          "id": "4076613",
+          "property": "rail_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "train",
+          "id": "4076615",
+          "property": "rail_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "658109.600 6473715.330",
+          "id": "4076613",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "23 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        658049,
+        6473645,
+        658191,
+        6473775
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-rail",
+  "label": {
+    "nl": "Spoor en tram (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tyyp",
+          "op": "in",
+          "value": [
+            10,
+            20,
+            40
+          ]
+        }
+      ],
+      "name": "etak:e_502_roobastee_j"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_502_roobastee_j kood 502 – railroad"
+      },
+      "properties.rail_type": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "10 – normal/broad gauge railway line"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "LAYER E_502_roobastee_j kood 502 – railroad"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "rail_track",
+    "position": null,
+    "properties": {
+      "rail_type": {
+        "from": "tyyp",
+        "map": {
+          "10": "train",
+          "20": "train",
+          "40": "tram"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Railway and tram tracks (Estonia, ETAK)",
+    "et": "Rööbasteed (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "rail",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

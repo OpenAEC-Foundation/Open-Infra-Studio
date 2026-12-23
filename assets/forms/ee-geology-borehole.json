@@ -1,0 +1,167 @@
+{
+  "attribution": "Geoloogiline baaskaart, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east21",
+    "checked": "2026-12-22T20:58:33.077242771+01:00",
+    "digest": "6968e7cf1efe0814",
+    "expect": {
+      "values": [
+        {
+          "equals": 20,
+          "id": "5441AP_0263",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 9,
+          "id": "5441AP_0126",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 18.1,
+          "id": "5441Q_0621",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "659369.000 6474351.000",
+          "id": "5441AP_0263",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "12 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        658969,
+        6473950,
+        659769,
+        6474750
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.4,
+      28.5,
+      60.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-geology-borehole",
+  "label": {
+    "nl": "Boringen (Estland)"
+  },
+  "layers": [
+    {
+      "name": "maaamet:geol_puuraugud_wfs"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunktile antud unikaalne nimi"
+      },
+      "kind": {
+        "at": "field objekt_en",
+        "says": "Borehole"
+      },
+      "properties.depth": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "properties.depth.defined": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "properties.depth.missing": {
+        "at": "page https://gsavalik.envir.ee/geoserver/maaamet/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=maaamet:geol_puuraugud_wfs&outputFormat=application/json&CQL_FILTER=pa_d%20IN%20(0,9999)",
+        "says": "pa_d 9999"
+      },
+      "properties.depth.unit": {
+        "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
+        "says": "Andmepunkti sügavus täpsusega 0,01 m"
+      },
+      "status": {
+        "at": "field objekt_en",
+        "says": "Borehole"
+      }
+    },
+    "identifier": [
+      "nimi"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "pa_d",
+        "missing": [
+          0,
+          9999
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Boreholes (Estonia)",
+    "et": "Puuraugud (geoloogiline baaskaart)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gsavalik.envir.ee/geoserver/maaamet/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+        "says": "Kui konkreetse kihi juures ei ole märgitud teisiti, siis teenuse kaudu saadud andmetele kohaldub Maa-ameti avatud ruumiandmete litsents"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gsavalik.envir.ee/geoserver/maaamet/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/maaamet/wfs"
+}

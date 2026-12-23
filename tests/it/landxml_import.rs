@@ -48,8 +48,8 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
         1
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
-    assert_eq!(*progress.borrow(), vec!["LandXML lezen…"]);
-    assert_eq!(result.unwrap(), "partial.xml: 1 punten — 3 elementen.");
+    assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
 }
 
 #[test]
@@ -148,6 +148,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     doc.add_entity(EntityType::Point(legacy)).unwrap();
     let mut doc = dwg::reopen(doc);
 
+    use open_infra::lang::tr;
     let mut labels: Vec<_> = doc
         .model_space_entities()
         .filter_map(|e| match e {
@@ -156,7 +157,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         })
         .collect();
     labels.sort_unstable();
-    assert_eq!(labels, ["+0,00", "+0,30", "+0,61", "A", "B", "C", "D"]);
+    assert_eq!(labels, [tr("+0,00", "+0.00"), tr("+0,30", "+0.30"), tr("+0,61", "+0.61"), "A", "B", "C", "D"]);
 
     let check_terrain = |tin: terrein::Tin| {
         let z = tin.height([609.6, 609.6]).unwrap();

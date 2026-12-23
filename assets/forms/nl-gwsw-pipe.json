@@ -1,0 +1,4761 @@
+{
+  "attribution": "Stichting RIONED, Stedelijk Water (GWSW), via PDOK",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nli",
+    "checked": "2026-12-22T12:40:59.503790218+01:00",
+    "digest": "cf061137f9fa73de",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.4,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "diameter"
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": -1.6,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "invert_start"
+        },
+        {
+          "equals": "pvc",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "material"
+        }
+      ]
+    },
+    "result": "41 objects, 20 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892.0,
+        448119.0,
+        84092.0,
+        448319.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-gwsw-pipe",
+  "label": {
+    "en": "Sewer pipes",
+    "nl": "Rioolleidingen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.4/totaal/Drain"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.5/totaal/Drain"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.6/totaal/Drain"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Drain"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Verzameldrain"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.4/totaal/Duiker"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.5/totaal/Duiker"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.6/totaal/Duiker"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Duiker"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.5/totaal/Mantelbuis"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.6/totaal/Mantelbuis"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Mantelbuis"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.4/totaal/Ontluchtingsleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.5/totaal/Ontluchtingsleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.6/totaal/Ontluchtingsleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Ontluchtingsleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.5/totaal/Weesleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.6/totaal/Weesleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Weesleiding"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.4/totaal/Lijnafwatering"
+        },
+        {
+          "field": "type",
+          "op": "!=",
+          "value": "http://data.gwsw.nl/1.7/totaal/Bezinkcompartiment"
+        }
+      ],
+      "name": "beheerstedelijkwater:BeheerLeiding"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field uri",
+        "says": "uri"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Leiding"
+      },
+      "properties.diameter": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/DiameterLeiding",
+        "says": "In datasets kan voor de afmeting van ronde leidingen zowel de diameter, hoogte of breedte als kenmerk worden gebruikt"
+      },
+      "properties.diameter.unit": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BreedteLeiding",
+        "says": "Waardetype [mm]"
+      },
+      "properties.invert_end": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BobEindpuntLeiding",
+        "says": "Binnenonderkant buis ter plaatse van het eindpunt"
+      },
+      "properties.invert_end.datum": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+        "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+      },
+      "properties.invert_end.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerLeiding",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+                "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+              },
+              "unit": "m"
+            },
+            "by": "nl-filler",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 149,
+            "on": "2026-12-22",
+            "result": "The reference is the median level of the other pipes in the same manhole, leaving out neighbours that carry a marker themselves. Ten low-lying towns, where the ground cannot tell. Pipes with 0 at both ends: 9 of 37 lie within 0.5 m of their neighbours; pipes with another level: 76 of 77. Pipes with 0 at this end and nothing at the other, seven towns: 3 of 35. Over 43 towns, 264 of 442 ends of pipes with 0 at both ends lie 0.2 to 8 m below the ground at their manhole, against 695 of 698 ends of other pipes. A pipe with 0 at one end and another level at the other keeps it as a level. Other markers, some in one town only and marked there only, against maaiveldhoogte of the own manhole: 88 and 89 in Nieuwegein lie about 87 m above it (96 of 96 ends), 155 in Beverwijk about 152 m above it (10 of 10), 99.99 in Breda 95.5 m, 85, 81 and 79 in Leiden 78 to 84 m; -9.99 in Utrecht lies more than 8 m below it (10 of 10); -99 in Culemborg and -99.99 in Middendelfland stand where maaiveldhoogte is the same number. -10 is one repeated number on pressure mains and culverts in Lansingerland (192 starts) and Purmerend (137 starts); three neighbours with a level lie at -1.8 and about -4.9 m.",
+            "rows": [
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11805-7574-47416",
+                "reference": 1.36,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei9028-8989-1",
+                "reference": -2.75,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11480-11045-48044",
+                "reference": -0.15,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11481-11046-48045",
+                "reference": 0.3,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei9902-9899-1",
+                "reference": 0.61,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11725-11723-47154",
+                "reference": -0.92,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11734-11729-1",
+                "reference": -0.33,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11313-8889-1",
+                "reference": -0.25,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2977-2976-2",
+                "reference": 2.57,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei391-371-1",
+                "reference": 0.94,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei895-906-1",
+                "reference": 1.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei274-281-1",
+                "reference": 1.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2985-2986-2",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2984-2988-2",
+                "reference": 2.555,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei3002-3003-2",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2965-2964-2",
+                "reference": 2.61,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/Hemelwaterriool_37385",
+                "reference": -0.9,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/Hemelwaterriool_38524",
+                "reference": 0.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_612561",
+                "reference": 0.83,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_383309",
+                "reference": 0.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Persleiding_399884",
+                "reference": 1.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Hemelwaterriool_665493",
+                "reference": -0.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_632105",
+                "reference": 0.12,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/Hemelwaterriool_130977",
+                "reference": -1.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_136514",
+                "reference": 0.52,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_133285",
+                "reference": -1.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_134190",
+                "reference": -0.595,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/LozeLeiding_145301",
+                "reference": 1.85,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei119-3002-1440",
+                "reference": -1.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1083-3386-1",
+                "reference": -0.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13943-13882-1",
+                "reference": -3.92,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei14528-12749-1",
+                "reference": -2.94,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei12631-12633-1",
+                "reference": -0.25,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei17943-17777-1",
+                "reference": 88.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei8857-8858-1",
+                "reference": -0.47,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei17767-17768-1",
+                "reference": 88.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei6996-6756-1",
+                "reference": -1.17,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei8171-8172-1",
+                "reference": -0.46,
+                "value": -0.46
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7235-7236-47018",
+                "reference": -0.93,
+                "value": -0.93
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7236-7237-47019",
+                "reference": -0.98,
+                "value": -0.98
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7237-7238-47020",
+                "reference": -1.02,
+                "value": -1.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7238-7239-47021",
+                "reference": -1.07,
+                "value": -1.07
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7239-7240-47022",
+                "reference": -1.12,
+                "value": -1.12
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7240-7241-47023",
+                "reference": -1.22,
+                "value": -1.23
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7241-7242-47024",
+                "reference": -1.3,
+                "value": -1.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7242-7243-47025",
+                "reference": -1.32,
+                "value": -1.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82518",
+                "reference": 0.12,
+                "value": 0.12
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82522",
+                "reference": 0.0,
+                "value": -0.01
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82526",
+                "reference": -0.095,
+                "value": -0.13
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82530",
+                "reference": -0.34,
+                "value": -0.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82534",
+                "reference": -0.265,
+                "value": -0.08
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82540",
+                "reference": -0.565,
+                "value": -0.56
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82552",
+                "reference": -0.565,
+                "value": -0.48
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82561",
+                "reference": -0.67,
+                "value": -0.72
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei70-55-1",
+                "reference": 1.93,
+                "value": 1.93
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei130-131-1",
+                "reference": 2.31,
+                "value": 2.31
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei56-54-1",
+                "reference": 1.42,
+                "value": 1.36
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei99-94-1",
+                "reference": 1.91,
+                "value": 1.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei100-99-1",
+                "reference": 1.77,
+                "value": 1.77
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei101-100-1",
+                "reference": 1.79,
+                "value": 1.79
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei104-103-1",
+                "reference": 1.91,
+                "value": 1.91
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei486-487-1",
+                "reference": 1.53,
+                "value": 1.53
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei489-488-1",
+                "reference": 1.9,
+                "value": 2.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42011",
+                "reference": 10.4,
+                "value": 10.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42015",
+                "reference": 10.305,
+                "value": 10.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42019",
+                "reference": 10.35,
+                "value": 10.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42023",
+                "reference": 10.25,
+                "value": 10.25
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42027",
+                "reference": 10.37,
+                "value": 10.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42031",
+                "reference": 10.73,
+                "value": 10.43
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42035",
+                "reference": 10.34,
+                "value": 10.34
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42039",
+                "reference": 10.27,
+                "value": 10.27
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42043",
+                "reference": 10.24,
+                "value": 10.24
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22315",
+                "reference": 1.37,
+                "value": 1.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22323",
+                "reference": 1.27,
+                "value": 1.27
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22331",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22340",
+                "reference": 1.14,
+                "value": 1.14
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22348",
+                "reference": 1.07,
+                "value": 1.07
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22356",
+                "reference": 1.01,
+                "value": 1.01
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22365",
+                "reference": 0.9,
+                "value": 0.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22374",
+                "reference": 0.69,
+                "value": 0.69
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_304393",
+                "reference": 5.94,
+                "value": 5.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Drukleiding_304500",
+                "reference": 1.88,
+                "value": 1.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Drukleiding_304548",
+                "reference": 2.0,
+                "value": 2.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_304775",
+                "reference": 0.88,
+                "value": 0.86
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_304783",
+                "reference": 0.97,
+                "value": 0.97
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_304795",
+                "reference": 0.96,
+                "value": 0.96
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94592",
+                "reference": -1.23,
+                "value": -1.26
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94622",
+                "reference": -0.63,
+                "value": -0.61
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94632",
+                "reference": -1.32,
+                "value": -1.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94662",
+                "reference": -0.34,
+                "value": -0.34
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94672",
+                "reference": -0.53,
+                "value": -0.53
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1269-4386-1",
+                "reference": 1.0,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1279-1258-1",
+                "reference": 1.325,
+                "value": 1.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei4386-1258-1",
+                "reference": 1.45,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1269-1279-1",
+                "reference": 1.45,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei3120-2219-1",
+                "reference": -1.75,
+                "value": -1.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1258-1280-1",
+                "reference": 1.45,
+                "value": 1.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei4-3-1390",
+                "reference": 2.53,
+                "value": 2.53
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei3-2-1390",
+                "reference": 2.47,
+                "value": 2.47
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13007-13008-1",
+                "reference": -0.55,
+                "value": -0.54
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11251-11250-16",
+                "reference": -0.43,
+                "value": -0.38
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11250-8038-16",
+                "reference": -0.57,
+                "value": -0.36
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11250-5889-16",
+                "reference": -0.245,
+                "value": -0.39
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei5890-11234-15",
+                "reference": -0.37,
+                "value": -0.51
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11253-6422-21",
+                "reference": -0.465,
+                "value": -0.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11254-7466-21",
+                "reference": -0.965,
+                "value": -0.92
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11684-11963-30",
+                "reference": -0.02,
+                "value": -5.97
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei1-59-1",
+                "reference": -2.32,
+                "value": -2.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei59-60-1",
+                "reference": -2.06,
+                "value": -2.15
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-61-1",
+                "reference": -1.97,
+                "value": -1.96
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-63-1",
+                "reference": -2.07,
+                "value": -2.03
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-73-1",
+                "reference": -1.93,
+                "value": -1.93
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei63-64-1",
+                "reference": -2.02,
+                "value": -2.05
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei64-65-1",
+                "reference": -2.005,
+                "value": -1.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=IJsselstein/lei5989-4359-1",
+                "reference": 0.09,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=WestBetuwe/lei34774-7143-1",
+                "reference": -9.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=WestBetuwe/lei34773-7126-1",
+                "reference": -9.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=WestBetuwe/lei17720-17395-1",
+                "reference": -0.57,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bladel/Infiltratieriool__7675DD57_ED39_4B77_9238_5B363AFFC55B",
+                "reference": 27.875,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeBilt/lei4824-9704-1",
+                "reference": 0.45,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeBilt/lei5167-8075-1",
+                "reference": 3.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeBilt/lei5168-8074-1",
+                "reference": 3.1,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeBilt/lei5175-9858-1",
+                "reference": 1.35,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=UtrechtseHeuvelrug/re1009_6583dkf05_1",
+                "reference": -934.63,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=UtrechtseHeuvelrug/1265g1061_1265g0059c1_1",
+                "reference": 2.24,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=UtrechtseHeuvelrug/60450001_6609d0020_1",
+                "reference": 3.61,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4159-3137-290",
+                "reference": -2.78,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei3774-3775-369",
+                "reference": 1.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei6072-2023-7",
+                "reference": 1.39,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4164-4186-355",
+                "reference": -1.65,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4136-4127-126",
+                "reference": 6.01,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4065-994-109",
+                "reference": 0.95,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4846-4331-8079",
+                "reference": 1.24,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei4139-4138-116",
+                "reference": 3.07,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei3698-3699-112",
+                "reference": 3.3,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei6151-698-590",
+                "reference": 0.31,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1693-1694-2",
+                "reference": 8.99,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2018-564-1",
+                "reference": 2.16,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1904-2134-1",
+                "reference": 0.96,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1612-1613-1",
+                "reference": 1.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2121-2637-1",
+                "reference": 9.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2124-2637-1",
+                "reference": 9.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1622-2592-1",
+                "reference": 1.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei574-2565-1",
+                "reference": 3.58,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1752-889-1",
+                "reference": 2.83,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1883-2588-1",
+                "reference": 1.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1701-1703-1",
+                "reference": 9.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1619-2593-1",
+                "reference": 1.0,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei1922-2784-1",
+                "reference": 1.0,
+                "value": 0
+              }
+            ],
+            "sample": {
+              "area": [
+                0,
+                300000,
+                280000,
+                625000
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerLeiding",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+                "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+              },
+              "unit": "m"
+            },
+            "by": "checker-nlh",
+            "expect": [
+              -1.0,
+              1.0
+            ],
+            "objects": 235,
+            "on": "2026-12-22",
+            "result": "31 towns not in the first measurement (Alkmaar, Almere, Barendrecht, Barneveld, Bergeijk, BergenOpZoom, Beverwijk, BorgerOdoorn, Bunnik, Castricum, Dalfsen, Delft, DenHelder, DijkEnWaard, Drechterland, Duiven, EdamVolendam, Eemsdelta, Enkhuizen, Enschede, Goirle, GooiseMeren, HoekscheWaard, Houten, Leidschendam, Losser, Maashorst, Roosendaal, Zaltbommel, Zevenaar, Zoetermeer); per town up to 8 pipes with 0 at both ends and up to 20 per end with 0 and nothing at the other, drawn at random. Reference: median level of the other pipes in the same manhole that the form reads as a level, so a 0 with another level at its other end counts as a level. Within 0.5 m: 0 at both ends 12 of 63, 0 with nothing at the other end 14 of 75, another level 76 of 97. Within 1 m: 0 at both ends 17 of 63, 0 with nothing at the other end 18 of 75, another level 89 of 97. Leaving out every neighbour that reads 0, within 0.5 m: 0 at both ends 3 of 54, 0 with nothing at the other end 6 of 68, another level 74 of 95. The band given is 1 m, chosen after 0.5 m left the other levels just under 80%, because drop manholes join pipes at different levels; it is the harder test for the marker. Markers added by checker-nlh, against ground: 0.01 stands at both ends of 418 pipes in Assen, where the ground is at 10 to 15 m, and 0.02 never; 9 stands at 101 starts in Woudenberg, where the ground near them is at 3 m and nine tenths of the levels lie under 2.7 m, and 9.01 never; 99 in Zeist and BorgerOdoorn lies 77 to 96 m above the ground or neighbours; -9 stands at 215 ends, 171 of them with nothing at the start, with neighbours or ground at 30 to 36 m in Enschede and -2.8 to 10.5 m in thirteen other towns.",
+            "rows": [
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei15709-15847-1",
+                "reference": -2.16,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei24044-1894-1",
+                "reference": -3.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei5419-18344-1",
+                "reference": -1.62,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei24011-18371-1",
+                "reference": -4.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei2487-18373-1",
+                "reference": -3.22,
+                "value": -3.9
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei10136-10016-1",
+                "reference": -1.28,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei15853-21616-1",
+                "reference": -2.045,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei21712-21616-1",
+                "reference": -1.77,
+                "value": -2.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei8659-2603-1",
+                "reference": -4.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei28458-2603-1",
+                "reference": -4.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei2602-2603-1",
+                "reference": -4.4,
+                "value": -4.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei1727-21768-1",
+                "reference": -1.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei15880-21593-1",
+                "reference": -1.88,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei24469-21593-1",
+                "reference": -1.88,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei15772-21695-1",
+                "reference": -0.84,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei2684-21695-1",
+                "reference": -0.84,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2877a33c5c5e0500a0a57326fca",
+                "reference": -6.4,
+                "value": -6.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2879ee1c5c5e0500a0a57326fca",
+                "reference": -5.35,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287aafcc5c5e0500a0a57326fca",
+                "reference": -5.605,
+                "value": -6.06
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287ab56c5c5e0500a0a57326fca",
+                "reference": -3.6,
+                "value": -4.22
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287b3d2c5c5e0500a0a57326fca",
+                "reference": -4.22,
+                "value": -3.6
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287ab0cc5c5e0500a0a57326fca",
+                "reference": -4.22,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287add7c5c5e0500a0a57326fca",
+                "reference": -5.81,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2883b27c5c5e0500a0a57326fca",
+                "reference": -2.15,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC93254FA28462E0400A0A57324ABC",
+                "reference": -2.05,
+                "value": -2.05
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932545DA8462E0400A0A57324ABC",
+                "reference": -2.38,
+                "value": -2.38
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932545D88462E0400A0A57324ABC",
+                "reference": -2.38,
+                "value": -2.38
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC9325634E8462E0400A0A57324ABC",
+                "reference": -2.455,
+                "value": -2.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC9325634F8462E0400A0A57324ABC",
+                "reference": -2.425,
+                "value": -2.46
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_24992",
+                "reference": 7.38,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_31342",
+                "reference": 6.82,
+                "value": 6.83
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_31350",
+                "reference": 6.83,
+                "value": 6.82
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_31346",
+                "reference": 6.63,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Infiltratieriool_40494",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool__188FC41B322D470BACEE2BB3E77B9FD6",
+                "reference": 28.75,
+                "value": 28.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/LozeLeiding_A44FC7F3EDAA4AC6B548D0700C67A7FA",
+                "reference": 27.9,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/Vuilwaterriool__937E05C187F541778F5119CAC2AE27EC",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Vuilwaterriool_203556",
+                "reference": 1.02,
+                "value": 1.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Vuilwaterriool_204239",
+                "reference": 1.02,
+                "value": 1.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Vuilwaterriool_274757",
+                "reference": -0.63,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Vuilwaterriool_276869",
+                "reference": -0.365,
+                "value": -0.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_295543",
+                "reference": -0.44,
+                "value": -0.43
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_301958",
+                "reference": -0.43,
+                "value": -0.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_333948",
+                "reference": -0.185,
+                "value": -1.6
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_341132",
+                "reference": -0.8,
+                "value": -0.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei3919-3917-150871",
+                "reference": -2.54,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei3865-3866-154694",
+                "reference": -4.91,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei3879-3880-151559",
+                "reference": -4.43,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei4850-4864-154168",
+                "reference": 1.53,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BorgerOdoorn/Vuilwaterriool_77494",
+                "reference": 2.55,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bunnik/lei23603-152-1",
+                "reference": -0.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Castricum/lei7712-7714-1",
+                "reference": -1.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Dalfsen/GemengdRiool_57232",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_120190",
+                "reference": -1.55,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/DIT_riool_120121",
+                "reference": -2.02,
+                "value": -2.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/GemengdRiool_227178",
+                "reference": -0.88,
+                "value": -0.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DenHelder/lei6531-6585-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei21857-21859-1",
+                "reference": -5.15,
+                "value": -3.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei65730-21859-1",
+                "reference": -3.65,
+                "value": -6.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei2214-2213-1",
+                "reference": -3.87,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei2212-2213-1",
+                "reference": -3.87,
+                "value": -3.87
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei7382-7702-1",
+                "reference": -2.95,
+                "value": -2.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei22406-7702-1",
+                "reference": -2.94,
+                "value": -2.95
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Drechterland/lei_38032",
+                "reference": -1.82,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Drechterland/lei_41783",
+                "reference": -1.83,
+                "value": -1.81
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei1978-1979-1",
+                "reference": 7.67,
+                "value": 7.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei2301-1979-1",
+                "reference": 7.35,
+                "value": 7.99
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3626-3624-1",
+                "reference": 7.0,
+                "value": 7.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3628-3624-2",
+                "reference": 7.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5103-3629-1",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5104-3629-1",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3646-5429-1",
+                "reference": 7.57,
+                "value": 7.57
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5519-5429-2",
+                "reference": 7.57,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5423-5429-1",
+                "reference": 7.57,
+                "value": 7.57
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei4204-5519-1",
+                "reference": 9.19,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5100-4448-1",
+                "reference": 9.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3296-3297-2",
+                "reference": 7.79,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=EdamVolendam/lei1477-1483-1",
+                "reference": -4.87,
+                "value": -4.87
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=EdamVolendam/lei1339-1483-1",
+                "reference": -4.87,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/GemengdRiool_170695",
+                "reference": -0.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/GemengdRiool_184332",
+                "reference": -0.4,
+                "value": -0.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/Hemelwaterriool_212814",
+                "reference": -1.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_20086",
+                "reference": -3.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_27633",
+                "reference": -3.8,
+                "value": -3.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_20184",
+                "reference": -2.95,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_27459",
+                "reference": -3.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_27504",
+                "reference": -3.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_29853",
+                "reference": -2.95,
+                "value": -2.95
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei25038-10424-2",
+                "reference": 37.31,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei11230-11279-1",
+                "reference": 38.58,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei11712-12214-1",
+                "reference": 55.42,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei12073-12214-1",
+                "reference": 55.42,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei12214-12066-1",
+                "reference": 55.57,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei12208-12209-1",
+                "reference": 54.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei18077-18254-1",
+                "reference": 35.86,
+                "value": 34.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei18249-18254-1",
+                "reference": 34.02,
+                "value": 35.86
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei45-46-1",
+                "reference": 22.49,
+                "value": 22.49
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei25066-46-1",
+                "reference": 22.49,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei3618-3619-1",
+                "reference": 31.56,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7483-7484-1",
+                "reference": 37.07,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7483-7628-1",
+                "reference": 38.605,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei24651-6478-1",
+                "reference": 33.43,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei8573-8445-1",
+                "reference": 43.82,
+                "value": 43.69
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei8574-8445-1",
+                "reference": 43.755,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/3e4c8a4a-4e24-476f-98c3-39cbcc902899",
+                "reference": 18.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/5a7e2d63-20ab-44db-9a0e-e2a32712db56",
+                "reference": 18.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/f630c5b0-69c8-4401-9813-187273992f90",
+                "reference": 18.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/3970abd3-f29e-4342-a80d-f0a9ba6dbf75",
+                "reference": 12.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/3f900b8f-6706-425a-b1d7-4d55190a4221",
+                "reference": 12.15,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/41cb2410-c2b0-434f-be42-10135c007902",
+                "reference": 14.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/4830be20-7bcb-47d2-a312-0c840143b5a8",
+                "reference": 12.135,
+                "value": 12.11
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/8ac9ca0a-8403-4b07-b772-6b2efcc2751c",
+                "reference": 12.11,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/b3ac9c98-eb30-436a-8bb2-291ba55b4a50",
+                "reference": 12.135,
+                "value": 12.11
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/f9b8c433-c361-4f4e-aec3-1060768800a4",
+                "reference": 14.27,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/d182f433-798b-475e-83d2-5832e9393f26",
+                "reference": 15.29,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/2d453cb8-5c1e-4c9e-94e5-a33185003454",
+                "reference": 14.93,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/8491eb97-e6b8-4f5d-8441-3e3a2826f787",
+                "reference": 14.2,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8069-1210-1",
+                "reference": -0.1,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2146-2147-1",
+                "reference": -0.3,
+                "value": 1.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2154-2155-1",
+                "reference": -0.8,
+                "value": -0.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8046-2155-1",
+                "reference": -0.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei7996-3581-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8093-8087-1",
+                "reference": 2.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2166-2187-1",
+                "reference": -0.395,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei3535-3551-1",
+                "reference": 0.0,
+                "value": 0.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei6788-6786-1",
+                "reference": 2.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei6789-6788-1",
+                "reference": 0.93,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei7997-7996-1",
+                "reference": 1.0,
+                "value": 1.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2127-7996-1",
+                "reference": 1.0,
+                "value": 1.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei91009-8190-1",
+                "reference": 0.51,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8190-8191-1",
+                "reference": 1.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_88851",
+                "reference": -0.775,
+                "value": -0.77
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_90173",
+                "reference": -0.77,
+                "value": -0.78
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_98732",
+                "reference": -0.77,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Vuilwaterriool_94359",
+                "reference": -1.82,
+                "value": -1.82
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_127083",
+                "reference": -1.64,
+                "value": -1.55
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Drukleiding_127199",
+                "reference": -1.595,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Hemelwaterriool_143416",
+                "reference": -2.54,
+                "value": -2.25
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Vuilwaterriool_144489",
+                "reference": -2.395,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_162714",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/d18-01a_d1801_v0_8216",
+                "reference": 1.98,
+                "value": 1.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/d18-01d_d1801_v0_8219",
+                "reference": 1.63,
+                "value": 1.98
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207094",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207211",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207235",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207259",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei2040-2041-1",
+                "reference": 31.76,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3096-3097-1",
+                "reference": 34.42,
+                "value": 34.55
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei39-43-1",
+                "reference": 31.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei42-43-1",
+                "reference": 31.45,
+                "value": 31.61
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei2031-43-1",
+                "reference": 31.53,
+                "value": 31.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei2997-3000-1",
+                "reference": 35.18,
+                "value": 34.51
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3064-3000-1",
+                "reference": 34.51,
+                "value": 35.18
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3066-3000-1",
+                "reference": 34.51,
+                "value": 35.19
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3097-3000-1",
+                "reference": 34.845,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3063-3064-1",
+                "reference": 35.18,
+                "value": 34.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3097-3064-1",
+                "reference": 34.59,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3065-3066-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei5589-5439-1",
+                "reference": 49.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei5595-5439-1",
+                "reference": 49.21,
+                "value": 49.21
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei6587-5611-1",
+                "reference": 37.28,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei8065-5611-1",
+                "reference": 37.28,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei570-588-1",
+                "reference": 34.8,
+                "value": 34.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei586-588-1",
+                "reference": 34.8,
+                "value": 34.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/hdv0110_hdv0120_1",
+                "reference": 18.26,
+                "value": 18.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/vot0960n_vot0950r_1",
+                "reference": 15.5,
+                "value": 16.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/vs0006_vot0950r_1",
+                "reference": 16.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0ECC4599E88E0400A0A57323E7A",
+                "reference": 4.67,
+                "value": 4.67
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/F4488D77-2E61-4206-B495-12A707BD35DC",
+                "reference": 3.26,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/2E13445B-D07E-4007-949F-E5F7C56BFB18",
+                "reference": 1.29,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC89849E88E0400A0A57323E7A",
+                "reference": 2.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC89269E88E0400A0A57323E7A",
+                "reference": 2.65,
+                "value": 2.65
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC9EDD9E88E0400A0A57323E7A",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC8CA09E88E0400A0A57323E7A",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC9A4D9E88E0400A0A57323E7A",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC8FA29E88E0400A0A57323E7A",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/C230FBBF-2DB1-46D4-BB2F-FD110E00051E",
+                "reference": 2.79,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/5659B347-D40E-44D7-9A70-7E2418188BD4",
+                "reference": 2.79,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/611767FB-2F6E-49F9-9D1E-ED7A3F2039E7",
+                "reference": 0.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/045BB23A-FAEF-4F6E-8D96-79AAC7691D97",
+                "reference": 0.21,
+                "value": 0.21
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EEBDC4BB-4E62-41F4-A46F-1F55C81A9F0D",
+                "reference": 0.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0ECC00F9E88E0400A0A57323E7A",
+                "reference": -1.14,
+                "value": -1.14
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0ECABDB9E88E0400A0A57323E7A",
+                "reference": -1.14,
+                "value": -1.14
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei246-245-1",
+                "reference": 1.84,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei3443-3442-1",
+                "reference": 1.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1833-1832-1",
+                "reference": 0.4,
+                "value": 0.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1834-1832-1",
+                "reference": 0.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei918-915-1",
+                "reference": 0.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1037-516-1",
+                "reference": 1.205,
+                "value": 1.16
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei516-517-1",
+                "reference": 1.21,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei639-666-1",
+                "reference": -0.02,
+                "value": -0.12
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei665-666-1",
+                "reference": -0.12,
+                "value": -0.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei666-667-1",
+                "reference": -0.15,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1084-667-1",
+                "reference": 0.0,
+                "value": -0.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei3965-3966-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei3738-3739-1",
+                "reference": 2.0,
+                "value": 2.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei6734-5441-1",
+                "reference": 0.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei6711-11201-1",
+                "reference": 0.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei2809-10408-1",
+                "reference": 9.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei1312-4045-1",
+                "reference": 7.91,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei30308-5364-1",
+                "reference": 9.94,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei30862-30869-1",
+                "reference": 9.118,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8252-5668-1",
+                "reference": 14.19,
+                "value": 14.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5668-8303-2",
+                "reference": 14.53,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei6642-5613-1",
+                "reference": 7.75,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei7063-5657-1",
+                "reference": 10.755,
+                "value": 10.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei11144-5656-1",
+                "reference": 10.72,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8139-8140-1",
+                "reference": 11.15,
+                "value": 11.13
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8166-8167-1",
+                "reference": 12.05,
+                "value": 12.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei64675-64674-1",
+                "reference": 9.39,
+                "value": 9.39
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5935-64674-2",
+                "reference": 9.39,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei17014-46132-25",
+                "reference": -7.35,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei11431-4945-52",
+                "reference": -7.74,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei55207-4945-52",
+                "reference": -7.63,
+                "value": -7.85
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei65179-4945-52",
+                "reference": -7.85,
+                "value": -7.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei23303-25724-3",
+                "reference": -5.825,
+                "value": -5.85
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei30625-25724-3",
+                "reference": -5.835,
+                "value": -5.83
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei30860-19086-27",
+                "reference": -7.535,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei6018-19086-27",
+                "reference": -8.72,
+                "value": -6.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei42425-18287-50",
+                "reference": -5.41,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei3458-11715-51",
+                "reference": -5.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei49967-11715-51",
+                "reference": -5.8,
+                "value": -5.6
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei25724-48342-3",
+                "reference": -7.14,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei49699-55466-52",
+                "reference": -5.525,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei55207-55466-52",
+                "reference": -5.85,
+                "value": -5.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei39623-42218-18",
+                "reference": -6.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei53397-42218-18",
+                "reference": -6.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei51823-5219-100009",
+                "reference": -2.56,
+                "value": -2.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei24196-5219-1",
+                "reference": -2.0,
+                "value": -2.56
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei5219-5709-1",
+                "reference": -1.56,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei14150-61903-25",
+                "reference": -8.52,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei51712-9809-23",
+                "reference": -5.63,
+                "value": -5.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei30860-61046-27",
+                "reference": -6.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei57582-66256-25",
+                "reference": -6.56,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei19938-67303-18",
+                "reference": -5.9,
+                "value": 0.0
+              }
+            ],
+            "sample": {
+              "area": [
+                10000,
+                300000,
+                280000,
+                625000
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.invert_end.unit": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BobEindpuntLeiding",
+        "says": "Waardetype [m]"
+      },
+      "properties.invert_start": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BobBeginpuntLeiding",
+        "says": "Binnenonderkant buis ter plaatse van het beginpunt"
+      },
+      "properties.invert_start.datum": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+        "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+      },
+      "properties.invert_start.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerLeiding",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+                "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+              },
+              "unit": "m"
+            },
+            "by": "nl-filler",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 142,
+            "on": "2026-12-22",
+            "result": "The reference is the median level of the other pipes in the same manhole, leaving out neighbours that carry a marker themselves. Ten low-lying towns, where the ground cannot tell. Pipes with 0 at both ends: 6 of 31 lie within 0.5 m of their neighbours; pipes with another level: 73 of 74. Pipes with 0 at this end and nothing at the other, seven towns: 6 of 37. Over 43 towns, 264 of 442 ends of pipes with 0 at both ends lie 0.2 to 8 m below the ground at their manhole, against 695 of 698 ends of other pipes. A pipe with 0 at one end and another level at the other keeps it as a level. Other markers, some in one town only and marked there only, against maaiveldhoogte of the own manhole: 88 and 89 in Nieuwegein lie about 87 m above it (96 of 96 ends), 155 in Beverwijk about 152 m above it (10 of 10), 99.99 in Breda 95.5 m, 85, 81 and 79 in Leiden 78 to 84 m; -9.99 in Utrecht lies more than 8 m below it (10 of 10); -99 in Culemborg and -99.99 in Middendelfland stand where maaiveldhoogte is the same number. -10 is one repeated number on pressure mains and culverts in Lansingerland (192 starts) and Purmerend (137 starts); three neighbours with a level lie at -1.8 and about -4.9 m.",
+            "rows": [
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11725-11723-47154",
+                "reference": -0.9,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11734-11729-1",
+                "reference": -0.63,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei11313-8889-1",
+                "reference": -0.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/Hemelwaterriool_167594",
+                "reference": 0.87,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/Vuilwaterriool_191900",
+                "reference": -1.42,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/Infiltratieriool_146375",
+                "reference": -0.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2977-2976-2",
+                "reference": 2.55,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei391-371-1",
+                "reference": 1.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei895-906-1",
+                "reference": 0.78,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei274-281-1",
+                "reference": 1.47,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2985-2986-2",
+                "reference": 2.58,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei956-957-1",
+                "reference": 1.06,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2984-2988-2",
+                "reference": 2.55,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei3002-3003-2",
+                "reference": 2.54,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei2965-2964-2",
+                "reference": 2.59,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/Hemelwaterriool_38524",
+                "reference": 0.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/Hemelwaterriool_22717",
+                "reference": -0.2,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Hemelwaterriool_393331",
+                "reference": -1.26,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_612561",
+                "reference": 0.59,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Persleiding_399884",
+                "reference": 1.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Persleiding_574638",
+                "reference": 0.69,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_632105",
+                "reference": 2.88,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_136514",
+                "reference": 0.52,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/LozeLeiding_145301",
+                "reference": 0.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei3911-16465-1",
+                "reference": -0.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei14528-12749-1",
+                "reference": -9.99,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei708-14746-19034",
+                "reference": -0.99,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei4591-14642-1",
+                "reference": -0.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei8857-8858-1",
+                "reference": -0.43,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei17792-17929-1",
+                "reference": 88.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei17767-17768-1",
+                "reference": 89.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei8171-8172-1",
+                "reference": -0.45,
+                "value": -0.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7235-7236-47018",
+                "reference": -0.88,
+                "value": -0.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7236-7237-47019",
+                "reference": -0.93,
+                "value": -0.93
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7237-7238-47020",
+                "reference": -0.98,
+                "value": -0.98
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7238-7239-47021",
+                "reference": -1.02,
+                "value": -1.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7239-7240-47022",
+                "reference": -1.07,
+                "value": -1.07
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7240-7241-47023",
+                "reference": -1.12,
+                "value": -1.12
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7241-7242-47024",
+                "reference": -1.23,
+                "value": -1.22
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Oldambt/lei7242-7243-47025",
+                "reference": -1.3,
+                "value": -1.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82522",
+                "reference": -0.11,
+                "value": -0.1
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82526",
+                "reference": -0.17,
+                "value": -0.27
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82530",
+                "reference": -0.175,
+                "value": -0.26
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82534",
+                "reference": 0.01,
+                "value": 0.01
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82540",
+                "reference": -0.45,
+                "value": -0.46
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82547",
+                "reference": 1.045,
+                "value": 0.84
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82552",
+                "reference": -0.46,
+                "value": -0.46
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zwolle/GemengdRiool_82561",
+                "reference": -0.565,
+                "value": -0.48
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei70-55-1",
+                "reference": 1.98,
+                "value": 1.98
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei130-131-1",
+                "reference": 2.3,
+                "value": 2.31
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei56-54-1",
+                "reference": 1.3,
+                "value": 1.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei99-94-1",
+                "reference": 1.77,
+                "value": 1.77
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei100-99-1",
+                "reference": 1.79,
+                "value": 1.79
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei101-100-1",
+                "reference": 1.86,
+                "value": 1.86
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Woudenberg/lei486-487-1",
+                "reference": 1.73,
+                "value": 1.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42011",
+                "reference": 10.5,
+                "value": 10.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42015",
+                "reference": 10.4,
+                "value": 10.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42019",
+                "reference": 10.39,
+                "value": 10.39
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42023",
+                "reference": 10.39,
+                "value": 10.39
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42027",
+                "reference": 10.305,
+                "value": 10.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42031",
+                "reference": 10.37,
+                "value": 10.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42035",
+                "reference": 10.37,
+                "value": 10.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42039",
+                "reference": 10.34,
+                "value": 10.34
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DeWolden/GemengdRiool_42043",
+                "reference": 10.27,
+                "value": 10.27
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22323",
+                "reference": 1.37,
+                "value": 1.37
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22331",
+                "reference": 1.27,
+                "value": 1.27
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22340",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22348",
+                "reference": 1.14,
+                "value": 1.14
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22356",
+                "reference": 1.07,
+                "value": 1.07
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22365",
+                "reference": 1.01,
+                "value": 1.01
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Pekela/GemengdRiool_22374",
+                "reference": 0.94,
+                "value": 0.9
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Drukleiding_304305",
+                "reference": 5.04,
+                "value": 5.04
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_304393",
+                "reference": 5.56,
+                "value": 5.56
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Drukleiding_304516",
+                "reference": 1.41,
+                "value": 1.41
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Drukleiding_304548",
+                "reference": 1.94,
+                "value": 1.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_304775",
+                "reference": 1.45,
+                "value": 1.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/GemengdRiool_304783",
+                "reference": 1.51,
+                "value": 0.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Vuilwaterriool_304795",
+                "reference": 1.03,
+                "value": 1.03
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Breda/Hemelwaterriool_304822",
+                "reference": 1.01,
+                "value": 0.78
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94632",
+                "reference": -1.35,
+                "value": -1.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94662",
+                "reference": -0.5,
+                "value": -0.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Noordwijk/GemengdRiool_94672",
+                "reference": -0.34,
+                "value": -0.34
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1269-4386-1",
+                "reference": 1.0,
+                "value": 1.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1279-1258-1",
+                "reference": 1.2,
+                "value": 1.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei4386-1258-1",
+                "reference": 1.2,
+                "value": 1.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1269-1279-1",
+                "reference": 1.2,
+                "value": 1.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei2219-2220-1",
+                "reference": -1.75,
+                "value": -1.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei1258-1280-1",
+                "reference": 1.325,
+                "value": 1.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maassluis/lei3-2-1390",
+                "reference": 2.53,
+                "value": 2.53
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13007-13008-1",
+                "reference": -0.605,
+                "value": -0.49
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11234-11235-15",
+                "reference": -0.445,
+                "value": -0.36
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11250-8038-16",
+                "reference": -0.43,
+                "value": -0.38
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11250-5889-16",
+                "reference": -0.38,
+                "value": -0.48
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei5890-11234-15",
+                "reference": -0.45,
+                "value": -0.38
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11253-6422-21",
+                "reference": -0.44,
+                "value": -0.44
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11254-7466-21",
+                "reference": -0.8,
+                "value": -0.73
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11684-11963-30",
+                "reference": -6.02,
+                "value": -6.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei11963-11964-1",
+                "reference": -0.685,
+                "value": -0.92
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei59-60-1",
+                "reference": -2.32,
+                "value": -2.32
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-61-1",
+                "reference": -2.06,
+                "value": -2.11
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-63-1",
+                "reference": -2.11,
+                "value": -2.06
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei60-73-1",
+                "reference": -2.11,
+                "value": -2.01
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei61-62-1",
+                "reference": -1.96,
+                "value": -1.97
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei63-64-1",
+                "reference": -2.03,
+                "value": -2.07
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Nieuwegein/lei64-65-1",
+                "reference": -2.015,
+                "value": -2.06
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Hellendoorn/lei5087-3899-1",
+                "reference": 7.9,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Hellendoorn/lei4092-4101-1",
+                "reference": 5.54,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Hellendoorn/lei8104-5787-1",
+                "reference": 8.15,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Hellendoorn/lei5117-5180-1",
+                "reference": 11.02,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=WestBetuwe/lei2948-56377-1",
+                "reference": -0.1,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=WestBetuwe/lei2497-56203-1",
+                "reference": 1.22,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Culemborg/lei6264-4174-594",
+                "reference": -0.99,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Velsen/lei32620-2740-1",
+                "reference": 0.61,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Velsen/lei6134-35676-1",
+                "reference": -1.59,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Velsen/lei5837-35457-1",
+                "reference": -0.88,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Velsen/lei7445-7446-105540",
+                "reference": 1.35,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GoereeOverflakkee/DF901C08A964E430E0400A0A57320DEA",
+                "reference": -1.8,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GoereeOverflakkee/DF901C08AD86E430E0400A0A57320DEA",
+                "reference": 0.12,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei11992-16668-1",
+                "reference": -1.74,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei10210-16283-921",
+                "reference": -3.13,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei14347-14348-1",
+                "reference": -0.22,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei1607-8959-46020",
+                "reference": -0.82,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei16151-16612-1",
+                "reference": -3.06,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13723-12925-1",
+                "reference": -0.35,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei3708-11933-1",
+                "reference": 0.01,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei14367-14428-1",
+                "reference": -1.87,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13492-16212-1",
+                "reference": -1.69,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei16157-16158-1",
+                "reference": -3.25,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei13258-13069-1",
+                "reference": -1.895,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei4238-11571-1",
+                "reference": 0.87,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei16395-16403-1",
+                "reference": -1.27,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Westland/lei5002-11932-1",
+                "reference": -0.135,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei2588-17962-1",
+                "reference": 12.78,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei27346-24061-1",
+                "reference": 14.9,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei27336-24072-1",
+                "reference": 12.6,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei329-1066-1",
+                "reference": 14.85,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei2534-20022-1",
+                "reference": 15.48,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei27343-24061-1",
+                "reference": 15.48,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei27366-24165-1",
+                "reference": 13.98,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei25562-20316-1",
+                "reference": 12.8,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei295-16139-1",
+                "reference": 13.19,
+                "value": 0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergen/lei27368-24166-1",
+                "reference": 15.75,
+                "value": 0
+              }
+            ],
+            "sample": {
+              "area": [
+                0,
+                300000,
+                280000,
+                625000
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerLeiding",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BinnenonderkantBuis",
+                "says": "Hoogteligging t.o.v. NAP van de binnen-onderkant-buis van de leiding"
+              },
+              "unit": "m"
+            },
+            "by": "checker-nlh",
+            "expect": [
+              -1.0,
+              1.0
+            ],
+            "objects": 210,
+            "on": "2026-12-22",
+            "result": "30 towns not in the first measurement (Alkmaar, Almere, Barendrecht, Barneveld, Bergeijk, BergenOpZoom, Beverwijk, BorgerOdoorn, Bunnik, Dalfsen, Delft, DenHelder, DijkEnWaard, Drechterland, Duiven, EdamVolendam, Eemsdelta, Enkhuizen, Enschede, Goirle, GooiseMeren, HoekscheWaard, Houten, Leidschendam, Losser, Maashorst, Roosendaal, Zaltbommel, Zevenaar, Zoetermeer); per town up to 8 pipes with 0 at both ends and up to 20 per end with 0 and nothing at the other, drawn at random. Reference: median level of the other pipes in the same manhole that the form reads as a level, so a 0 with another level at its other end counts as a level. Within 0.5 m: 0 at both ends 17 of 79, 0 with nothing at the other end 10 of 53, another level 62 of 78. Within 1 m: 0 at both ends 22 of 79, 0 with nothing at the other end 14 of 53, another level 71 of 78. Leaving out every neighbour that reads 0, within 0.5 m: 0 at both ends 4 of 68, 0 with nothing at the other end 1 of 44, another level 62 of 76. The band given is 1 m, chosen after 0.5 m left the other levels just under 80%, because drop manholes join pipes at different levels; it is the harder test for the marker. Markers added by checker-nlh, against ground: 0.01 stands at both ends of 418 pipes in Assen, where the ground is at 10 to 15 m, and 0.02 never; 9 stands at 101 starts in Woudenberg, where the ground near them is at 3 m and nine tenths of the levels lie under 2.7 m, and 9.01 never; 99 in Zeist and BorgerOdoorn lies 77 to 96 m above the ground or neighbours; -9 stands at 215 ends, 171 of them with nothing at the start, with neighbours or ground at 30 to 36 m in Enschede and -2.8 to 10.5 m in thirteen other towns.",
+            "rows": [
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei15847-15706-1",
+                "reference": -2.16,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei1894-1831-2",
+                "reference": -3.0,
+                "value": -3.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei1894-1831-3",
+                "reference": -3.0,
+                "value": -3.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei18373-23993-3",
+                "reference": -3.56,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei18373-23993-1",
+                "reference": -3.56,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei18373-2488-1",
+                "reference": -3.9,
+                "value": -3.22
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei21616-15851-1",
+                "reference": -2.32,
+                "value": -1.77
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei2603-28429-1",
+                "reference": -4.4,
+                "value": -4.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Alkmaar/lei2989-13668-1",
+                "reference": -2.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2877a34c5c5e0500a0a57326fca",
+                "reference": -6.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2877a35c5c5e0500a0a57326fca",
+                "reference": -6.4,
+                "value": -6.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2879360c5c5e0500a0a57326fca",
+                "reference": -4.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2879ee1c5c5e0500a0a57326fca",
+                "reference": -5.35,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287add5c5c5e0500a0a57326fca",
+                "reference": -6.06,
+                "value": -5.15
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287add7c5c5e0500a0a57326fca",
+                "reference": -6.06,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287addbc5c5e0500a0a57326fca",
+                "reference": -5.605,
+                "value": -6.06
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287ab0cc5c5e0500a0a57326fca",
+                "reference": -3.91,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a288259cc5c5e0500a0a57326fca",
+                "reference": -5.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a288259dc5c5e0500a0a57326fca",
+                "reference": -5.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a287d71dc5c5e0500a0a57326fca",
+                "reference": -2.1,
+                "value": -2.2
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Almere/29d8a2883b2cc5c5e0500a0a57326fca",
+                "reference": -2.2,
+                "value": -2.1
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC93254FA38462E0400A0A57324ABC",
+                "reference": -2.05,
+                "value": -2.05
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC93255D6C8462E0400A0A57324ABC",
+                "reference": -2.05,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932562E58462E0400A0A57324ABC",
+                "reference": -2.38,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932563828462E0400A0A57324ABC",
+                "reference": -2.3,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932563838462E0400A0A57324ABC",
+                "reference": -2.3,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932563518462E0400A0A57324ABC",
+                "reference": -2.45,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barendrecht/DECC932563528462E0400A0A57324ABC",
+                "reference": -2.43,
+                "value": -2.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_85692",
+                "reference": 7.38,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Barneveld/Vuilwaterriool_31346",
+                "reference": 6.825,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool_A7460112AA994F26A1459DE6987799C8",
+                "reference": 28.75,
+                "value": 28.75
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool__5A21D81B286244FA9392BEE8A882C40F",
+                "reference": 28.75,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool_BE80D361E06149749CC269F86D7BF206",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool_D23107C9F64E496E94E4D16EC11F4F86",
+                "reference": 27.9,
+                "value": 27.9
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool__6B8B0541EDEF45E7A42F7EEB6207F74B",
+                "reference": 27.9,
+                "value": 27.9
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool__9320C79ED31D44B2824FA4F2B35DF273",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/GemengdRiool__8EB985AF4EF64A3AB2D2940F2DA1BD06",
+                "reference": 29.64,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bergeijk/Overstortleiding__22276084CE9848F8AC9A79D3F09D66C4",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Persleiding_203533",
+                "reference": 2.08,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Persleiding_207385",
+                "reference": 1.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Persleiding_207391",
+                "reference": 1.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Vuilwaterriool_221321",
+                "reference": -0.315,
+                "value": -0.73
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Persleiding_235070",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_293893",
+                "reference": -0.44,
+                "value": -0.43
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_293907",
+                "reference": -0.43,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Hemelwaterriool_334047",
+                "reference": -0.37,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BergenOpZoom/Persleiding_360980",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei3919-3917-150871",
+                "reference": -2.65,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Beverwijk/lei3865-3866-154694",
+                "reference": -3.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=BorgerOdoorn/Overstortleiding_109264",
+                "reference": 7.69,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Bunnik/lei340-341-1",
+                "reference": 1.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Dalfsen/Infiltratieriool_45614",
+                "reference": 1.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_120142",
+                "reference": -2.02,
+                "value": -2.02
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_120190",
+                "reference": -2.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/GemengdRiool_227190",
+                "reference": -0.88,
+                "value": -0.88
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Delft/GemengdRiool_242387",
+                "reference": -0.88,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DenHelder/lei5433-36365-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DenHelder/lei6531-6585-1",
+                "reference": 0.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei21857-21677-1",
+                "reference": -3.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei21859-21677-1",
+                "reference": -3.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei21859-65738-1",
+                "reference": -5.0,
+                "value": -3.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei2213-2215-1",
+                "reference": -3.87,
+                "value": -3.87
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=DijkEnWaard/lei7702-21767-1",
+                "reference": -2.945,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Drechterland/lei_41784",
+                "reference": -1.81,
+                "value": -1.83
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei1979-3628-1",
+                "reference": 7.35,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei1979-1980-1",
+                "reference": 7.67,
+                "value": 7.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3624-3668-1",
+                "reference": 7.0,
+                "value": 7.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3629-4199-1",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei4200-4199-1",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei5519-5429-2",
+                "reference": 9.19,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Duiven/lei3296-3297-2",
+                "reference": 7.82,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=EdamVolendam/lei1483-1340-1",
+                "reference": -4.87,
+                "value": -4.87
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=EdamVolendam/lei1339-1483-1",
+                "reference": -4.7,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/GemengdRiool_184351",
+                "reference": -0.4,
+                "value": -0.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/GemengdRiool_175266",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/GemengdRiool_175273",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Eemsdelta/Hemelwaterriool_212821",
+                "reference": -1.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_27632",
+                "reference": -3.8,
+                "value": -3.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_29897",
+                "reference": -2.95,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enkhuizen/lei_29898",
+                "reference": -2.95,
+                "value": -2.95
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei11230-11279-1",
+                "reference": 38.62,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei12214-12066-1",
+                "reference": 55.42,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei18254-18253-1",
+                "reference": 34.94,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei21912-21904-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei46-47-1",
+                "reference": 22.49,
+                "value": 22.49
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei23297-24879-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei394-23407-1",
+                "reference": 23.5,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei3618-3619-1",
+                "reference": 31.54,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei3618-3901-1",
+                "reference": 31.54,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei5919-5920-1",
+                "reference": 29.86,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7484-7485-1",
+                "reference": 36.3,
+                "value": 37.84
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7484-7675-1",
+                "reference": 37.84,
+                "value": 36.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7628-7587-1",
+                "reference": 39.05,
+                "value": 38.16
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei7628-7637-1",
+                "reference": 38.16,
+                "value": 39.05
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Enschede/lei8445-8444-1",
+                "reference": 43.69,
+                "value": 43.82
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/dbaab3f4-2e78-405b-8519-a65b79e52621",
+                "reference": 18.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Goirle/937c34df-20d2-482a-8c90-d4c6441eed77",
+                "reference": 12.11,
+                "value": 12.16
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2125-6802-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2147-3632-1",
+                "reference": 1.0,
+                "value": -0.3
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2147-6791-1",
+                "reference": 0.35,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2155-2148-1",
+                "reference": -0.8,
+                "value": -0.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei3082-3083-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei3581-6756-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei2187-6794-1",
+                "reference": 0.0,
+                "value": -0.79
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei3551-6760-1",
+                "reference": 0.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei6786-6787-1",
+                "reference": 2.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei6788-6786-1",
+                "reference": 0.93,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei7996-3581-1",
+                "reference": 1.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8190-8191-1",
+                "reference": 0.51,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=GooiseMeren/lei8191-91008-1",
+                "reference": 1.02,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_90228",
+                "reference": -0.775,
+                "value": -0.77
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Vuilwaterriool_94389",
+                "reference": -1.82,
+                "value": -1.82
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Vuilwaterriool_96438",
+                "reference": -1.82,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Persleiding_128975",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_130734",
+                "reference": -1.55,
+                "value": -1.64
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Vuilwaterriool_144489",
+                "reference": -2.01,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_137074",
+                "reference": -2.69,
+                "value": -2.69
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_147612",
+                "reference": -2.69,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/GemengdRiool_157914",
+                "reference": -2.69,
+                "value": -2.69
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=HoekscheWaard/Hemelwaterriool_141480",
+                "reference": -2.25,
+                "value": -2.54
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/d1801_v0_d18gb02i_1",
+                "reference": 1.805,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/d20-05_v4_tm8241_1",
+                "reference": 1.36,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/d2511_v3_tm7703_1",
+                "reference": -2.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Houten/g16_v1_tm7369_7369",
+                "reference": 0.83,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207120",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207219",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207243",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Leidschendam/Persleiding_207267",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei2039-2040-1",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3097-3000-1",
+                "reference": 34.485,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3097-3064-1",
+                "reference": 34.485,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3097-3098-1",
+                "reference": 34.55,
+                "value": 34.42
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei43-2032-1",
+                "reference": 31.53,
+                "value": 31.45
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3000-3006-1",
+                "reference": 35.18,
+                "value": 34.51
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei2999-7151-1",
+                "reference": 36.72,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3064-3000-1",
+                "reference": 34.0,
+                "value": 35.18
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei3064-3065-1",
+                "reference": 34.59,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei5439-5438-1",
+                "reference": 49.21,
+                "value": 49.21
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei5439-5447-1",
+                "reference": 49.21,
+                "value": 49.21
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei5611-5599-1",
+                "reference": 37.28,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei588-589-1",
+                "reference": 34.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Losser/lei588-590-1",
+                "reference": 34.8,
+                "value": 34.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/hdv0120_hdv0120a_1",
+                "reference": 18.23,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/hdv0120_hdv0120b_1",
+                "reference": 18.23,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/hdv0120_hdv0130_1",
+                "reference": 18.2,
+                "value": 18.26
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/sc02029_sc02029a_1",
+                "reference": 10.4,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/sc09184_sc091841_1",
+                "reference": 10.18,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/sc09184_sc091842_1",
+                "reference": 10.18,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Maashorst/vot0950r_vot0940_1",
+                "reference": 16.5,
+                "value": 15.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/31AD945E-D863-43F7-A46D-A5A94A399A78",
+                "reference": 4.67,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0ECBC259E88E0400A0A57323E7A",
+                "reference": 4.67,
+                "value": 4.67
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/B5C2FBC1-2C7A-4C20-A146-7F981CD24C2D",
+                "reference": 8.34,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC89279E88E0400A0A57323E7A",
+                "reference": 2.65,
+                "value": 2.65
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/9F90102F-F1F3-432B-BEE0-9E376422A8D2",
+                "reference": 0.61,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/04F6C140-15AB-4DD0-BE0A-3C0622659076",
+                "reference": 0.61,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/EB85C0EC98D49E88E0400A0A57323E7A",
+                "reference": 0.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/9D162869-CC5D-46B1-A0E8-94EAE438F544",
+                "reference": 0.21,
+                "value": 0.21
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Roosendaal/6374A152-0976-4628-B48D-981D9F1552A0",
+                "reference": -1.14,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1832-1831-1",
+                "reference": 0.4,
+                "value": 0.4
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei1713-1714-1",
+                "reference": 0.91,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei918-915-1",
+                "reference": -0.03,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei516-517-1",
+                "reference": 1.16,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei516-519-1",
+                "reference": 1.16,
+                "value": 1.25
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei516-1038-1",
+                "reference": 1.205,
+                "value": 1.16
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei666-667-1",
+                "reference": -0.07,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei3739-3740-1",
+                "reference": 2.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zaltbommel/lei3739-3741-1",
+                "reference": 2.0,
+                "value": 2.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei2809-10408-1",
+                "reference": 9.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei7538-5318-1",
+                "reference": 11.24,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5364-364-1",
+                "reference": 9.94,
+                "value": 9.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5364-5686-1",
+                "reference": 9.94,
+                "value": 9.94
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5668-8303-2",
+                "reference": 14.195,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5668-8253-1",
+                "reference": 14.2,
+                "value": 14.19
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5657-7053-1",
+                "reference": 10.805,
+                "value": 10.7
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5657-7062-2",
+                "reference": 10.75,
+                "value": 10.81
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei5657-6844-2",
+                "reference": 10.8,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8140-8141-1",
+                "reference": 11.13,
+                "value": 11.15
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8140-8142-1",
+                "reference": 11.14,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8167-8168-1",
+                "reference": 12.02,
+                "value": 12.05
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8167-8240-1",
+                "reference": 12.035,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8176-8177-1",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei8176-8182-1",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zevenaar/lei64674-64676-1",
+                "reference": 9.39,
+                "value": 9.39
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei17014-46132-25",
+                "reference": -6.91,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei46132-11087-25",
+                "reference": -7.35,
+                "value": -7.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei46132-14049-25",
+                "reference": -7.35,
+                "value": -7.35
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei11431-4945-52",
+                "reference": -5.85,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei25724-22908-3",
+                "reference": -5.84,
+                "value": -5.82
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei25724-48342-3",
+                "reference": -5.83,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei19086-4638-27",
+                "reference": -7.535,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei19086-43535-27",
+                "reference": -6.35,
+                "value": -8.72
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei11715-559-51",
+                "reference": -5.6,
+                "value": -5.8
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei56888-60895-52",
+                "reference": -3.75,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei56888-26886-52",
+                "reference": 0.0,
+                "value": -7.5
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei55466-4445-52",
+                "reference": -5.2,
+                "value": -5.85
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei55466-64775-30",
+                "reference": -5.525,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei55466-7021-30",
+                "reference": -5.525,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei5219-5709-1",
+                "reference": -2.28,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei43930-67625-26",
+                "reference": -8.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei43930-67625-27",
+                "reference": -8.6,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei61903-13638-25",
+                "reference": -8.52,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei61903-59483-25",
+                "reference": -8.52,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei57582-66256-25",
+                "reference": -6.44,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei6888-17882-18",
+                "reference": -6.86,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei6888-35051-18",
+                "reference": -6.86,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei9809-37252-23",
+                "reference": -5.63,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei9809-44867-23",
+                "reference": -5.63,
+                "value": -5.63
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei9020-6676-53",
+                "reference": -5.18,
+                "value": 0.0
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei66256-25399-25",
+                "reference": -6.56,
+                "value": -6.56
+              },
+              {
+                "id": "https://apps.gwsw.nl/item_config?dataset=Zoetermeer/lei66256-19591-25",
+                "reference": -6.56,
+                "value": -6.56
+              }
+            ],
+            "sample": {
+              "area": [
+                10000,
+                300000,
+                280000,
+                625000
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.invert_start.unit": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BobBeginpuntLeiding",
+        "says": "Waardetype [m]"
+      },
+      "properties.material": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/MateriaalLeidingColl",
+        "says": "Glasvezel versterkte kunststof (AL, GVK) Gres (GRE, GRES) Grijs gietijzer (AN) HDPE (HDPE, HPE)"
+      },
+      "properties.system": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/GemengdRiool",
+        "says": "Vrijverval rioolleiding ontworpen om zowel verontreinigd afvalwater als afgestroomd hemelwater binnen een stelsel te transporteren"
+      },
+      "quality": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/WijzeVanInwinning",
+        "says": "Wijze waarop gegevens verzameld zijn"
+      },
+      "relations.from": {
+        "at": "field uriB",
+        "says": "uriB"
+      },
+      "relations.to": {
+        "at": "field uriE",
+        "says": "uriE"
+      },
+      "start": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerPut",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BeginpuntLeiding",
+                "says": "Het uiteinde van een leiding, anders dan het eindpunt."
+              },
+              "unit": "m"
+            },
+            "by": "filler",
+            "objects": 2210,
+            "on": "2026-12-16",
+            "result": "Pipes whose uriB manhole is in the same box, 1x1 km each: Delft 833 of 834, Den Haag 740 of 762, Tilburg 614 of 614 have the first vertex within 0.5 m of that manhole (2187 of 2210); the last vertex does in 0, 18 and 0. RIONED and PDOK do not say which vertex comes first.",
+            "sample": {
+              "area": [
+                83500,
+                447700,
+                84500,
+                448700
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetFeature&service=WFS&version=2.0.0&typeNames=beheerstedelijkwater:BeheerPut",
+              "datum": "EPSG:5709",
+              "said": {
+                "at": "page https://data.gwsw.nl/1.6/totaal/BeginpuntLeiding",
+                "says": "Het uiteinde van een leiding, anders dan het eindpunt."
+              },
+              "unit": "m"
+            },
+            "by": "checker-nl",
+            "objects": 8240,
+            "on": "2026-12-22",
+            "result": "Ten boxes of 1.2x1.2 km elsewhere (Groningen, Leeuwarden, Assen, Zwolle, Enschede, Amersfoort, Almere, Den Haag, Breda, Alkmaar): of 8240 pipes whose uriB manhole was read, the first vertex lies within 0.5 m of it for 8203, the last vertex for 18; of 8261 whose uriE manhole was read, the last vertex does for 8218.",
+            "sample": {
+              "area": [
+                111000,
+                315000,
+                260000,
+                587000
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/LozeLeiding",
+        "says": "Een leiding die buiten gebruik is, maar zich nog wel in de ondergrond bevindt."
+      }
+    },
+    "identifier": [
+      "dataset",
+      "uri"
+    ],
+    "kind": "sewer_pipe",
+    "properties": {
+      "diameter": {
+        "from": "breedteLeiding",
+        "missing": [
+          {
+            "field": "vormLeiding",
+            "values": [
+              "http://data.gwsw.nl/1.4/totaal/Eivormig",
+              "http://data.gwsw.nl/1.4/totaal/Heul",
+              "http://data.gwsw.nl/1.4/totaal/Muil",
+              "http://data.gwsw.nl/1.4/totaal/Ovaal",
+              "http://data.gwsw.nl/1.4/totaal/Rechthoekig",
+              "http://data.gwsw.nl/1.4/totaal/Trapezium",
+              "http://data.gwsw.nl/1.4/totaal/U_vorm",
+              "http://data.gwsw.nl/1.5/totaal/Ei",
+              "http://data.gwsw.nl/1.5/totaal/Eivormig",
+              "http://data.gwsw.nl/1.5/totaal/Heul",
+              "http://data.gwsw.nl/1.5/totaal/Koker",
+              "http://data.gwsw.nl/1.5/totaal/Muil",
+              "http://data.gwsw.nl/1.5/totaal/Ovaal",
+              "http://data.gwsw.nl/1.5/totaal/Rechthoekig",
+              "http://data.gwsw.nl/1.5/totaal/Trapezium",
+              "http://data.gwsw.nl/1.5/totaal/ei-buis",
+              "http://data.gwsw.nl/1.5/totaal/eivorm",
+              "http://data.gwsw.nl/1.5/totaal/eivorm_en_materiaal",
+              "http://data.gwsw.nl/1.5/totaal/koker",
+              "http://data.gwsw.nl/1.5/totaal/rechthoek",
+              "http://data.gwsw.nl/1.5/totaal/vierkant",
+              "http://data.gwsw.nl/1.6/totaal/Anders",
+              "http://data.gwsw.nl/1.6/totaal/AndersVorm",
+              "http://data.gwsw.nl/1.6/totaal/Eivormig",
+              "http://data.gwsw.nl/1.6/totaal/Heul",
+              "http://data.gwsw.nl/1.6/totaal/Muil",
+              "http://data.gwsw.nl/1.6/totaal/Ovaal",
+              "http://data.gwsw.nl/1.6/totaal/Overig",
+              "http://data.gwsw.nl/1.6/totaal/Rechthoekig",
+              "http://data.gwsw.nl/1.6/totaal/Trapezium",
+              "http://data.gwsw.nl/1.6/totaal/U_vorm",
+              "http://data.gwsw.nl/1.6/totaal/ei",
+              "http://data.gwsw.nl/1.6/totaal/ei-buis",
+              "http://data.gwsw.nl/1.6/totaal/rechthoek",
+              "http://data.gwsw.nl/1.6/totaal/rechthoekprofiel",
+              "http://data.gwsw.nl/1.6/totaal/vierkant",
+              "http://data.gwsw.nl/1.7/totaal/Eivormig",
+              "http://data.gwsw.nl/1.7/totaal/Heul",
+              "http://data.gwsw.nl/1.7/totaal/Muil",
+              "http://data.gwsw.nl/1.7/totaal/Ovaal",
+              "http://data.gwsw.nl/1.7/totaal/Rechthoekig",
+              "http://data.gwsw.nl/1.7/totaal/Trapezium",
+              "http://data.gwsw.nl/1.7/totaal/ei_vormig",
+              "http://data.gwsw.nl/1.7/totaal/rechthoek",
+              "http://data.gwsw.nl/1.7/totaal/vierkant"
+            ]
+          }
+        ],
+        "range": [
+          0.02,
+          10
+        ],
+        "unit": "mm"
+      },
+      "invert_end": {
+        "datum": "EPSG:5709",
+        "from": "bobEindpuntLeiding",
+        "missing": [
+          99.99,
+          -99.99,
+          -9.99,
+          -99,
+          {
+            "value": 85,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 81,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 79,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 88,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Nieuwegein"
+              ]
+            }
+          },
+          {
+            "value": 89,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Nieuwegein"
+              ]
+            }
+          },
+          {
+            "value": 155,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Beverwijk"
+              ]
+            }
+          },
+          {
+            "value": -10,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Lansingerland",
+                "https://apps.gwsw.nl/item_config?dataset=Purmerend"
+              ]
+            }
+          },
+          {
+            "value": 0,
+            "where": {
+              "bobBeginpuntLeiding": [
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "value": 0,
+            "where": {
+              "bobBeginpuntLeiding": [
+                null
+              ]
+            }
+          },
+          {
+            "value": 0.01,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Assen"
+              ]
+            }
+          },
+          {
+            "value": 9,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Woudenberg"
+              ]
+            }
+          },
+          {
+            "value": 99,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Zeist",
+                "https://apps.gwsw.nl/item_config?dataset=BorgerOdoorn"
+              ]
+            }
+          },
+          {
+            "value": -9,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Houten",
+                "https://apps.gwsw.nl/item_config?dataset=Katwijk",
+                "https://apps.gwsw.nl/item_config?dataset=EdamVolendam",
+                "https://apps.gwsw.nl/item_config?dataset=Oldambt",
+                "https://apps.gwsw.nl/item_config?dataset=WestBetuwe",
+                "https://apps.gwsw.nl/item_config?dataset=GooiseMeren",
+                "https://apps.gwsw.nl/item_config?dataset=UtrechtseHeuvelrug"
+              ]
+            }
+          },
+          {
+            "value": -9,
+            "where": {
+              "bobBeginpuntLeiding": [
+                null
+              ]
+            }
+          }
+        ],
+        "range": [
+          -30,
+          330
+        ],
+        "unit": "m"
+      },
+      "invert_start": {
+        "datum": "EPSG:5709",
+        "from": "bobBeginpuntLeiding",
+        "missing": [
+          99.99,
+          -99.99,
+          -9.99,
+          -99,
+          {
+            "value": 85,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 81,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 79,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Leiden"
+              ]
+            }
+          },
+          {
+            "value": 88,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Nieuwegein"
+              ]
+            }
+          },
+          {
+            "value": 89,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Nieuwegein"
+              ]
+            }
+          },
+          {
+            "value": 155,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Beverwijk"
+              ]
+            }
+          },
+          {
+            "value": -10,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Lansingerland",
+                "https://apps.gwsw.nl/item_config?dataset=Purmerend"
+              ]
+            }
+          },
+          {
+            "value": 0,
+            "where": {
+              "bobEindpuntLeiding": [
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "value": 0,
+            "where": {
+              "bobEindpuntLeiding": [
+                null
+              ]
+            }
+          },
+          {
+            "value": 0.01,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Assen"
+              ]
+            }
+          },
+          {
+            "value": 9,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Woudenberg"
+              ]
+            }
+          },
+          {
+            "value": 99,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Zeist",
+                "https://apps.gwsw.nl/item_config?dataset=BorgerOdoorn"
+              ]
+            }
+          },
+          {
+            "value": -9,
+            "where": {
+              "dataset": [
+                "https://apps.gwsw.nl/item_config?dataset=Houten",
+                "https://apps.gwsw.nl/item_config?dataset=Katwijk",
+                "https://apps.gwsw.nl/item_config?dataset=EdamVolendam",
+                "https://apps.gwsw.nl/item_config?dataset=Oldambt",
+                "https://apps.gwsw.nl/item_config?dataset=WestBetuwe",
+                "https://apps.gwsw.nl/item_config?dataset=GooiseMeren",
+                "https://apps.gwsw.nl/item_config?dataset=UtrechtseHeuvelrug"
+              ]
+            }
+          },
+          {
+            "value": -9,
+            "where": {
+              "bobEindpuntLeiding": [
+                null
+              ]
+            }
+          }
+        ],
+        "range": [
+          -30,
+          330
+        ],
+        "unit": "m"
+      },
+      "material": {
+        "from": "materiaalLeiding",
+        "map": {
+          "http://data.gwsw.nl/1.4/totaal/Asbestcement": "asbestos_cement",
+          "http://data.gwsw.nl/1.4/totaal/Beton": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/Betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/BetonnenSegmenten": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/Betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/GVK": "grp",
+          "http://data.gwsw.nl/1.4/totaal/GespotenBeton": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/GewapendBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/Gewapendbeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/Gietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.4/totaal/GladStaal": "steel",
+          "http://data.gwsw.nl/1.4/totaal/Gres": "vitrified_clay",
+          "http://data.gwsw.nl/1.4/totaal/GrijsGietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.4/totaal/HDPE": "pe",
+          "http://data.gwsw.nl/1.4/totaal/HPE": "pe",
+          "http://data.gwsw.nl/1.4/totaal/Metselwerk": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/MetselwerkBaksteen": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/MetselwerkBepleisterd": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/MetselwerkOnbepleisterd": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/NodulairGietijzer": "ductile_iron",
+          "http://data.gwsw.nl/1.4/totaal/PE": "pe",
+          "http://data.gwsw.nl/1.4/totaal/PE100": "pe",
+          "http://data.gwsw.nl/1.4/totaal/PP": "pp",
+          "http://data.gwsw.nl/1.4/totaal/PVC": "pvc",
+          "http://data.gwsw.nl/1.4/totaal/PVC-U": "pvc",
+          "http://data.gwsw.nl/1.4/totaal/PitchFibre": "pitch_fibre",
+          "http://data.gwsw.nl/1.4/totaal/Polyethyleen": "pe",
+          "http://data.gwsw.nl/1.4/totaal/Polypropyleen": "pp",
+          "http://data.gwsw.nl/1.4/totaal/Staal": "steel",
+          "http://data.gwsw.nl/1.4/totaal/VoorgespannenBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/asbest_cement": "asbestos_cement",
+          "http://data.gwsw.nl/1.4/totaal/baksteen": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/beton_gewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.4/totaal/betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/betonongewapgeotextiel": "concrete",
+          "http://data.gwsw.nl/1.4/totaal/dubbwandigPE": "pe",
+          "http://data.gwsw.nl/1.4/totaal/gebakkenkleigres": "vitrified_clay",
+          "http://data.gwsw.nl/1.4/totaal/glasvezelversterktkunststof": "grp",
+          "http://data.gwsw.nl/1.4/totaal/hogedrukpolyethyleen": "pe",
+          "http://data.gwsw.nl/1.4/totaal/hpe": "pe",
+          "http://data.gwsw.nl/1.4/totaal/metselwerk": "masonry",
+          "http://data.gwsw.nl/1.4/totaal/poly_propyleen": "pp",
+          "http://data.gwsw.nl/1.4/totaal/polyesterglasv": "grp",
+          "http://data.gwsw.nl/1.4/totaal/polyesterglasve": "grp",
+          "http://data.gwsw.nl/1.4/totaal/polyethyleen": "pe",
+          "http://data.gwsw.nl/1.4/totaal/polyetyleen": "pe",
+          "http://data.gwsw.nl/1.4/totaal/polypropeen": "pp",
+          "http://data.gwsw.nl/1.4/totaal/pp": "pp",
+          "http://data.gwsw.nl/1.4/totaal/pvc_it": "pvc",
+          "http://data.gwsw.nl/1.4/totaal/pvcdrainage": "pvc",
+          "http://data.gwsw.nl/1.5/totaal/Asbestcement": "asbestos_cement",
+          "http://data.gwsw.nl/1.5/totaal/Beton": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/Betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/BetonnenSegmenten": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/Betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/GVK": "grp",
+          "http://data.gwsw.nl/1.5/totaal/GespotenBeton": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/GewapendBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/Gewapendbeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/Gietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.5/totaal/GladStaal": "steel",
+          "http://data.gwsw.nl/1.5/totaal/Gres": "vitrified_clay",
+          "http://data.gwsw.nl/1.5/totaal/GrijsGietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.5/totaal/HDPE": "pe",
+          "http://data.gwsw.nl/1.5/totaal/HPE": "pe",
+          "http://data.gwsw.nl/1.5/totaal/Metselwerk": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/MetselwerkBaksteen": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/MetselwerkBepleisterd": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/MetselwerkOnbepleisterd": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/NodulairGietijzer": "ductile_iron",
+          "http://data.gwsw.nl/1.5/totaal/PE": "pe",
+          "http://data.gwsw.nl/1.5/totaal/PE100": "pe",
+          "http://data.gwsw.nl/1.5/totaal/PP": "pp",
+          "http://data.gwsw.nl/1.5/totaal/PVC": "pvc",
+          "http://data.gwsw.nl/1.5/totaal/PVC-U": "pvc",
+          "http://data.gwsw.nl/1.5/totaal/PitchFibre": "pitch_fibre",
+          "http://data.gwsw.nl/1.5/totaal/Polyethyleen": "pe",
+          "http://data.gwsw.nl/1.5/totaal/Polypropyleen": "pp",
+          "http://data.gwsw.nl/1.5/totaal/Staal": "steel",
+          "http://data.gwsw.nl/1.5/totaal/VoorgespannenBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/asbest_cement": "asbestos_cement",
+          "http://data.gwsw.nl/1.5/totaal/baksteen": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/beton_gewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.5/totaal/betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/betonongewapgeotextiel": "concrete",
+          "http://data.gwsw.nl/1.5/totaal/dubbwandigPE": "pe",
+          "http://data.gwsw.nl/1.5/totaal/gebakkenkleigres": "vitrified_clay",
+          "http://data.gwsw.nl/1.5/totaal/glasvezelversterktkunststof": "grp",
+          "http://data.gwsw.nl/1.5/totaal/hogedrukpolyethyleen": "pe",
+          "http://data.gwsw.nl/1.5/totaal/hpe": "pe",
+          "http://data.gwsw.nl/1.5/totaal/metselwerk": "masonry",
+          "http://data.gwsw.nl/1.5/totaal/poly_propyleen": "pp",
+          "http://data.gwsw.nl/1.5/totaal/polyesterglasv": "grp",
+          "http://data.gwsw.nl/1.5/totaal/polyesterglasve": "grp",
+          "http://data.gwsw.nl/1.5/totaal/polyethyleen": "pe",
+          "http://data.gwsw.nl/1.5/totaal/polyetyleen": "pe",
+          "http://data.gwsw.nl/1.5/totaal/polypropeen": "pp",
+          "http://data.gwsw.nl/1.5/totaal/pp": "pp",
+          "http://data.gwsw.nl/1.5/totaal/pvc_it": "pvc",
+          "http://data.gwsw.nl/1.5/totaal/pvcdrainage": "pvc",
+          "http://data.gwsw.nl/1.6/totaal/Asbestcement": "asbestos_cement",
+          "http://data.gwsw.nl/1.6/totaal/Beton": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/Betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/BetonnenSegmenten": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/Betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/GVK": "grp",
+          "http://data.gwsw.nl/1.6/totaal/GespotenBeton": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/GewapendBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/Gewapendbeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/Gietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.6/totaal/GladStaal": "steel",
+          "http://data.gwsw.nl/1.6/totaal/Gres": "vitrified_clay",
+          "http://data.gwsw.nl/1.6/totaal/GrijsGietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.6/totaal/HDPE": "pe",
+          "http://data.gwsw.nl/1.6/totaal/HPE": "pe",
+          "http://data.gwsw.nl/1.6/totaal/Metselwerk": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/MetselwerkBaksteen": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/MetselwerkBepleisterd": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/MetselwerkOnbepleisterd": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/NodulairGietijzer": "ductile_iron",
+          "http://data.gwsw.nl/1.6/totaal/PE": "pe",
+          "http://data.gwsw.nl/1.6/totaal/PE100": "pe",
+          "http://data.gwsw.nl/1.6/totaal/PP": "pp",
+          "http://data.gwsw.nl/1.6/totaal/PVC": "pvc",
+          "http://data.gwsw.nl/1.6/totaal/PVC-U": "pvc",
+          "http://data.gwsw.nl/1.6/totaal/PitchFibre": "pitch_fibre",
+          "http://data.gwsw.nl/1.6/totaal/Polyethyleen": "pe",
+          "http://data.gwsw.nl/1.6/totaal/Polypropyleen": "pp",
+          "http://data.gwsw.nl/1.6/totaal/Staal": "steel",
+          "http://data.gwsw.nl/1.6/totaal/VoorgespannenBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/asbest_cement": "asbestos_cement",
+          "http://data.gwsw.nl/1.6/totaal/baksteen": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/beton_gewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.6/totaal/betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/betonongewapgeotextiel": "concrete",
+          "http://data.gwsw.nl/1.6/totaal/dubbwandigPE": "pe",
+          "http://data.gwsw.nl/1.6/totaal/gebakkenkleigres": "vitrified_clay",
+          "http://data.gwsw.nl/1.6/totaal/glasvezelversterktkunststof": "grp",
+          "http://data.gwsw.nl/1.6/totaal/hogedrukpolyethyleen": "pe",
+          "http://data.gwsw.nl/1.6/totaal/hpe": "pe",
+          "http://data.gwsw.nl/1.6/totaal/metselwerk": "masonry",
+          "http://data.gwsw.nl/1.6/totaal/poly_propyleen": "pp",
+          "http://data.gwsw.nl/1.6/totaal/polyesterglasv": "grp",
+          "http://data.gwsw.nl/1.6/totaal/polyesterglasve": "grp",
+          "http://data.gwsw.nl/1.6/totaal/polyethyleen": "pe",
+          "http://data.gwsw.nl/1.6/totaal/polyetyleen": "pe",
+          "http://data.gwsw.nl/1.6/totaal/polypropeen": "pp",
+          "http://data.gwsw.nl/1.6/totaal/pp": "pp",
+          "http://data.gwsw.nl/1.6/totaal/pvc_it": "pvc",
+          "http://data.gwsw.nl/1.6/totaal/pvcdrainage": "pvc",
+          "http://data.gwsw.nl/1.7/totaal/Asbestcement": "asbestos_cement",
+          "http://data.gwsw.nl/1.7/totaal/Beton": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/Betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/BetonnenSegmenten": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/Betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/GVK": "grp",
+          "http://data.gwsw.nl/1.7/totaal/GespotenBeton": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/GewapendBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/Gewapendbeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/Gietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.7/totaal/GladStaal": "steel",
+          "http://data.gwsw.nl/1.7/totaal/Gres": "vitrified_clay",
+          "http://data.gwsw.nl/1.7/totaal/GrijsGietijzer": "cast_iron",
+          "http://data.gwsw.nl/1.7/totaal/HDPE": "pe",
+          "http://data.gwsw.nl/1.7/totaal/HPE": "pe",
+          "http://data.gwsw.nl/1.7/totaal/Metselwerk": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/MetselwerkBaksteen": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/MetselwerkBepleisterd": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/MetselwerkOnbepleisterd": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/NodulairGietijzer": "ductile_iron",
+          "http://data.gwsw.nl/1.7/totaal/PE": "pe",
+          "http://data.gwsw.nl/1.7/totaal/PE100": "pe",
+          "http://data.gwsw.nl/1.7/totaal/PP": "pp",
+          "http://data.gwsw.nl/1.7/totaal/PVC": "pvc",
+          "http://data.gwsw.nl/1.7/totaal/PVC-U": "pvc",
+          "http://data.gwsw.nl/1.7/totaal/PitchFibre": "pitch_fibre",
+          "http://data.gwsw.nl/1.7/totaal/Polyethyleen": "pe",
+          "http://data.gwsw.nl/1.7/totaal/Polypropyleen": "pp",
+          "http://data.gwsw.nl/1.7/totaal/Staal": "steel",
+          "http://data.gwsw.nl/1.7/totaal/VoorgespannenBeton": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/asbest_cement": "asbestos_cement",
+          "http://data.gwsw.nl/1.7/totaal/baksteen": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/beton_gewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/betongewapend": "reinforced_concrete",
+          "http://data.gwsw.nl/1.7/totaal/betonongewapend": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/betonongewapgeotextiel": "concrete",
+          "http://data.gwsw.nl/1.7/totaal/dubbwandigPE": "pe",
+          "http://data.gwsw.nl/1.7/totaal/gebakkenkleigres": "vitrified_clay",
+          "http://data.gwsw.nl/1.7/totaal/glasvezelversterktkunststof": "grp",
+          "http://data.gwsw.nl/1.7/totaal/hogedrukpolyethyleen": "pe",
+          "http://data.gwsw.nl/1.7/totaal/hpe": "pe",
+          "http://data.gwsw.nl/1.7/totaal/metselwerk": "masonry",
+          "http://data.gwsw.nl/1.7/totaal/poly_propyleen": "pp",
+          "http://data.gwsw.nl/1.7/totaal/polyesterglasv": "grp",
+          "http://data.gwsw.nl/1.7/totaal/polyesterglasve": "grp",
+          "http://data.gwsw.nl/1.7/totaal/polyethyleen": "pe",
+          "http://data.gwsw.nl/1.7/totaal/polyetyleen": "pe",
+          "http://data.gwsw.nl/1.7/totaal/polypropeen": "pp",
+          "http://data.gwsw.nl/1.7/totaal/pp": "pp",
+          "http://data.gwsw.nl/1.7/totaal/pvc_it": "pvc",
+          "http://data.gwsw.nl/1.7/totaal/pvcdrainage": "pvc"
+        }
+      },
+      "system": {
+        "from": "type",
+        "map": {
+          "http://data.gwsw.nl/1.4/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.4/totaal/GemengdRiool": "combined",
+          "http://data.gwsw.nl/1.4/totaal/Hemelwaterriool": "storm",
+          "http://data.gwsw.nl/1.4/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.4/totaal/Vuilwaterriool": "foul",
+          "http://data.gwsw.nl/1.5/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.5/totaal/GemengdRiool": "combined",
+          "http://data.gwsw.nl/1.5/totaal/Hemelwaterriool": "storm",
+          "http://data.gwsw.nl/1.5/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.5/totaal/Vuilwaterriool": "foul",
+          "http://data.gwsw.nl/1.6/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.6/totaal/GemengdRiool": "combined",
+          "http://data.gwsw.nl/1.6/totaal/Hemelwaterriool": "storm",
+          "http://data.gwsw.nl/1.6/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.6/totaal/Vuilwaterriool": "foul",
+          "http://data.gwsw.nl/1.7/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.7/totaal/GemengdRiool": "combined",
+          "http://data.gwsw.nl/1.7/totaal/Hemelwaterriool": "storm",
+          "http://data.gwsw.nl/1.7/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.7/totaal/Vuilwaterriool": "foul"
+        }
+      }
+    },
+    "quality": {
+      "from": "wijzeInwinningBobBegin",
+      "says": [
+        {
+          "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/e30528cf-9964-4741-b0f3-5814c8b0ade4/formatters/xml",
+          "says": "Beheersystemen van gemeenten"
+        }
+      ]
+    },
+    "relations": {
+      "from": "uriB",
+      "to": "uriE"
+    },
+    "start": "first_vertex",
+    "status": {
+      "field": "type",
+      "map": {
+        "http://data.gwsw.nl/1.4/totaal/GedammerdeLeiding": "disused",
+        "http://data.gwsw.nl/1.4/totaal/LozeLeiding": "disused",
+        "http://data.gwsw.nl/1.4/totaal/Uitlegger": "disused",
+        "http://data.gwsw.nl/1.4/totaal/VolgeschuimdeLeiding": "disused",
+        "http://data.gwsw.nl/1.5/totaal/GedammerdeLeiding": "disused",
+        "http://data.gwsw.nl/1.5/totaal/LozeLeiding": "disused",
+        "http://data.gwsw.nl/1.5/totaal/Uitlegger": "disused",
+        "http://data.gwsw.nl/1.5/totaal/VolgeschuimdeLeiding": "disused",
+        "http://data.gwsw.nl/1.6/totaal/GedammerdeLeiding": "disused",
+        "http://data.gwsw.nl/1.6/totaal/LozeLeiding": "disused",
+        "http://data.gwsw.nl/1.6/totaal/Uitlegger": "disused",
+        "http://data.gwsw.nl/1.6/totaal/VolgeschuimdeLeiding": "disused",
+        "http://data.gwsw.nl/1.7/totaal/GedammerdeLeiding": "disused",
+        "http://data.gwsw.nl/1.7/totaal/LozeLeiding": "disused",
+        "http://data.gwsw.nl/1.7/totaal/Uitlegger": "disused",
+        "http://data.gwsw.nl/1.7/totaal/VolgeschuimdeLeiding": "disused"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Sewer pipes (GWSW), without drains and culverts",
+    "nl": "Rioolleidingen (GWSW), zonder drains en duikers"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 5,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetCapabilities&service=WFS",
+        "says": "https://creativecommons.org/publicdomain/zero/1.0/deed.nl"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/e30528cf-9964-4741-b0f3-5814c8b0ade4/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/70aa2a44-6704-11f0-9fe2-0242ac120002/formatters/xml",
+      "https://www.pdok.nl/introductie/-/article/stedelijk-water-riolering-",
+      "https://data.overheid.nl/dataset/11606-gwsw---beheer-stedelijk-water-systemen",
+      "https://creativecommons.org/publicdomain/zero/1.0/",
+      "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetCapabilities&service=WFS"
+    ]
+  },
+  "url": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0"
+}

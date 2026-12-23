@@ -2,12 +2,13 @@ use super::caps::{pick_geojson_format, WfsCaps, WfsType};
 use super::crs::{normalize, Placement};
 use super::http;
 use super::site::Site;
-use super::vector::{parse_geojson, Feature};
+use super::vector::{more_results, parse_geojson, Feature};
 
 pub struct WfsResult {
     pub features: Vec<Feature>,
     pub data_crs: String,
     pub truncated: bool,
+    pub address: String,
     pub placement: Placement,
 }
 
@@ -47,6 +48,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     let mut features = Vec::new();
     let mut truncated = false;
     let mut start = 0;
+    let mut received = 0;
     while start < limit {
         let want = page.min(limit - start);
         let mut params: Vec<(&str, String)> = vec![
@@ -62,27 +64,22 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         if start > 0 {
             params.push(("STARTINDEX", start.to_string()));
         }
-        progress(format!("Objecten ophalen… ({})", features.len()));
+        progress(crate::lang::tr_format!("Objecten ophalen… ({})", "Fetching objects… ({})", features.len()));
         let body = http::get_text(&http::with_params(&caps.get_feature_url, &params))?;
         let json: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|_| http::service_error(&body).unwrap_or_else(|| "server gaf geen GeoJSON terug".into()))?;
+            .map_err(|_| http::service_error(&body).unwrap_or_else(|| crate::lang::tr("server gaf geen GeoJSON terug", "the server returned no GeoJSON").into()))?;
         let got = parse_geojson(&json);
-        let n = got.len();
+        let n = json["features"].as_array().map_or(0, Vec::len);
         features.extend(got);
-        if n < want {
+        received += n;
+        truncated = n >= want || more_results(&json, received);
+        if !v2 || n == 0 || !truncated {
             break;
         }
-        if !v2 {
-            truncated = n >= page;
-            break;
-        }
-        start += page;
-        if start >= limit {
-            truncated = true;
-        }
+        start = received;
     }
     super::vector::keep_reaching_the_area(&placement, site, &data_crs, &mut features)?;
-    Ok(WfsResult { features, data_crs, truncated, placement })
+    Ok(WfsResult { features, data_crs, truncated, address: caps.get_feature_url.clone(), placement })
 }
 
 #[cfg(test)]

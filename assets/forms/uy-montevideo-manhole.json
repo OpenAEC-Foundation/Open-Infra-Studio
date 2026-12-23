@@ -1,0 +1,1548 @@
+{
+  "attribution": "Intendencia de Montevideo",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-uy-montevideo-manhole",
+    "checked": "2026-12-22T15:11:49.593445931+01:00",
+    "digest": "e6d9d15ceb86efdc",
+    "expect": {
+      "count": [
+        33,
+        33
+      ],
+      "values": [
+        {
+          "equals": 26.33,
+          "id": "140830",
+          "property": "cover_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": "576713.31 6144660.08",
+          "id": "140830",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 26.32,
+          "id": "140821",
+          "property": "cover_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 25.95,
+          "id": "140899",
+          "property": "cover_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 27.92,
+          "id": "140607",
+          "property": "cover_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 27.91,
+          "id": "140627",
+          "property": "cover_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "140891",
+          "property": "cover_level",
+          "tolerance": 0.0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "140766",
+          "property": "cover_level",
+          "tolerance": 0.0
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "157190",
+          "property": "cover_level",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "140830",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "33 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        576500.0,
+        6144500.0,
+        576750.0,
+        6144750.0
+      ],
+      "crs": "EPSG:32721"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -56.4314,
+      -34.9613,
+      -56.0239,
+      -34.7018
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam-africa",
+  "form": 1,
+  "id": "uy-montevideo-manhole",
+  "label": {
+    "en": "Manholes",
+    "nl": "Rioolputten"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "descripcion",
+          "op": "in",
+          "value": [
+            "CAMARA INSPECCION EMPALME 2 COLECTORES",
+            "CAMARA INSPECCION EMPALME 3 COLECTORES",
+            "CAMARA INSPECCION",
+            "CAMARA TERMINAL",
+            "CAMARA INSPECCION EMPALME 4 COLECTORES",
+            "CAMARA TERMINAL DOBLE",
+            "CAMARA ESPECIAL",
+            "CAMARA DE DESCARGA",
+            "CAMARA INSPECCION DOBLE COLECTOR",
+            "CAMARA INSPECCION EMPALME 5 COLECTORES",
+            "CAMARA DE LIMPIA",
+            "POZO DE BAJADA"
+          ]
+        }
+      ],
+      "name": "mapstore-tematicas:ssmm_v_ss_punto"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "elem_red: Identificador del elemento"
+      },
+      "kind": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "cámaras de inspección"
+      },
+      "properties.cover_level": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "Cota de terreno (referida al cero Wharton)"
+      },
+      "properties.cover_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam-africa",
+            "expect": [
+              -6.0,
+              6.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "200 manholes with cota 0 and 200 others drawn at random from the whole city, against the terrain tiles at zoom 14: 7% of the zeros and 95% of the others lie within 6 m of the terrain; the median terrain under the zeros is 36.5 m. The rows are 30 of each.",
+            "rows": [
+              {
+                "id": "153581",
+                "reference": 37.89,
+                "value": 0.0
+              },
+              {
+                "id": "159690",
+                "reference": 27.91,
+                "value": 0.0
+              },
+              {
+                "id": "154272",
+                "reference": 25.18,
+                "value": 0.0
+              },
+              {
+                "id": "158625",
+                "reference": 31.66,
+                "value": 0.0
+              },
+              {
+                "id": "162413",
+                "reference": 19.13,
+                "value": 0.0
+              },
+              {
+                "id": "153622",
+                "reference": 32.7,
+                "value": 0.0
+              },
+              {
+                "id": "153313",
+                "reference": 42.83,
+                "value": 0.0
+              },
+              {
+                "id": "158786",
+                "reference": 53.2,
+                "value": 0.0
+              },
+              {
+                "id": "158134",
+                "reference": 47.11,
+                "value": 0.0
+              },
+              {
+                "id": "145652",
+                "reference": 43.18,
+                "value": 0.0
+              },
+              {
+                "id": "153734",
+                "reference": 32.42,
+                "value": 0.0
+              },
+              {
+                "id": "154952",
+                "reference": 54.04,
+                "value": 0.0
+              },
+              {
+                "id": "154295",
+                "reference": 29.93,
+                "value": 0.0
+              },
+              {
+                "id": "162783",
+                "reference": 22.19,
+                "value": 0.0
+              },
+              {
+                "id": "158881",
+                "reference": 40.25,
+                "value": 0.0
+              },
+              {
+                "id": "158790",
+                "reference": 51.95,
+                "value": 0.0
+              },
+              {
+                "id": "158740",
+                "reference": 52.43,
+                "value": 0.0
+              },
+              {
+                "id": "133822",
+                "reference": 51.0,
+                "value": 0.0
+              },
+              {
+                "id": "150105",
+                "reference": 28.67,
+                "value": 0.0
+              },
+              {
+                "id": "149988",
+                "reference": 55.82,
+                "value": 0.0
+              },
+              {
+                "id": "154098",
+                "reference": 20.05,
+                "value": 0.0
+              },
+              {
+                "id": "161346",
+                "reference": 48.56,
+                "value": 0.0
+              },
+              {
+                "id": "154941",
+                "reference": 23.94,
+                "value": 0.0
+              },
+              {
+                "id": "158805",
+                "reference": 41.88,
+                "value": 0.0
+              },
+              {
+                "id": "162723",
+                "reference": 31.85,
+                "value": 0.0
+              },
+              {
+                "id": "161480",
+                "reference": 11.88,
+                "value": 0.0
+              },
+              {
+                "id": "161399",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "154313",
+                "reference": 52.02,
+                "value": 0.0
+              },
+              {
+                "id": "149116",
+                "reference": 39.5,
+                "value": 0.0
+              },
+              {
+                "id": "150579",
+                "reference": 44.87,
+                "value": 0.0
+              },
+              {
+                "id": "121184",
+                "reference": 7.7,
+                "value": 5.05
+              },
+              {
+                "id": "143618",
+                "reference": 30.25,
+                "value": 31.87
+              },
+              {
+                "id": "160083",
+                "reference": 29.13,
+                "value": 30.52
+              },
+              {
+                "id": "152871",
+                "reference": 30.0,
+                "value": 30.09
+              },
+              {
+                "id": "141065",
+                "reference": 46.9,
+                "value": 50
+              },
+              {
+                "id": "130346",
+                "reference": 40.0,
+                "value": 41.91
+              },
+              {
+                "id": "114699",
+                "reference": 42.0,
+                "value": 37.52
+              },
+              {
+                "id": "135753",
+                "reference": 19.97,
+                "value": 19.16
+              },
+              {
+                "id": "121408",
+                "reference": 34.0,
+                "value": 31.61
+              },
+              {
+                "id": "133380",
+                "reference": 41.53,
+                "value": 42.41
+              },
+              {
+                "id": "156727",
+                "reference": 38.98,
+                "value": 39.36
+              },
+              {
+                "id": "144545",
+                "reference": 34.4,
+                "value": 35.31
+              },
+              {
+                "id": "102180",
+                "reference": 29.82,
+                "value": 31.5
+              },
+              {
+                "id": "127102",
+                "reference": 51.27,
+                "value": 53.97
+              },
+              {
+                "id": "128841",
+                "reference": 20.79,
+                "value": 20.1
+              },
+              {
+                "id": "121632",
+                "reference": 52.29,
+                "value": 50.66
+              },
+              {
+                "id": "155805",
+                "reference": 36.14,
+                "value": 37.51
+              },
+              {
+                "id": "132998",
+                "reference": 32.34,
+                "value": 32.54
+              },
+              {
+                "id": "110264",
+                "reference": 31.19,
+                "value": 26.2
+              },
+              {
+                "id": "148964",
+                "reference": 39.58,
+                "value": 42.05
+              },
+              {
+                "id": "136024",
+                "reference": 42.18,
+                "value": 44.05
+              },
+              {
+                "id": "136953",
+                "reference": 42.52,
+                "value": 46.15
+              },
+              {
+                "id": "116564",
+                "reference": 38.88,
+                "value": 38.24
+              },
+              {
+                "id": "123707",
+                "reference": 53.0,
+                "value": 53.97
+              },
+              {
+                "id": "115727",
+                "reference": 13.48,
+                "value": 14.5
+              },
+              {
+                "id": "116418",
+                "reference": 44.18,
+                "value": 40.74
+              },
+              {
+                "id": "114019",
+                "reference": 22.04,
+                "value": 23.78
+              },
+              {
+                "id": "113740",
+                "reference": 24.44,
+                "value": 26.59
+              },
+              {
+                "id": "130663",
+                "reference": 38.51,
+                "value": 38
+              },
+              {
+                "id": "124094",
+                "reference": 51.21,
+                "value": 52.12
+              }
+            ],
+            "sample": {
+              "area": [
+                558776.0,
+                6133982.0,
+                588507.0,
+                6152057.0
+              ],
+              "crs": "EPSG:32721"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-south",
+            "expect": [
+              -6.0,
+              6.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "150 other manholes with cota 0 and 150 with another value, drawn at random from the whole city, against the terrain tiles at zoom 14: 5% of the zeros and 93% of the others lie within 6 m of the terrain; the median terrain under the zeros is 35.5 m. The rows are the first 30 of each draw.",
+            "rows": [
+              {
+                "id": "157362",
+                "reference": 55.23,
+                "value": 0.0
+              },
+              {
+                "id": "160774",
+                "reference": 32.86,
+                "value": 0.0
+              },
+              {
+                "id": "158532",
+                "reference": 36.07,
+                "value": 0.0
+              },
+              {
+                "id": "136042",
+                "reference": 56.02,
+                "value": 0.0
+              },
+              {
+                "id": "153486",
+                "reference": 35.4,
+                "value": 0.0
+              },
+              {
+                "id": "157751",
+                "reference": 13.99,
+                "value": 0.0
+              },
+              {
+                "id": "124736",
+                "reference": 29.1,
+                "value": 0.0
+              },
+              {
+                "id": "159048",
+                "reference": 24.65,
+                "value": 0.0
+              },
+              {
+                "id": "160782",
+                "reference": 30.75,
+                "value": 0.0
+              },
+              {
+                "id": "150129",
+                "reference": 33.75,
+                "value": 0.0
+              },
+              {
+                "id": "161840",
+                "reference": 34.92,
+                "value": 0.0
+              },
+              {
+                "id": "110652",
+                "reference": 23.72,
+                "value": 0.0
+              },
+              {
+                "id": "142975",
+                "reference": 15.17,
+                "value": 0.0
+              },
+              {
+                "id": "153086",
+                "reference": 25.72,
+                "value": 0.0
+              },
+              {
+                "id": "153320",
+                "reference": 43.0,
+                "value": 0.0
+              },
+              {
+                "id": "159237",
+                "reference": 26.08,
+                "value": 0.0
+              },
+              {
+                "id": "146146",
+                "reference": 44.99,
+                "value": 0.0
+              },
+              {
+                "id": "147418",
+                "reference": 43.3,
+                "value": 0.0
+              },
+              {
+                "id": "158127",
+                "reference": 39.98,
+                "value": 0.0
+              },
+              {
+                "id": "156011",
+                "reference": 36.37,
+                "value": 0.0
+              },
+              {
+                "id": "124240",
+                "reference": 47.17,
+                "value": 0.0
+              },
+              {
+                "id": "147408",
+                "reference": 37.33,
+                "value": 0.0
+              },
+              {
+                "id": "158892",
+                "reference": 38.84,
+                "value": 0.0
+              },
+              {
+                "id": "150069",
+                "reference": 28.15,
+                "value": 0.0
+              },
+              {
+                "id": "150607",
+                "reference": 11.66,
+                "value": 0.0
+              },
+              {
+                "id": "160835",
+                "reference": 37.12,
+                "value": 0.0
+              },
+              {
+                "id": "154993",
+                "reference": 48.54,
+                "value": 0.0
+              },
+              {
+                "id": "159829",
+                "reference": 41.48,
+                "value": 0.0
+              },
+              {
+                "id": "158584",
+                "reference": 37.94,
+                "value": 0.0
+              },
+              {
+                "id": "158971",
+                "reference": 2.0,
+                "value": 0.0
+              },
+              {
+                "id": "147957",
+                "reference": 42.51,
+                "value": 40.64
+              },
+              {
+                "id": "123539",
+                "reference": 34.38,
+                "value": 31.24
+              },
+              {
+                "id": "124236",
+                "reference": 30.99,
+                "value": 28.35
+              },
+              {
+                "id": "135686",
+                "reference": 45.25,
+                "value": 44.81
+              },
+              {
+                "id": "136322",
+                "reference": 44.54,
+                "value": 44.55
+              },
+              {
+                "id": "154750",
+                "reference": 22.07,
+                "value": 23.16
+              },
+              {
+                "id": "148439",
+                "reference": 8.14,
+                "value": 6.79
+              },
+              {
+                "id": "141025",
+                "reference": 27.22,
+                "value": 30.38
+              },
+              {
+                "id": "125251",
+                "reference": 46.0,
+                "value": 44.95
+              },
+              {
+                "id": "123845",
+                "reference": 25.96,
+                "value": 24.32
+              },
+              {
+                "id": "102123",
+                "reference": 13.01,
+                "value": 12.76
+              },
+              {
+                "id": "129470",
+                "reference": 27.36,
+                "value": 27.0
+              },
+              {
+                "id": "131338",
+                "reference": 40.38,
+                "value": 38.51
+              },
+              {
+                "id": "100234",
+                "reference": 23.04,
+                "value": 21.57
+              },
+              {
+                "id": "126294",
+                "reference": 7.19,
+                "value": 8.37
+              },
+              {
+                "id": "104112",
+                "reference": 24.18,
+                "value": 19.24
+              },
+              {
+                "id": "130599",
+                "reference": 36.01,
+                "value": 35.73
+              },
+              {
+                "id": "136175",
+                "reference": 30.02,
+                "value": 30.07
+              },
+              {
+                "id": "161190",
+                "reference": 6.81,
+                "value": 4.29
+              },
+              {
+                "id": "136291",
+                "reference": 30.88,
+                "value": 27.18
+              },
+              {
+                "id": "118547",
+                "reference": 33.83,
+                "value": 35.16
+              },
+              {
+                "id": "145455",
+                "reference": 37.39,
+                "value": 34.96
+              },
+              {
+                "id": "116427",
+                "reference": 22.55,
+                "value": 14.97
+              },
+              {
+                "id": "150943",
+                "reference": 7.0,
+                "value": 7.36
+              },
+              {
+                "id": "149925",
+                "reference": 47.67,
+                "value": 47.99
+              },
+              {
+                "id": "137784",
+                "reference": 43.14,
+                "value": 45.61
+              },
+              {
+                "id": "104364",
+                "reference": 5.67,
+                "value": 4.9
+              },
+              {
+                "id": "103936",
+                "reference": 36.3,
+                "value": 25.38
+              },
+              {
+                "id": "145819",
+                "reference": 28.5,
+                "value": 26.78
+              },
+              {
+                "id": "140549",
+                "reference": 38.66,
+                "value": 39.79
+              }
+            ],
+            "sample": {
+              "area": [
+                563926.0,
+                6135528.0,
+                586852.0,
+                6149307.0
+              ],
+              "crs": "EPSG:32721"
+            }
+          }
+        }
+      },
+      "properties.cover_level.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam-africa",
+            "expect": [
+              -8.0,
+              8.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "60 manholes with cota above 25 m, whole city: terrain (Terrarium tiles, zoom 14) minus the value lies within -8.0 to 8.0 m for 98% of 60 read as metres, 0% as feet, 0% as centimetres; median 0.37 m.",
+            "rows": [
+              {
+                "id": "158256",
+                "reference": 53.39,
+                "value": 52.88
+              },
+              {
+                "id": "149127",
+                "reference": 32.42,
+                "value": 32.76
+              },
+              {
+                "id": "103804",
+                "reference": 32.64,
+                "value": 29.58
+              },
+              {
+                "id": "147286",
+                "reference": 44.07,
+                "value": 42.31
+              },
+              {
+                "id": "145434",
+                "reference": 50.35,
+                "value": 46.99
+              },
+              {
+                "id": "129129",
+                "reference": 45.32,
+                "value": 43.31
+              },
+              {
+                "id": "139439",
+                "reference": 44.87,
+                "value": 44.94
+              },
+              {
+                "id": "155542",
+                "reference": 54.92,
+                "value": 57.31
+              },
+              {
+                "id": "133271",
+                "reference": 70.17,
+                "value": 67.36
+              },
+              {
+                "id": "141903",
+                "reference": 40.29,
+                "value": 40.45
+              },
+              {
+                "id": "132821",
+                "reference": 48.86,
+                "value": 50.21
+              },
+              {
+                "id": "131394",
+                "reference": 53.4,
+                "value": 53.54
+              },
+              {
+                "id": "129917",
+                "reference": 53.15,
+                "value": 51.46
+              },
+              {
+                "id": "130438",
+                "reference": 29.98,
+                "value": 25.91
+              },
+              {
+                "id": "120434",
+                "reference": 49.72,
+                "value": 48.82
+              },
+              {
+                "id": "124552",
+                "reference": 60.02,
+                "value": 58.96
+              },
+              {
+                "id": "142025",
+                "reference": 29.66,
+                "value": 28.21
+              },
+              {
+                "id": "144249",
+                "reference": 32.94,
+                "value": 38.35
+              },
+              {
+                "id": "122802",
+                "reference": 43.95,
+                "value": 43.86
+              },
+              {
+                "id": "103205",
+                "reference": 43.25,
+                "value": 43.9
+              },
+              {
+                "id": "122823",
+                "reference": 61.51,
+                "value": 58.21
+              },
+              {
+                "id": "161955",
+                "reference": 54.97,
+                "value": 53.7
+              },
+              {
+                "id": "132920",
+                "reference": 50.0,
+                "value": 50.22
+              },
+              {
+                "id": "156935",
+                "reference": 29.0,
+                "value": 27.42
+              },
+              {
+                "id": "143503",
+                "reference": 39.81,
+                "value": 38.66
+              },
+              {
+                "id": "112021",
+                "reference": 37.69,
+                "value": 38.66
+              },
+              {
+                "id": "149558",
+                "reference": 45.46,
+                "value": 41.25
+              },
+              {
+                "id": "139221",
+                "reference": 35.79,
+                "value": 35.31
+              },
+              {
+                "id": "160316",
+                "reference": 41.13,
+                "value": 44.43
+              },
+              {
+                "id": "153261",
+                "reference": 51.51,
+                "value": 54
+              },
+              {
+                "id": "100601",
+                "reference": 34.19,
+                "value": 34.8
+              },
+              {
+                "id": "161869",
+                "reference": 55.71,
+                "value": 56.27
+              },
+              {
+                "id": "137744",
+                "reference": 50.98,
+                "value": 48.29
+              },
+              {
+                "id": "103552",
+                "reference": 42.96,
+                "value": 38.26
+              },
+              {
+                "id": "161854",
+                "reference": 25.76,
+                "value": 28.67
+              },
+              {
+                "id": "136883",
+                "reference": 28.72,
+                "value": 26.64
+              },
+              {
+                "id": "139907",
+                "reference": 28.99,
+                "value": 30.42
+              },
+              {
+                "id": "141722",
+                "reference": 47.38,
+                "value": 49.89
+              },
+              {
+                "id": "146595",
+                "reference": 44.09,
+                "value": 45.09
+              },
+              {
+                "id": "124293",
+                "reference": 53.0,
+                "value": 51.7
+              },
+              {
+                "id": "125487",
+                "reference": 45.48,
+                "value": 43.35
+              },
+              {
+                "id": "100803",
+                "reference": 42.53,
+                "value": 40.41
+              },
+              {
+                "id": "140943",
+                "reference": 37.1,
+                "value": 38.12
+              },
+              {
+                "id": "100897",
+                "reference": 34.87,
+                "value": 35.63
+              },
+              {
+                "id": "142684",
+                "reference": 49.52,
+                "value": 52.82
+              },
+              {
+                "id": "107154",
+                "reference": 38.44,
+                "value": 29.73
+              },
+              {
+                "id": "118895",
+                "reference": 45.2,
+                "value": 42.24
+              },
+              {
+                "id": "123440",
+                "reference": 28.43,
+                "value": 26.89
+              },
+              {
+                "id": "113704",
+                "reference": 34.0,
+                "value": 35.53
+              },
+              {
+                "id": "134569",
+                "reference": 47.73,
+                "value": 48.66
+              },
+              {
+                "id": "121733",
+                "reference": 38.0,
+                "value": 38.55
+              },
+              {
+                "id": "118423",
+                "reference": 40.64,
+                "value": 38.15
+              },
+              {
+                "id": "137831",
+                "reference": 29.28,
+                "value": 29.22
+              },
+              {
+                "id": "122554",
+                "reference": 30.74,
+                "value": 30.57
+              },
+              {
+                "id": "117456",
+                "reference": 40.85,
+                "value": 38.99
+              },
+              {
+                "id": "144746",
+                "reference": 42.06,
+                "value": 41.78
+              },
+              {
+                "id": "145675",
+                "reference": 46.28,
+                "value": 45.83
+              },
+              {
+                "id": "129497",
+                "reference": 24.72,
+                "value": 28.48
+              },
+              {
+                "id": "146202",
+                "reference": 39.91,
+                "value": 37.4
+              },
+              {
+                "id": "116779",
+                "reference": 23.13,
+                "value": 25.03
+              }
+            ],
+            "sample": {
+              "area": [
+                567651.7399382,
+                6135322.7122354,
+                583379.7776199,
+                6149933.3503283
+              ],
+              "crs": "EPSG:32721"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-south",
+            "expect": [
+              -8.0,
+              8.0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "60 other manholes with cota above 25 m drawn at random from the whole city: terrain (Terrarium tiles, zoom 14, bilinear) minus the value lies within -8 to 8 m for 100% read as metres, 0% as feet, 0% as centimetres; median 0.39 m. The other 0% does not fit.",
+            "rows": [
+              {
+                "id": "138550",
+                "reference": 53.09,
+                "value": 51.85
+              },
+              {
+                "id": "127419",
+                "reference": 32.23,
+                "value": 31.33
+              },
+              {
+                "id": "146986",
+                "reference": 33.71,
+                "value": 33.83
+              },
+              {
+                "id": "127571",
+                "reference": 30.88,
+                "value": 30.9
+              },
+              {
+                "id": "137580",
+                "reference": 49.84,
+                "value": 47.55
+              },
+              {
+                "id": "143757",
+                "reference": 37.99,
+                "value": 37.67
+              },
+              {
+                "id": "155137",
+                "reference": 41.31,
+                "value": 42.86
+              },
+              {
+                "id": "132877",
+                "reference": 46.88,
+                "value": 41.49
+              },
+              {
+                "id": "122034",
+                "reference": 36.2,
+                "value": 32.72
+              },
+              {
+                "id": "117611",
+                "reference": 32.25,
+                "value": 31.88
+              },
+              {
+                "id": "154718",
+                "reference": 32.36,
+                "value": 32.52
+              },
+              {
+                "id": "143445",
+                "reference": 54.29,
+                "value": 54.23
+              },
+              {
+                "id": "135212",
+                "reference": 52.08,
+                "value": 53.96
+              },
+              {
+                "id": "101349",
+                "reference": 47.83,
+                "value": 47.33
+              },
+              {
+                "id": "136826",
+                "reference": 44.0,
+                "value": 38.98
+              },
+              {
+                "id": "135865",
+                "reference": 41.06,
+                "value": 41.3
+              },
+              {
+                "id": "139071",
+                "reference": 46.87,
+                "value": 47.3
+              },
+              {
+                "id": "135723",
+                "reference": 29.0,
+                "value": 28.59
+              },
+              {
+                "id": "131329",
+                "reference": 43.97,
+                "value": 42.09
+              },
+              {
+                "id": "100533",
+                "reference": 29.76,
+                "value": 27.6
+              },
+              {
+                "id": "144204",
+                "reference": 31.19,
+                "value": 30.66
+              },
+              {
+                "id": "123122",
+                "reference": 36.22,
+                "value": 36.1
+              },
+              {
+                "id": "100376",
+                "reference": 31.48,
+                "value": 33.97
+              },
+              {
+                "id": "130899",
+                "reference": 45.91,
+                "value": 44.41
+              },
+              {
+                "id": "134239",
+                "reference": 31.42,
+                "value": 27.7
+              },
+              {
+                "id": "162831",
+                "reference": 44.82,
+                "value": 41.56
+              },
+              {
+                "id": "139497",
+                "reference": 30.51,
+                "value": 33.49
+              },
+              {
+                "id": "143246",
+                "reference": 60.29,
+                "value": 58.93
+              },
+              {
+                "id": "138972",
+                "reference": 41.3,
+                "value": 40.92
+              },
+              {
+                "id": "114858",
+                "reference": 42.74,
+                "value": 38.93
+              },
+              {
+                "id": "100502",
+                "reference": 33.22,
+                "value": 32.76
+              },
+              {
+                "id": "139278",
+                "reference": 30.97,
+                "value": 34.22
+              },
+              {
+                "id": "141676",
+                "reference": 37.1,
+                "value": 37.87
+              },
+              {
+                "id": "157913",
+                "reference": 40.18,
+                "value": 39.82
+              },
+              {
+                "id": "124253",
+                "reference": 45.82,
+                "value": 45.13
+              },
+              {
+                "id": "146981",
+                "reference": 34.06,
+                "value": 33.13
+              },
+              {
+                "id": "119682",
+                "reference": 44.03,
+                "value": 41.04
+              },
+              {
+                "id": "140394",
+                "reference": 31.96,
+                "value": 30.48
+              },
+              {
+                "id": "133119",
+                "reference": 38.1,
+                "value": 38.96
+              },
+              {
+                "id": "149845",
+                "reference": 47.4,
+                "value": 45.01
+              },
+              {
+                "id": "160601",
+                "reference": 47.18,
+                "value": 48.25
+              },
+              {
+                "id": "138865",
+                "reference": 30.11,
+                "value": 29.0
+              },
+              {
+                "id": "133081",
+                "reference": 28.59,
+                "value": 25.36
+              },
+              {
+                "id": "141159",
+                "reference": 45.43,
+                "value": 41.8
+              },
+              {
+                "id": "124343",
+                "reference": 50.16,
+                "value": 48.19
+              },
+              {
+                "id": "135919",
+                "reference": 31.04,
+                "value": 33.88
+              },
+              {
+                "id": "152859",
+                "reference": 27.12,
+                "value": 27.87
+              },
+              {
+                "id": "147258",
+                "reference": 31.49,
+                "value": 31.64
+              },
+              {
+                "id": "125373",
+                "reference": 48.05,
+                "value": 46.84
+              },
+              {
+                "id": "127727",
+                "reference": 44.36,
+                "value": 44.21
+              },
+              {
+                "id": "120024",
+                "reference": 45.07,
+                "value": 46.5
+              },
+              {
+                "id": "135367",
+                "reference": 49.96,
+                "value": 50.46
+              },
+              {
+                "id": "143126",
+                "reference": 41.57,
+                "value": 42.81
+              },
+              {
+                "id": "160187",
+                "reference": 39.31,
+                "value": 43.56
+              },
+              {
+                "id": "103281",
+                "reference": 40.85,
+                "value": 44.96
+              },
+              {
+                "id": "123093",
+                "reference": 29.47,
+                "value": 29.42
+              },
+              {
+                "id": "145322",
+                "reference": 39.06,
+                "value": 40.78
+              },
+              {
+                "id": "160033",
+                "reference": 41.68,
+                "value": 40.59
+              },
+              {
+                "id": "160287",
+                "reference": 40.98,
+                "value": 39.92
+              },
+              {
+                "id": "100455",
+                "reference": 32.05,
+                "value": 30.33
+              }
+            ],
+            "sample": {
+              "area": [
+                566448.0,
+                6138754.0,
+                583944.0,
+                6149352.0
+              ],
+              "crs": "EPSG:32721"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "contiene los puntos singulares de la red de saneamiento"
+      }
+    },
+    "identifier": [
+      "elem_red"
+    ],
+    "identity": "unknown",
+    "kind": "manhole",
+    "position": null,
+    "properties": {
+      "cover_level": {
+        "from": "cota",
+        "missing": [
+          0
+        ],
+        "range": [
+          -5.0,
+          140.0
+        ],
+        "unit": "m"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+          "says": "referida al cero Wharton"
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Sewer manholes, Montevideo",
+    "es": "Saneamiento (Puntos singulares): cámaras, Montevideo"
+  },
+  "provider": "Intendencia de Montevideo",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "De uso libre según resolución 640/10 del Intendente Municipal de Montevideo de fecha 22/02/2010"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "yes",
+    "evidence": {
+      "copies": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "De uso libre según resolución 640/10 del Intendente Municipal de Montevideo de fecha 22/02/2010"
+      },
+      "public_sample": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+        "says": "De uso libre según resolución 640/10 del Intendente Municipal de Montevideo de fecha 22/02/2010"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
+      "https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f"
+    ]
+  },
+  "url": "https://montevideo.gub.uy/app/geoserver/mapstore-tematicas/wfs?SERVICE=WFS"
+}

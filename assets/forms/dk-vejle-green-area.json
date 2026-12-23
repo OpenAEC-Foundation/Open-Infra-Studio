@@ -1,0 +1,212 @@
+{
+  "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east27",
+    "checked": "2026-12-22T21:27:51.785625166+01:00",
+    "digest": "e460132c055d7eca",
+    "expect": {
+      "values": [
+        {
+          "equals": "grass",
+          "id": "119587",
+          "property": "cover",
+          "tolerance": 0
+        },
+        {
+          "equals": "shrubs",
+          "id": "122008",
+          "property": "cover",
+          "tolerance": 0
+        },
+        {
+          "equals": "shrubs",
+          "id": "122423",
+          "property": "cover",
+          "tolerance": 0
+        },
+        {
+          "equals": "533699.603 6172978.060",
+          "id": "119587",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "24 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        533651,
+        6172816,
+        533831,
+        6172996
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      9.05,
+      55.57,
+      9.8,
+      55.95
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-vejle-green-area",
+  "label": {
+    "nl": "Groenvlakken (Vejle)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ELTTYPE",
+          "op": "in",
+          "value": [
+            "Græsflader",
+            "Rabatgræs forår & efterår",
+            "Rabatgræs oversigt",
+            "Brugsplæne",
+            "Naturgræs forår & efterår",
+            "Naturgræs efterår",
+            "Kort timianslette",
+            "Naturgræs forår",
+            "Timianslette",
+            "Rabatgræs ulige år",
+            "Naturgræs mosaik",
+            "Blomstergræs",
+            "Rabatgræs",
+            "Rabatgræs forår",
+            "Rabatgræs efterår",
+            "Krat",
+            "Bunddækkende buske",
+            "Busket",
+            "Krat - oversigt",
+            "Prydbusket",
+            "Prydbuske",
+            "Staudebede",
+            "Staudeflade",
+            "Rosenbede",
+            "Sommerblomster",
+            "Skov"
+          ]
+        }
+      ],
+      "name": "14"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
+        "says": "Fladedata er elementer som dækker et større areal eks skov, krat, græs"
+      },
+      "properties.cover": {
+        "at": "field ELTTYPE",
+        "says": "ELTTYPE"
+      },
+      "status": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
+        "says": "Fladedata er elementer som dækker et større areal eks skov, krat, græs"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "green_area",
+    "position": null,
+    "properties": {
+      "cover": {
+        "from": "ELTTYPE",
+        "map": {
+          "Blomstergræs": "grass",
+          "Brugsplæne": "grass",
+          "Bunddækkende buske": "shrubs",
+          "Busket": "shrubs",
+          "Græsflader": "grass",
+          "Kort timianslette": "grass",
+          "Krat": "shrubs",
+          "Krat - oversigt": "shrubs",
+          "Naturgræs efterår": "grass",
+          "Naturgræs forår": "grass",
+          "Naturgræs forår & efterår": "grass",
+          "Naturgræs mosaik": "grass",
+          "Prydbuske": "shrubs",
+          "Prydbusket": "shrubs",
+          "Rabatgræs": "grass",
+          "Rabatgræs efterår": "grass",
+          "Rabatgræs forår": "grass",
+          "Rabatgræs forår & efterår": "grass",
+          "Rabatgræs oversigt": "grass",
+          "Rabatgræs ulige år": "grass",
+          "Rosenbede": "flower_bed",
+          "Skov": "woodland",
+          "Sommerblomster": "flower_bed",
+          "Staudebede": "flower_bed",
+          "Staudeflade": "flower_bed",
+          "Timianslette": "grass"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Grønne områder (Vejle)",
+    "en": "Green areas (Vejle)"
+  },
+  "provider": "Vejle Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kortservice.vejle.dk/gis/rest/services/OPENDATA/Vejle/MapServer"
+}

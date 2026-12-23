@@ -1,0 +1,123 @@
+{
+  "attribution": "© Tailte Éireann, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-ie",
+    "checked": "2026-12-22T18:57:12.964404620+01:00",
+    "digest": "a59990fef74852e8",
+    "expect": {
+      "values": [
+        {
+          "equals": "715758.466 722859.343",
+          "id": "465be9f8-8e48-4d35-a66b-2c8a872357b4",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "716637.763 723776.552999999",
+          "id": "0085cef2-c3cb-49ee-94d3-835b230d79d5",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "60 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        715000,
+        722000,
+        717000,
+        724000
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "countries": [
+    "IE"
+  ],
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ie-tailte-stream",
+  "label": {
+    "nl": "Beken smaller dan 2 m (Ierland)"
+  },
+  "layers": [
+    {
+      "name": "8"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GUID",
+        "says": "GUID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Water Single Stream Line is used to represent a stream that is less than 2m wide."
+      },
+      "status": {
+        "at": "layer",
+        "says": "Water Single Stream Line is used to represent a stream that is less than 2m wide."
+      }
+    },
+    "identifier": [
+      "GUID"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Streams narrower than 2 m (Ireland)"
+  },
+  "provider": "Tailte Éireann",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/7f141e643559438182ccccbbf32634cb?f=json",
+        "says": "Tailte Éireann content published as open data is licenced under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/7f141e643559438182ccccbbf32634cb?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Water_Single_Stream/FeatureServer"
+}

@@ -48,8 +48,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tiff = "0.11"
 lerc-rs = "0.8"
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
-shapefile = "0.9"
+shapefile = { version = "0.9", features = ["encoding_rs"] }
 encoding_rs = "0.8"
+oem_cp = "2.1"
 unicode-width = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

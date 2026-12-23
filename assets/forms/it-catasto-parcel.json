@@ -1,0 +1,147 @@
+{
+  "attribution": "Agenzia delle Entrate, cartografia catastale (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west2",
+    "checked": "2026-12-22T11:38:16.447605799+01:00",
+    "digest": "60c806ecabc7e105",
+    "expect": {
+      "values": [
+        {
+          "equals": "10",
+          "id": "IT.AGE.PLA.A944_020000.10",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "A944",
+          "id": "IT.AGE.PLA.A944_020000.103",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "76 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        685800,
+        4929200,
+        686000,
+        4929400
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "coverage": {
+    "box": [
+      6.6,
+      35.4,
+      18.6,
+      47.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "it-catasto-parcel",
+  "layers": [
+    {
+      "name": "CP:CadastralParcel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Cadastral parcel should be considered as a single area of Earth surface (land and/or water), under homogeneous real property rights and unique ownership"
+      },
+      "identifier": {
+        "at": "field INSPIREID_LOCALID",
+        "says": "INSPIREID_LOCALID"
+      },
+      "kind": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      },
+      "properties.district": {
+        "at": "field ADMINISTRATIVEUNIT",
+        "says": "ADMINISTRATIVEUNIT"
+      },
+      "properties.number": {
+        "at": "field LABEL",
+        "says": "LABEL"
+      },
+      "status": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      }
+    },
+    "identifier": [
+      "INSPIREID_LOCALID"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "ADMINISTRATIVEUNIT"
+      },
+      "number": {
+        "from": "LABEL"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "countries": ["IT"],
+  "name": {
+    "en": "Cadastral parcels of Italy",
+    "it": "Particelle catastali"
+  },
+  "provider": "Agenzia delle Entrate",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.agenziaentrate.gov.it/portale/cartografia-catastale-wfs",
+        "says": "https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.agenziaentrate.gov.it/portale/cartografia-catastale-wfs",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php?service=WFS"
+}

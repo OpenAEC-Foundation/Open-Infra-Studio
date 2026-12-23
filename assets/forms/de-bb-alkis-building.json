@@ -1,0 +1,125 @@
+{
+  "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:29:33.997325396+01:00",
+    "digest": "fadfd039251d47c0",
+    "expect": {
+      "values": [
+        {
+          "equals": "368147.342 5806715.566",
+          "id": "DEBBAL010009MIv5BL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "7 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        368000,
+        5806500,
+        368200,
+        5806700
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "coverage": {
+    "box": [
+      11.2,
+      51.3,
+      14.8,
+      53.6
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-bb-alkis-building",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gebnutzbez",
+          "op": "=",
+          "value": "Gebäude"
+        }
+      ],
+      "name": "ave:GebaeudeBauwerk"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "GebaeudeBauwerk: OID des ALKIS-Gebäudes/Bauwerks + Suffix „BL“"
+      },
+      "kind": {
+        "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
+      },
+      "status": {
+        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
+  "name": {
+    "de": "Gebäude (Brandenburg, ALKIS)",
+    "en": "Buildings (Brandenburg, ALKIS)"
+  },
+  "provider": "Landesvermessung und Geobasisinformation Brandenburg (LGB)",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs"
+}

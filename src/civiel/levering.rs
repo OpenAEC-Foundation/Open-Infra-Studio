@@ -10,6 +10,7 @@ use super::heights::{HeightReference, HeightReferences};
 use super::terrein::{area_centroid, clip_half, clip_to_triangle, minus_triangle, surfaces_overlap, terrain_status, Plane, TerrainGroups, Tin, P3};
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::gis::ground_claim::GroundClaim;
 use crate::identity::{self, Identities, Identity, State};
 use crate::lang::tr;
 
@@ -217,6 +218,10 @@ impl Delivery {
         }
     }
 
+    fn claim(&self) -> GroundClaim {
+        GroundClaim::read(&self.source).unwrap_or(GroundClaim::Ground)
+    }
+
     pub(crate) fn superseded(&self) -> bool {
         self.status == 'V' && (self.replaced_by.is_some() || self.replaced_by_id.is_some())
     }
@@ -389,6 +394,11 @@ fn stacked<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     names.into_iter().collect::<Vec<_>>().join(tr(" boven ", " over "))
 }
 
+fn stacked_with_claims<'a>(parts: impl Iterator<Item = (&'a str, GroundClaim)>) -> String {
+    let shown: Vec<String> = parts.map(|(name, claim)| claim.caveat().map_or_else(|| name.to_owned(), |caveat| format!("{name} ({caveat})"))).collect();
+    stacked(shown.iter().map(String::as_str))
+}
+
 pub struct Ground {
     sets: Vec<(char, Vec<Delivery>)>,
     used: BTreeSet<(usize, usize)>,
@@ -442,6 +452,44 @@ impl Ground {
         None
     }
 
+    pub fn lay(&mut self, t: [XY; 3]) -> Option<Vec<[P3; 3]>> {
+        let (lo, hi) = plan_box(&t);
+        let size = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-9);
+        let (eps, min_area) = (size * 1e-9, size * size * 1e-12);
+        let poly = if area_centroid(&t).0 >= 0.0 { t.to_vec() } else { vec![t[0], t[2], t[1]] };
+        let whole = area_centroid(&poly).0;
+        let (mut covered, mut pieces, mut used) = (0.0, Vec::new(), Vec::new());
+        for (s, (_, deliveries)) in self.sets.iter().enumerate() {
+            for (i, d) in deliveries.iter().enumerate() {
+                for u in d.tin.triangles_near(lo, hi) {
+                    let corners = d.tin.corners(u);
+                    let common = clip_to_triangle(&poly, corners.map(|p| [p[0], p[1]]), eps);
+                    if common.len() < 3 {
+                        continue;
+                    }
+                    let (area, centre) = area_centroid(&common);
+                    let above = self.sets[..s].iter().flat_map(|(_, d)| d).chain(&deliveries[..i]).any(|e| e.tin.height(centre).is_some());
+                    if above {
+                        continue;
+                    }
+                    covered += area;
+                    if area <= min_area {
+                        continue;
+                    }
+                    let plane = Plane::of(corners);
+                    pieces.extend((1..common.len() - 1).map(|k| [common[0], common[k], common[k + 1]].map(|p| [p[0], p[1], plane.z(p)])));
+                    used.push((s, i));
+                }
+            }
+        }
+        for (s, i) in used {
+            if self.used.insert((s, i)) {
+                self.references.add(self.sets[s].1[i].tin.reference.clone());
+            }
+        }
+        (covered >= whole * (1.0 - 1e-6) - size * size * 1e-9).then_some(pieces)
+    }
+
     pub fn reset(&mut self) {
         self.used.clear();
         self.references = HeightReferences::default();
@@ -488,6 +536,14 @@ impl Ground {
         self.used().map(Delivery::label).collect()
     }
 
+    pub fn said_caveats(&self) -> String {
+        let doubtful: Vec<&Delivery> = self.used().filter(|d| d.claim() != GroundClaim::Ground).collect();
+        if doubtful.is_empty() {
+            return String::new();
+        }
+        format!(" ({})", doubtful.iter().map(|d| d.claim().after(d.name.clone())).collect::<Vec<_>>().join("; "))
+    }
+
     pub fn name_list(&self) -> Vec<String> {
         self.used().map(|d| d.name.clone()).collect()
     }
@@ -495,10 +551,11 @@ impl Ground {
     pub fn label(&self) -> String {
         let shown = self.shown();
         let triangles: usize = shown.iter().map(|d| d.tin.triangles.len()).sum();
+        let names = stacked_with_claims(shown.iter().map(|d| (d.name.as_str(), d.claim())));
         if shown.len() > 1 && shown.iter().all(|d| d.status == 'B') {
-            t!("bestaand maaiveld: {} (TIN, {} driehoeken)", "existing ground: {} (TIN, {} triangles)", self.names(), triangles)
+            t!("bestaand maaiveld: {} (TIN, {} driehoeken)", "existing ground: {} (TIN, {} triangles)", names, triangles)
         } else {
-            t!("terrein {} (TIN, {} driehoeken)", "terrain {} (TIN, {} triangles)", self.names(), triangles)
+            t!("terrein {} (TIN, {} driehoeken)", "terrain {} (TIN, {} triangles)", names, triangles)
         }
     }
 
@@ -802,6 +859,7 @@ fn meets(t: [XY; 3], footprint: &Tin) -> bool {
 
 struct Part {
     name: String,
+    claim: GroundClaim,
     reference: HeightReference,
     at: usize,
 }
@@ -824,7 +882,7 @@ impl Composite {
             .map(|&f| {
                 let d = from_delivery[f];
                 *part_of.entry(d).or_insert_with(|| {
-                    parts.push(Part { name: top_first[d].name.clone(), reference: top_first[d].tin.reference.clone(), at: d });
+                    parts.push(Part { name: top_first[d].name.clone(), claim: top_first[d].claim(), reference: top_first[d].tin.reference.clone(), at: d });
                     parts.len() - 1
                 })
             })
@@ -897,15 +955,13 @@ impl Composite {
     }
 
     pub fn said(&self) -> String {
-        said(&self.names())
-    }
-}
-
-fn said(names: &[String]) -> String {
-    if names.len() > 1 {
-        t!(" (bestaand maaiveld: {})", " (existing ground: {})", stacked(names.iter().map(String::as_str)))
-    } else {
-        String::new()
+        let used: Vec<&Part> = self.parts.iter().zip(&self.used).filter(|(_, u)| **u).map(|(p, _)| p).collect();
+        match used.as_slice() {
+            [] => String::new(),
+            [only] if only.claim == GroundClaim::Ground => String::new(),
+            [only] => format!(" ({})", only.claim.after(only.name.clone())),
+            several => t!(" (bestaand maaiveld: {})", " (existing ground: {})", stacked_with_claims(several.iter().map(|p| (p.name.as_str(), p.claim)))),
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use ocs_plugin_api::host::codec::entities::{
 use ocs_plugin_api::host::codec::tables::{Layer, LineType, LineTypeElement};
 use ocs_plugin_api::host::codec::objects::{ObjectType, SortEntitiesTable};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, Line, LineWeight, Vector2, Vector3};
-use open_infra::{bestand, bridge, geoexport, gis::site::Site, library::infra::host::data};
+use open_infra::{bestand, bridge, geoexport, gis::site::Site, hoeveelheden, library::infra::host::data};
 
 use crate::import_drawing::Drawing;
 
@@ -99,12 +99,12 @@ fn export(doc: &CadDocument, ext: &str) -> PathBuf {
 
 fn export_in(doc: &CadDocument, ext: &str, s: &Site, unit_factor: f64) -> PathBuf {
     let feats = geoexport::features(doc, s, unit_factor, &geoexport::Options { round_trip: true, ..Default::default() });
-    let styles = geoexport::styles(doc, &feats, unit_factor);
+    let styles = geoexport::styles(doc, &feats, &[], unit_factor);
     let path = temp(&format!("export.{ext}"));
     if ext == "gpkg" {
-        geoexport::geopackage(&feats, s, &path, &styles).unwrap();
+        geoexport::geopackage(&feats, &[], s, &path, &styles).unwrap();
     } else {
-        std::fs::write(&path, geoexport::geojson(&feats, s, &styles).unwrap()).unwrap();
+        geoexport::geojson(&feats, &[], s, &styles, &mut std::fs::File::create(&path).unwrap()).unwrap();
     }
     path
 }
@@ -247,7 +247,7 @@ fn survey_heights(ext: &str) {
     let read = open_infra::geoimport::read(&path, &site().crs).unwrap().unwrap();
     let a = read.features.iter().find(|f| f.props["puntnummer"] == "A").unwrap();
     let xy = path.with_extension("xy.gpkg");
-    geoexport::geopackage(std::slice::from_ref(a), &site(), &xy, &geoexport::Styles::default()).unwrap();
+    geoexport::geopackage(std::slice::from_ref(a), &[], &site(), &xy, &geoexport::Styles::default()).unwrap();
     let db = rusqlite::Connection::open(&xy).unwrap();
     let z: i32 = db.query_row("SELECT z FROM gpkg_geometry_columns WHERE table_name='punten'", [], |r| r.get(0)).unwrap();
     assert_eq!(z, 0, "A alone has no Z");
@@ -857,6 +857,37 @@ fn hatch_style_and_double_pattern_come_back() {
 }
 
 #[test]
+fn mirrored_hatch_edited_elsewhere_keeps_the_direction_of_its_lines() {
+    let mut pattern = HatchPattern::new("OWN");
+    pattern.add_line(HatchPatternLine { angle: 30f64.to_radians(), base_point: Vector2::new(-3.0, 1.0), offset: Vector2::new(-0.25, 0.5), dash_lengths: vec![1.0, -0.5] });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.normal = Vector3::new(0.0, 0.0, -1.0);
+    let mut outline = BoundaryPath::external();
+    outline.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(vec![Vector2::new(0.0, 0.0), Vector2::new(-10.0, 0.0), Vector2::new(-10.0, 10.0), Vector2::new(0.0, 10.0)], true)));
+    hatch.paths = vec![outline];
+    let mut doc = CadDocument::new();
+    doc.add_entity(on(EntityType::Hatch(Box::new(hatch)), EIGEN, &[])).unwrap();
+    let restored = |edited: bool| {
+        let path = export(&doc, "gpkg");
+        if edited {
+            edit_geometry(&path, "vlakken", "arcering", |b| edited_blob(b, |i, p| if i == 2 { [p[0] + 5.0, p[1] + 5.0] } else { p }));
+        }
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, 194_970 + u64::from(edited));
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let EntityType::Hatch(h) = find(&all, |e| matches!(e, EntityType::Hatch(_))) else { unreachable!() };
+        (h.normal.z, h.pattern.lines[0].clone())
+    };
+    for (edited, up, angle, base, offset) in [(false, -1.0, 30.0, [-3.0, 1.0], [-0.25, 0.5]), (true, 1.0, 150.0, [3.0, 1.0], [0.25, 0.5])] {
+        let (normal, line) = restored(edited);
+        assert!(close(normal, up, 1e-12) && close(line.angle.to_degrees(), angle, 1e-9), "{edited} {normal} {line:?}");
+        assert!([(line.base_point.x, base[0]), (line.base_point.y, base[1]), (line.offset.x, offset[0]), (line.offset.y, offset[1])].iter().all(|(a, b)| close(*a, *b, 1e-6)), "{edited} {line:?}");
+        assert!(line.dash_lengths.iter().zip([1.0, -0.5]).all(|(a, b)| close(*a, b, 1e-9)), "{edited} {line:?}");
+    }
+}
+
+#[test]
 fn legacy_geojson_point_with_a_tekst_attribute_comes_back() {
     let mut doc = CadDocument::new();
     doc.add_entity(on(EntityType::Point(Point::at(Vector3::new(3.0, 4.0, 0.0))), EIGEN, &[("tekst", "Duiker gecontroleerd")])).unwrap();
@@ -1199,4 +1230,82 @@ fn arc_reversed_elsewhere_comes_back_as_the_same_arc() {
     let all = drawing.entities.lock().unwrap().clone();
     let EntityType::Arc(r) = find(&all, |e| matches!(e, EntityType::Arc(_))) else { unreachable!() };
     assert!(close(r.radius, 4.0, 1e-6) && close(r.start_angle, 0.25, 1e-6) && close(r.end_angle, 2.0, 1e-6), "{r:?}");
+}
+
+fn listed_and_exported_area(entities: &[EntityType]) -> (f64, f64) {
+    let mut doc = CadDocument::new();
+    for e in entities {
+        doc.add_entity(e.clone()).unwrap();
+    }
+    let ring_area = |r: &Vec<[f64; 3]>| (r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>() / 2.0).abs();
+    let exported = geoexport::features(&doc, &site(), 1.0, &geoexport::Options::default());
+    let exported = exported.iter().filter_map(|f| match &f.geom {
+        geoexport::Geom::Polygon(rings) => Some(ring_area(&rings[0]) - rings[1..].iter().map(ring_area).sum::<f64>()),
+        _ => None,
+    });
+    (hoeveelheden::compute(&doc, 1.0, None).rows.iter().map(|r| r.area).sum(), exported.sum())
+}
+
+#[test]
+fn quantities_and_export_give_a_hole_to_the_same_area() {
+    let square = |from: [f64; 2], side: f64| {
+        let [x, y] = [104885.0 + from[0], 425330.0 + from[1]];
+        serde_json::json!([[x, y], [x + side, y], [x + side, y + side], [x, y + side], [x, y]])
+    };
+    let small_with_hole = serde_json::json!([square([-30.0, -30.0], 60.0), square([-10.0, -10.0], 20.0)]);
+    let large = serde_json::json!([square([-50.0, -50.0], 100.0)]);
+    let features = [small_with_hole, large].map(|rings| serde_json::json!({"type": "Feature", "properties": {"zone": "wonen"}, "geometry": {"type": "Polygon", "coordinates": rings}}));
+    let crs = serde_json::json!({"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::28992"}});
+    let path = temp("zones.geojson");
+    std::fs::write(&path, serde_json::json!({"type": "FeatureCollection", "crs": crs, "features": features}).to_string()).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    import(&path, &drawing, 195_200);
+    let _ = std::fs::remove_file(&path);
+    let all = drawing.entities.lock().unwrap().clone();
+    assert_eq!(all.len(), 3, "{all:#?}");
+    let agree = |entities: &[EntityType], expected: f64| {
+        let (listed, exported) = listed_and_exported_area(entities);
+        assert!(close(listed, expected, 0.01) && close(exported, expected, 0.01), "{listed} in the list, {exported} in the export, {expected} expected");
+    };
+    agree(&all, 3600.0 - 400.0 + 10000.0);
+    let outline_of_small = all.iter().position(|e| listed_and_exported_area(std::slice::from_ref(e)).0.round() == 3600.0).unwrap();
+    let mut left = all;
+    left.remove(outline_of_small);
+    agree(&left, 400.0 + 10000.0);
+}
+
+fn closed_square(corner: [f64; 2], side: f64, layer: &str, data: &[(&str, &str)]) -> EntityType {
+    let [x, y] = [104885.0 + corner[0], 425330.0 + corner[1]];
+    let ring = vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
+    on(open_infra::emit::polylines(&[(ring, true)], layer, 1.0, None).remove(0), layer, data)
+}
+
+#[test]
+fn a_contour_within_a_contour_of_the_same_level_stays_its_own_line() {
+    let contour = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-OG-HOOGTELIJN_MINOR-G", &[("bron", "TIN"), ("hoogte", "1.500"), ("interval", "0.5")]);
+    let mut doc = CadDocument::new();
+    for e in [contour([-50.0, -50.0], 100.0), contour([-30.0, -30.0], 60.0), contour([-10.0, -10.0], 20.0)] {
+        doc.add_entity(e).unwrap();
+    }
+    assert_eq!(hoeveelheden::compute(&doc, 1.0, None).rows.iter().map(|r| r.count).sum::<usize>(), 3);
+    for (tab_id, ext) in [(195_210, "gpkg"), (195_211, "geojson")] {
+        let path = export(&doc, ext);
+        let drawing = Arc::new(Drawing::default());
+        import(&path, &drawing, tab_id);
+        let _ = std::fs::remove_file(&path);
+        let all = drawing.entities.lock().unwrap().clone();
+        let mut areas: Vec<f64> = all.iter().map(|e| hoeveelheden::measure(e).1.round()).collect();
+        areas.sort_by(f64::total_cmp);
+        assert_eq!(areas, [400.0, 3600.0, 10000.0], "{ext}: {all:#?}");
+    }
+}
+
+#[test]
+fn a_bgt_object_of_an_older_drawing_keeps_its_hole_and_a_later_copy_of_it_stays_apart() {
+    let ring = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-VH-GESLOTENVERHARDING_ASFALT-G", &[("bron", "BGT"), ("objecttype", "wegdeel"), ("lokaal_id", "G0505.0123456789abcdef0123456789abcdef")]);
+    let as_drawn = [ring([-50.0, -50.0], 100.0), ring([-10.0, -10.0], 20.0)];
+    let drawn_later = [closed_square([200.0, 200.0], 10.0, "0", &[]), ring([-45.0, -45.0], 90.0)];
+    let agree = |entities: &[EntityType], expected: f64| assert_eq!(listed_and_exported_area(entities), (expected, expected));
+    agree(&as_drawn, 10000.0 - 400.0);
+    agree(&[as_drawn, drawn_later].concat(), 10000.0 - 400.0 + 100.0 + 8100.0);
 }

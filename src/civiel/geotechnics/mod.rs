@@ -58,7 +58,7 @@ pub fn collect_near(ctx: &Ctx, line: &[Metric], kinds: &[Kind], radius: f64, max
     let mut columns = Vec::new();
     let mut bron: Option<super::Hoogtebron> = None;
     for kind in kinds {
-        progress(format!("BRO: {}…", kind.label()));
+        progress(format!("BRO: {}…", kind.told()));
         let found = bro::search(*kind, ll)?;
         skipped.extend(found.warnings);
         let mut near: Vec<(bro::Point, Metric, f64, f64)> = found

@@ -128,16 +128,7 @@ fn language() -> &'static str {
 }
 
 fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mark = if crate::lang::current() == Lang::Nl { '.' } else { ',' };
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(mark);
-        }
-        out.push(c);
-    }
-    out
+    crate::lang::grouped(n as f64, 0)
 }
 
 fn shown(kind: &Kind) -> String {
@@ -186,7 +177,7 @@ pub fn contents(store: &dyn Store, doc: &CadDocument, drawing: Uuid) -> Result<C
         let at = parts(&path);
         let header = store.read(&at, &["HEADER"])?.first().and_then(|(_, e)| originals::read_header(e)).unwrap_or_default();
         let form = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form);
-        let name = form.and_then(|f| f.name.get(language()).or_else(|| f.name.get("en")).cloned()).unwrap_or_else(|| header.form.clone());
+        let name = form.map_or_else(|| header.form.clone(), |f| f.called(language()).to_owned());
         let allowed = match form {
             None => Err(tr("het formulier staat niet in de tekening", "the form is not in the drawing").to_string()),
             Some(_) => Ok(()),

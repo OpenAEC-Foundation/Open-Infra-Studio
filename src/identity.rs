@@ -18,6 +18,7 @@ const VIEW: &str = "oi.view";
 const VIEW_RECORD: &str = "oi.record";
 const AT: &str = "oi.at";
 const OF: &str = "oi.of";
+const FACTS: &str = "oi.facts";
 const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -170,8 +171,21 @@ pub fn copied_from(e: &EntityType) -> Option<Uuid> {
 }
 
 pub fn print(e: &EntityType) -> u64 {
-    let text = view_tie(e).or_else(|| e.common().extended_data.get_record(APP)).map(|r| format!("{:?}", r.values)).unwrap_or_default();
+    hash(&view_tie(e).or_else(|| e.common().extended_data.get_record(APP)).map(|r| format!("{:?}", r.values)).unwrap_or_default())
+}
+
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+pub fn state_facts(e: &mut EntityType, facts: u64) {
+    let Some(mut r) = view_tie(e).cloned() else { return };
+    r.add_value(XDataValue::String(format!("{FACTS}={facts:016x}")));
+    e.common_mut().extended_data.upsert_record(r);
+}
+
+pub fn facts_of(e: &EntityType) -> Option<u64> {
+    u64::from_str_radix(field(view_tie(e)?, FACTS)?, 16).ok()
 }
 
 pub fn mark_copied(e: &mut EntityType, from: Uuid) {
@@ -273,10 +287,14 @@ impl Identities {
             members.sort_by_key(|m| m.0.value());
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
             let mut runs: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
+            let mut parts = std::collections::HashSet::new();
             for m in members {
                 match runs.last_mut() {
-                    Some(run) if !run.iter().any(|c| c.1 == m.1) => run.push(m),
-                    _ => runs.push(vec![m]),
+                    Some(run) if parts.insert(m.1) => run.push(m),
+                    _ => {
+                        parts = std::collections::HashSet::from([m.1]);
+                        runs.push(vec![m]);
+                    }
                 }
             }
             let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
@@ -624,18 +642,25 @@ struct Described {
 
 impl Described {
     fn of(data: &ExtendedDataRecord) -> Described {
+        let object = match data.values.first() {
+            Some(XDataValue::String(s)) => s.split_once('=').map_or("", |(k, _)| k),
+            _ => "",
+        };
         let values: Vec<String> = data
             .values
             .iter()
             .map(|v| match v {
-                XDataValue::String(s) => s.clone(),
+                XDataValue::String(s) => match s.split_once('=') {
+                    Some((k, v)) => format!("{k}={}", crate::lang::stored_name(object, k, v)),
+                    None => s.clone(),
+                },
                 other => format!("{other:?}"),
             })
             .collect();
         let name = values
             .iter()
             .enumerate()
-            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k)))
+            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k) && (object, k) != ("grading", "naar")))
             .map(|(_, v)| v.as_str())
             .collect::<Vec<_>>()
             .join("\u{1f}");

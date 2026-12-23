@@ -1,0 +1,142 @@
+{
+  "attribution": "CESAN; GEOBASES, Governo do Estado do Espírito Santo",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:36:37.376930153+01:00",
+    "digest": "093c7e09e040788e",
+    "expect": {
+      "count": [
+        248,
+        373
+      ],
+      "values": [
+        {
+          "equals": "pvc",
+          "id": "21517",
+          "property": "material",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "pvc",
+          "id": "51069",
+          "property": "material",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "301 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        364000.0,
+        7753000.0,
+        364700.0,
+        7753700.0
+      ],
+      "crs": "EPSG:31984"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -40.52,
+      -20.55,
+      -40.16,
+      -20.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-es-water-main",
+  "label": {
+    "en": "Water mains (Espírito Santo, Brazil)",
+    "nl": "Waterleidingen (Espírito Santo, Brazilië)"
+  },
+  "layers": [
+    {
+      "name": "geonode:asb_cesan_rede_agua_tratada_1712"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field fid",
+        "says": "fid"
+      },
+      "kind": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Representa os segmentos do Sistema de Abastecimento de Água da CESAN que transportam água tratada."
+      },
+      "properties.material": {
+        "at": "field MATERIAL",
+        "says": "PVC"
+      },
+      "status": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Representa os segmentos do Sistema de Abastecimento de Água da CESAN que transportam água tratada."
+      }
+    },
+    "identifier": [
+      "fid"
+    ],
+    "identity": "unknown",
+    "kind": "water_main",
+    "position": null,
+    "properties": {
+      "material": {
+        "from": "MATERIAL",
+        "map": {
+          "AÇO": "steel",
+          "PEAD": "pe",
+          "PVC": "pvc"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Drinking water mains of CESAN, Espírito Santo",
+    "pt": "Rede de água tratada da CESAN, Espírito Santo"
+  },
+  "provider": "CESAN, via GEOBASES (Governo do Estado do Espírito Santo)",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      },
+      "copies": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      },
+      "public_sample": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full"
+    ]
+  },
+  "url": "https://ide.geobases.es.gov.br/geoserver/ows?service=WFS"
+}

@@ -1,0 +1,165 @@
+{
+  "attribution": "GeoSN, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:29:50.670459594+01:00",
+    "digest": "0944efa52581a2d1",
+    "expect": {
+      "values": [
+        {
+          "equals": 706,
+          "id": "DESNALK06B5000itFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 704,
+          "id": "DESNALK06B5000jvFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "140208___00934012100",
+          "id": "DESNALK06B5000itFL",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "41 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        411500,
+        5655500,
+        411700,
+        5655700
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "coverage": {
+    "box": [
+      11.8,
+      50.1,
+      15.1,
+      51.7
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-sn-alkis-parcel",
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+      },
+      "properties.official_area": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "gemarkung"
+      },
+      "number": {
+        "from": "flstkennz"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "name": {
+    "de": "Flurstücke (Sachsen, ALKIS)",
+    "en": "Cadastral parcels (Saxony, ALKIS)"
+  },
+  "provider": "Landesamt für Geobasisinformation Sachsen (GeoSN)",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.landesvermessung.sachsen.de/allgemeine-nutzungsbedingungen-8954.html",
+        "says": "Die Erlaubnis entspricht dem Lizenzmuster der Datenlizenz Deutschland"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.landesvermessung.sachsen.de/allgemeine-nutzungsbedingungen-8954.html",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs"
+}

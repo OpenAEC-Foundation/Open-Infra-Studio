@@ -140,7 +140,7 @@ fn managed_mode_keeps_files_in_the_work_folder() {
         assert!(command_line(cmd, &args(json!({"path": bad})), &mode).is_err(), "{bad}");
     }
     let corridor = table::find("CIV_CORRIDOR").unwrap();
-    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains("op naam"));
+    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains(crate::lang::tr("op naam", "by name")));
     assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &Mode::free()).is_ok());
     let assembly = table::find("CIV_ASSEMBLY").unwrap();
     assert!(command_line(assembly, &args(json!({"name": "weg", "copy_to": "mijn weg"})), &mode).unwrap_err().contains("copy_to"));

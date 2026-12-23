@@ -70,6 +70,7 @@ const fn or(a: Arg, token: &'static str) -> Arg {
 
 static ONE_OF: &[(&str, &[&str], &str)] = &[
     ("GIS_INFRA_PLACE", &["at", "path", "connect"], "without them the command waits for clicks in the drawing"),
+    ("GIS_SOURCE", &["form", "covering", "stop"], "without them the command opens the panel"),
     ("GIS_Q_SERVER", &["id", "year"], "a server, or a Topotijdreis year"),
 ];
 
@@ -220,7 +221,7 @@ impl Ty {
             Ty::Assembly => {
                 let a = check_text(v.as_str().ok_or_else(|| format!("{v}: an assembly name is text"))?)?;
                 if mode.managed() && (a.contains(['/', '\\']) || a.trim().to_lowercase().ends_with(".json")) {
-                    return Err(format!("profieltype '{a}': in beheerde modus alleen op naam (CIV_ASSEMBLIES geeft de namen)"));
+                    return Err(crate::lang::tr_format!("profieltype '{a}': in beheerde modus alleen op naam (CIV_ASSEMBLIES geeft de namen)", "assembly '{a}': by name only in managed mode (CIV_ASSEMBLIES lists the names)"));
                 }
                 one(a)
             }
@@ -283,7 +284,7 @@ impl Arg {
 }
 
 fn offered(cmd: &Cmd) -> bool {
-    !cmd.name.starts_with("GIS_FORM_") || crate::settings::things()
+    !(cmd.name.starts_with("GIS_FORM_") || crate::things::VERBS.contains(&cmd.name)) || crate::settings::things()
 }
 
 pub fn find(name: &str) -> Option<&'static Cmd> {
@@ -384,6 +385,8 @@ const SETTLEMENT_ARGS: &[Arg] = &[
     SOIL_RADIUS,
 ];
 
+const LISTED_KINDS: Arg = k("kinds", "KINDS", Ty::Text, "Only these kinds of things, names from GIS_FORM_KINDS with ; between them; default all");
+
 const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection");
 
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
@@ -410,15 +413,17 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_FIND",
-        doc: "What a web address is: the technique that reads it, its layers, and how many objects each has in the project area. The first step of a new source.",
-        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of the service, a layer or a page that links to it")), k("search", "SEARCH", Ty::Text, "Words that a layer's name or title contains; a service with many layers lists only those, and counts them when few"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
+        doc: "What a web address is: a service with its layers and how many objects each has in the project area, or a data portal or dataset page with its datasets and the addresses this program can read. The first step of a new source.",
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
         doc: "Write a new form for one layer: technique, layer, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
         args: &[
             req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it")),
-            k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it"),
+            k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
+            k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
+            k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
             req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS")),
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
@@ -448,8 +453,88 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_LIST",
-        doc: "The own sources: id, name, subject, coverage, who filled each in and who checked it, open questions, file.",
+        doc: "The own sources and the ones that ship with the program: id, name, subject, coverage, who filled each in and who checked it, open questions, file.",
         args: &[],
+    },
+    Cmd {
+        name: "GIS_SOURCE",
+        doc: "Place a source in the drawing by its form, objects, heights or an image, or list which heights and images cover the project area (covering). The project location must be set. The answer says how many were placed, left out or refused and why.",
+        args: &[
+            f("covering", "COVERING", "true: place nothing, list the heights and images that cover the project area"),
+            f("stop", "STOP", "true: cancel the source that is being placed"),
+            k("form", "FORM", Ty::Text, "Id of a source from GIS_FORM_LIST, or the path of a form file"),
+            k("layer", "LAYER", Ty::Text, "Only these layers of the form, with ; between them; default every layer with a meaning"),
+            k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; without a code in the drawing's coordinate system; default the project area. Images: cuts the image to that part of the project area"),
+            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
+            k("incomplete", "INCOMPLETE", Ty::Bool, "Objects: true places a delivery that is not complete, marked as such"),
+            k("again", "AGAIN", Ty::Bool, "Objects: true places what is already there a second time"),
+            k("datum", "DATUM", Ty::Text, "Objects: vertical datum of the project as EPSG:code"),
+            k("resolution", "RESOLUTION", Ty::Num, "Heights and images: metres per height point or pixel; default fitted to the area"),
+            k("alternative", "ALTERNATIVE", Ty::Text, "Images: name of another layer the form offers, such as another year"),
+            k("fade", "FADE", Ty::Int, "Images: fade in percent, 0 to 90"),
+            REPLACES,
+            ABOVE,
+            BELOW,
+        ],
+    },
+    Cmd {
+        name: "GIS_UPDATE",
+        doc: "Look what changed at the supplier since the objects were placed; with take, bring those changes into the drawing. Look first: take works on the last look.",
+        args: &[
+            k("form", "FORM", Ty::Text, "Only this source"),
+            k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
+            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
+            k("take", "TAKE", Ty::Text, "all, new, changed, gone, shape, kind:<kind> or property:<name>, several with ;"),
+            k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
+            k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
+            k("gone", "GONE", Ty::Choice(&["remove"]), "remove: also remove objects with own work that the supplier no longer has"),
+        ],
+    },
+    Cmd {
+        name: "GIS_THINGS_INSPECT",
+        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities.",
+        args: &[k("detail", "DETAIL", Ty::Choice(&["all", "counts"]), "counts: only how many of each, without the objects")],
+    },
+    Cmd {
+        name: "GIS_THINGS_SECTION",
+        doc: "Draw a section through the placed objects along a cut line, below the map; it follows the objects.",
+        args: &[
+            req(k("line", "LINE", Ty::Points, "The cut line in drawing coordinates")),
+            k("name", "NAME", Ty::Text, "Name of the section"),
+            k("width", "WIDTH", Ty::Num, "Width of the strip looked at (m), default 2"),
+            LISTED_KINDS,
+            k("scale", "SCALE", Ty::Num, "Plot scale 1:scale, default 200"),
+            k("at", "AT", Ty::Point, "Where to draw it; default below the map"),
+            k("datum", "DATUM", Ty::Text, "Vertical datum of the section as EPSG:code"),
+        ],
+    },
+    Cmd {
+        name: "GIS_THINGS_QUANTITIES",
+        doc: "Draw a quantity table of the placed objects; it follows the objects.",
+        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
+    },
+    Cmd {
+        name: "GIS_THINGS_VIEW",
+        doc: "Redraw the sections and quantity tables, or freeze one so that it no longer follows the objects.",
+        args: &[k("view", "VIEW", Ty::Text, "Name of the view; default all"), k("frozen", "FROZEN", Ty::Bool, "true: freeze the named view; false: let it follow again")],
+    },
+    Cmd {
+        name: "GIS_THING",
+        doc: "Show one placed object with its history, or change it: give one of property with value, status, source (back to what the supplier said) or back (to an earlier change).",
+        args: &[
+            k("things", "THINGS", Ty::Text, "Object ids from GIS_THINGS_INSPECT, several with ;; empty: the selection"),
+            k("property", "PROPERTY", Ty::Text, "Property to set"),
+            k("value", "VALUE", Ty::Text, "Its value"),
+            k("status", "STATUS", Ty::Text, "Status to set, from GIS_FORM_KINDS"),
+            k("source", "SOURCE", Ty::Text, "Property to give back to the supplier's value"),
+            k("back", "BACK", Ty::Int, "Number of an earlier change to return to"),
+            k("layer", "LAYER", Ty::Choice(&["design", "correction"]), "design: what will be made; correction: the supplier was wrong. Default design"),
+        ],
+    },
+    Cmd {
+        name: "GIS_CHANGES",
+        doc: "The questions open about changed objects, or the answer to one of them.",
+        args: &[k("question", "QUESTION", Ty::Text, "Question to answer, as the list names it"), k("answer", "ANSWER", Ty::Text, "One of the answers the list gives"), k("things", "THINGS", Ty::Text, "Only for these object ids, several with ;")],
     },
     Cmd { name: "GIS_Q_BGT", doc: "Import the BGT (Dutch large-scale topography) of the project area on NLCS layers.", args: &[] },
     Cmd { name: "GIS_Q_BRK", doc: "Import the BRK cadastral parcels of the project area.", args: &[] },
@@ -510,7 +595,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file"))] },
     Cmd { name: "GIS_NLCS_REPORT", doc: "NLCS 5.0.2 check of the drawing, with a report beside the drawing.", args: &[] },
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
-    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities per NLCS layer (count, length, area) as CSV beside the drawing.", args: &[] },
+    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
     Cmd {
         name: "GIS_BGT_MUTATION",
         doc: "The NLCS design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing. Layers N become plan topography (as_built: built), R built (changed when it carries a BGT lokaal_id), V ends the BGT object; ambiguous objects are listed in the report, not exported.",

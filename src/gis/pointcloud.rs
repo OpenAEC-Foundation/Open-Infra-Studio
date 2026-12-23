@@ -3,6 +3,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::units::Stated;
 use super::{copc, downloads, http};
 use crate::cores;
 
@@ -56,9 +57,9 @@ impl Colouring {
     pub const ALL: [Colouring; 3] = [Colouring::Classification, Colouring::Height, Colouring::Rgb];
     pub fn label(self) -> &'static str {
         match self {
-            Colouring::Classification => "Klasse",
-            Colouring::Height => "Hoogte",
-            Colouring::Rgb => "RGB (luchtfoto)",
+            Colouring::Classification => crate::lang::tr("Klasse", "Class"),
+            Colouring::Height => crate::lang::tr("Hoogte", "Height"),
+            Colouring::Rgb => crate::lang::tr("RGB (luchtfoto)", "RGB (aerial photo)"),
         }
     }
 }
@@ -161,7 +162,7 @@ impl Seek for RangeReader {
             SeekFrom::Current(d) => self.pos as i64 + d,
         };
         if next < 0 {
-            return Err(std::io::Error::other("seek voor het begin"));
+            return Err(std::io::Error::other(crate::lang::tr("sprong voor het begin van het bestand", "seek before the start of the file")));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -207,7 +208,7 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
         let Some(tile) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
@@ -246,7 +247,7 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
     let n = tiles.len();
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
-        progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
+        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", edition.short(), k + 1, n));
         stream_tile(&tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
@@ -277,8 +278,8 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edi
             return false;
         }
         if read.is_multiple_of(250_000) {
-            progress(format!(
-                "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+            progress(crate::lang::tr_format!(
+                "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…", "{} tile {}/{}: {} points, {:.1} MB fetched…",
                 edition.short(),
                 at.0 + 1,
                 at.1,
@@ -485,7 +486,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) ->
         cloud.rgb = Some(rgb);
     }
     if cloud.xyz.is_empty() {
-        return Err(format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", opt.edition.short()));
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }
@@ -536,15 +537,10 @@ pub fn file_crs(path: &Path) -> Option<String> {
     }
 }
 
-fn height_unit_in_metres(header: &las::Header) -> f64 {
-    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
-    if let Some(wkt) = record(2112) {
-        let wkt = String::from_utf8_lossy(wkt);
-        let stated = wkt.split_once("VERT").and_then(|(_, vertical)| vertical.rsplit_once("UNIT[")).and_then(|(_, unit)| unit.split([',', ']']).nth(1)?.trim().parse::<f64>().ok());
-        return stated.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.0);
-    }
-    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
-    super::rasterbestand::height_unit_in_metres(&keys)
+pub fn stated_height_unit(path: &Path) -> Option<Stated> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
+    super::units::known_first(own, || super::files::prj_height_unit(path))
 }
 
 fn las_sample(p: las::Point, height_unit: f64) -> Sample {
@@ -554,13 +550,18 @@ fn las_sample(p: las::Point, height_unit: f64) -> Sample {
 const BLOCK_POINTS: u64 = 50_000;
 const LARGEST_BLOCK: u64 = 1_000_000;
 
+fn unpacked<T>(read: impl FnOnce() -> las::Result<T>) -> Result<T, String> {
+    let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+    read.map_err(|_| crate::lang::tr("onleesbare punten", "unreadable points"))?.map_err(|e| e.to_string())
+}
+
 fn separate_block(reader: &mut las::Reader) -> Option<u64> {
     if !reader.header().point_format().is_compressed {
         return Some(BLOCK_POINTS);
     }
     let chunks = reader.header().laz_vlr().ok().filter(|v| !v.uses_variable_size_chunks())?;
     let block = u64::from(chunks.chunk_size());
-    (1..=LARGEST_BLOCK).contains(&block).then_some(block).filter(|_| reader.seek(0).is_ok())
+    (1..=LARGEST_BLOCK).contains(&block).then_some(block).filter(|_| unpacked(|| reader.seek(0)).is_ok())
 }
 
 fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut dyn FnMut(Sample) -> bool) -> Result<(), String> {
@@ -569,8 +570,10 @@ fn read_blocks(path: &Path, total: u64, block: u64, height_unit: f64, each: &mut
         let mut reader = las::Reader::from_path(path).map_err(|e| e.to_string());
         move |n: usize| -> Result<Vec<Sample>, String> {
             let reader = reader.as_mut().map_err(|e| e.clone())?;
-            reader.seek(n as u64 * block).map_err(|e| e.to_string())?;
-            (0..block).map_while(|_| reader.read_point().transpose()).map(|p| p.map(|p| las_sample(p, height_unit)).map_err(|e| e.to_string())).collect()
+            unpacked(|| {
+                reader.seek(n as u64 * block)?;
+                (0..block).map_while(|_| reader.read_point().transpose()).map(|p| p.map(|p| las_sample(p, height_unit))).collect()
+            })
         }
     };
     cores::in_order(total.div_ceil(block) as usize, cores::count(), worker, |samples: Result<Vec<Sample>, String>| match samples {
@@ -597,13 +600,21 @@ fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> 
     }
 }
 
-pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+fn las_height_unit(header: &las::Header) -> Option<Stated> {
+    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
+    if let Some(wkt) = record(2112) {
+        return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
+    }
+    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
+    super::rasterbestand::stated_height_unit(&keys)
+}
+
+pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
         let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
-        let height_unit = height_unit_in_metres(reader.header());
         let total = reader.header().number_of_points();
         let index = copc_index(path).ok();
         let mut each = |s: Sample| {
@@ -627,8 +638,8 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
         match separate_block(&mut reader) {
             Some(block) => read_blocks(path, total, block, height_unit, &mut each).map_err(damaged)?,
             None => {
-                for point in reader.points() {
-                    if !each(las_sample(point.map_err(|e| damaged(e.to_string()))?, height_unit)) {
+                while let Some(point) = unpacked(|| reader.read_point()).map_err(damaged)? {
+                    if !each(las_sample(point, height_unit)) {
                         break;
                     }
                 }
@@ -643,7 +654,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: p.xyz, class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
+        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -692,7 +703,7 @@ const HEADER: usize = 0x200;
 
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
-        return Err("geen punten".into());
+        return Err(crate::lang::tr("geen punten", "no points").into());
     }
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
@@ -1138,7 +1149,7 @@ mod tests {
 
     fn collect(path: &Path) -> Vec<Sample> {
         let mut v = Vec::new();
-        stream_file(path, None, 0.0, &|_| {}, &mut |s| {
+        stream_file(path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             v.push(*s);
             true
         })
@@ -1171,7 +1182,7 @@ mod tests {
         assert!(is_point_file(&xyz) && is_point_file(&ply) && is_point_file(&txt) && !is_point_file(&csv));
         assert_eq!(collect(&txt).len(), 2);
         let mut n = 0;
-        let pass = stream_file(&ply, None, 0.0, &|_| {}, &mut |_| {
+        let pass = stream_file(&ply, None, 0.0, 1.0, &|_| {}, &mut |_| {
             n += 1;
             n < 2
         })
@@ -1208,7 +1219,7 @@ mod tests {
         assert!(is_copc(&copc));
         let read = |area: Option<[f64; 4]>, spacing: f64| {
             let mut found = Vec::new();
-            stream_file(&copc, area, spacing, &|_| {}, &mut |s| {
+            stream_file(&copc, area, spacing, 1.0, &|_| {}, &mut |s| {
                 found.push(s.xyz);
                 true
             })

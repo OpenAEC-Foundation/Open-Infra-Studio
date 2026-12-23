@@ -1,0 +1,220 @@
+{
+  "attribution": "Ville de Paris, Direction de la Voirie et des Déplacements (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west33",
+    "checked": "2026-12-22T20:32:08.056105048+01:00",
+    "digest": "8e071ea554ee66ca",
+    "expect": {
+      "values": [
+        {
+          "equals": "cast_iron",
+          "id": "0604231/OF0052",
+          "property": "pole_material",
+          "tolerance": 0
+        },
+        {
+          "equals": "steel",
+          "id": "0602223/058449",
+          "property": "pole_material",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "36 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        2.3345,
+        48.8573,
+        2.3365,
+        48.8585
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      2.2,
+      48.8,
+      2.48,
+      48.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-paris-street-light",
+  "label": {
+    "en": "Street lights (Paris)",
+    "nl": "Straatverlichting (Parijs)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "lib_ouvrag",
+          "op": "in",
+          "value": [
+            "Candélabre",
+            "Console",
+            "Applique",
+            "Mât",
+            "Borne",
+            "Lanterne",
+            "Portique",
+            "Projecteur"
+          ]
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "LYNX 1LED350mA-1,2W-Vert-LUM"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "LYNX 1LED350mA-1,2W-Bleu-LUM"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "LYNX 1LED350mA-1,2W-LUM"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "WILA LED PUCK-1,6W"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "PLOT LEC 1843 DIODES 1FACE"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "PLOT LEC 1821 DIODES"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "PLOT LEC 1836 DIODES"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "FEU JALON MAPELEC DIODES"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "BARREAU LEC 5620 DIODES 1METRE"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "LUCERNE 1830A+DS 16LEDS-1W--Bleu-LEC"
+        },
+        {
+          "field": "lampe_libelle",
+          "op": "!=",
+          "value": "LUMIPLOT 12V DIAMETRE 135mm"
+        }
+      ],
+      "name": "eclairage-public"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field foyer",
+        "says": "foyer"
+      },
+      "kind": {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public",
+        "says": "Chaque ligne correspond à une lampe"
+      },
+      "properties.pole_material": {
+        "at": "field support_materiau",
+        "says": "FONTE"
+      },
+      "properties.pole_material.missing": {
+        "at": "field support_materiau",
+        "says": "?"
+      },
+      "status": {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public",
+        "says": "Chaque ligne correspond à une lampe"
+      }
+    },
+    "identifier": [
+      "foyer",
+      "cod_ouvrag"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null,
+    "properties": {
+      "pole_material": {
+        "from": "support_materiau",
+        "map": {
+          "ACIER": "steel",
+          "ALUMINIUM": "aluminium",
+          "BOIS": "timber",
+          "BÉTON ARMÉ": "concrete",
+          "FONTE": "cast_iron"
+        },
+        "missing": [
+          "?"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street lights of Paris",
+    "fr": "Éclairage public de Paris"
+  },
+  "provider": "Ville de Paris",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public",
+        "says": "Open Database License (ODbL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://opendata.paris.fr"
+}

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
-use crate::basisdata::{self, NlcsOptions};
+use crate::basisdata::{self, BgtKey, NlcsOptions};
 use crate::bridge;
 use crate::gis::bgt;
 use crate::gis::site::Site;
@@ -60,7 +60,7 @@ fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
 struct Drawn {
     handles: Vec<Handle>,
     points: Vec<[f64; 2]>,
-    collection: String,
+    texts: Vec<String>,
 }
 
 pub fn bgt_update(site: &Site, opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -79,7 +79,7 @@ fn update_drawing(
     fetch: impl FnOnce(&[&str]) -> Result<Vec<(String, Vec<Feature>)>, String>,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
-    let mut drawn: BTreeMap<String, Drawn> = BTreeMap::new();
+    let mut drawn: BTreeMap<BgtKey, Drawn> = BTreeMap::new();
     let mut entities: HashMap<Handle, EntityType> = HashMap::new();
     for e in doc.entities() {
         let d = object_data(e);
@@ -87,53 +87,65 @@ fn update_drawing(
             continue;
         }
         let Some(id) = d.get("lokaal_id") else { continue };
-        let slot = drawn.entry(id.clone()).or_default();
+        let collection = d.get("objecttype").cloned().unwrap_or_default();
+        let slot = drawn.entry((collection, id.clone())).or_default();
         slot.handles.push(e.common().handle);
         slot.points.extend(entity_points(e));
-        slot.collection = d.get("objecttype").cloned().unwrap_or_default();
+        if let EntityType::Text(text) = e {
+            slot.texts.push(text.value.clone());
+        }
         entities.insert(e.common().handle, e.clone());
     }
     if drawn.is_empty() {
         return Err(tr("geen BGT in de tekening om bij te werken: importeer eerst de BGT", "no BGT in the drawing to update: import the BGT first").into());
     }
-    let collections: Vec<String> = drawn.values().map(|d| d.collection.clone()).filter(|c| !c.is_empty()).collect::<HashSet<_>>().into_iter().collect();
+    let collections: Vec<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect::<HashSet<_>>().into_iter().collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;
     progress(tr("Vergelijken…", "Comparing…").into());
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let area = site.drawing_rect(f);
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<BgtKey> = HashSet::new();
     let mut left_the_area = 0;
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
     let mut replacements = BTreeMap::new();
     let (mut added, mut same) = (0, 0);
     for (collection, features) in &fresh {
+        let mut labels: HashMap<&str, usize> = HashMap::new();
+        for id in features.iter().filter(|_| bgt::is_label(collection)).filter_map(|feat| feat.props.get("lokaal_id")?.as_str()) {
+            *labels.entry(id).or_default() += 1;
+        }
         let mut todo = Vec::new();
         for feat in features {
             let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) else { continue };
+            let key = (collection.clone(), id.to_owned());
             let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
             if lines.is_empty() && points.is_empty() {
-                if drawn.get(id).is_some_and(|d| d.handles.iter().any(|h| reaches(&entities[h], area))) {
+                if drawn.get(&key).is_some_and(|d| d.handles.iter().any(|h| reaches(&entities[h], area))) {
                     left_the_area += 1;
                 } else {
-                    seen.insert(id.to_string());
+                    seen.insert(key);
                 }
                 continue;
             }
-            seen.insert(id.to_string());
-            match drawn.get(id) {
+            seen.insert(key.clone());
+            match drawn.get(&key) {
                 None => {
                     added += 1;
                     todo.push(feat.clone());
                 }
                 Some(d) => {
                     let old_fp = fingerprint(d.points.iter().copied(), f);
-                    let fp = |lines: &[(Vec<[f64; 2]>, bool)]| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
+                    let fp = |lines: &vector::Drawn| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
                     let unchanged = || fp(&lines) == old_fp || fp(&vector::feature_to_drawing_by_ring(site, feat, &*to_site, f, opt.clip).0) == old_fp;
-                    if bgt::is_label(collection) || unchanged() {
+                    let label_erased = || d.texts.len() < labels[id] && bgt::label(collection, feat).is_some_and(|(text, _)| !d.texts.contains(&text));
+                    if bgt::is_label(collection) && label_erased() {
+                        added += 1;
+                        todo.push(feat.clone());
+                    } else if bgt::is_label(collection) || unchanged() {
                         same += 1;
                     } else {
-                        replacements.insert(id, &d.handles);
+                        replacements.insert(key, &d.handles);
                         todo.push(feat.clone());
                     }
                 }
@@ -143,8 +155,8 @@ fn update_drawing(
             redraw.push((collection.clone(), todo));
         }
     }
-    let vanished: Vec<Handle> = drawn.iter().filter(|(id, d)| !seen.contains(*id) && collections.contains(&d.collection)).flat_map(|(_, d)| d.handles.iter().copied()).collect();
-    let n_vanished = drawn.iter().filter(|(id, d)| !seen.contains(*id) && collections.contains(&d.collection)).count();
+    let vanished: Vec<Handle> = drawn.iter().filter(|(key, _)| !seen.contains(*key) && collections.contains(&key.0)).flat_map(|(_, d)| d.handles.iter().copied()).collect();
+    let n_vanished = drawn.keys().filter(|key| !seen.contains(*key) && collections.contains(&key.0)).count();
     let (changed, placed) = bridge::with_import_undo(tr("BGT bijwerken", "Update BGT"), || {
         let mut changed = 0;
         let placed = if redraw.is_empty() {
@@ -152,7 +164,7 @@ fn update_drawing(
         } else {
             basisdata::bgt_place_with(site, &redraw, opt, |layers, confirmed| {
                 let originals: Vec<_> = replacements.iter()
-                    .filter(|(id, _)| confirmed.contains(*id))
+                    .filter(|(key, _)| confirmed.contains(*key))
                     .flat_map(|(_, handles)| {
                         changed += 1;
                         handles.iter().map(|h| (*h, entities[h].common().layer.clone()))
@@ -277,6 +289,64 @@ mod tests {
             .unwrap();
             assert_eq!(drawing.doc.lock().unwrap().get_entity(original).unwrap().common().layer, vanished_layer());
             assert_eq!(drawing.groups.lock().unwrap().clone(), [("BGT".to_string(), vec![vanished_layer().to_string()])]);
+        });
+    }
+
+    #[test]
+    fn a_house_number_outlives_its_redrawn_building_and_returns_when_erased() {
+        crate::settings::with_test_file(|| {
+            let site = Site::default();
+            let opt = NlcsOptions { clip: false, ..NlcsOptions::default() };
+            let (e, n) = (site.origin_e, site.origin_n);
+            let feature = |id: &str, tekst: Option<&str>| {
+                let mut feature = Feature::default();
+                feature.props.insert("lokaal_id".into(), id.into());
+                match tekst {
+                    Some(tekst) => {
+                        feature.props.insert("tekst".into(), tekst.into());
+                        feature.points.push([e + 5.0, n + 5.0]);
+                    }
+                    None => feature.push_area([vec![[e, n], [e + 10.0, n], [e + 10.0, n + 10.0], [e, n + 10.0]]].into_iter()),
+                }
+                feature
+            };
+            let data = || vec![
+                ("pand".to_string(), vec![feature("a", None), feature("b", None)]),
+                ("pand_nummeraanduiding".to_string(), vec![feature("a", Some("12")), feature("a", Some("14")), feature("b", Some("16"))]),
+            ];
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_202, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let numbers = || {
+                let doc = drawing.doc.lock().unwrap();
+                let mut numbers: Vec<String> = doc.model_space_entities().filter_map(|e| match e { EntityType::Text(t) => Some(t.value.clone()), _ => None }).collect();
+                numbers.sort();
+                (numbers, doc.model_space_entities().count())
+            };
+            bridge::with_command_context(target, None, None, || {
+                basisdata::bgt_place(&site, &data(), &opt).unwrap();
+                assert_eq!(numbers().1, 5);
+                {
+                    let mut doc = drawing.doc.lock().unwrap();
+                    let erased: Vec<Handle> = doc.model_space_entities()
+                        .filter(|e| {
+                            let d = object_data(e);
+                            let of = |id: &str| d.get("lokaal_id").is_some_and(|v| v == id);
+                            match e {
+                                EntityType::Text(t) => t.value == "14" || t.value == "16",
+                                _ => of("a"),
+                            }
+                        })
+                        .map(|e| e.common().handle)
+                        .collect();
+                    assert_eq!(erased.len(), 3);
+                    for handle in erased {
+                        doc.remove_entity(handle);
+                    }
+                }
+                let doc = drawing.doc.lock().unwrap().clone();
+                update_drawing(&site, &opt, 1.0, &doc, |_| Ok(data()), &|_| {}).unwrap();
+            });
+            assert_eq!(numbers(), (["12", "14", "16"].map(String::from).to_vec(), 5));
         });
     }
 

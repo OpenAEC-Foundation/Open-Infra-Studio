@@ -1,0 +1,159 @@
+{
+  "attribution": "CM Lisboa (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west30",
+    "checked": "2026-12-22T20:23:43.108060085+01:00",
+    "digest": "f844a0524aec33c2",
+    "expect": {
+      "values": [
+        {
+          "equals": "Tilia platyphyllos",
+          "id": "9861",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Pyrus calleryana var. Chanticleer",
+          "id": "8638",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "338 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -9.15,
+        38.723,
+        -9.145,
+        38.726
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "PT"
+  ],
+  "coverage": {
+    "box": [
+      -9.24,
+      38.69,
+      -9.08,
+      38.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "pt-lisboa-tree",
+  "label": {
+    "en": "Trees (Lisbon)",
+    "nl": "Bomen (Lissabon)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "OCUPACAO",
+          "op": "in",
+          "value": [
+            "Árvore",
+            "Árvore seca"
+          ]
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://dados.gov.pt/api/1/datasets/arvoredo/",
+        "says": "Identificação da localização espacial do arvoredo de Lisboa"
+      },
+      "identifier": {
+        "at": "field COD_SIG_NEW",
+        "says": "COD_SIG_NEW"
+      },
+      "kind": {
+        "at": "page https://dados.gov.pt/api/1/datasets/arvoredo/",
+        "says": "Identificação da localização espacial do arvoredo de Lisboa"
+      },
+      "properties.species": {
+        "at": "field ESPECIE_VA",
+        "says": "ESPECIE_VA"
+      },
+      "properties.species.missing": {
+        "at": "field ESPECIE_VA",
+        "says": "Não identificada"
+      },
+      "status": {
+        "at": "field OCUPACAO",
+        "says": "Árvore"
+      }
+    },
+    "identifier": [
+      "COD_SIG_NEW"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "ESPECIE_VA",
+        "missing": [
+          "Não identificada"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Lisbon",
+    "pt": "Arvoredo de Lisboa"
+  },
+  "provider": "Câmara Municipal de Lisboa",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://dados.gov.pt/api/1/datasets/arvoredo/",
+        "says": "cc-zero"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://dados.gov.pt/api/1/datasets/arvoredo/",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+    ]
+  },
+  "url": "https://services.arcgis.com/1dSrzEWVQn5kHHyK/arcgis/rest/services/Ambiente_DMEVAE/FeatureServer"
+}

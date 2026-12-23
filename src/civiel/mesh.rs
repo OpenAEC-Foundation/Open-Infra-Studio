@@ -382,7 +382,7 @@ mod tests {
     fn the_test_bridge_meshes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/puntenwolk/brug.ply");
         let mut pts = Vec::new();
-        crate::gis::pointcloud::stream_file(&path, None, 0.0, &|_| {}, &mut |s| {
+        crate::gis::pointcloud::stream_file(&path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             pts.push([s.xyz[0] - 105_420.0, s.xyz[1] - 425_272.0, s.xyz[2]]);
             true
         })

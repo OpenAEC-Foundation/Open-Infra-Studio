@@ -1,0 +1,154 @@
+{
+  "attribution": "Intendencia de Montevideo",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T19:57:26.909888871+01:00",
+    "digest": "79e835a2d23d5ead",
+    "expect": {
+      "count": [
+        60,
+        200
+      ],
+      "values": [
+        {
+          "equals": "led",
+          "id": "2500063",
+          "property": "lamp",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 36.0,
+          "id": "2500063",
+          "property": "power",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "574501.197 6137101.616",
+          "id": "2500063",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "93 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        574400.0,
+        6137000.0,
+        574700.0,
+        6137300.0
+      ],
+      "crs": "EPSG:32721"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -56.4314,
+      -34.9613,
+      -56.0239,
+      -34.7018
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam-africa",
+  "form": 1,
+  "id": "uy-montevideo-street-light",
+  "label": {
+    "en": "Street lights",
+    "nl": "Straatverlichting"
+  },
+  "layers": [
+    {
+      "name": "mapstore-tematicas:ssmm_v_utap_luminaria"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "representa las luminarias colocadas en cada puesta de alumbrado público"
+      },
+      "properties.lamp": {
+        "at": "field tipo_lampara",
+        "says": "LED"
+      },
+      "properties.power": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "POT_LAMPAR: potencia en Watts"
+      },
+      "properties.power.unit": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "potencia en Watts"
+      },
+      "status": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "tipo de lámpara de las luminarias instaladas en cada puesta de alumbrado público de Montevideo"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null,
+    "properties": {
+      "lamp": {
+        "from": "tipo_lampara",
+        "map": {
+          "HG": "mercury",
+          "LBC": "fluorescent",
+          "LED": "led",
+          "NA": "sodium"
+        }
+      },
+      "power": {
+        "from": "pot_lampara",
+        "unit": "1"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street lights, Montevideo",
+    "es": "Alumbrado: luminarias, Montevideo"
+  },
+  "provider": "Intendencia de Montevideo",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "De uso libre según resolución 640/10 del Intendente Municipal de Montevideo de fecha 22/02/2010"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "yes",
+    "evidence": {
+      "copies": {
+        "at": "page https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f",
+        "says": "los datos no estarán sujetos a ninguna regulación de derechos de autor"
+      }
+    },
+    "public_sample": "unclear",
+    "read": [
+      "https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+      "https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f"
+    ]
+  },
+  "url": "https://montevideo.gub.uy/app/geoserver/mapstore-tematicas/wfs?SERVICE=WFS"
+}

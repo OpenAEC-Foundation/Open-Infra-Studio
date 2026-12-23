@@ -457,6 +457,14 @@ makes the profile out of date (`CIV_PROFILES_UPDATE CONTROLE`); a survey
 that gives none of them does not, and neither does one of another height
 reference beside it.
 
+The check also names every corridor, junction, roundabout, sewer, mass haul
+diagram, earthwork volume and sheet set that is out of date, with the reason.
+For a sewer it compares the ground at the manholes and above each pipe that
+lies on a terrain in the drawing over its whole length.
+These you draw again with their own command. What an earlier version drew has
+no record of its sources: the check compares it with the design profile where it
+can, and otherwise says that it was not recorded.
+
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
 the same place, all of them in one step: when a layer one of them draws on
 is locked by hand, the update is refused, names the layer and changes

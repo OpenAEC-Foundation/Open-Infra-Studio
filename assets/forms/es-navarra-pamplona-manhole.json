@@ -1,0 +1,2914 @@
+{
+  "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:13:32.767434060+01:00",
+    "digest": "5c66924bffe07e30",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5714",
+          "equals": 419.38,
+          "id": "SPOZ0013896",
+          "layer": "IDENA:REDSAN_Sym_Pozo",
+          "property": "cover_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 1.58,
+          "id": "SPOZ0013896",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5714",
+          "equals": 419.85,
+          "id": "SPOZ0014019",
+          "layer": "IDENA:REDSAN_Sym_Pozo",
+          "property": "cover_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 1.13,
+          "id": "SPOZ0014019",
+          "property": "depth",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "18 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        613100,
+        4741600,
+        613400,
+        4741900
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.93,
+      42.64,
+      -1.36,
+      43.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-pamplona-manhole",
+  "label": {
+    "en": "Manholes with depth",
+    "nl": "Rioolputten met diepte"
+  },
+  "layers": [
+    {
+      "name": "IDENA:REDSAN_Sym_Pozo"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field IDPOZO",
+        "says": "IDPOZO"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDSAN_Sym_Pozo.xml",
+        "says": "Red de saneamiento de la MCP"
+      },
+      "properties.cover_level": {
+        "at": "field ZTERRENO",
+        "says": "ZTERRENO"
+      },
+      "properties.cover_level.datum": {
+        "measured": {
+          "accuracy": 1.0,
+          "first": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wcs?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=IDENA.WCS__ELEVAC_Ras_MDT_2M",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://idena.navarra.es/metadata/spaSITNAELEVAC_Ras_MDT_2M.xml",
+                "says": "altura sobre el nivel del mar o altura ortométrica (Coordenada Z)"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.6,
+              0.6
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "Navarre's own 2 m terrain model of 2024 (height above sea level, metres) minus ZTERRENO, for 60 manholes drawn at random from 1176 in six quarters of Pamplona and around: median -0.02 m, 59 within 0.6 m. Over all 1176: median -0.01 m, 97.4 % within 0.6 m. Some quarters lie about 0.35 m high against the model, others within 0.05 m.",
+            "rows": [
+              {
+                "id": "SPOZ0005859",
+                "reference": 461.44,
+                "value": 461.4157
+              },
+              {
+                "id": "SPOZ0005795",
+                "reference": 461.91,
+                "value": 461.8692
+              },
+              {
+                "id": "SPOZ0005726",
+                "reference": 461.2,
+                "value": 461.0815
+              },
+              {
+                "id": "SPOZ0344105",
+                "reference": 454.47,
+                "value": 454.5
+              },
+              {
+                "id": "SPOZ0040139",
+                "reference": 450.62,
+                "value": 450.99
+              },
+              {
+                "id": "SPOZ0013213",
+                "reference": 428.03,
+                "value": 428.07
+              },
+              {
+                "id": "SPOZ0005853",
+                "reference": 461.51,
+                "value": 461.4841
+              },
+              {
+                "id": "SPOZ0005838",
+                "reference": 461.54,
+                "value": 461.493
+              },
+              {
+                "id": "SPOZ0023824",
+                "reference": 443.17,
+                "value": 443.134
+              },
+              {
+                "id": "SPOZ0013217",
+                "reference": 428.81,
+                "value": 428.84
+              },
+              {
+                "id": "SPOZ0023709",
+                "reference": 440.13,
+                "value": 440.3
+              },
+              {
+                "id": "SPOZ0014019",
+                "reference": 419.44,
+                "value": 419.85
+              },
+              {
+                "id": "SPOZ0342828",
+                "reference": 456.18,
+                "value": 456.1498
+              },
+              {
+                "id": "SPOZ0026113",
+                "reference": 427.85,
+                "value": 428.02
+              },
+              {
+                "id": "SPOZ0046776",
+                "reference": 445.51,
+                "value": 445.383
+              },
+              {
+                "id": "SPOZ0024075",
+                "reference": 437.11,
+                "value": 437.41
+              },
+              {
+                "id": "SPOZ0348525",
+                "reference": 429.93,
+                "value": 429.95
+              },
+              {
+                "id": "SPOZ0040145",
+                "reference": 449.67,
+                "value": 449.98
+              },
+              {
+                "id": "SPOZ0005834",
+                "reference": 462.15,
+                "value": 462.0825
+              },
+              {
+                "id": "SPOZ0040835",
+                "reference": 435.67,
+                "value": 436.07
+              },
+              {
+                "id": "SPOZ0226842",
+                "reference": 423.09,
+                "value": 423.06
+              },
+              {
+                "id": "SPOZ0148838",
+                "reference": 427.48,
+                "value": 427.66
+              },
+              {
+                "id": "SPOZ0024301",
+                "reference": 457.07,
+                "value": 457.189
+              },
+              {
+                "id": "SPOZ0219635",
+                "reference": 422.85,
+                "value": 422.8
+              },
+              {
+                "id": "SPOZ0013079",
+                "reference": 427.33,
+                "value": 427.352
+              },
+              {
+                "id": "SPOZ0040933",
+                "reference": 435.17,
+                "value": 435.15
+              },
+              {
+                "id": "SPOZ0342808",
+                "reference": 454.26,
+                "value": 454.615
+              },
+              {
+                "id": "SPOZ0348321",
+                "reference": 432.35,
+                "value": 432.35
+              },
+              {
+                "id": "SPOZ0344141",
+                "reference": 454.49,
+                "value": 454.49
+              },
+              {
+                "id": "SPOZ0026220",
+                "reference": 444.29,
+                "value": 444.59
+              },
+              {
+                "id": "SPOZ0005807",
+                "reference": 462.27,
+                "value": 462.2204
+              },
+              {
+                "id": "SPOZ0005891",
+                "reference": 461.55,
+                "value": 461.5172
+              },
+              {
+                "id": "SPOZ0014015",
+                "reference": 424.34,
+                "value": 422.61
+              },
+              {
+                "id": "SPOZ0023899",
+                "reference": 441.23,
+                "value": 441.58
+              },
+              {
+                "id": "SPOZ0012776",
+                "reference": 427.5,
+                "value": 427.55
+              },
+              {
+                "id": "SPOZ0040125",
+                "reference": 449.9,
+                "value": 450.23
+              },
+              {
+                "id": "SPOZ0012814",
+                "reference": 426.12,
+                "value": 426.14
+              },
+              {
+                "id": "SPOZ0040110",
+                "reference": 451.5,
+                "value": 451.86
+              },
+              {
+                "id": "SPOZ0024162",
+                "reference": 438.64,
+                "value": 438.81
+              },
+              {
+                "id": "SPOZ0005879",
+                "reference": 461.33,
+                "value": 461.2388
+              },
+              {
+                "id": "SPOZ0344064",
+                "reference": 455.96,
+                "value": 456
+              },
+              {
+                "id": "SPOZ0024112",
+                "reference": 437.45,
+                "value": 437.445
+              },
+              {
+                "id": "SPOZ0023708",
+                "reference": 441.09,
+                "value": 440.78
+              },
+              {
+                "id": "SPOZ0013171",
+                "reference": 427.33,
+                "value": 427.49
+              },
+              {
+                "id": "SPOZ0344106",
+                "reference": 455.24,
+                "value": 455.25
+              },
+              {
+                "id": "SPOZ0012810",
+                "reference": 426.34,
+                "value": 426.31
+              },
+              {
+                "id": "SPOZ0006488",
+                "reference": 440.08,
+                "value": 439.998
+              },
+              {
+                "id": "SPOZ0024241",
+                "reference": 443.8,
+                "value": 444.04
+              },
+              {
+                "id": "SPOZ0026115",
+                "reference": 427.52,
+                "value": 427.7
+              },
+              {
+                "id": "SPOZ0039982",
+                "reference": 438.24,
+                "value": 438.53
+              },
+              {
+                "id": "SPOZ0024264",
+                "reference": 454.85,
+                "value": 454.796
+              },
+              {
+                "id": "SPOZ0023972",
+                "reference": 438.17,
+                "value": 438.21
+              },
+              {
+                "id": "SPOZ0344127",
+                "reference": 446.65,
+                "value": 446.64
+              },
+              {
+                "id": "SPOZ0348523",
+                "reference": 430.55,
+                "value": 430.59
+              },
+              {
+                "id": "SPOZ0005944",
+                "reference": 462.35,
+                "value": 462.3054
+              },
+              {
+                "id": "SPOZ0023903",
+                "reference": 448.99,
+                "value": 448.913
+              },
+              {
+                "id": "SPOZ0026150",
+                "reference": 426.89,
+                "value": 427.14
+              },
+              {
+                "id": "SPOZ0012783",
+                "reference": 427.61,
+                "value": 427.62
+              },
+              {
+                "id": "SPOZ0344155",
+                "reference": 455.08,
+                "value": 455.12
+              },
+              {
+                "id": "SPOZ0012737",
+                "reference": 426.59,
+                "value": 426.59
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wcs?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=IDENA.WCS__ELEVAC_Ras_MDT_2M",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://idena.navarra.es/metadata/spaSITNAELEVAC_Ras_MDT_2M.xml",
+                "says": "altura sobre el nivel del mar o altura ortométrica (Coordenada Z)"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.6,
+              0.6
+            ],
+            "objects": 110,
+            "on": "2026-12-22",
+            "result": "Navarre's 2 m terrain model minus ZTERRENO, for 110 manholes drawn at random from the 8608 with a level outside the area of the first measurement (villages and suburbs), none left out: median +0.02 m, 95 within 0.6 m, 107 within 1 m, one 17.94 m off. A second draw of 44 squares of 500 m with 596 manholes: median -0.01 m, 90.6 % within 0.6 m, 96 % within 1 m. Outside the city 0.6 m holds for about nine in ten, less than the 97.4 % of the first. Whole villages lie 0.3 to 0.6 m high against the model. An ellipsoidal height would be some 50 m off; an older sea level network a few decimetres off cannot be told apart. 33005 of 48716 manholes have no level (0).",
+            "rows": [
+              {
+                "id": "SPOZ0035458",
+                "reference": 390.83,
+                "value": 390.8302
+              },
+              {
+                "id": "SPOZ0009674",
+                "reference": 433.08,
+                "value": 433.346
+              },
+              {
+                "id": "SPOZ0024372",
+                "reference": 457.14,
+                "value": 457.099
+              },
+              {
+                "id": "SPOZ0345990",
+                "reference": 523.36,
+                "value": 523.97
+              },
+              {
+                "id": "SPOZ0036783",
+                "reference": 456.25,
+                "value": 456.192
+              },
+              {
+                "id": "SPOZ0024505",
+                "reference": 451.09,
+                "value": 451.059
+              },
+              {
+                "id": "SPOZ0036059",
+                "reference": 481.3,
+                "value": 481.1566
+              },
+              {
+                "id": "SPOZ0024908",
+                "reference": 458.66,
+                "value": 458.606
+              },
+              {
+                "id": "SPOZ0025281",
+                "reference": 464.03,
+                "value": 463.898
+              },
+              {
+                "id": "SPOZ0033122",
+                "reference": 446.04,
+                "value": 446.25
+              },
+              {
+                "id": "SPOZ0005439",
+                "reference": 455.95,
+                "value": 455.164
+              },
+              {
+                "id": "SPOZ0347852",
+                "reference": 547.55,
+                "value": 547.57
+              },
+              {
+                "id": "SPOZ0188035",
+                "reference": 474.47,
+                "value": 473.79
+              },
+              {
+                "id": "SPOZ0045427",
+                "reference": 478.63,
+                "value": 478.5508
+              },
+              {
+                "id": "SPOZ0008145",
+                "reference": 475.53,
+                "value": 475.539
+              },
+              {
+                "id": "SPOZ0035872",
+                "reference": 455.29,
+                "value": 455.902
+              },
+              {
+                "id": "SPOZ0030512",
+                "reference": 477.7,
+                "value": 477.636
+              },
+              {
+                "id": "SPOZ0035423",
+                "reference": 398.88,
+                "value": 398.7203
+              },
+              {
+                "id": "SPOZ0103406",
+                "reference": 442.78,
+                "value": 460.72
+              },
+              {
+                "id": "SPOZ0363347",
+                "reference": 414.93,
+                "value": 415.277
+              },
+              {
+                "id": "SPOZ0032188",
+                "reference": 505.22,
+                "value": 505.162
+              },
+              {
+                "id": "SPOZ0036466",
+                "reference": 472.77,
+                "value": 472.6421
+              },
+              {
+                "id": "SPOZ0044455",
+                "reference": 442.72,
+                "value": 442.95
+              },
+              {
+                "id": "SPOZ0035815",
+                "reference": 408.8,
+                "value": 409.31
+              },
+              {
+                "id": "SPOZ0008086",
+                "reference": 470.1,
+                "value": 470.076
+              },
+              {
+                "id": "SPOZ0030088",
+                "reference": 466.54,
+                "value": 466.986
+              },
+              {
+                "id": "SPOZ0045352",
+                "reference": 478.33,
+                "value": 478.2715
+              },
+              {
+                "id": "SPOZ0024601",
+                "reference": 441.79,
+                "value": 441.737
+              },
+              {
+                "id": "SPOZ0345771",
+                "reference": 495.7,
+                "value": 495.674
+              },
+              {
+                "id": "SPOZ0037217",
+                "reference": 488.77,
+                "value": 489.26
+              },
+              {
+                "id": "SPOZ0045016",
+                "reference": 474.74,
+                "value": 475.33
+              },
+              {
+                "id": "SPOZ0007937",
+                "reference": 451.29,
+                "value": 451.63
+              },
+              {
+                "id": "SPOZ0044526",
+                "reference": 490.03,
+                "value": 489.905
+              },
+              {
+                "id": "SPOZ0035853",
+                "reference": 452.99,
+                "value": 453.684
+              },
+              {
+                "id": "SPOZ0024462",
+                "reference": 445.83,
+                "value": 445.814
+              },
+              {
+                "id": "SPOZ0034465",
+                "reference": 427.44,
+                "value": 427.416
+              },
+              {
+                "id": "SPOZ0031062",
+                "reference": 505.97,
+                "value": 506.129
+              },
+              {
+                "id": "SPOZ0045180",
+                "reference": 477.09,
+                "value": 477.0149
+              },
+              {
+                "id": "SPOZ0033552",
+                "reference": 395.9,
+                "value": 395.7953
+              },
+              {
+                "id": "SPOZ0036499",
+                "reference": 456.36,
+                "value": 456.2729
+              },
+              {
+                "id": "SPOZ0033196",
+                "reference": 443.54,
+                "value": 443.74
+              },
+              {
+                "id": "SPOZ0013568",
+                "reference": 433.63,
+                "value": 434.19
+              },
+              {
+                "id": "SPOZ0007117",
+                "reference": 440.14,
+                "value": 440.127
+              },
+              {
+                "id": "SPOZ0028484",
+                "reference": 499.74,
+                "value": 500.213
+              },
+              {
+                "id": "SPOZ0033364",
+                "reference": 444.38,
+                "value": 444.26
+              },
+              {
+                "id": "SPOZ0032446",
+                "reference": 471.61,
+                "value": 471.425
+              },
+              {
+                "id": "SPOZ0008875",
+                "reference": 475.22,
+                "value": 475.408
+              },
+              {
+                "id": "SPOZ0037085",
+                "reference": 454.83,
+                "value": 454.8062
+              },
+              {
+                "id": "SPOZ0036788",
+                "reference": 460.51,
+                "value": 460.615
+              },
+              {
+                "id": "SPOZ0347790",
+                "reference": 506.84,
+                "value": 506.781
+              },
+              {
+                "id": "SPOZ0036877",
+                "reference": 450.56,
+                "value": 449.822
+              },
+              {
+                "id": "SPOZ0348364",
+                "reference": 437.81,
+                "value": 437.819
+              },
+              {
+                "id": "SPOZ0346056",
+                "reference": 552.91,
+                "value": 552.79
+              },
+              {
+                "id": "SPOZ0032763",
+                "reference": 445.64,
+                "value": 444.86
+              },
+              {
+                "id": "SPOZ0033314",
+                "reference": 443.23,
+                "value": 443.41
+              },
+              {
+                "id": "SPOZ0035324",
+                "reference": 393.2,
+                "value": 392.0477
+              },
+              {
+                "id": "SPOZ0070804",
+                "reference": 489.04,
+                "value": 488.86
+              },
+              {
+                "id": "SPOZ0016306",
+                "reference": 517.93,
+                "value": 517.9
+              },
+              {
+                "id": "SPOZ0363377",
+                "reference": 409.71,
+                "value": 410.454
+              },
+              {
+                "id": "SPOZ0275645",
+                "reference": 385.89,
+                "value": 385.275
+              },
+              {
+                "id": "SPOZ0036886",
+                "reference": 455.59,
+                "value": 455.6196
+              },
+              {
+                "id": "SPOZ0007510",
+                "reference": 427.51,
+                "value": 427.53
+              },
+              {
+                "id": "SPOZ0030440",
+                "reference": 487.79,
+                "value": 487.806
+              },
+              {
+                "id": "SPOZ0025038",
+                "reference": 449.69,
+                "value": 449.653
+              },
+              {
+                "id": "SPOZ0347870",
+                "reference": 546.77,
+                "value": 546.68
+              },
+              {
+                "id": "SPOZ0348842",
+                "reference": 476.86,
+                "value": 477.121
+              },
+              {
+                "id": "SPOZ0024377",
+                "reference": 456.37,
+                "value": 456.326
+              },
+              {
+                "id": "SPOZ0001513",
+                "reference": 411.29,
+                "value": 411.0
+              },
+              {
+                "id": "SPOZ0033629",
+                "reference": 395.13,
+                "value": 395.83
+              },
+              {
+                "id": "SPOZ0044022",
+                "reference": 560.6,
+                "value": 560.84
+              },
+              {
+                "id": "SPOZ0036858",
+                "reference": 449.99,
+                "value": 447.832
+              },
+              {
+                "id": "SPOZ0032888",
+                "reference": 440.6,
+                "value": 440.92
+              },
+              {
+                "id": "SPOZ0009031",
+                "reference": 529.52,
+                "value": 529.45
+              },
+              {
+                "id": "SPOZ0032019",
+                "reference": 478.3,
+                "value": 478.54
+              },
+              {
+                "id": "SPOZ0348370",
+                "reference": 430.65,
+                "value": 431.1
+              },
+              {
+                "id": "SPOZ0008396",
+                "reference": 482.7,
+                "value": 482.727
+              },
+              {
+                "id": "SPOZ0344755",
+                "reference": 472.57,
+                "value": 472.745
+              },
+              {
+                "id": "SPOZ0027237",
+                "reference": 572.04,
+                "value": 571.89
+              },
+              {
+                "id": "SPOZ0025175",
+                "reference": 452.31,
+                "value": 452.209
+              },
+              {
+                "id": "SPOZ0349326",
+                "reference": 579.06,
+                "value": 578.834
+              },
+              {
+                "id": "SPOZ0244837",
+                "reference": 468.95,
+                "value": 468.679
+              },
+              {
+                "id": "SPOZ0044023",
+                "reference": 561.59,
+                "value": 561.74
+              },
+              {
+                "id": "SPOZ0045360",
+                "reference": 476.66,
+                "value": 476.5385
+              },
+              {
+                "id": "SPOZ0007177",
+                "reference": 455.89,
+                "value": 455.814
+              },
+              {
+                "id": "SPOZ0007123",
+                "reference": 439.71,
+                "value": 439.615
+              },
+              {
+                "id": "SPOZ0348354",
+                "reference": 453.55,
+                "value": 453.574
+              },
+              {
+                "id": "SPOZ0349144",
+                "reference": 471.31,
+                "value": 471.31
+              },
+              {
+                "id": "SPOZ0036290",
+                "reference": 451.04,
+                "value": 450.8891
+              },
+              {
+                "id": "SPOZ0030103",
+                "reference": 464.88,
+                "value": 465.567
+              },
+              {
+                "id": "SPOZ0347133",
+                "reference": 488.08,
+                "value": 488.354
+              },
+              {
+                "id": "SPOZ0044537",
+                "reference": 450.9,
+                "value": 451.21
+              },
+              {
+                "id": "SPOZ0032119",
+                "reference": 486.01,
+                "value": 486.34
+              },
+              {
+                "id": "SPOZ0029904",
+                "reference": 535.58,
+                "value": 535.6
+              },
+              {
+                "id": "SPOZ0030969",
+                "reference": 513.99,
+                "value": 514.204
+              },
+              {
+                "id": "SPOZ0037108",
+                "reference": 455.47,
+                "value": 455.4856
+              },
+              {
+                "id": "SPOZ0348784",
+                "reference": 442.47,
+                "value": 442.4139
+              },
+              {
+                "id": "SPOZ0029987",
+                "reference": 459.81,
+                "value": 460.03
+              },
+              {
+                "id": "SPOZ0029892",
+                "reference": 531.88,
+                "value": 531.858
+              },
+              {
+                "id": "SPOZ0008172",
+                "reference": 459.92,
+                "value": 459.2
+              },
+              {
+                "id": "SPOZ0036008",
+                "reference": 471.34,
+                "value": 471.2365
+              },
+              {
+                "id": "SPOZ0035027",
+                "reference": 424.39,
+                "value": 424.614
+              },
+              {
+                "id": "SPOZ0030501",
+                "reference": 487.46,
+                "value": 487.372
+              },
+              {
+                "id": "SPOZ0009023",
+                "reference": 528.91,
+                "value": 528.87
+              },
+              {
+                "id": "SPOZ0040801",
+                "reference": 478.88,
+                "value": 479.03
+              },
+              {
+                "id": "SPOZ0007736",
+                "reference": 463.91,
+                "value": 464.083
+              },
+              {
+                "id": "SPOZ0027388",
+                "reference": 467.27,
+                "value": 467.692
+              },
+              {
+                "id": "SPOZ0344246",
+                "reference": 470.26,
+                "value": 469.96
+              },
+              {
+                "id": "SPOZ0016313",
+                "reference": 510.44,
+                "value": 510.33
+              },
+              {
+                "id": "SPOZ0036437",
+                "reference": 455.16,
+                "value": 455.0176
+              },
+              {
+                "id": "SPOZ0001532",
+                "reference": 456.31,
+                "value": 456.56
+              }
+            ],
+            "sample": {
+              "area": [
+                596095,
+                4724605,
+                624033,
+                4754537
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.cover_level.unit": {
+        "measured": {
+          "accuracy": 1.0,
+          "first": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wcs?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=IDENA.WCS__ELEVAC_Ras_MDT_2M",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://idena.navarra.es/metadata/spaSITNAELEVAC_Ras_MDT_2M.xml",
+                "says": "altura sobre el nivel del mar o altura ortométrica (Coordenada Z)"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.6,
+              0.6
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "Navarre's own 2 m terrain model of 2024 (height above sea level, metres) minus ZTERRENO, for 60 manholes drawn at random from 1176 in six quarters of Pamplona and around: median -0.02 m, 59 within 0.6 m. Over all 1176: median -0.01 m, 97.4 % within 0.6 m. Some quarters lie about 0.35 m high against the model, others within 0.05 m.",
+            "rows": [
+              {
+                "id": "SPOZ0005859",
+                "reference": 461.44,
+                "value": 461.4157
+              },
+              {
+                "id": "SPOZ0005795",
+                "reference": 461.91,
+                "value": 461.8692
+              },
+              {
+                "id": "SPOZ0005726",
+                "reference": 461.2,
+                "value": 461.0815
+              },
+              {
+                "id": "SPOZ0344105",
+                "reference": 454.47,
+                "value": 454.5
+              },
+              {
+                "id": "SPOZ0040139",
+                "reference": 450.62,
+                "value": 450.99
+              },
+              {
+                "id": "SPOZ0013213",
+                "reference": 428.03,
+                "value": 428.07
+              },
+              {
+                "id": "SPOZ0005853",
+                "reference": 461.51,
+                "value": 461.4841
+              },
+              {
+                "id": "SPOZ0005838",
+                "reference": 461.54,
+                "value": 461.493
+              },
+              {
+                "id": "SPOZ0023824",
+                "reference": 443.17,
+                "value": 443.134
+              },
+              {
+                "id": "SPOZ0013217",
+                "reference": 428.81,
+                "value": 428.84
+              },
+              {
+                "id": "SPOZ0023709",
+                "reference": 440.13,
+                "value": 440.3
+              },
+              {
+                "id": "SPOZ0014019",
+                "reference": 419.44,
+                "value": 419.85
+              },
+              {
+                "id": "SPOZ0342828",
+                "reference": 456.18,
+                "value": 456.1498
+              },
+              {
+                "id": "SPOZ0026113",
+                "reference": 427.85,
+                "value": 428.02
+              },
+              {
+                "id": "SPOZ0046776",
+                "reference": 445.51,
+                "value": 445.383
+              },
+              {
+                "id": "SPOZ0024075",
+                "reference": 437.11,
+                "value": 437.41
+              },
+              {
+                "id": "SPOZ0348525",
+                "reference": 429.93,
+                "value": 429.95
+              },
+              {
+                "id": "SPOZ0040145",
+                "reference": 449.67,
+                "value": 449.98
+              },
+              {
+                "id": "SPOZ0005834",
+                "reference": 462.15,
+                "value": 462.0825
+              },
+              {
+                "id": "SPOZ0040835",
+                "reference": 435.67,
+                "value": 436.07
+              },
+              {
+                "id": "SPOZ0226842",
+                "reference": 423.09,
+                "value": 423.06
+              },
+              {
+                "id": "SPOZ0148838",
+                "reference": 427.48,
+                "value": 427.66
+              },
+              {
+                "id": "SPOZ0024301",
+                "reference": 457.07,
+                "value": 457.189
+              },
+              {
+                "id": "SPOZ0219635",
+                "reference": 422.85,
+                "value": 422.8
+              },
+              {
+                "id": "SPOZ0013079",
+                "reference": 427.33,
+                "value": 427.352
+              },
+              {
+                "id": "SPOZ0040933",
+                "reference": 435.17,
+                "value": 435.15
+              },
+              {
+                "id": "SPOZ0342808",
+                "reference": 454.26,
+                "value": 454.615
+              },
+              {
+                "id": "SPOZ0348321",
+                "reference": 432.35,
+                "value": 432.35
+              },
+              {
+                "id": "SPOZ0344141",
+                "reference": 454.49,
+                "value": 454.49
+              },
+              {
+                "id": "SPOZ0026220",
+                "reference": 444.29,
+                "value": 444.59
+              },
+              {
+                "id": "SPOZ0005807",
+                "reference": 462.27,
+                "value": 462.2204
+              },
+              {
+                "id": "SPOZ0005891",
+                "reference": 461.55,
+                "value": 461.5172
+              },
+              {
+                "id": "SPOZ0014015",
+                "reference": 424.34,
+                "value": 422.61
+              },
+              {
+                "id": "SPOZ0023899",
+                "reference": 441.23,
+                "value": 441.58
+              },
+              {
+                "id": "SPOZ0012776",
+                "reference": 427.5,
+                "value": 427.55
+              },
+              {
+                "id": "SPOZ0040125",
+                "reference": 449.9,
+                "value": 450.23
+              },
+              {
+                "id": "SPOZ0012814",
+                "reference": 426.12,
+                "value": 426.14
+              },
+              {
+                "id": "SPOZ0040110",
+                "reference": 451.5,
+                "value": 451.86
+              },
+              {
+                "id": "SPOZ0024162",
+                "reference": 438.64,
+                "value": 438.81
+              },
+              {
+                "id": "SPOZ0005879",
+                "reference": 461.33,
+                "value": 461.2388
+              },
+              {
+                "id": "SPOZ0344064",
+                "reference": 455.96,
+                "value": 456
+              },
+              {
+                "id": "SPOZ0024112",
+                "reference": 437.45,
+                "value": 437.445
+              },
+              {
+                "id": "SPOZ0023708",
+                "reference": 441.09,
+                "value": 440.78
+              },
+              {
+                "id": "SPOZ0013171",
+                "reference": 427.33,
+                "value": 427.49
+              },
+              {
+                "id": "SPOZ0344106",
+                "reference": 455.24,
+                "value": 455.25
+              },
+              {
+                "id": "SPOZ0012810",
+                "reference": 426.34,
+                "value": 426.31
+              },
+              {
+                "id": "SPOZ0006488",
+                "reference": 440.08,
+                "value": 439.998
+              },
+              {
+                "id": "SPOZ0024241",
+                "reference": 443.8,
+                "value": 444.04
+              },
+              {
+                "id": "SPOZ0026115",
+                "reference": 427.52,
+                "value": 427.7
+              },
+              {
+                "id": "SPOZ0039982",
+                "reference": 438.24,
+                "value": 438.53
+              },
+              {
+                "id": "SPOZ0024264",
+                "reference": 454.85,
+                "value": 454.796
+              },
+              {
+                "id": "SPOZ0023972",
+                "reference": 438.17,
+                "value": 438.21
+              },
+              {
+                "id": "SPOZ0344127",
+                "reference": 446.65,
+                "value": 446.64
+              },
+              {
+                "id": "SPOZ0348523",
+                "reference": 430.55,
+                "value": 430.59
+              },
+              {
+                "id": "SPOZ0005944",
+                "reference": 462.35,
+                "value": 462.3054
+              },
+              {
+                "id": "SPOZ0023903",
+                "reference": 448.99,
+                "value": 448.913
+              },
+              {
+                "id": "SPOZ0026150",
+                "reference": 426.89,
+                "value": 427.14
+              },
+              {
+                "id": "SPOZ0012783",
+                "reference": 427.61,
+                "value": 427.62
+              },
+              {
+                "id": "SPOZ0344155",
+                "reference": 455.08,
+                "value": 455.12
+              },
+              {
+                "id": "SPOZ0012737",
+                "reference": 426.59,
+                "value": 426.59
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wcs?service=WCS&version=2.0.1&request=DescribeCoverage&coverageId=IDENA.WCS__ELEVAC_Ras_MDT_2M",
+              "datum": "EPSG:5714",
+              "said": {
+                "at": "page https://idena.navarra.es/metadata/spaSITNAELEVAC_Ras_MDT_2M.xml",
+                "says": "altura sobre el nivel del mar o altura ortométrica (Coordenada Z)"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.6,
+              0.6
+            ],
+            "objects": 110,
+            "on": "2026-12-22",
+            "result": "Navarre's 2 m terrain model minus ZTERRENO, for 110 manholes drawn at random from the 8608 with a level outside the area of the first measurement (villages and suburbs), none left out: median +0.02 m, 95 within 0.6 m, 107 within 1 m, one 17.94 m off. A second draw of 44 squares of 500 m with 596 manholes: median -0.01 m, 90.6 % within 0.6 m, 96 % within 1 m. Outside the city 0.6 m holds for about nine in ten, less than the 97.4 % of the first. Whole villages lie 0.3 to 0.6 m high against the model. An ellipsoidal height would be some 50 m off; an older sea level network a few decimetres off cannot be told apart. 33005 of 48716 manholes have no level (0).",
+            "rows": [
+              {
+                "id": "SPOZ0035458",
+                "reference": 390.83,
+                "value": 390.8302
+              },
+              {
+                "id": "SPOZ0009674",
+                "reference": 433.08,
+                "value": 433.346
+              },
+              {
+                "id": "SPOZ0024372",
+                "reference": 457.14,
+                "value": 457.099
+              },
+              {
+                "id": "SPOZ0345990",
+                "reference": 523.36,
+                "value": 523.97
+              },
+              {
+                "id": "SPOZ0036783",
+                "reference": 456.25,
+                "value": 456.192
+              },
+              {
+                "id": "SPOZ0024505",
+                "reference": 451.09,
+                "value": 451.059
+              },
+              {
+                "id": "SPOZ0036059",
+                "reference": 481.3,
+                "value": 481.1566
+              },
+              {
+                "id": "SPOZ0024908",
+                "reference": 458.66,
+                "value": 458.606
+              },
+              {
+                "id": "SPOZ0025281",
+                "reference": 464.03,
+                "value": 463.898
+              },
+              {
+                "id": "SPOZ0033122",
+                "reference": 446.04,
+                "value": 446.25
+              },
+              {
+                "id": "SPOZ0005439",
+                "reference": 455.95,
+                "value": 455.164
+              },
+              {
+                "id": "SPOZ0347852",
+                "reference": 547.55,
+                "value": 547.57
+              },
+              {
+                "id": "SPOZ0188035",
+                "reference": 474.47,
+                "value": 473.79
+              },
+              {
+                "id": "SPOZ0045427",
+                "reference": 478.63,
+                "value": 478.5508
+              },
+              {
+                "id": "SPOZ0008145",
+                "reference": 475.53,
+                "value": 475.539
+              },
+              {
+                "id": "SPOZ0035872",
+                "reference": 455.29,
+                "value": 455.902
+              },
+              {
+                "id": "SPOZ0030512",
+                "reference": 477.7,
+                "value": 477.636
+              },
+              {
+                "id": "SPOZ0035423",
+                "reference": 398.88,
+                "value": 398.7203
+              },
+              {
+                "id": "SPOZ0103406",
+                "reference": 442.78,
+                "value": 460.72
+              },
+              {
+                "id": "SPOZ0363347",
+                "reference": 414.93,
+                "value": 415.277
+              },
+              {
+                "id": "SPOZ0032188",
+                "reference": 505.22,
+                "value": 505.162
+              },
+              {
+                "id": "SPOZ0036466",
+                "reference": 472.77,
+                "value": 472.6421
+              },
+              {
+                "id": "SPOZ0044455",
+                "reference": 442.72,
+                "value": 442.95
+              },
+              {
+                "id": "SPOZ0035815",
+                "reference": 408.8,
+                "value": 409.31
+              },
+              {
+                "id": "SPOZ0008086",
+                "reference": 470.1,
+                "value": 470.076
+              },
+              {
+                "id": "SPOZ0030088",
+                "reference": 466.54,
+                "value": 466.986
+              },
+              {
+                "id": "SPOZ0045352",
+                "reference": 478.33,
+                "value": 478.2715
+              },
+              {
+                "id": "SPOZ0024601",
+                "reference": 441.79,
+                "value": 441.737
+              },
+              {
+                "id": "SPOZ0345771",
+                "reference": 495.7,
+                "value": 495.674
+              },
+              {
+                "id": "SPOZ0037217",
+                "reference": 488.77,
+                "value": 489.26
+              },
+              {
+                "id": "SPOZ0045016",
+                "reference": 474.74,
+                "value": 475.33
+              },
+              {
+                "id": "SPOZ0007937",
+                "reference": 451.29,
+                "value": 451.63
+              },
+              {
+                "id": "SPOZ0044526",
+                "reference": 490.03,
+                "value": 489.905
+              },
+              {
+                "id": "SPOZ0035853",
+                "reference": 452.99,
+                "value": 453.684
+              },
+              {
+                "id": "SPOZ0024462",
+                "reference": 445.83,
+                "value": 445.814
+              },
+              {
+                "id": "SPOZ0034465",
+                "reference": 427.44,
+                "value": 427.416
+              },
+              {
+                "id": "SPOZ0031062",
+                "reference": 505.97,
+                "value": 506.129
+              },
+              {
+                "id": "SPOZ0045180",
+                "reference": 477.09,
+                "value": 477.0149
+              },
+              {
+                "id": "SPOZ0033552",
+                "reference": 395.9,
+                "value": 395.7953
+              },
+              {
+                "id": "SPOZ0036499",
+                "reference": 456.36,
+                "value": 456.2729
+              },
+              {
+                "id": "SPOZ0033196",
+                "reference": 443.54,
+                "value": 443.74
+              },
+              {
+                "id": "SPOZ0013568",
+                "reference": 433.63,
+                "value": 434.19
+              },
+              {
+                "id": "SPOZ0007117",
+                "reference": 440.14,
+                "value": 440.127
+              },
+              {
+                "id": "SPOZ0028484",
+                "reference": 499.74,
+                "value": 500.213
+              },
+              {
+                "id": "SPOZ0033364",
+                "reference": 444.38,
+                "value": 444.26
+              },
+              {
+                "id": "SPOZ0032446",
+                "reference": 471.61,
+                "value": 471.425
+              },
+              {
+                "id": "SPOZ0008875",
+                "reference": 475.22,
+                "value": 475.408
+              },
+              {
+                "id": "SPOZ0037085",
+                "reference": 454.83,
+                "value": 454.8062
+              },
+              {
+                "id": "SPOZ0036788",
+                "reference": 460.51,
+                "value": 460.615
+              },
+              {
+                "id": "SPOZ0347790",
+                "reference": 506.84,
+                "value": 506.781
+              },
+              {
+                "id": "SPOZ0036877",
+                "reference": 450.56,
+                "value": 449.822
+              },
+              {
+                "id": "SPOZ0348364",
+                "reference": 437.81,
+                "value": 437.819
+              },
+              {
+                "id": "SPOZ0346056",
+                "reference": 552.91,
+                "value": 552.79
+              },
+              {
+                "id": "SPOZ0032763",
+                "reference": 445.64,
+                "value": 444.86
+              },
+              {
+                "id": "SPOZ0033314",
+                "reference": 443.23,
+                "value": 443.41
+              },
+              {
+                "id": "SPOZ0035324",
+                "reference": 393.2,
+                "value": 392.0477
+              },
+              {
+                "id": "SPOZ0070804",
+                "reference": 489.04,
+                "value": 488.86
+              },
+              {
+                "id": "SPOZ0016306",
+                "reference": 517.93,
+                "value": 517.9
+              },
+              {
+                "id": "SPOZ0363377",
+                "reference": 409.71,
+                "value": 410.454
+              },
+              {
+                "id": "SPOZ0275645",
+                "reference": 385.89,
+                "value": 385.275
+              },
+              {
+                "id": "SPOZ0036886",
+                "reference": 455.59,
+                "value": 455.6196
+              },
+              {
+                "id": "SPOZ0007510",
+                "reference": 427.51,
+                "value": 427.53
+              },
+              {
+                "id": "SPOZ0030440",
+                "reference": 487.79,
+                "value": 487.806
+              },
+              {
+                "id": "SPOZ0025038",
+                "reference": 449.69,
+                "value": 449.653
+              },
+              {
+                "id": "SPOZ0347870",
+                "reference": 546.77,
+                "value": 546.68
+              },
+              {
+                "id": "SPOZ0348842",
+                "reference": 476.86,
+                "value": 477.121
+              },
+              {
+                "id": "SPOZ0024377",
+                "reference": 456.37,
+                "value": 456.326
+              },
+              {
+                "id": "SPOZ0001513",
+                "reference": 411.29,
+                "value": 411.0
+              },
+              {
+                "id": "SPOZ0033629",
+                "reference": 395.13,
+                "value": 395.83
+              },
+              {
+                "id": "SPOZ0044022",
+                "reference": 560.6,
+                "value": 560.84
+              },
+              {
+                "id": "SPOZ0036858",
+                "reference": 449.99,
+                "value": 447.832
+              },
+              {
+                "id": "SPOZ0032888",
+                "reference": 440.6,
+                "value": 440.92
+              },
+              {
+                "id": "SPOZ0009031",
+                "reference": 529.52,
+                "value": 529.45
+              },
+              {
+                "id": "SPOZ0032019",
+                "reference": 478.3,
+                "value": 478.54
+              },
+              {
+                "id": "SPOZ0348370",
+                "reference": 430.65,
+                "value": 431.1
+              },
+              {
+                "id": "SPOZ0008396",
+                "reference": 482.7,
+                "value": 482.727
+              },
+              {
+                "id": "SPOZ0344755",
+                "reference": 472.57,
+                "value": 472.745
+              },
+              {
+                "id": "SPOZ0027237",
+                "reference": 572.04,
+                "value": 571.89
+              },
+              {
+                "id": "SPOZ0025175",
+                "reference": 452.31,
+                "value": 452.209
+              },
+              {
+                "id": "SPOZ0349326",
+                "reference": 579.06,
+                "value": 578.834
+              },
+              {
+                "id": "SPOZ0244837",
+                "reference": 468.95,
+                "value": 468.679
+              },
+              {
+                "id": "SPOZ0044023",
+                "reference": 561.59,
+                "value": 561.74
+              },
+              {
+                "id": "SPOZ0045360",
+                "reference": 476.66,
+                "value": 476.5385
+              },
+              {
+                "id": "SPOZ0007177",
+                "reference": 455.89,
+                "value": 455.814
+              },
+              {
+                "id": "SPOZ0007123",
+                "reference": 439.71,
+                "value": 439.615
+              },
+              {
+                "id": "SPOZ0348354",
+                "reference": 453.55,
+                "value": 453.574
+              },
+              {
+                "id": "SPOZ0349144",
+                "reference": 471.31,
+                "value": 471.31
+              },
+              {
+                "id": "SPOZ0036290",
+                "reference": 451.04,
+                "value": 450.8891
+              },
+              {
+                "id": "SPOZ0030103",
+                "reference": 464.88,
+                "value": 465.567
+              },
+              {
+                "id": "SPOZ0347133",
+                "reference": 488.08,
+                "value": 488.354
+              },
+              {
+                "id": "SPOZ0044537",
+                "reference": 450.9,
+                "value": 451.21
+              },
+              {
+                "id": "SPOZ0032119",
+                "reference": 486.01,
+                "value": 486.34
+              },
+              {
+                "id": "SPOZ0029904",
+                "reference": 535.58,
+                "value": 535.6
+              },
+              {
+                "id": "SPOZ0030969",
+                "reference": 513.99,
+                "value": 514.204
+              },
+              {
+                "id": "SPOZ0037108",
+                "reference": 455.47,
+                "value": 455.4856
+              },
+              {
+                "id": "SPOZ0348784",
+                "reference": 442.47,
+                "value": 442.4139
+              },
+              {
+                "id": "SPOZ0029987",
+                "reference": 459.81,
+                "value": 460.03
+              },
+              {
+                "id": "SPOZ0029892",
+                "reference": 531.88,
+                "value": 531.858
+              },
+              {
+                "id": "SPOZ0008172",
+                "reference": 459.92,
+                "value": 459.2
+              },
+              {
+                "id": "SPOZ0036008",
+                "reference": 471.34,
+                "value": 471.2365
+              },
+              {
+                "id": "SPOZ0035027",
+                "reference": 424.39,
+                "value": 424.614
+              },
+              {
+                "id": "SPOZ0030501",
+                "reference": 487.46,
+                "value": 487.372
+              },
+              {
+                "id": "SPOZ0009023",
+                "reference": 528.91,
+                "value": 528.87
+              },
+              {
+                "id": "SPOZ0040801",
+                "reference": 478.88,
+                "value": 479.03
+              },
+              {
+                "id": "SPOZ0007736",
+                "reference": 463.91,
+                "value": 464.083
+              },
+              {
+                "id": "SPOZ0027388",
+                "reference": 467.27,
+                "value": 467.692
+              },
+              {
+                "id": "SPOZ0344246",
+                "reference": 470.26,
+                "value": 469.96
+              },
+              {
+                "id": "SPOZ0016313",
+                "reference": 510.44,
+                "value": 510.33
+              },
+              {
+                "id": "SPOZ0036437",
+                "reference": 455.16,
+                "value": 455.0176
+              },
+              {
+                "id": "SPOZ0001532",
+                "reference": 456.31,
+                "value": 456.56
+              }
+            ],
+            "sample": {
+              "area": [
+                596095,
+                4724605,
+                624033,
+                4754537
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.depth": {
+        "at": "field PROFUNDID",
+        "says": "PROFUNDID"
+      },
+      "properties.depth.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wfs",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "The depth this manhole would have if the gravity pipe that leaves it fell 1 % to the next manhole: ZTERRENO here minus ZTERRENO there (metres, proven against the terrain model) plus PROFUNDID there minus 1 % of the pipe length, against its own PROFUNDID. 60 drawn at random from 867: 52 within 1.5 m. With PROFUNDID in metres 97 % of 610 pipes run downhill in the drawn direction; read as decimetres 76 %, as feet 82 %, three times as large 84 %.",
+            "rows": [
+              {
+                "id": "SPOZ0053205",
+                "reference": 2.55,
+                "value": 2.63
+              },
+              {
+                "id": "SPOZ0013217",
+                "reference": 1.54,
+                "value": 1.59
+              },
+              {
+                "id": "SPOZ0023807",
+                "reference": 3.6,
+                "value": 3.753
+              },
+              {
+                "id": "SPOZ0023951",
+                "reference": 1.65,
+                "value": 1.682
+              },
+              {
+                "id": "SPOZ0053212",
+                "reference": 2.36,
+                "value": 2.53
+              },
+              {
+                "id": "SPOZ0039919",
+                "reference": 2.8,
+                "value": 2.86
+              },
+              {
+                "id": "SPOZ0363108",
+                "reference": 2.43,
+                "value": 2.43
+              },
+              {
+                "id": "SPOZ0039940",
+                "reference": 3.17,
+                "value": 2.82
+              },
+              {
+                "id": "SPOZ0010046",
+                "reference": 3.84,
+                "value": 4.058
+              },
+              {
+                "id": "SPOZ0024042",
+                "reference": 2.47,
+                "value": 2.585
+              },
+              {
+                "id": "SPOZ0046778",
+                "reference": 4.61,
+                "value": 2.125
+              },
+              {
+                "id": "SPOZ0348518",
+                "reference": 2.58,
+                "value": 2.52
+              },
+              {
+                "id": "SPOZ0013906",
+                "reference": 1.0,
+                "value": 1.16
+              },
+              {
+                "id": "SPOZ0012656",
+                "reference": 3.52,
+                "value": 3.62
+              },
+              {
+                "id": "SPOZ0026206",
+                "reference": 4.53,
+                "value": 4.55
+              },
+              {
+                "id": "SPOZ0005883",
+                "reference": 4.06,
+                "value": 3.8796
+              },
+              {
+                "id": "SPOZ0040118",
+                "reference": 5.23,
+                "value": 2.45
+              },
+              {
+                "id": "SPOZ0040115",
+                "reference": 4.65,
+                "value": 2.78
+              },
+              {
+                "id": "SPOZ0023885",
+                "reference": 3.11,
+                "value": 3.102
+              },
+              {
+                "id": "SPOZ0344093",
+                "reference": 1.98,
+                "value": 1.98
+              },
+              {
+                "id": "SPOZ0039935",
+                "reference": 7.0,
+                "value": 3.27
+              },
+              {
+                "id": "SPOZ0039932",
+                "reference": 2.92,
+                "value": 3.14
+              },
+              {
+                "id": "SPOZ0348538",
+                "reference": 1.48,
+                "value": 1.41
+              },
+              {
+                "id": "SPOZ0039965",
+                "reference": 5.93,
+                "value": 3.74
+              },
+              {
+                "id": "SPOZ0012949",
+                "reference": 2.89,
+                "value": 3.18
+              },
+              {
+                "id": "SPOZ0344150",
+                "reference": 1.68,
+                "value": 1.86
+              },
+              {
+                "id": "SPOZ0005790",
+                "reference": 2.65,
+                "value": 2.3898
+              },
+              {
+                "id": "SPOZ0012824",
+                "reference": 2.97,
+                "value": 3.12
+              },
+              {
+                "id": "SPOZ0024270",
+                "reference": 2.6,
+                "value": 2.259
+              },
+              {
+                "id": "SPOZ0344027",
+                "reference": 3.05,
+                "value": 2.66
+              },
+              {
+                "id": "SPOZ0005859",
+                "reference": 3.57,
+                "value": 3.2597
+              },
+              {
+                "id": "SPOZ0040867",
+                "reference": 5.92,
+                "value": 4.98
+              },
+              {
+                "id": "SPOZ0005839",
+                "reference": 1.09,
+                "value": 1.2399
+              },
+              {
+                "id": "SPOZ0348322",
+                "reference": 1.59,
+                "value": 1.797
+              },
+              {
+                "id": "SPOZ0040953",
+                "reference": 1.81,
+                "value": 1.81
+              },
+              {
+                "id": "SPOZ0005833",
+                "reference": 0.78,
+                "value": 0.98
+              },
+              {
+                "id": "SPOZ0039927",
+                "reference": 4.34,
+                "value": 3.94
+              },
+              {
+                "id": "SPOZ0005791",
+                "reference": 1.82,
+                "value": 1.8396
+              },
+              {
+                "id": "SPOZ0006426",
+                "reference": 2.41,
+                "value": 2.416
+              },
+              {
+                "id": "SPOZ0024269",
+                "reference": 2.92,
+                "value": 2.61
+              },
+              {
+                "id": "SPOZ0012826",
+                "reference": 3.17,
+                "value": 3.39
+              },
+              {
+                "id": "SPOZ0342782",
+                "reference": 4.95,
+                "value": 3.7962
+              },
+              {
+                "id": "SPOZ0344070",
+                "reference": 1.35,
+                "value": 1.5
+              },
+              {
+                "id": "SPOZ0344041",
+                "reference": 4.43,
+                "value": 3.37
+              },
+              {
+                "id": "SPOZ0005788",
+                "reference": 2.19,
+                "value": 1.7801
+              },
+              {
+                "id": "SPOZ0024030",
+                "reference": 4.94,
+                "value": 3.011
+              },
+              {
+                "id": "SPOZ0039941",
+                "reference": 3.35,
+                "value": 2.9
+              },
+              {
+                "id": "SPOZ0005934",
+                "reference": 1.82,
+                "value": 2.0795
+              },
+              {
+                "id": "SPOZ0040144",
+                "reference": 4.22,
+                "value": 2.06
+              },
+              {
+                "id": "SPOZ0344112",
+                "reference": 2.55,
+                "value": 2.6
+              },
+              {
+                "id": "SPOZ0005847",
+                "reference": 3.78,
+                "value": 2.1199
+              },
+              {
+                "id": "SPOZ0040954",
+                "reference": 2.02,
+                "value": 1.91
+              },
+              {
+                "id": "SPOZ0039967",
+                "reference": 3.85,
+                "value": 2.72
+              },
+              {
+                "id": "SPOZ0039987",
+                "reference": 3.29,
+                "value": 3.21
+              },
+              {
+                "id": "SPOZ0006428",
+                "reference": 2.86,
+                "value": 2.973
+              },
+              {
+                "id": "SPOZ0023738",
+                "reference": 3.4,
+                "value": 3.601
+              },
+              {
+                "id": "SPOZ0040111",
+                "reference": 3.17,
+                "value": 3.03
+              },
+              {
+                "id": "SPOZ0023743",
+                "reference": 3.66,
+                "value": 3.82
+              },
+              {
+                "id": "SPOZ0024288",
+                "reference": 3.96,
+                "value": 2.67
+              },
+              {
+                "id": "SPOZ0005777",
+                "reference": 2.77,
+                "value": 2.4102
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wfs",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 100,
+            "on": "2026-12-22",
+            "result": "The same comparison for 100 manholes drawn at random from the 7692 outside the area of the first measurement, none left out: 82 within 1.5 m, 38 with PROFUNDID here read in feet, 18 in centimetres. The comparison takes the depth at the next manhole in metres, so the direction of fall was tested apart, without that: of these 7692 gravity pipes 98.0 % run downhill with both depths in metres, 87.0 % in decimetres, 89.9 % in feet, 84.5 % with the depths left out. Where the two depths differ more than 0.5: 97.7 % in metres, 79.1 % in feet, 74.6 % in decimetres. The depth is that of the pipe: PROFUNDID equals PROFUNDINI of the leaving pipe within 2 cm for 77 % of 18999.",
+            "rows": [
+              {
+                "id": "SPOZ0031051",
+                "reference": 5.57,
+                "value": 1.67
+              },
+              {
+                "id": "SPOZ0362686",
+                "reference": 1.19,
+                "value": 1.192
+              },
+              {
+                "id": "SPOZ0008370",
+                "reference": 3.06,
+                "value": 2.55
+              },
+              {
+                "id": "SPOZ0031880",
+                "reference": 1.91,
+                "value": 2.34
+              },
+              {
+                "id": "SPOZ0342527",
+                "reference": 1.69,
+                "value": 1.67
+              },
+              {
+                "id": "SPOZ0025281",
+                "reference": 3.01,
+                "value": 2.949
+              },
+              {
+                "id": "SPOZ0032440",
+                "reference": 3.57,
+                "value": 3.17
+              },
+              {
+                "id": "SPOZ0342724",
+                "reference": 10.59,
+                "value": 2.64
+              },
+              {
+                "id": "SPOZ0345090",
+                "reference": 2.04,
+                "value": 2.17
+              },
+              {
+                "id": "SPOZ0033747",
+                "reference": 1.68,
+                "value": 1.72
+              },
+              {
+                "id": "SPOZ0348821",
+                "reference": 3.87,
+                "value": 4.271
+              },
+              {
+                "id": "SPOZ0008187",
+                "reference": 2.52,
+                "value": 2.143
+              },
+              {
+                "id": "SPOZ0032761",
+                "reference": 3.88,
+                "value": 4.3
+              },
+              {
+                "id": "SPOZ0032665",
+                "reference": 3.64,
+                "value": 1.58
+              },
+              {
+                "id": "SPOZ0030801",
+                "reference": 1.01,
+                "value": 1.0
+              },
+              {
+                "id": "SPOZ0035279",
+                "reference": 2.56,
+                "value": 2.9
+              },
+              {
+                "id": "SPOZ0013335",
+                "reference": 3.56,
+                "value": 1.5
+              },
+              {
+                "id": "SPOZ0045402",
+                "reference": 2.13,
+                "value": 2.4353
+              },
+              {
+                "id": "SPOZ0347356",
+                "reference": 2.48,
+                "value": 2.478
+              },
+              {
+                "id": "SPOZ0032633",
+                "reference": 7.49,
+                "value": 2.4999
+              },
+              {
+                "id": "SPOZ0034461",
+                "reference": 3.46,
+                "value": 3.705
+              },
+              {
+                "id": "SPOZ0009429",
+                "reference": 3.24,
+                "value": 1.6004
+              },
+              {
+                "id": "SPOZ0033242",
+                "reference": 1.39,
+                "value": 1.41
+              },
+              {
+                "id": "SPOZ0025557",
+                "reference": 1.98,
+                "value": 2.238
+              },
+              {
+                "id": "SPOZ0036234",
+                "reference": 2.34,
+                "value": 2.4998
+              },
+              {
+                "id": "SPOZ0009689",
+                "reference": 1.81,
+                "value": 1.67
+              },
+              {
+                "id": "SPOZ0036484",
+                "reference": 1.52,
+                "value": 1.67
+              },
+              {
+                "id": "SPOZ0018649",
+                "reference": 4.33,
+                "value": 4.74
+              },
+              {
+                "id": "SPOZ0244837",
+                "reference": 2.04,
+                "value": 1.156
+              },
+              {
+                "id": "SPOZ0037066",
+                "reference": 2.69,
+                "value": 2.1098
+              },
+              {
+                "id": "SPOZ0033200",
+                "reference": 2.18,
+                "value": 2.16
+              },
+              {
+                "id": "SPOZ0030719",
+                "reference": 6.3,
+                "value": 1.1
+              },
+              {
+                "id": "SPOZ0347906",
+                "reference": 2.44,
+                "value": 2.25
+              },
+              {
+                "id": "SPOZ0033125",
+                "reference": 1.79,
+                "value": 1.69
+              },
+              {
+                "id": "SPOZ0363255",
+                "reference": 1.79,
+                "value": 1.71
+              },
+              {
+                "id": "SPOZ0024972",
+                "reference": 1.31,
+                "value": 1.204
+              },
+              {
+                "id": "SPOZ0033529",
+                "reference": 1.58,
+                "value": 0.9602
+              },
+              {
+                "id": "SPOZ0045381",
+                "reference": 1.03,
+                "value": 1.27
+              },
+              {
+                "id": "SPOZ0033511",
+                "reference": 2.33,
+                "value": 2.1
+              },
+              {
+                "id": "SPOZ0007729",
+                "reference": 4.96,
+                "value": 5.47
+              },
+              {
+                "id": "SPOZ0009359",
+                "reference": 4.14,
+                "value": 2.9801
+              },
+              {
+                "id": "SPOZ0348868",
+                "reference": 2.9,
+                "value": 3.209
+              },
+              {
+                "id": "SPOZ0031950",
+                "reference": 1.41,
+                "value": 2.05
+              },
+              {
+                "id": "SPOZ0032589",
+                "reference": 3.95,
+                "value": 2.005
+              },
+              {
+                "id": "SPOZ0045297",
+                "reference": 3.63,
+                "value": 3.8696
+              },
+              {
+                "id": "SPOZ0360993",
+                "reference": 0.77,
+                "value": 0.9602
+              },
+              {
+                "id": "SPOZ0349111",
+                "reference": 6.18,
+                "value": 5.71
+              },
+              {
+                "id": "SPOZ0045126",
+                "reference": 4.43,
+                "value": 3.19
+              },
+              {
+                "id": "SPOZ0036963",
+                "reference": 1.51,
+                "value": 1.39
+              },
+              {
+                "id": "SPOZ0039558",
+                "reference": 6.7,
+                "value": 1.8906
+              },
+              {
+                "id": "SPOZ0034317",
+                "reference": 1.27,
+                "value": 1.317
+              },
+              {
+                "id": "SPOZ0036016",
+                "reference": 4.07,
+                "value": 2.6274
+              },
+              {
+                "id": "SPOZ0349126",
+                "reference": 2.15,
+                "value": 1.98
+              },
+              {
+                "id": "SPOZ0032693",
+                "reference": 3.8,
+                "value": 1.0
+              },
+              {
+                "id": "SPOZ0027051",
+                "reference": 3.75,
+                "value": 3.81
+              },
+              {
+                "id": "SPOZ0348349",
+                "reference": 2.48,
+                "value": 2.471
+              },
+              {
+                "id": "SPOZ0007107",
+                "reference": 1.02,
+                "value": 0.948
+              },
+              {
+                "id": "SPOZ0346000",
+                "reference": 1.53,
+                "value": 1.74
+              },
+              {
+                "id": "SPOZ0045268",
+                "reference": 1.38,
+                "value": 1.59
+              },
+              {
+                "id": "SPOZ0035883",
+                "reference": 1.84,
+                "value": 2.32
+              },
+              {
+                "id": "SPOZ0009114",
+                "reference": 3.08,
+                "value": 3.12
+              },
+              {
+                "id": "SPOZ0005170",
+                "reference": 1.24,
+                "value": 1.801
+              },
+              {
+                "id": "SPOZ0001565",
+                "reference": 2.11,
+                "value": 2.33
+              },
+              {
+                "id": "SPOZ0033518",
+                "reference": 4.89,
+                "value": 3.03
+              },
+              {
+                "id": "SPOZ0346026",
+                "reference": 2.23,
+                "value": 2.39
+              },
+              {
+                "id": "SPOZ0029950",
+                "reference": 3.55,
+                "value": 2.23
+              },
+              {
+                "id": "SPOZ0036210",
+                "reference": 2.46,
+                "value": 2.5327
+              },
+              {
+                "id": "SPOZ0027588",
+                "reference": 4.77,
+                "value": 1.59
+              },
+              {
+                "id": "SPOZ0345768",
+                "reference": 3.09,
+                "value": 1.88
+              },
+              {
+                "id": "SPOZ0037635",
+                "reference": 1.19,
+                "value": 0.8
+              },
+              {
+                "id": "SPOZ0342438",
+                "reference": 3.43,
+                "value": 3.49
+              },
+              {
+                "id": "SPOZ0218436",
+                "reference": 1.92,
+                "value": 1.364
+              },
+              {
+                "id": "SPOZ0027016",
+                "reference": 7.47,
+                "value": 2.78
+              },
+              {
+                "id": "SPOZ0035317",
+                "reference": 0.99,
+                "value": 0.9004
+              },
+              {
+                "id": "SPOZ0032105",
+                "reference": 2.41,
+                "value": 2.3
+              },
+              {
+                "id": "SPOZ0001512",
+                "reference": 1.64,
+                "value": 1.98
+              },
+              {
+                "id": "SPOZ0349084",
+                "reference": 2.43,
+                "value": 2.19
+              },
+              {
+                "id": "SPOZ0001545",
+                "reference": 5.12,
+                "value": 2.9
+              },
+              {
+                "id": "SPOZ0036373",
+                "reference": 3.9,
+                "value": 4.54
+              },
+              {
+                "id": "SPOZ0005387",
+                "reference": 1.99,
+                "value": 1.211
+              },
+              {
+                "id": "SPOZ0346023",
+                "reference": 2.93,
+                "value": 3.13
+              },
+              {
+                "id": "SPOZ0347268",
+                "reference": 3.96,
+                "value": 1.71
+              },
+              {
+                "id": "SPOZ0016314",
+                "reference": 6.36,
+                "value": 1.42
+              },
+              {
+                "id": "SPOZ0028534",
+                "reference": 1.54,
+                "value": 0.9
+              },
+              {
+                "id": "SPOZ0008458",
+                "reference": 0.94,
+                "value": 0.897
+              },
+              {
+                "id": "SPOZ0035296",
+                "reference": 2.05,
+                "value": 2.41
+              },
+              {
+                "id": "SPOZ0008460",
+                "reference": 1.82,
+                "value": 1.495
+              },
+              {
+                "id": "SPOZ0018790",
+                "reference": 10.03,
+                "value": 4.0
+              },
+              {
+                "id": "SPOZ0343932",
+                "reference": 1.68,
+                "value": 1.39
+              },
+              {
+                "id": "SPOZ0362499",
+                "reference": 2.07,
+                "value": 1.903
+              },
+              {
+                "id": "SPOZ0036218",
+                "reference": 3.17,
+                "value": 3.2799
+              },
+              {
+                "id": "SPOZ0363030",
+                "reference": 0.69,
+                "value": 0.73
+              },
+              {
+                "id": "SPOZ0005222",
+                "reference": 1.47,
+                "value": 1.447
+              },
+              {
+                "id": "SPOZ0032679",
+                "reference": 2.71,
+                "value": 1.59
+              },
+              {
+                "id": "SPOZ0363007",
+                "reference": 2.51,
+                "value": 2.32
+              },
+              {
+                "id": "SPOZ0045019",
+                "reference": 5.65,
+                "value": 3.69
+              },
+              {
+                "id": "SPOZ0037227",
+                "reference": 2.25,
+                "value": 2.29
+              },
+              {
+                "id": "SPOZ0342747",
+                "reference": 2.11,
+                "value": 1.4
+              },
+              {
+                "id": "SPOZ0035231",
+                "reference": 0.34,
+                "value": 1.19
+              },
+              {
+                "id": "SPOZ0027299",
+                "reference": 2.4,
+                "value": 2.411
+              }
+            ],
+            "sample": {
+              "area": [
+                593107,
+                4724401,
+                623647,
+                4750128
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.manhole_type": {
+        "at": "field TIPO",
+        "says": "Registro"
+      },
+      "properties.material": {
+        "at": "field MATERIAL",
+        "says": "Hormigón armado prefabricado"
+      },
+      "properties.number": {
+        "at": "field IDPOZO",
+        "says": "IDPOZO"
+      },
+      "properties.system": {
+        "at": "field CLASEAGUA",
+        "says": "Pluvial"
+      },
+      "status": {
+        "at": "field ESTADOSERV",
+        "says": "En servicio"
+      }
+    },
+    "identifier": [
+      "IDPOZO"
+    ],
+    "identity": "unknown",
+    "kind": "manhole",
+    "position": null,
+    "properties": {
+      "cover_level": {
+        "datum": "EPSG:5714",
+        "from": "ZTERRENO",
+        "range": [
+          300,
+          1200
+        ],
+        "unit": "m"
+      },
+      "depth": {
+        "from": "PROFUNDID",
+        "range": [
+          0.3,
+          12
+        ],
+        "unit": "m"
+      },
+      "manhole_type": {
+        "from": "TIPO",
+        "map": {
+          "Registro": "inspection"
+        }
+      },
+      "material": {
+        "from": "MATERIAL",
+        "map": {
+          "Bloque hormigón": "masonry",
+          "Hormigón armado in situ": "reinforced_concrete",
+          "Hormigón armado prefabricado": "reinforced_concrete",
+          "Hormigón masa in situ": "concrete",
+          "Hormigón masa prefabricado": "concrete",
+          "Ladrillo": "masonry",
+          "Mampostería": "masonry",
+          "Polipropileno": "pp",
+          "Tubo de PVC": "pvc",
+          "Tubo hormigón": "concrete"
+        }
+      },
+      "number": {
+        "from": "IDPOZO"
+      },
+      "system": {
+        "from": "CLASEAGUA",
+        "map": {
+          "Fecal": "foul",
+          "Pluvial": "storm",
+          "Unitaria": "combined"
+        }
+      }
+    },
+    "status": {
+      "field": "ESTADOSERV",
+      "map": {
+        "Anulada": "disused",
+        "En proyecto": "planned",
+        "En servicio": "existing",
+        "Fuera de servicio": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Sewer manholes of Pamplona and around with ground level and depth",
+    "es": "Pozos de saneamiento, Comarca de Pamplona"
+  },
+  "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDSAN_Sym_Pozo.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAREDSAN_Sym_Pozo.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

@@ -82,10 +82,19 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         }
     }
     if let Some(source) = source {
-        pairs.push(("imro_bron".into(), source.into()));
+        pairs.push((SOURCE.into(), source.into()));
     }
     let text=serde_json::to_string(&json!({"id":object.id,"kind":object.kind,"group":object.group,"name":object.name,"properties":object.properties,"source":source})).map_err(|e|e.to_string())?;
     let mut record = bridge::object_data(pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    record.values.extend(in_parts(&text));
+    Ok(record)
+}
+
+pub(crate) const PART: &str = "imro_json_";
+pub(crate) const SOURCE: &str = "imro_bron";
+
+fn in_parts(text: &str) -> Vec<XDataValue> {
+    let mut parts = Vec::new();
     let mut start = 0;
     let mut index = 0;
     while start < text.len() {
@@ -93,14 +102,53 @@ fn metadata(object: &Object, source: Option<&str>) -> Result<ExtendedDataRecord,
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        record.values.push(XDataValue::String(format!(
-            "imro_json_{index:05}={}",
+        parts.push(XDataValue::String(format!(
+            "{PART}{index:05}={}",
             &text[start..end]
         )));
         start = end;
         index += 1;
     }
-    Ok(record)
+    parts
+}
+
+fn object_of(values: &[XDataValue]) -> Option<serde_json::Value> {
+    let text: String = values.iter().filter_map(part).collect();
+    serde_json::from_str(&text).ok()
+}
+
+fn part(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => Some(pair.strip_prefix(PART)?.split_once('=')?.1),
+        _ => None,
+    }
+}
+
+fn held(value: &XDataValue) -> Option<&str> {
+    match value {
+        XDataValue::String(pair) => pair.strip_prefix(SOURCE)?.strip_prefix('='),
+        _ => None,
+    }
+}
+
+pub(crate) fn sources(values: &[XDataValue]) -> Vec<String> {
+    let whole = object_of(values).and_then(|object| object["source"].as_str().map(str::to_owned));
+    values.iter().filter_map(held).map(str::to_owned).chain(whole).collect()
+}
+
+pub(crate) fn rename_source(values: &mut Vec<XDataValue>, rename: fn(&str) -> &str) {
+    let object = object_of(values);
+    let whole = object.as_ref().and_then(|object| object["source"].as_str()).map(|source| rename(source).to_owned());
+    for value in values.iter_mut() {
+        if let Some(named) = held(value).map(|source| format!("{SOURCE}={}", whole.as_deref().unwrap_or_else(|| rename(source)))) {
+            *value = XDataValue::String(named);
+        }
+    }
+    if let (Some(mut object), Some(whole)) = (object, whole) {
+        object["source"] = whole.into();
+        values.retain(|value| part(value).is_none());
+        values.extend(in_parts(&object.to_string()));
+    }
 }
 
 fn styled(
@@ -250,7 +298,7 @@ fn render_with_source(
     source: Option<&str>,
 ) -> Result<Rendered, String> {
     if !unit_factor.is_finite() || unit_factor <= 0. || !text_m.is_finite() || text_m <= 0. {
-        return Err("Ongeldige tekeningeenheid of teksthoogte".into());
+        return Err(crate::lang::tr("Ongeldige tekeningeenheid of teksthoogte", "Invalid drawing unit or text height").into());
     }
     site.register_crs();
     let transform = Transformer::new(&data.crs, &site.crs)?;
@@ -264,7 +312,7 @@ fn render_with_source(
         if q.iter().all(|v| v.is_finite()) {
             Ok(q)
         } else {
-            Err("Ongeldig planpunt na coördinatenomzetting".into())
+            Err(crate::lang::tr("Ongeldig planpunt na coördinatenomzetting", "Invalid plan point after coordinate conversion").into())
         }
     };
     let mut out = Rendered {
@@ -312,13 +360,15 @@ fn render_with_source(
                     label_rings = Some(rings.clone());
                 }
             }
+            let area = vector::AreaId::of(&rings);
             let lines: Vec<_> = rings
                 .into_iter()
-                .map(|mut r| {
+                .enumerate()
+                .map(|(i, mut r)| {
                     if r.first() == r.last() {
                         r.pop();
                     }
-                    (r, true)
+                    (r, vector::Stroke::of_ring(area, i))
                 })
                 .collect();
             outlines.extend(
@@ -436,15 +486,15 @@ fn styled_without_record(mut entity: EntityType, weight: i16) -> EntityType {
 }
 
 pub fn import_path(site: &Site, path: &Path, progress: &dyn Fn(String)) -> Result<String, String> {
-    progress(format!("IMRO lezen: {}", path.display()));
+    progress(crate::lang::tr_format!("IMRO lezen: {}", "Reading IMRO: {}", path.display()));
     let file = files::read(path, None)?;
     if file.format != "IMRO" {
-        return Err("Het bestand bevat geen IMRO-plangegevens".into());
+        return Err(crate::lang::tr("Het bestand bevat geen IMRO-plangegevens", "The file contains no IMRO plan data").into());
     }
     place_with_text(
         site,
         &Data::from_file_data(&file)?,
-        &path.display().to_string(),
+        &bridge::file_name(path),
         &bridge::file_source(path),
         1.,
         progress,
@@ -470,27 +520,30 @@ pub(crate) fn place_with_text(
     text_m: f64,
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
-    let target = bridge::target().ok_or("Geen tekening actief")?;
-    progress(format!("{} IMRO-objecten omzetten", data.objects.len()));
+    let target = bridge::target().ok_or(crate::lang::tr("Geen tekening actief", "No active drawing"))?;
+    progress(crate::lang::tr_format!("{} IMRO-objecten omzetten", "Converting {} IMRO objects", data.objects.len()));
     let rendered = render_with_source(site, data, target.unit_factor, text_m, Some(source))?;
     if rendered.entities.is_empty() {
-        return Err("Geen tekenbare IMRO-objecten gevonden".into());
+        return Err(crate::lang::tr("Geen tekenbare IMRO-objecten gevonden", "No drawable IMRO objects found").into());
     }
-    let count = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group))?;
+    let service = if group == SERVICE_GROUP { bridge::Service::Named(source.to_owned()) } else { bridge::Service::File };
+    let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::default() };
+    let refreshed = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group, &delivery))?;
+    let count = refreshed.in_drawing();
     bridge::zoom_extents();
     for warning in &data.warnings {
         progress(warning.clone());
     }
     Ok(files::report(
-        format!("IMRO: {} {}, {count} {} {} {} {}. {}",
+        refreshed.tell(format!("IMRO: {} {}, {count} {} {} {} {}. {}",
             rendered.objects, tr("objecten", "features"), tr("elementen", "entities"),
             tr("op", "on"), rendered.layers.len(), tr("lagen", "layers"),
-            tr("Kaartgegevens; controleer actuele regels en rechtsgeldigheid.", "Map data; check current rules and legal validity.")),
+            tr("Kaartgegevens; controleer actuele regels en rechtsgeldigheid.", "Map data; check current rules and legal validity."))),
         &data.warnings,
     ))
 }
 
-fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>, group: &str) -> Result<usize, String> {
+fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entities: Vec<EntityType>, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
     if entities
         .iter()
         .any(|e| e.common().linetype == DASH)
@@ -506,8 +559,8 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             PluginResponse::TableResult(Ok(_)) => {}
             PluginResponse::TableResult(Err(e)) if e.to_lowercase().contains("already exists") => {}
             other => {
-                return Err(format!(
-                    "Plancontourlijntype kon niet worden voorbereid: {other:?}"
+                return Err(crate::lang::tr_format!(
+                    "Plancontourlijntype kon niet worden voorbereid: {other:?}", "The plan outline line type could not be prepared: {other:?}"
                 ))
             }
         }
@@ -522,5 +575,5 @@ fn write_plan(target: &bridge::Target, layers: &BTreeMap<String, [u8; 3]>, entit
             },
         );
     }
-    Ok(bridge::add_imported_entities("IMRO-plangegevens", group, entities)?.len())
+    bridge::refresh_import("IMRO-plangegevens", group, entities, delivery)
 }

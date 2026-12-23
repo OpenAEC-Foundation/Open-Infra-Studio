@@ -1,0 +1,179 @@
+{
+  "attribution": "UrbIS, Paradigm, Brussels-Capital Region (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west27",
+    "checked": "2026-12-22T20:20:15.146984149+01:00",
+    "digest": "c7e82581934b2c01",
+    "expect": {
+      "values": [
+        {
+          "equals": "carriageway",
+          "id": "https://databrussels.be/id/streetsurface/31226",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "traffic_island",
+          "id": "https://databrussels.be/id/streetsurface/38861",
+          "property": "function",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "122 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        148800,
+        168800,
+        149300,
+        169300
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      4.24,
+      50.76,
+      4.49,
+      50.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-brussels-road-surface",
+  "label": {
+    "en": "Road surfaces (Brussels)",
+    "nl": "Wegvlakken (Brussel)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYPE",
+          "op": "in",
+          "value": [
+            "S",
+            "SC",
+            "I",
+            "IC",
+            "A",
+            "B",
+            "K",
+            "M"
+          ]
+        },
+        {
+          "field": "HIERARCHY",
+          "op": "!=",
+          "value": "T"
+        }
+      ],
+      "name": "urbisvector:StreetSurfaces"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Surface de voie aménagée pour la circulation des véhicules motorisés"
+      },
+      "identifier": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Identifiant unique et stable de la surface de rue"
+      },
+      "identity": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Identifiant unique et stable de la surface de rue"
+      },
+      "kind": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Surface de voie aménagée pour la circulation des véhicules motorisés"
+      },
+      "properties.function": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Surface de séparateur de surfaces de voie"
+      },
+      "status": {
+        "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
+        "says": "Surface de voie aménagée pour la circulation des véhicules motorisés"
+      }
+    },
+    "identifier": [
+      "INSPIRE_ID"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "road_surface",
+    "position": null,
+    "properties": {
+      "function": {
+        "from": "TYPE",
+        "map": {
+          "A": "carriageway",
+          "B": "carriageway",
+          "I": "carriageway",
+          "IC": "carriageway",
+          "K": "parking",
+          "M": "traffic_island",
+          "S": "carriageway",
+          "SC": "carriageway"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "UrbIS road surfaces, Brussels",
+    "fr": "UrbIS surfaces de rue, Bruxelles",
+    "nl": "UrbIS straatoppervlakken, Brussel"
+  },
+  "provider": "Paradigm (UrbIS)",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Creative Commons (CC-0) - no conditions for reuse"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS&version=2.0.0&request=GetCapabilities",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+    ]
+  },
+  "url": "https://geoservices-vector.irisnet.be/geoserver/urbisvector/wfs?service=WFS"
+}

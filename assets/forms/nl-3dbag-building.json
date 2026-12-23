@@ -1,0 +1,207 @@
+{
+  "attribution": "3DBAG, 3D geoinformation research group (TU Delft) and 3DGI, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlc",
+    "checked": "2026-12-22T11:32:33.384939869+01:00",
+    "digest": "7a3a7df609886647",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.149,
+          "id": "NL.IMBAG.Pand.0503100000028967/0",
+          "property": "ground_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 14.133,
+          "id": "NL.IMBAG.Pand.0503100000028967/0",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.233,
+          "id": "NL.IMBAG.Pand.0503100000028785/0",
+          "property": "ground_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 15.757,
+          "id": "NL.IMBAG.Pand.0503100000028785/0",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.203,
+          "id": "NL.IMBAG.Pand.0503100000032254/0",
+          "property": "ground_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 13.463,
+          "id": "NL.IMBAG.Pand.0503100000032254/0",
+          "property": "roof_level",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "57 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892,
+        448119,
+        84092,
+        448319
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-3dbag-building",
+  "label": {
+    "en": "Buildings with height",
+    "nl": "Gebouwen met hoogte"
+  },
+  "layers": [
+    {
+      "name": "BAG3D:lod12"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://catalogus.kadaster.nl/bag/nl/page/Identificatie",
+        "says": "Een identificatie is de unieke aanduiding van een object (uniek objectnummer)."
+      },
+      "kind": {
+        "at": "page https://docs.3dbag.nl/en/schema/layers/",
+        "says": "The 2D projection of the LoD1.2 model."
+      },
+      "properties.ground_level": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Calculated as the 5th percentile of the ground points found within a 4 meter radius of the building."
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Elevation above sea level (Amsterdam Ordnance Datum) at the ground level of the building."
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Elevation above sea level (Amsterdam Ordnance Datum) at the ground level of the building."
+      },
+      "properties.roof_level": {
+        "at": "page https://docs.3dbag.nl/en/schema/layers/",
+        "says": "For the LoD1.2 and LoD1.3 layers (where each roofpart is modelled at a single height) the 70th percentile roof heights are used in the extrusion."
+      },
+      "properties.roof_level.datum": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "The 70th percentile elevation on roof surface based on reconstructed 3D model in LoD2.2. Given as elevation above sea level (NAP)."
+      },
+      "properties.roof_level.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "The 70th percentile elevation on roof surface based on reconstructed 3D model in LoD2.2. Given as elevation above sea level (NAP)."
+      },
+      "status": {
+        "at": "page https://imbag.github.io/catalogus/hoofdstukken/domeinwaarden",
+        "says": "Een pand waarvoor een sloopvergunning is verleend. Pand gesloopt Een pand waarvan de aanvrager van de sloopvergunning heeft gemeld dat de sloop is voltooid"
+      }
+    },
+    "identifier": [
+      "identificatie",
+      "b3_pand_deel_id"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {
+      "ground_level": {
+        "datum": "EPSG:5709",
+        "from": "b3_h_maaiveld",
+        "unit": "m"
+      },
+      "roof_level": {
+        "datum": "EPSG:5709",
+        "from": "b3_h_70p",
+        "unit": "m"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.3dbag.nl/en/schema/layers/",
+          "says": "Only the above terrain parts of the BAG footprint are included."
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "Bouw gestart": "under_construction",
+        "Bouwvergunning verleend": "planned",
+        "Pand buiten gebruik": "disused",
+        "Pand in gebruik": "existing",
+        "Pand in gebruik (niet ingemeten)": "existing",
+        "Sloopvergunning verleend": "removed",
+        "Verbouwing pand": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Buildings with height (3DBAG)",
+    "nl": "Gebouwen met hoogte (3DBAG)"
+  },
+  "provider": "3DGI",
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://docs.3dbag.nl/en/copyright/",
+        "says": "3DBAG by 3D geoinformation research group and 3DGI is licensed under CC BY 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://docs.3dbag.nl/en/copyright/"
+    ]
+  },
+  "url": "https://data.3dbag.nl/api/BAG3D/wfs"
+}

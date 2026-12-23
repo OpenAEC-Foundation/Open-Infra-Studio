@@ -1,20 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::PI;
+use std::io::Write;
 use std::path::Path;
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType};
-use ocs_plugin_api::host::codec::types::Matrix3;
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchPatternLine, HatchStyleType};
+use ocs_plugin_api::host::codec::types::{Matrix3, Vector2};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight, Vector3};
+use serde::ser::{Error, SerializeSeq};
+use serde::{Serialize, Serializer};
 use serde_json::json;
 
 use crate::geoimport;
 use crate::georest::{self, Frame, REST};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
-use crate::identity;
 use crate::lang::tr;
 use crate::profielkader::{self, Bounds, Frames};
-use crate::things::shape::Ring;
+use crate::things::geodata::{self, Feature, Gathered};
+use crate::things::shape::Geometry;
 
 pub type P3 = [f64; 3];
 
@@ -59,6 +63,14 @@ pub struct Options {
     pub layers: Option<String>,
     pub annotation: bool,
     pub round_trip: bool,
+    pub whole_things: bool,
+}
+
+impl Options {
+    fn includes(&self, e: &EntityType) -> bool {
+        let c = e.common();
+        self.selection.as_ref().is_none_or(|s| s.contains(&c.handle)) && self.layers.as_ref().is_none_or(|q| c.layer.to_lowercase().contains(&q.to_lowercase()))
+    }
 }
 
 pub const FORMAT: &str = "open-infra-tekening";
@@ -145,7 +157,7 @@ pub(crate) fn builtin_linetype(name: &str) -> bool {
     n.is_empty() || ["CONTINUOUS", "BYLAYER", "BYBLOCK"].iter().any(|b| n.eq_ignore_ascii_case(b))
 }
 
-pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styles {
+pub fn styles(doc: &CadDocument, feats: &[GeoFeature], things: &[Feature], unit_factor: f64) -> Styles {
     let f = unit_factor.max(1e-9);
     let holes: Vec<BTreeMap<String, String>> = feats.iter().flat_map(|f| holes_of(&f.props)).collect();
     let props = || feats.iter().map(|f| &f.props).chain(&holes);
@@ -154,6 +166,7 @@ pub fn styles(doc: &CadDocument, feats: &[GeoFeature], unit_factor: f64) -> Styl
     let attributes = || exported.iter().filter_map(|e| if let EntityType::Insert(i) = e { Some(&i.attributes) } else { None }).flatten().map(|a| &a.common);
     let mut used: BTreeSet<&str> = props().filter_map(|p| p.get("laag").map(String::as_str)).collect();
     used.extend(attributes().map(|c| c.layer.as_str()));
+    used.extend(things.iter().map(|t| t.layer.as_str()));
     let layers: Layers = used
         .iter()
         .filter_map(|name| {
@@ -342,12 +355,13 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
             let mut v = if h.is_solid {
                 json!({"massief": true})
             } else {
+                let (angle, lines) = pattern_in_world(h);
                 json!({
                     "patroon": h.pattern.name,
                     "soort": h.pattern_type,
                     "schaal": h.pattern_scale,
-                    "hoek": deg(h.pattern_angle),
-                    "lijnen": h.pattern.lines.iter().map(|l| json!({
+                    "hoek": deg(angle),
+                    "lijnen": lines.iter().map(|l| json!({
                         "hoek": deg(l.angle),
                         "basis": site.from_drawing([l.base_point.x, l.base_point.y], f),
                         "verschuiving": [l.offset.x / f, l.offset.y / f],
@@ -544,6 +558,32 @@ fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
     }).collect()
 }
 
+fn pattern_in_world(h: &Hatch) -> (f64, Cow<'_, [HatchPatternLine]>) {
+    if h.normal == Vector3::UNIT_Z {
+        return (h.pattern_angle, Cow::Borrowed(&h.pattern.lines));
+    }
+    let m = Matrix3::arbitrary_axis(h.normal);
+    let seen_from_above = |x: f64, y: f64, z: f64| {
+        let w = m * Vector3::new(x, y, z);
+        Vector2::new(w.x, w.y)
+    };
+    let direction = |angle: f64| seen_from_above(angle.cos(), angle.sin(), 0.0);
+    let turned = |angle: f64| {
+        let d = direction(angle);
+        d.y.atan2(d.x).rem_euclid(2.0 * PI)
+    };
+    let lines = h.pattern.lines.iter().map(|l| {
+        let shortened = direction(l.angle).length();
+        HatchPatternLine {
+            angle: turned(l.angle),
+            base_point: seen_from_above(l.base_point.x, l.base_point.y, h.elevation),
+            offset: seen_from_above(l.offset.x, l.offset.y, 0.0),
+            dash_lengths: l.dash_lengths.iter().map(|d| d * shortened).collect(),
+        }
+    });
+    (turned(h.pattern_angle), Cow::Owned(lines.collect()))
+}
+
 fn plane(e: &EntityType) -> Vector3 {
     match e {
         EntityType::LwPolyline(p) => p.normal,
@@ -558,7 +598,7 @@ fn plane(e: &EntityType) -> Vector3 {
     }
 }
 
-fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
+pub(crate) fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     let drawn = geometry_in_plane(e, units_per_metre)?;
     let normal = plane(e);
     if normal == Vector3::UNIT_Z {
@@ -665,25 +705,36 @@ fn kind_name(e: &EntityType) -> &'static str {
 }
 
 pub fn features(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Vec<GeoFeature> {
-    convert(doc, site, unit_factor, opt, false).features
+    convert(doc, site, unit_factor, opt, false, &HashSet::new()).features
 }
 
 pub struct Report {
     pub features: Vec<GeoFeature>,
+    pub things: Vec<Feature>,
     pub hatches_left_out: Vec<(String, &'static str)>,
     pub kinds_left_out: BTreeMap<&'static str, usize>,
     pub unmarked_in_frames: Vec<String>,
 }
 
-pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Report {
-    convert(doc, site, unit_factor, opt, true)
+pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options) -> Result<Report, String> {
+    let f = unit_factor.max(1e-9);
+    let things = if opt.whole_things {
+        geodata::gather(doc, &|e| opt.includes(e), &|p| on_the_map(site, p, f))?
+    } else {
+        Gathered::default()
+    };
+    Ok(Report { things: things.features, ..convert(doc, site, unit_factor, opt, true, &things.drawn) })
 }
 
-fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool) -> Report {
+fn on_the_map(site: &Site, p: P3, f: f64) -> P3 {
+    let q = site.from_drawing([p[0], p[1]], f);
+    [q[0], q[1], p[2] / f]
+}
+
+fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool, drawn_for_things: &HashSet<Handle>) -> Report {
     let f = unit_factor.max(1e-9);
-    let filter = opt.layers.as_ref().map(|s| s.to_lowercase());
     let frames = Frames::new(doc.model_space_entities(), |e| geometry(e, f).map(|g| g.bounds()));
-    let sort_keys: std::collections::HashMap<Handle, u64> = doc
+    let sort_keys: HashMap<Handle, u64> = doc
         .objects
         .values()
         .filter_map(|o| match o {
@@ -696,14 +747,11 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let mut left_out = Vec::new();
     let mut kinds_left_out = BTreeMap::new();
     let mut unmarked = Vec::new();
-    let mut rings = Vec::new();
+    let mut drawn = Vec::new();
     let mut extras = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
-        if opt.selection.as_ref().is_some_and(|s| !s.contains(&c.handle)) || crate::compare::is_overlay(e) {
-            continue;
-        }
-        if filter.as_ref().is_some_and(|q| !c.layer.to_lowercase().contains(q.as_str())) {
+        if !opt.includes(e) || crate::compare::is_overlay(e) || drawn_for_things.contains(&c.handle) {
             continue;
         }
         let nlcs = crate::nlcs::parse_layer(&c.layer).ok();
@@ -735,10 +783,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         if !opt.annotation && frames.unmarked_in_frame(e, &g.bounds()) {
             unmarked.push(format!("{:X}", c.handle.value()));
         }
-        let to = |p: P3| -> P3 {
-            let q = site.from_drawing([p[0], p[1]], f);
-            [q[0], q[1], p[2] / f]
-        };
+        let to = |p: P3| on_the_map(site, p, f);
         let geom = match g {
             Geom::Point2D(p) => Geom::Point2D(site.from_drawing(p, f)),
             Geom::Point(p) => Geom::Point(to(p)),
@@ -772,7 +817,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             for (k, v) in data {
                 props.entry(k).or_insert(v);
             }
-            rings.push((c.handle, identity::ring_of(e)));
+            drawn.push(e);
             out.push(GeoFeature { geom, props });
             continue;
         }
@@ -798,13 +843,13 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             extra.insert("attributen".into(), serde_json::Value::Object(apart));
         }
         extras.push((e, extra));
-        rings.push((c.handle, identity::ring_of(e)));
+        drawn.push(e);
         out.push(GeoFeature { geom, props });
     }
     if opt.round_trip {
         keep_the_rest(&mut out, extras, site, f);
     }
-    Report { features: with_holes(doc, out, &rings, opt.round_trip), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
+    Report { features: with_holes(doc, out, &drawn, f, opt.round_trip), things: Vec::new(), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
 }
 
 fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json::Map<String, serde_json::Value>)>, site: &Site, f: f64) {
@@ -834,36 +879,15 @@ fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json:
     });
 }
 
-fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<Ring>)], keep_own_data: bool) -> Vec<GeoFeature> {
-    if !rings.iter().any(|r| matches!(r.1, Some(Ring::Hole(_)))) {
-        return feats;
-    }
-    let ids = identity::Identities::read(doc, uuid::Uuid::nil());
-    let ring = |i: usize| match &feats[i].geom {
-        Geom::Polygon(r) if r.len() == 1 => Some(r[0].iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>()),
-        _ => None,
-    };
-    let area = |r: &[[f64; 2]]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
-    let identity = |i: usize| ids.get(rings[i].0);
-    let original = |i: usize| doc.get_entity(rings[i].0).and_then(identity::stored_id);
-    let mut outers: std::collections::HashMap<Option<uuid::Uuid>, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
-    for (i, _) in rings.iter().enumerate().filter(|(_, r)| r.1 == Some(Ring::Outer)) {
-        outers.entry(original(i)).or_default().extend(ring(i).map(|r| (i, r)));
-    }
+fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, drawn: &[&EntityType], f: f64, keep_own_data: bool) -> Vec<GeoFeature> {
+    let at: HashMap<Handle, usize> = drawn.iter().enumerate().map(|(i, e)| (e.common().handle, i)).collect();
+    let one_ring = |i: usize| matches!(&feats[i].geom, Geom::Polygon(rings) if rings.len() == 1);
     let mut holes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut loose: Vec<usize> = (0..rings.len()).filter(|i| matches!(rings[*i].1, Some(Ring::Hole(_)))).collect();
-    for in_the_same_copy in [true, false] {
-        loose.retain(|&i| {
-            let Some(hole) = ring(i) else { return true };
-            let fits = |outer: usize| match in_the_same_copy {
-                true => identity(outer).object == identity(i).object,
-                false => !holes.get(&outer).into_iter().flatten().any(|held| identity(*held).part == identity(i).part),
-            };
-            let around = outers.get(&original(i)).into_iter().flatten().filter(|(outer, o)| fits(*outer) && hole.iter().all(|p| crate::gis::vector::point_in_ring(*p, o)));
-            let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) else { return true };
-            holes.entry(*outer).or_default().push(i);
-            false
-        });
+    for hole in crate::areas::holes(doc, drawn.iter().copied(), f) {
+        let (hole, outline) = (at[&hole.handle], at[&hole.outline]);
+        if one_ring(hole) && one_ring(outline) {
+            holes.entry(outline).or_default().push(hole);
+        }
     }
     let mut feats: Vec<Option<GeoFeature>> = feats.into_iter().map(Some).collect();
     for (outer, holes) in holes {
@@ -884,77 +908,114 @@ pub(crate) fn holes_of(props: &BTreeMap<String, String>) -> Vec<BTreeMap<String,
     extra.and_then(|mut x| serde_json::from_value(x[HOLES].take()).ok()).unwrap_or_default()
 }
 
-pub fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
+pub fn geojson(feats: &[GeoFeature], things: &[Feature], site: &Site, styles: &Styles, out: &mut impl Write) -> Result<(), String> {
     crs::ensure(&site.crs)?;
-    let t = Transformer::new(&site.crs, "EPSG:4326")?;
-    let lon_lat = |p: [f64; 2]| -> Result<serde_json::Value, String> {
-        let q = t.apply(p)?;
-        let r = |v: f64, d: i32| (v * 10f64.powi(d)).round() / 10f64.powi(d);
-        Ok(serde_json::json!([r(q[0], 8), r(q[1], 8)]))
+    let to_wgs84 = Transformer::new(&site.crs, "EPSG:4326")?;
+    let mut height_property = "openaec:project_z".to_string();
+    let mut suffix = 1;
+    while feats.iter().any(|f| f.props.contains_key(&height_property)) || things.iter().flat_map(|t| &t.fields).any(|f| f.key == height_property) {
+        height_property = format!("openaec:project_z_{suffix}");
+        suffix += 1;
+    }
+    let collection = Collection {
+        features: Features { feats, things, to_wgs84: &to_wgs84, height_property: &height_property },
+        name: "Open Infra",
+        height_property: &height_property,
+        openinfra: marker(site, styles, &BTreeMap::new()),
+        kind: "FeatureCollection",
     };
+    serde_json::to_writer_pretty(out, &collection).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct Collection<'a> {
+    features: Features<'a>,
+    name: &'static str,
+    #[serde(rename = "openaec:project_z_property")]
+    height_property: &'a str,
+    openinfra: serde_json::Value,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+struct Features<'a> {
+    feats: &'a [GeoFeature],
+    things: &'a [Feature],
+    to_wgs84: &'a Transformer,
+    height_property: &'a str,
+}
+
+impl Serialize for Features<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        const HELD_AT_ONCE: usize = 4096;
+        let mut list = serializer.serialize_seq(Some(self.feats.len() + self.things.len()))?;
+        for part in self.feats.chunks(HELD_AT_ONCE) {
+            for feature in crate::parallel::map(part, |f| geojson_feature(f, self.to_wgs84, self.height_property)) {
+                list.serialize_element(&feature.map_err(S::Error::custom)?)?;
+            }
+        }
+        for thing in self.things {
+            let feature = geodata::geojson(thing, &|p| lon_lat(self.to_wgs84, p), self.height_property);
+            list.serialize_element(&feature.map_err(S::Error::custom)?)?;
+        }
+        list.end()
+    }
+}
+
+fn lon_lat(to_wgs84: &Transformer, p: [f64; 2]) -> Result<serde_json::Value, String> {
+    let q = to_wgs84.apply(p)?;
+    let r = |v: f64, d: i32| (v * 10f64.powi(d)).round() / 10f64.powi(d);
+    Ok(serde_json::json!([r(q[0], 8), r(q[1], 8)]))
+}
+
+fn geojson_feature(f: &GeoFeature, to_wgs84: &Transformer, height_property: &str) -> Result<serde_json::Value, String> {
+    let lon_lat = |p: [f64; 2]| lon_lat(to_wgs84, p);
     let ll = |p: &P3| lon_lat([p[0], p[1]]);
     let z = |p: &P3| -> Result<serde_json::Value, String> {
         serde_json::Number::from_f64(p[2]).map(serde_json::Value::Number)
             .ok_or_else(|| "GeoJSON: project height is not finite".to_string())
     };
-    let mut height_property = "openaec:project_z".to_string();
-    let mut suffix = 1;
-    while feats.iter().any(|f| f.props.contains_key(&height_property)) {
-        height_property = format!("openaec:project_z_{suffix}");
-        suffix += 1;
-    }
-    let mut list = Vec::with_capacity(feats.len());
-    for f in feats {
-        let heights = match &f.geom {
-            Geom::Point2D(_) => serde_json::Value::Null,
-            Geom::Point(p) => z(p)?,
-            Geom::Line(v) => serde_json::json!(v.iter().map(&z).collect::<Result<Vec<_>, _>>()?),
-            Geom::Polygon(r) => serde_json::json!(r.iter().map(|ring| ring.iter().map(&z).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?),
-        };
-        let geometry = match &f.geom {
-            Geom::Point2D(p) => serde_json::json!({"type": "Point", "coordinates": lon_lat(*p)?}),
-            Geom::Point(p) => serde_json::json!({"type": "Point", "coordinates": ll(p)?}),
-            Geom::Line(v) => serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
-            Geom::Polygon(r) => serde_json::json!({"type": "Polygon", "coordinates": r.iter().map(|ring| ring.iter().map(&ll).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?}),
-        };
-        let survey = f.props.get(crate::survey::KIND).is_some_and(|s| s == "survey");
-        let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
-            .map(|(k, v)| {
-                let value = if survey && k.starts_with(crate::survey::FIELD) {
-                    serde_json::from_str(v).unwrap_or_else(|_| json!(v))
-                } else {
-                    json!(v)
-                };
-                (k.clone(), value)
-            }).collect();
-        properties.insert(height_property.clone(), heights);
-        if f.props.contains_key("cad_type") {
-            let extra = match f.props.get(CAD_EXTRA) {
-                Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
-                None => Some(json!({})),
+    let heights = match &f.geom {
+        Geom::Point2D(_) => serde_json::Value::Null,
+        Geom::Point(p) => z(p)?,
+        Geom::Line(v) => serde_json::json!(v.iter().map(&z).collect::<Result<Vec<_>, _>>()?),
+        Geom::Polygon(r) => serde_json::json!(r.iter().map(|ring| ring.iter().map(&z).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?),
+    };
+    let geometry = match &f.geom {
+        Geom::Point2D(p) => serde_json::json!({"type": "Point", "coordinates": lon_lat(*p)?}),
+        Geom::Point(p) => serde_json::json!({"type": "Point", "coordinates": ll(p)?}),
+        Geom::Line(v) => serde_json::json!({"type": "LineString", "coordinates": v.iter().map(&ll).collect::<Result<Vec<_>, _>>()?}),
+        Geom::Polygon(r) => serde_json::json!({"type": "Polygon", "coordinates": r.iter().map(|ring| ring.iter().map(&ll).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?}),
+    };
+    let survey = f.props.get(crate::survey::KIND).is_some_and(|s| s == "survey");
+    let mut properties: serde_json::Map<String, serde_json::Value> = f.props.iter()
+        .map(|(k, v)| {
+            let value = if survey && k.starts_with(crate::survey::FIELD) {
+                serde_json::from_str(v).unwrap_or_else(|_| json!(v))
+            } else {
+                json!(v)
             };
-            if let Some(mut extra) = extra {
-                let xy = |p: &P3| json!([p[0], p[1]]);
-                extra["xy_controle"] = json!(geometry_check(&geometry));
-                extra["xy"] = match &f.geom {
-                    Geom::Point2D(p) => json!(p),
-                    Geom::Point(p) => xy(p),
-                    Geom::Line(v) => json!(v.iter().map(xy).collect::<Vec<_>>()),
-                    Geom::Polygon(r) => json!(r.iter().map(|ring| ring.iter().map(xy).collect::<Vec<_>>()).collect::<Vec<_>>()),
-                };
-                properties.insert(CAD_EXTRA.into(), serde_json::Value::String(extra.to_string()));
-            }
+            (k.clone(), value)
+        }).collect();
+    properties.insert(height_property.to_string(), heights);
+    if f.props.contains_key("cad_type") {
+        let extra = match f.props.get(CAD_EXTRA) {
+            Some(t) => serde_json::from_str::<serde_json::Value>(t).ok().filter(serde_json::Value::is_object),
+            None => Some(json!({})),
+        };
+        if let Some(mut extra) = extra {
+            let xy = |p: &P3| json!([p[0], p[1]]);
+            extra["xy_controle"] = json!(geometry_check(&geometry));
+            extra["xy"] = match &f.geom {
+                Geom::Point2D(p) => json!(p),
+                Geom::Point(p) => xy(p),
+                Geom::Line(v) => json!(v.iter().map(xy).collect::<Vec<_>>()),
+                Geom::Polygon(r) => json!(r.iter().map(|ring| ring.iter().map(xy).collect::<Vec<_>>()).collect::<Vec<_>>()),
+            };
+            properties.insert(CAD_EXTRA.into(), serde_json::Value::String(extra.to_string()));
         }
-        list.push(serde_json::json!({"type": "Feature", "geometry": geometry, "properties": properties}));
     }
-    serde_json::to_string_pretty(&serde_json::json!({
-        "type": "FeatureCollection",
-        "name": "Open Infra",
-        "openinfra": marker(site, styles, &BTreeMap::new()),
-        "openaec:project_z_property": height_property,
-        "features": list,
-    }))
-    .map_err(|e| e.to_string())
+    Ok(json!({"type": "Feature", "geometry": geometry, "properties": properties}))
 }
 
 fn wkb(g: &Geom) -> Vec<u8> {
@@ -1002,7 +1063,7 @@ fn column(k: &str) -> String {
     if c.chars().next().is_some_and(|c| c.is_ascii_digit()) || c.is_empty() { format!("a_{c}") } else { c }
 }
 
-pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Styles) -> Result<(), String> {
+pub fn geopackage(feats: &[GeoFeature], things: &[Feature], site: &Site, path: &Path, styles: &Styles) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let checked: Vec<GeoFeature> = feats
         .iter()
@@ -1025,7 +1086,7 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
     let epsg: i32 = site.crs.trim_start_matches("EPSG:").parse().map_err(|_| format!("{} {}", tr("geen EPSG-code:", "not an EPSG code:"), site.crs))?;
     let tmp = path.with_extension("gpkg.tmp");
     let _ = std::fs::remove_file(&tmp);
-    {
+    let fill = || -> Result<(), String> {
         let mut file = rusqlite::Connection::open(&tmp).map_err(err)?;
         let db = file.transaction().map_err(err)?;
         db.execute_batch(
@@ -1103,19 +1164,29 @@ pub fn geopackage(feats: &[GeoFeature], site: &Site, path: &Path, styles: &Style
              CREATE TABLE gpkg_metadata_reference (reference_scope TEXT NOT NULL, table_name TEXT, column_name TEXT, row_id_value INTEGER, timestamp DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), md_file_id INTEGER NOT NULL, md_parent_id INTEGER, CONSTRAINT crmr_mfi_fk FOREIGN KEY (md_file_id) REFERENCES gpkg_metadata(id), CONSTRAINT crmr_mpi_fk FOREIGN KEY (md_parent_id) REFERENCES gpkg_metadata(id));",
         )
         .map_err(err)?;
+        geodata::write_tables(&db, things, epsg).map_err(err)?;
         db.execute(
             "INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata) VALUES (1, 'dataset', ?1, 'application/json', ?2)",
             rusqlite::params![MARKER_URI, marker(site, styles, &renamed).to_string()],
         )
         .map_err(err)?;
         db.execute("INSERT INTO gpkg_metadata_reference (reference_scope, md_file_id) VALUES ('geopackage', 1)", []).map_err(err)?;
-        db.commit().map_err(err)?;
+        db.commit().map_err(err)
+    };
+    let written = fill().and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    written
 }
 
-pub fn counts(feats: &[GeoFeature]) -> (usize, usize, usize) {
-    feats.iter().fold((0, 0, 0), |(p, l, a), f| match f.geom {
+pub fn counts(feats: &[GeoFeature], things: &[Feature]) -> (usize, usize, usize) {
+    let of_things = things.iter().fold((0, 0, 0), |(p, l, a), t| match t.geometry {
+        Geometry::Point(_) => (p + 1, l, a),
+        Geometry::Lines(_) => (p, l + 1, a),
+        Geometry::Areas(_) => (p, l, a + 1),
+    });
+    feats.iter().fold(of_things, |(p, l, a), f| match f.geom {
         Geom::Point(_) | Geom::Point2D(_) => (p + 1, l, a),
         Geom::Line(_) => (p, l + 1, a),
         Geom::Polygon(_) => (p, l, a + 1),
@@ -1164,6 +1235,12 @@ mod tests {
             let _ = doc.add_entity(EntityType::Line(l));
         }
         doc
+    }
+
+    fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {
+        let mut out = Vec::new();
+        super::geojson(feats, &[], site, styles, &mut out)?;
+        String::from_utf8(out).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -1280,7 +1357,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dxf/elliptic_hatches.dxf");
         let doc = ocs_plugin_api::host::codec::DxfReader::from_file(path).unwrap().read().unwrap();
         let s = site();
-        let Report { features: feats, hatches_left_out: left_out, .. } = features_reporting(&doc, &s, 1.0, &Options::default());
+        let Report { features: feats, hatches_left_out: left_out, .. } = features_reporting(&doc, &s, 1.0, &Options::default()).unwrap();
         let area = |layer: &str| {
             let f = feats.iter().find(|f| f.props["laag"] == layer).unwrap_or_else(|| panic!("no area for the hatch on {layer}"));
             let Geom::Polygon(rings) = &f.geom else { panic!("{layer}: {:?}", f.geom) };
@@ -1299,7 +1376,7 @@ mod tests {
         assert!(feats.iter().all(|f| f.props["laag"] != "DISJUNCT" && f.props["laag"] != "VERTICAL"));
         let dir = std::env::temp_dir().join(format!("oi-ellips-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        geopackage(&feats, &s, &dir.join("export.gpkg"), &Styles::default()).unwrap();
+        geopackage(&feats, &[], &s, &dir.join("export.gpkg"), &Styles::default()).unwrap();
         let areas = crate::gis::files::geopackage(&dir.join("export.gpkg"), Some("vlakken")).unwrap();
         assert_eq!(areas.features.len(), 4);
         let _ = std::fs::remove_dir_all(dir);
@@ -1403,7 +1480,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oi-gpkg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("export.gpkg");
-        geopackage(&features(&doc(), &s, 1.0, &Options::default()), &s, &path, &Styles::default()).unwrap();
+        geopackage(&features(&doc(), &s, 1.0, &Options::default()), &[], &s, &path, &Styles::default()).unwrap();
         let lines = crate::gis::files::geopackage(&path, Some("lijnen")).unwrap();
         assert_eq!(lines.crs.as_deref(), Some("EPSG:28992"));
         assert_eq!(lines.features.len(), 2);
@@ -1438,7 +1515,7 @@ mod tests {
         assert_eq!(plain.features[0].props.len(), 40, "{:?}", plain.features[0].props.keys().collect::<Vec<_>>());
         kept(&plain.features[0], "GeoJSON");
         let path = std::env::temp_dir().join(format!("oi-gpkg-limit-{}.gpkg", std::process::id()));
-        geopackage(&feats, &s, &path, &Styles::default()).unwrap();
+        geopackage(&feats, &[], &s, &path, &Styles::default()).unwrap();
         let plain = crate::gis::files::geopackage(&path, None);
         let _ = std::fs::remove_file(&path);
         kept(&plain.unwrap().features[0], "GeoPackage");
@@ -1467,7 +1544,7 @@ mod tests {
         let json = geojson(&feats, &s, &Styles::default()).unwrap();
         check(crate::gis::files::geojson(json.as_bytes()).unwrap(), "GeoJSON");
         let path = std::env::temp_dir().join(format!("oi-gpkg-apart-{}.gpkg", std::process::id()));
-        geopackage(&feats, &s, &path, &Styles::default()).unwrap();
+        geopackage(&feats, &[], &s, &path, &Styles::default()).unwrap();
         let plain = crate::gis::files::geopackage(&path, None);
         let _ = std::fs::remove_file(&path);
         check(plain.unwrap(), "GeoPackage");
@@ -1485,7 +1562,7 @@ mod tests {
         l.common.layer = "ROADS".into();
         let _ = d.add_entity(EntityType::Line(l));
         let feats = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
-        let st = styles(&d, &feats, 1.0);
+        let st = styles(&d, &feats, &[], 1.0);
         assert_eq!(st.layers.get("ROADS"), Some(&LayerStyle { color: "1".into(), linetype: "DASHED".into(), lineweight: None }), "{:?}", st.layers);
     }
 }

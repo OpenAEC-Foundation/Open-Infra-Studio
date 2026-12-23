@@ -18,9 +18,9 @@ use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
 use crate::things::copies;
 use crate::things::ground::Ground;
-use crate::things::kinds::Kinds;
+use crate::things::kinds::{self, Kinds};
 use crate::things::place::VIEW_PATH;
-use crate::things::record::{self, Read, Record, Status};
+use crate::things::record::{self, Read, Record, Status, Value};
 use crate::things::shape::{Geometry, Ring};
 
 const TABLE: &str = include_str!("../../../assets/kinds/layers.tsv");
@@ -173,6 +173,7 @@ pub struct Look {
     pub linetype: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Looks {
     pub standard: Standard,
     pub scale: f64,
@@ -202,20 +203,45 @@ impl Looks {
         }
     }
 
-    pub fn look(&self, kind: &str, view: View, status: Status, term: &dyn Fn(&str) -> Option<String>) -> Look {
+    fn word(&self, kind: &str, property: &str, term: &str) -> Option<&'static str> {
+        rows().iter().find(|r| r.standard == self.standard.code() && r.view == "word" && (r.kind == kind || r.kind == "*") && r.when.as_ref().is_some_and(|(p, t)| p == property && t == term)).map(|r| r.layer.as_str())
+    }
+
+    fn layer_name(&self, kind: &str, template: &str, said: &dyn Fn(&str) -> Option<Value>) -> Option<String> {
+        if !template.contains('{') {
+            return Some(template.to_owned());
+        }
+        let mut name = template.to_owned();
+        for (property, unit) in kinds::placeholders(template).ok()? {
+            let (mark, text) = match (said(&property)?, unit.as_deref()) {
+                (Value::Term(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
+                (Value::Number(metres), Some("mm")) => (format!("{{{property}:mm}}"), format!("{:.0}", metres * 1000.0)),
+                _ => return None,
+            };
+            name = name.replace(&mark, &text);
+        }
+        let known = self.standard != Standard::Nlcs || name.split_once('/').is_some_and(|(group, object)| nlcs::object_by_name(group, object).is_some());
+        known.then_some(name)
+    }
+
+    pub fn look(&self, kind: &str, view: View, status: Status, said: &dyn Fn(&str) -> Option<Value>) -> Look {
         let name = kind.split('@').next().unwrap_or(kind);
-        let fits = |r: &&Row, v: View| {
-            r.standard == self.standard.code() && r.kind == name && r.view == v.code() && r.when.as_ref().is_none_or(|(p, t)| term(p).as_deref() == Some(t.as_str()))
-        };
-        let row = rows().iter().find(|r| fits(r, view)).or_else(|| rows().iter().find(|r| fits(r, View::Shape)));
+        let find = |v: View| rows().iter()
+            .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
+            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Term(found)) if found == *t)))
+            .find_map(|r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)));
+        let shape = find(View::Shape);
+        let own = find(view);
+        let layer = own.iter().chain(&shape).map(|(_, layer)| layer.as_str()).find(|layer| !layer.is_empty());
+        let row = own.as_ref().or(shape.as_ref()).map(|(r, _)| *r);
         let (code, status_linetype) = self.status(status);
         let paper = row.and_then(|r| r.paper).unwrap_or(if view == View::Hatch { 2.5 } else { 1.8 });
-        let nlcs_object = row.filter(|_| self.standard == Standard::Nlcs).and_then(|r| r.layer.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
+        let nlcs_object = layer.filter(|_| self.standard == Standard::Nlcs).and_then(|l| l.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
             let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, status, &discipline, view.element()), paper, listed: true, linetype: status_linetype };
+            return Look { layer: nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
         }
-        let base = row.filter(|_| self.standard == Standard::Neutral).map(|r| r.layer.clone()).unwrap_or_else(|| name.to_uppercase());
+        let base = layer.filter(|_| self.standard == Standard::Neutral).map_or_else(|| name.to_uppercase(), str::to_owned);
         let color = row.and_then(|r| r.color).unwrap_or(7);
         let drawn = self.status_row(status).filter(|_| matches!(view, View::Shape | View::Section));
         let linetype = drawn.map(|r| r.linetype.clone()).filter(|l| !l.is_empty()).or_else(|| row.map(|r| r.linetype.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| "CONTINUOUS".into());
@@ -354,6 +380,7 @@ pub fn number(value: f64, language: &str) -> String {
 #[derive(Clone)]
 pub struct Shown {
     pub id: Uuid,
+    pub stored: Uuid,
     pub record: Record,
     pub geometry: Geometry,
     pub length: f64,
@@ -398,6 +425,12 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
         _ => None,
     })?;
     parts.sort_by_key(|(part, ..)| *part);
+    let (length, area) = amounts(parts);
+    let stored = parts.first().and_then(|(.., e)| crate::identity::stored_id(e)).unwrap_or(id);
+    Some(Shown { id, stored, record, geometry: geometry(parts)?, length, area })
+}
+
+pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
     let outers: Vec<u32> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).map(|(part, ..)| *part).collect();
     let (mut length, mut area) = (0.0, 0.0);
     for (_, ring, e) in parts.iter() {
@@ -409,7 +442,7 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
             _ => {}
         }
     }
-    Some(Shown { id, record, geometry: geometry(parts)?, length, area })
+    (length, area)
 }
 
 fn geometry(parts: &[(u32, Option<Ring>, &EntityType)]) -> Option<Geometry> {
@@ -512,6 +545,13 @@ pub fn drawn_by(doc: &CadDocument, view: Uuid) -> Vec<Handle> {
 pub struct Drawn {
     pub entities: Vec<(LayerSpec, EntityType)>,
     pub report: Json,
+    pub things: Vec<Uuid>,
+}
+
+#[derive(Default)]
+pub struct Levels {
+    pub marked: HashSet<Uuid>,
+    pub ground: u64,
 }
 
 pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType {
@@ -519,24 +559,14 @@ pub fn tag(mut e: EntityType, thing: Uuid, what: &str, view: Uuid) -> EntityType
     e
 }
 
+fn facts(told: impl IntoIterator<Item = String>) -> u64 {
+    told.into_iter().fold(0, |all, one| all.wrapping_add(crate::identity::hash(&one)))
+}
+
 pub(super) type ViewPrint = (u64, u64, String);
 
 pub(super) fn view_print(e: &EntityType) -> ViewPrint {
-    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment::{Left, Right}, TextVerticalAlignment::Middle};
-    let aligned = match e {
-        EntityType::Text(t) if matches!(t.vertical_alignment, Middle) && matches!(t.horizontal_alignment, Left | Right)
-            && crate::identity::view_record_of(e).is_some()
-            && crate::identity::view_of(e).is_some_and(|(_, role)| matches!(role.as_str(), "quantity" | "quantity-frame" | "quantity-total")) => {
-            t.alignment_point.map(|at| {
-                let mut text = t.clone();
-                text.insertion_point.x = at.x;
-                text.insertion_point.y = at.y;
-                EntityType::Text(text)
-            })
-        }
-        _ => None,
-    };
-    (bridge::geometry_print(aligned.as_ref().unwrap_or(e)), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
+    (bridge::geometry_print(e), crate::identity::print(e), e.common().layer.to_ascii_uppercase())
 }
 
 fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn) -> bool {
@@ -549,6 +579,7 @@ fn unchanged<'a>(before: impl IntoIterator<Item = &'a EntityType>, drawn: &Drawn
 
 fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json, String> {
     let old = drawn_by(doc, view);
+    super::follow::met_here(view, &drawn.things);
     if unchanged(old.iter().filter_map(|h| doc.get_entity(*h)), &drawn) {
         let mut report = drawn.report;
         report["view"] = json!(view.simple().to_string().to_uppercase());
@@ -581,7 +612,7 @@ fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json,
 }
 
 pub fn looks(scale: f64) -> Result<Looks, String> {
-    let target = bridge::target().ok_or("geen tekening actief")?;
+    let target = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let region = bridge::site().map_or(crate::localisation::Region::International, |s| s.region);
     Ok(Looks::new(region, scale, target.unit_factor))
 }
@@ -598,12 +629,12 @@ pub fn draw(view: &Stored, doc: &CadDocument, kinds: &Kinds) -> Result<Drawn, St
     }
 }
 
-fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> HashSet<Uuid> {
+fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> Levels {
     if !quantity::needs_levels(view, kinds) {
-        return HashSet::new();
+        return Levels::default();
     }
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect()
+    Levels { marked: crate::things::levels::conflicts(doc, shown, kinds, unit_factor).into_keys().collect(), ground: crate::things::ground::print(doc.entities()) }
 }
 
 pub fn show(view: &Stored, fresh: Vec<EntityType>) -> Result<Json, String> {
@@ -766,7 +797,7 @@ pub fn create_quantities(kinds_wanted: Vec<String>, at: Option<XY>, scale: f64, 
     view.store()?;
     crate::things::follow::recounted(bases.into_iter().zip(shown).collect());
     let mut report = put(id, &doc, drawn, tr("Open Infra: hoeveelheden", "Open Infra: quantities"))?;
-    let path = csv.unwrap_or_else(|| bridge::beside_drawing("hoeveelheden.csv"));
+    let path = csv.unwrap_or_else(|| bridge::beside_drawing(tr("hoeveelhedenstaat.csv", "quantity-table.csv")));
     let written = crate::output::write(&path, quantity::csv(&rows.entries, &style))?;
     report["csv"] = json!(written.display().to_string());
     report["name"] = view.spec["name"].clone();

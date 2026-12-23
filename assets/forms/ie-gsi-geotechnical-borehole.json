@@ -1,0 +1,160 @@
+{
+  "attribution": "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west3",
+    "checked": "2026-12-22T11:38:23.484860174+01:00",
+    "digest": "9c75f14f7c420a90",
+    "expect": {
+      "count": [
+        105,
+        120
+      ],
+      "values": [
+        {
+          "equals": 2.5,
+          "id": "R3787/B116830/25925",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 18.5,
+          "id": "R766/B61527/4722",
+          "property": "depth",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "107 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        715500,
+        734000,
+        715900,
+        734400
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.45
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "ie-gsi-geotechnical-borehole",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "layer",
+        "says": "This map shows the location of the Geotechnical boreholes drilled in Ireland"
+      },
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "A borehole is any hole drilled or dug into the ground."
+      },
+      "properties.depth": {
+        "at": "field DEPTH",
+        "says": "Depth of hole drilled (m)"
+      },
+      "properties.depth.defined": {
+        "at": "field DEPTH",
+        "says": "Depth of hole drilled (m)"
+      },
+      "properties.depth.unit": {
+        "at": "field DEPTH",
+        "says": "Depth of hole drilled (m)"
+      },
+      "properties.purpose": {
+        "at": "layer",
+        "says": "Geotechnical boreholes are usually shallow (0-30m)."
+      },
+      "status": {
+        "at": "layer",
+        "says": "A borehole is any hole drilled or dug into the ground."
+      }
+    },
+    "identifier": [
+      "LABEL",
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "DEPTH",
+        "unit": "m"
+      },
+      "purpose": {
+        "value": "geotechnical"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Boreholes with depth",
+    "nl": "Boringen met diepte"
+  },
+  "countries": ["IE"],
+  "name": {
+    "en": "Geotechnical boreholes with their depth (Ireland)"
+  },
+  "provider": "Geological Survey Ireland",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/cf052c426102427083e5237f7231b921?f=json",
+        "says": "Data that is produced directly by the Geological Survey Ireland (GSI) is free for use under the conditions of Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/cf052c426102427083e5237f7231b921?f=json",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://gsi.geodata.gov.ie/server/rest/services/Geotechnical/IE_GSI_Geotechnical_Boreholes_IE26_ITM/FeatureServer"
+}

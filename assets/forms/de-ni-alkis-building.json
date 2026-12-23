@@ -1,0 +1,125 @@
+{
+  "attribution": "LGLN, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-alkis",
+    "checked": "2026-12-22T11:30:07.199412057+01:00",
+    "digest": "cdd6710721af79b4",
+    "expect": {
+      "values": [
+        {
+          "equals": "550142.562 5802520.860",
+          "id": "DENIAL4300009SCCBL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "61 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        550000,
+        5802500,
+        550200,
+        5802700
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "coverage": {
+    "box": [
+      6.6,
+      51.2,
+      11.7,
+      54.0
+    ]
+  },
+  "countries": ["DE"],
+  "delivery": "objects",
+  "filled_by": "agent-central-north",
+  "form": 1,
+  "id": "de-ni-alkis-building",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gebnutzbez",
+          "op": "=",
+          "value": "Gebäude"
+        }
+      ],
+      "name": "ave:GebaeudeBauwerk"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "GebaeudeBauwerk: OID des ALKIS-Gebäudes/Bauwerks + Suffix „BL“"
+      },
+      "kind": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
+      },
+      "status": {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
+  "name": {
+    "de": "Gebäude (Niedersachsen, ALKIS)",
+    "en": "Buildings (Lower Saxony, ALKIS)"
+  },
+  "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach"
+}

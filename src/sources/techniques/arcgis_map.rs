@@ -7,7 +7,8 @@ use crate::gis::site::Site;
 use crate::gis::http::{self, Caller};
 use crate::gis::arcgis;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
+use crate::sources::form::Form;
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 
 pub struct Reader;
@@ -98,22 +99,29 @@ pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &
     let reference = &json["fullExtent"]["spatialReference"];
     let wkid = reference["latestWkid"].as_u64().or_else(|| reference["wkid"].as_u64());
     let notes = wkid.filter(|w| beyond(extent, &arcgis::wkid_crs(*w), site)).map(|_| Note::Partial).into_iter().collect();
-    Ok(Pictured { images: vec![PlacedImage { path, bbox: placed, px }], legends: Vec::new(), notes })
+    Ok(Pictured { images: vec![PlacedImage::of(&canvas, path, placed)], legends: Vec::new(), notes })
 }
 
 const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
 
+fn stated_pitch(form: &Form, base: &str, json: &Json, site: &Site) -> Result<Option<f64>, Fault> {
+    if !(form.layers.iter().all(|l| l.name == WHOLE) && cached(json)) {
+        return Ok(None);
+    }
+    let grid = arcgis::grid_of(base, json).map_err(Fault::Failed)?;
+    raster::drawing_pitch(site, &grid.crs, grid.finest()).map(Some).map_err(Fault::Failed)
+}
+
 impl Pictures for Reader {
+    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
+        let (base, json) = service(server)?;
+        stated_pitch(server.form, &base, &json, site)
+    }
+
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let (base, json) = service(server)?;
         let layers: Vec<String> = server.form.layers.iter().map(|l| l.name.clone()).collect();
-        let whole_cache = layers.iter().all(|l| l == WHOLE) && cached(&json);
-        let finest = if whole_cache {
-            let grid = arcgis::grid_of(&base, &json).map_err(Fault::Failed)?;
-            raster::drawing_pitch(asked.site, &grid.crs, grid.finest()).map_err(Fault::Failed)?
-        } else {
-            asked.site.metres_to_crs(DRAWN_MAP_METRES_PER_PIXEL)
-        };
+        let finest = stated_pitch(server.form, &base, &json, asked.site)?.unwrap_or_else(|| asked.site.metres_to_crs(DRAWN_MAP_METRES_PER_PIXEL));
         let resolution = asked.resolution.unwrap_or_else(|| raster::map_resolution([asked.site.width, asked.site.height], finest));
         let opt = Options { resolution, format: String::new(), confirmed_large: false };
         place(server.caller(), asked.placement, asked.site, &base, &json, &layers, &opt, asked.out_dir, asked.progress)
@@ -128,6 +136,10 @@ impl Technique for Reader {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         let base = service_of(address)?;
         answer.is_some_and(|a| cached(a.json)).then(|| (base, Some(WHOLE.to_owned())))
+    }
+
+    fn owner_says(&self, form: &crate::sources::form::Form, caller: &http::Caller) -> OwnerSays {
+        super::arcgis::owner_says(form, caller)
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {

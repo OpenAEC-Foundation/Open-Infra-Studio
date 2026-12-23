@@ -1,0 +1,857 @@
+{
+  "attribution": "IGN BD TOPO, Licence Ouverte Etalab 2.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west5",
+    "checked": "2026-12-22T12:16:00.861821007+01:00",
+    "digest": "e6ecef760af333b5",
+    "expect": {
+      "count": [
+        80,
+        95
+      ],
+      "values": [
+        {
+          "datum": "EPSG:5720",
+          "equals": 165.8,
+          "id": "BATIMENT0000000240873064",
+          "layer": "BDTOPO_V3:batiment",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 194.0,
+          "id": "BATIMENT0000000240873064",
+          "layer": "BDTOPO_V3:batiment",
+          "property": "roof_level",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 191.1,
+          "id": "BATIMENT0000000240873959",
+          "layer": "BDTOPO_V3:batiment",
+          "property": "roof_level",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "87 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        842000,
+        6519000,
+        842200,
+        6519200
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "coverage": {
+    "box": [
+      -5.2,
+      42.3,
+      8.3,
+      51.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bdtopo-building",
+  "layers": [
+    {
+      "name": "BDTOPO_V3:batiment"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "identity": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "kind": {
+        "at": "page https://bdtopoexplorer.ign.fr/batiment",
+        "says": "Construction au-dessus du sol qui est utilisée pour abriter des humains"
+      },
+      "properties.ground_level": {
+        "at": "page https://bdtopoexplorer.ign.fr/batiment",
+        "says": "Altitude représentative au pied du bâtiment, du côté bas de la pente, exprimée en mètres."
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://data.geopf.fr/annexes/ressources/documentation/DC_BDTOPO_3-5.pdf",
+        "says": "5720 IGN69"
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://bdtopoexplorer.ign.fr/batiment",
+        "says": "Altitude représentative au pied du bâtiment, du côté bas de la pente, exprimée en mètres."
+      },
+      "properties.roof_level": {
+        "at": "page https://bdtopoexplorer.ign.fr/batiment",
+        "says": "Altitude qui correspond à la hauteur maximale du toit, c’est-à-dire au faîte du toit, exprimée en mètres."
+      },
+      "properties.roof_level.datum": {
+        "at": "page https://data.geopf.fr/annexes/ressources/documentation/DC_BDTOPO_3-5.pdf",
+        "says": "5720 IGN69"
+      },
+      "properties.roof_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "said": {
+                "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI",
+                "says": "RGF93 Lambert 93 et NGF-IGN 1969"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -60.0,
+              0.0
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "altitude_maximale_toit against IGN's own ground model RGE ALTI in the middle of the building's outer ring; a roof stands 0 to 60 m above the ground. Of 24 buildings with roof level 0 and a ground above 10 m, found in 28 tiles of 50 km over the mainland, 0 fit; of 24 neighbouring buildings with another roof level 24 fit, median 6.3 m above the ground. 0 therefore stands for no value.",
+            "rows": [
+              {
+                "id": "BATIMENT0000000310105834",
+                "reference": 18.5,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000331284117",
+                "reference": 1763.18,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002002006358",
+                "reference": 174.01,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000357447197",
+                "reference": 114.54,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000310105998",
+                "reference": 26.45,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000246762049",
+                "reference": 155.47,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000357451332",
+                "reference": 49.48,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002000144883",
+                "reference": 221.28,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000300636996",
+                "reference": 46.41,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000358209407",
+                "reference": 19.76,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002006452395",
+                "reference": 167.02,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000358209794",
+                "reference": 20.41,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000317253519",
+                "reference": 387.04,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000357466565",
+                "reference": 26.46,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000300621106",
+                "reference": 81.28,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002003335117",
+                "reference": 454.99,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000358981634",
+                "reference": 233.64,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000331960978",
+                "reference": 54.5,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002000533431",
+                "reference": 13.17,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000328378832",
+                "reference": 33.15,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000300634067",
+                "reference": 21.69,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000317256571",
+                "reference": 465.72,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000357446025",
+                "reference": 139.27,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000356344549",
+                "reference": 190.63,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000045966092",
+                "reference": 18.6,
+                "value": 25.6
+              },
+              {
+                "id": "BATIMENT0000000300864054",
+                "reference": 1761.03,
+                "value": 1767.7
+              },
+              {
+                "id": "BATIMENT0000000289986498",
+                "reference": 173.66,
+                "value": 179
+              },
+              {
+                "id": "BATIMENT0000002215741598",
+                "reference": 115.41,
+                "value": 121.3
+              },
+              {
+                "id": "BATIMENT0000000291731871",
+                "reference": 26.56,
+                "value": 36.4
+              },
+              {
+                "id": "BATIMENT0000000014121505",
+                "reference": 155.61,
+                "value": 163.6
+              },
+              {
+                "id": "BATIMENT0000000357451018",
+                "reference": 48.87,
+                "value": 55.2
+              },
+              {
+                "id": "BATIMENT0000000335247734",
+                "reference": 224.82,
+                "value": 231.1
+              },
+              {
+                "id": "BATIMENT0000002100209102",
+                "reference": 45.54,
+                "value": 48.8
+              },
+              {
+                "id": "BATIMENT0000000358209348",
+                "reference": 19.83,
+                "value": 33
+              },
+              {
+                "id": "BATIMENT0000000240856970",
+                "reference": 168.68,
+                "value": 177.1
+              },
+              {
+                "id": "BATIMENT0000002330536063",
+                "reference": 20.53,
+                "value": 22.4
+              },
+              {
+                "id": "BATIMENT0000000317253491",
+                "reference": 385.34,
+                "value": 390.7
+              },
+              {
+                "id": "BATIMENT0000000292840542",
+                "reference": 27.24,
+                "value": 33.5
+              },
+              {
+                "id": "BATIMENT0000002496241378",
+                "reference": 79.93,
+                "value": 84
+              },
+              {
+                "id": "BATIMENT0000000301015617",
+                "reference": 453.37,
+                "value": 463.5
+              },
+              {
+                "id": "BATIMENT0000000334982833",
+                "reference": 227.71,
+                "value": 233.7
+              },
+              {
+                "id": "BATIMENT0000002000496642",
+                "reference": 48.72,
+                "value": 65.9
+              },
+              {
+                "id": "BATIMENT0000002204247889",
+                "reference": 18.93,
+                "value": 27.3
+              },
+              {
+                "id": "BATIMENT0000000309700109",
+                "reference": 32.84,
+                "value": 37.4
+              },
+              {
+                "id": "BATIMENT0000000289460121",
+                "reference": 22.67,
+                "value": 30
+              },
+              {
+                "id": "BATIMENT0000000317256568",
+                "reference": 456.47,
+                "value": 460.1
+              },
+              {
+                "id": "BATIMENT0000000046040514",
+                "reference": 136.6,
+                "value": 142.9
+              },
+              {
+                "id": "BATIMENT0000000257104517",
+                "reference": 190.88,
+                "value": 195.9
+              }
+            ],
+            "sample": {
+              "area": [
+                144358,
+                6255144,
+                991625,
+                7071632
+              ],
+              "crs": "EPSG:2154"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "said": {
+                "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&OUTPUTSCHEMA=http://standards.iso.org/iso/19115/-3/mdb/2.0&elementSetName=full&ID=IGNF_RGE-ALTI",
+                "says": "RGF93 Lambert 93 et NGF-IGN 1969"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west5",
+            "expect": [
+              -60.0,
+              0.0
+            ],
+            "objects": 70,
+            "on": "2026-12-22",
+            "result": "altitude_maximale_toit against IGN's own ground model RGE ALTI in the middle of the building's outer ring, on other buildings than the first measurement: 40 drawn at random from all buildings of the mainland with roof level 0 and a known height precision, whatever their ground level. 1 of them fits, a building on ground at -2.8 m whose roof may really be near 0. Of 30 buildings with another roof level within 250 m of them 30 fit, median 8.0 m above the ground. 0 therefore stands for no value.",
+            "rows": [
+              {
+                "id": "BATIMENT0000000318254608",
+                "reference": 31.33,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000335309300",
+                "reference": 490.91,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000316906361",
+                "reference": 59.09,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000310107470",
+                "reference": 84.91,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000356579512",
+                "reference": 31.56,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002000319543",
+                "reference": 48.46,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000287682832",
+                "reference": 74.41,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002000530035",
+                "reference": 8.81,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000241150262",
+                "reference": -2.77,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000317157475",
+                "reference": 67.92,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318568060",
+                "reference": 30.61,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000335311293",
+                "reference": 589.45,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000343389750",
+                "reference": 85.91,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002000739330",
+                "reference": 200.46,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000325116089",
+                "reference": 124.26,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000301114728",
+                "reference": 74.87,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000316906288",
+                "reference": 36.02,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002006955333",
+                "reference": 93.15,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318527711",
+                "reference": 66.57,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002008963033",
+                "reference": 1840.66,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318534027",
+                "reference": 31.83,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002205874137",
+                "reference": 81.69,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318526657",
+                "reference": 84.48,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002006949634",
+                "reference": 280.79,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000329741021",
+                "reference": 371.44,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000356464254",
+                "reference": 33.34,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000356501574",
+                "reference": 86.87,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002011667780",
+                "reference": 41.49,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002005212392",
+                "reference": 43.1,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000334303315",
+                "reference": 31.6,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002003841933",
+                "reference": 4.78,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000356579514",
+                "reference": 32.01,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318527244",
+                "reference": 104.21,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000287682894",
+                "reference": 31.41,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002012791101",
+                "reference": 29.33,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000353685129",
+                "reference": 50.49,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000002011659734",
+                "reference": 34.43,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000318527537",
+                "reference": 28.57,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000328202550",
+                "reference": 108.82,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000357462069",
+                "reference": 2.05,
+                "value": 0
+              },
+              {
+                "id": "BATIMENT0000000229475038",
+                "reference": 32.08,
+                "value": 63.7
+              },
+              {
+                "id": "BATIMENT0000000317386031",
+                "reference": 492.37,
+                "value": 499.5
+              },
+              {
+                "id": "BATIMENT0000000293952251",
+                "reference": 84.2,
+                "value": 94
+              },
+              {
+                "id": "BATIMENT0000000240274025",
+                "reference": 33.19,
+                "value": 56
+              },
+              {
+                "id": "BATIMENT0000000207792966",
+                "reference": 38.93,
+                "value": 42.3
+              },
+              {
+                "id": "BATIMENT0000000241437360",
+                "reference": 80.31,
+                "value": 83.3
+              },
+              {
+                "id": "BATIMENT0000000255058919",
+                "reference": 13.66,
+                "value": 20.7
+              },
+              {
+                "id": "BATIMENT0000000241143309",
+                "reference": 5.03,
+                "value": 8.5
+              },
+              {
+                "id": "BATIMENT0000000240205573",
+                "reference": 71.52,
+                "value": 79
+              },
+              {
+                "id": "BATIMENT0000000243758274",
+                "reference": 29.62,
+                "value": 58.2
+              },
+              {
+                "id": "BATIMENT0000000317375643",
+                "reference": 602.25,
+                "value": 611
+              },
+              {
+                "id": "BATIMENT0000002244283535",
+                "reference": 82.91,
+                "value": 91.5
+              },
+              {
+                "id": "BATIMENT0000000351813604",
+                "reference": 162.44,
+                "value": 167.9
+              },
+              {
+                "id": "BATIMENT0000002333313746",
+                "reference": 125.21,
+                "value": 128.8
+              },
+              {
+                "id": "BATIMENT0000000240212450",
+                "reference": 73.9,
+                "value": 103
+              },
+              {
+                "id": "BATIMENT0000002223795202",
+                "reference": 94.05,
+                "value": 100.5
+              },
+              {
+                "id": "BATIMENT0000000240210381",
+                "reference": 69.05,
+                "value": 79.2
+              },
+              {
+                "id": "BATIMENT0000000217012331",
+                "reference": 1862.34,
+                "value": 1871.3
+              },
+              {
+                "id": "BATIMENT0000000240205729",
+                "reference": 75.71,
+                "value": 86.8
+              },
+              {
+                "id": "BATIMENT0000000317193955",
+                "reference": 281.34,
+                "value": 299.6
+              },
+              {
+                "id": "BATIMENT0000000241197148",
+                "reference": 32.21,
+                "value": 34.8
+              },
+              {
+                "id": "BATIMENT0000002244762220",
+                "reference": 89.07,
+                "value": 97.5
+              },
+              {
+                "id": "BATIMENT0000000245743601",
+                "reference": 42.67,
+                "value": 45.6
+              },
+              {
+                "id": "BATIMENT0000000240625623",
+                "reference": 31.6,
+                "value": 51.2
+              },
+              {
+                "id": "BATIMENT0000000244448951",
+                "reference": 4.8,
+                "value": 8.9
+              },
+              {
+                "id": "BATIMENT0000000240274024",
+                "reference": 33.12,
+                "value": 54.5
+              },
+              {
+                "id": "BATIMENT0000000245487791",
+                "reference": 50.24,
+                "value": 57.3
+              },
+              {
+                "id": "BATIMENT0000000245203046",
+                "reference": 37.66,
+                "value": 63.1
+              },
+              {
+                "id": "BATIMENT0000002342548366",
+                "reference": 104.86,
+                "value": 106.9
+              },
+              {
+                "id": "BATIMENT0000000293583121",
+                "reference": 4.68,
+                "value": 7.2
+              }
+            ],
+            "sample": {
+              "area": [
+                301213,
+                6194155,
+                1226420,
+                7095112
+              ],
+              "crs": "EPSG:2154"
+            }
+          }
+        }
+      },
+      "properties.roof_level.unit": {
+        "at": "page https://bdtopoexplorer.ign.fr/batiment",
+        "says": "Altitude qui correspond à la hauteur maximale du toit, c’est-à-dire au faîte du toit, exprimée en mètres."
+      },
+      "status": {
+        "at": "page https://data.geopf.fr/annexes/ressources/documentation/DC_BDTOPO_3-5.pdf",
+        "says": "L'objet géographique est en service, c'est à dire sa construction est terminée."
+      }
+    },
+    "identifier": [
+      "cleabs"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "building",
+    "position": null,
+    "properties": {
+      "ground_level": {
+        "datum": "EPSG:5720",
+        "from": "altitude_minimale_sol",
+        "missing": [
+          {
+            "field": "precision_altimetrique",
+            "values": [
+              9999
+            ]
+          }
+        ],
+        "unit": "m"
+      },
+      "roof_level": {
+        "datum": "EPSG:5720",
+        "from": "altitude_maximale_toit",
+        "missing": [
+          0,
+          {
+            "field": "precision_altimetrique",
+            "values": [
+              9999
+            ]
+          }
+        ],
+        "unit": "m"
+      }
+    },
+    "status": {
+      "field": "etat_de_l_objet",
+      "map": {
+        "En construction": "under_construction",
+        "En projet": "planned",
+        "En ruine": "disused",
+        "En service": "existing"
+      }
+    }
+  },
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
+  "countries": ["FR"],
+  "name": {
+    "en": "IGN BD TOPO buildings (mainland France)",
+    "fr": "BD TOPO, bâtiments"
+  },
+  "provider": "Institut national de l'information géographique et forestière (IGN)",
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "Licence Ouverte / Open License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.geopf.fr/wfs/ows?service=WFS"
+}

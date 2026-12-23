@@ -128,7 +128,7 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
 #[test]
 fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    struct Writer { sites: Arc<std::sync::Mutex<Vec<Site>>>, done: mpsc::Sender<()> }
+    struct Writer { tab_id: u64, sites: Arc<std::sync::Mutex<Vec<Site>>>, asked: Arc<std::sync::Mutex<Vec<u64>>>, done: mpsc::Sender<()> }
     impl PluginRequestSender for Writer {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
             Ok(match req {
@@ -140,6 +140,10 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                         }
                     }
                     A::XRecordUpdateResult(Ok(Handle::from(1u64)))
+                }
+                Q::QueryEntities { .. } => {
+                    self.asked.lock().unwrap().push(self.tab_id);
+                    A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))
                 }
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }
                 Q::BeginUndoGroup { .. } | Q::EndUndoGroup => A::Ok,
@@ -154,7 +158,8 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let (done, finished) = mpsc::channel();
     let first = Arc::new(std::sync::Mutex::new(Vec::new()));
     let second = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { sites, done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { tab_id, sites, asked: asked.clone(), done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let mut site = Site::default();
     site.label = "Project A".into();
     let mut host = IdleHost::default();
@@ -174,6 +179,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     assert_eq!(written[0].width, 100.0);
     assert_eq!(written[0].height, 50.0);
     assert!(second.lock().unwrap().is_empty(), "A's gebied kwam in B");
+    assert_eq!(*asked.lock().unwrap(), [120010], "whether the drawing is still empty was asked of another drawing than A");
 }
 
 #[test]

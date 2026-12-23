@@ -88,7 +88,7 @@ pub fn parse(text: &str, allow_dtd: bool) -> Result<Document<'_>, String> {
     let stack = depth.checked_mul(32 * 1024).and_then(|s| s.checked_add(2 << 20)).ok_or_else(too_deep)?;
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, parse).map_err(|_| too_deep())?;
-        handle.join().map_err(|_| "XML-parser gestopt".to_string())?
+        handle.join().map_err(|_| crate::lang::tr("de XML-parser is gestopt", "the XML parser stopped").to_string())?
     })
 }
 

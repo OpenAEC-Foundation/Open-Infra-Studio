@@ -2,6 +2,10 @@
   "form": 1,
   "id": "ign-parcels",
   "revision": 1,
+  "label": {
+    "en": "Cadastral map",
+    "nl": "Kadastrale kaart"
+  },
   "name": {
     "en": "IGN Parcellaire Express cadastral parcels (France)"
   },
@@ -58,6 +62,7 @@
   "tiles": {
     "format": "image/png"
   },
+  "countries": ["FR"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {
