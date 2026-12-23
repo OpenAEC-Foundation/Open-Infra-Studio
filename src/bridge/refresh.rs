@@ -38,9 +38,9 @@ pub(super) struct Origin {
     pub(super) asked: Option<String>,
 }
 
-const TOPICS: [&str; 3] = ["objecttype", "imro_type", "thema"];
+const TOPICS: [&str; 4] = ["objecttype", "imro_type", "thema", "bron"];
 const KINDS: [&str; 2] = ["objecttype", "imro_type"];
-const IDS: [&str; 6] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId"];
+const IDS: [&str; 7] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId", "bro_id"];
 
 fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
     let values = &entity.common().extended_data.get_record(XDATA_APP)?.values;
@@ -173,6 +173,10 @@ fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
             let (at, across, up) = (image.insertion_point, image.u_vector * image.size.x, image.v_vector * image.size.y);
             vec![[at.x, at.y], [at.x + across.x, at.y + across.y], [at.x + across.x + up.x, at.y + across.y + up.y], [at.x + up.x, at.y + up.y]]
         }
+        EntityType::Mesh(mesh) => {
+            let [x0, y0, x1, y1] = mesh.vertices.iter().map(|v| [v.x, v.y, v.x, v.y]).reduce(union)?;
+            vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        }
         EntityType::Hatch(hatch) => {
             let mut points = Vec::new();
             for edge in hatch.paths.iter().flat_map(|path| &path.edges) {
@@ -189,7 +193,7 @@ fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
     (!points.is_empty()).then_some(points)
 }
 
-pub(super) fn extent(entity: &EntityType) -> Option<Rect> {
+pub(crate) fn extent(entity: &EntityType) -> Option<Rect> {
     outline(entity)?.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
 }
 
@@ -216,6 +220,10 @@ fn near(area: Rect) -> f64 {
     1e-6 * span(area)
 }
 
+pub(crate) fn reaches(entity: &EntityType, area: Rect) -> bool {
+    reach(entity, area) != Reach::Outside
+}
+
 fn reach(entity: &EntityType, area: Rect) -> Reach {
     let Some(points) = outline(entity) else { return Reach::Across };
     let image = matches!(entity, EntityType::RasterImage(_));
@@ -223,7 +231,7 @@ fn reach(entity: &EntityType, area: Rect) -> Reach {
     if points.iter().all(|p| inside(*p, around)) {
         return Reach::Inside;
     }
-    let closed = image || matches!(entity, EntityType::Hatch(_)) || matches!(entity, EntityType::LwPolyline(line) if line.is_closed);
+    let closed = image || matches!(entity, EntityType::Hatch(_) | EntityType::Mesh(_)) || matches!(entity, EntityType::LwPolyline(line) if line.is_closed);
     match points.len() == 1 || cut(&points, closed, area).is_empty() {
         true => Reach::Outside,
         false => Reach::Across,
@@ -277,11 +285,18 @@ impl Earlier {
         let pieces = crate::parallel::map(&now, |now| now.as_ref().map(Piece::of));
         Ok(recorded.into_iter().zip(now.into_iter().zip(pieces)).filter_map(|((record, _, print, _, drawn_on, drawn_as, asked), (now, piece))| {
             let (now, piece) = (now?, piece?);
-            let mine = piece.print != print
-                || drawn_on.as_ref().is_some_and(|layer| *layer != piece.layer)
-                || drawn_as.as_ref().is_some_and(|look| !look.matches(&piece.look));
-            Some(Self { record, print, drawn_on, drawn_as, asked, now, piece, mine })
+            let mut old = Self { record, print, drawn_on, drawn_as, asked, now, piece, mine: false };
+            old.mine = old.reshaped() || old.relayered();
+            Some(old)
         }).collect())
+    }
+
+    fn reshaped(&self) -> bool {
+        self.piece.print != self.print || self.drawn_as.as_ref().is_some_and(|look| !look.matches(&self.piece.look))
+    }
+
+    fn relayered(&self) -> bool {
+        self.drawn_on.as_ref().is_some_and(|layer| *layer != self.piece.layer)
     }
 
     fn handle(&self) -> Handle {
@@ -308,6 +323,17 @@ impl Earlier {
             _ => None,
         }
     }
+}
+
+pub(crate) struct AsImported {
+    pub(crate) print: u64,
+    pub(crate) reshaped: bool,
+    pub(crate) relayered: bool,
+}
+
+pub(crate) fn as_imported(group: &str) -> Result<HashMap<Handle, AsImported>, String> {
+    let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == group).collect();
+    Ok(Earlier::all(&imports)?.into_iter().map(|old| (old.handle(), AsImported { print: old.print, reshaped: old.reshaped(), relayered: old.relayered() })).collect())
 }
 
 fn by_handle(listed: &BTreeMap<String, String>) -> HashMap<Handle, &str> {
@@ -386,7 +412,11 @@ fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], 
     }
     let whole = vec![false; imports.len()];
     let service = match &delivery.service {
-        Service::Only => return Relations { of_record: vec![Relation::Same; imports.len()], whole, service: None },
+        Service::Only => return Relations {
+            of_record: imports.iter().map(|import| if import.service().is_none() { Relation::Same } else { Relation::Other }).collect(),
+            whole,
+            service: None,
+        },
         Service::Named(service) => service,
         Service::File => return file_relations(imports, earlier, arriving, delivery),
     };

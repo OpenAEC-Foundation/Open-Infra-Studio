@@ -302,8 +302,10 @@ impl Out {
         self.write_to(label, LayerWrite::Draw)
     }
 
-    pub(crate) fn write_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        bridge::credited(label, credits, || self.write_import(label, group))
+    pub(crate) fn refresh_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::credited(label, credits, || bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery)))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
     pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {

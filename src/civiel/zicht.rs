@@ -449,10 +449,13 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let top = (max / super::nice_step(max / 5.0)).ceil() * super::nice_step(max / 5.0);
     let scale = graph_h / top;
     let mut first_at = None;
+    let run = super::rerun::key("zichtafstand", &super::api::handle_text(h));
+    let mut before = super::rerun::frames(&run, &frame.name)?.into_iter().map(|corner| [corner[0] + head, corner[1]]);
     for (rs, fw) in rows.iter().zip(&ways) {
-        let at = match (req.at, first_at) {
-            (Some(a), None) => a,
-            (Some(a), Some(_)) => [a[0], a[1] - graph_h - row - 30.0 * k],
+        let at = match (req.at, first_at, before.next()) {
+            (Some(a), None, _) => a,
+            (Some(a), Some(_), _) => [a[0], a[1] - graph_h - row - 30.0 * k],
+            (None, _, Some(a)) => a,
             _ => {
                 let spot = crate::bridge::layout_spot("onder", [head + len * f + 10.0 * k, graph_h + row + 18.0 * k], as_profiel::clear_area(&ctx, &al), 30.0 * k);
                 [spot[0] + head, spot[1]]
@@ -550,7 +553,8 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         all_deficits.extend(defs.into_iter().map(|d| (*fw, d)));
     }
-    let handles = out.write_handles(&format!("{} {name}", crate::lang::tr("Zichtafstand", "Sight distance")))?;
+    let label = format!("{} {name}", crate::lang::tr("Zichtafstand", "Sight distance"));
+    let (handles, _, _) = super::rerun::replace(&label, Some(&run), Ok, || out.write_handles(&label))?;
     if let Some(h) = handles.first() {
         super::api::note("diagram", super::api::handle_text(*h));
     }

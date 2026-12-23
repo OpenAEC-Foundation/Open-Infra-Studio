@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
+use crate::bridge::{Delivery, Service, EVERYTHING};
 use crate::gis::bag3d::{self, Kind, Lod};
 use crate::gis::crs::XY;
 use crate::gis::downloads::{ahead, Ahead};
@@ -410,13 +411,15 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
     }
     progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::default() };
+    let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
     super::api::note("afgekapt", cut);
     super::api::note("vlakken", faces);
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
         lod.code(),
         buildings.len(),
@@ -424,7 +427,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
         if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name
-    ))
+    )))
 }
 
 pub fn fill_gaps(z: &mut [f32], w: usize, h: usize) {
@@ -563,7 +566,9 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: ctx.site.as_ref().map(|site| site.drawing_rect(ctx.f)), ..Delivery::default() };
+    let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
+    let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);
@@ -587,7 +592,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         msg.push(' ');
         msg.push_str(note);
     }
-    Ok(msg)
+    Ok(refreshed.tell(msg))
 }
 
 fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::terrain::Grid)>> {
@@ -988,16 +993,25 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
         }
     }
     progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
-    let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
+    let delivery = Delivery {
+        service: Service::Named("BGT 3D".into()),
+        asked: data.iter().map(|(collection, _)| collection.clone()).collect(),
+        only_labelled: Some("BGT 3D".into()),
+        area: Some(area),
+        clipped: true,
+        ..Delivery::default()
+    };
+    let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()], &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
     super::api::note("lijnen", lines);
     super::api::note("symbolen", symbols);
     super::api::note("driehoeken", faces);
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.",
         if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
-    ))
+    )))
 }
 
 enum Made {
@@ -1581,19 +1595,29 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
     }
     progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
-    let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
+    let label = format!("KLIC {} in 3D", lev.meldnummer);
+    let delivery = Delivery {
+        service: Service::Named(label.clone()),
+        asked: vec![EVERYTHING.into()],
+        only_labelled: Some("KLIC 3D".into()),
+        area: Some(area),
+        clipped: true,
+        ..Delivery::default()
+    };
+    let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());
     super::api::note("diepte_uit_levering", given);
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.", "KLIC {} in 3D: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth {} — {n} entities.",
         lev.meldnummer,
         metres,
         themes.join(", "),
         if given > 0 { crate::lang::tr_format!("{given}× uit de levering, verder de gebruikelijke dekking per thema", "{given}× from the delivery, otherwise the usual cover per theme") } else { crate::lang::tr("de gebruikelijke dekking per thema (de levering geeft geen diepte)", "the usual cover per theme (the delivery gives no depth)").into() }
-    ))
+    )))
 }
 
 #[cfg(test)]

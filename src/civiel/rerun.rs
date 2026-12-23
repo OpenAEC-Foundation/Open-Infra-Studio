@@ -1,6 +1,7 @@
-use ocs_plugin_api::host::codec::Handle;
+use ocs_plugin_api::host::codec::{EntityType, Handle};
 
 use crate::bridge;
+use crate::gis::crs::XY;
 
 const KIND: &str = "run";
 
@@ -19,6 +20,16 @@ pub fn keep(key: &str, handles: &[Handle]) {
 pub fn runs(tool: &str) -> Vec<(String, Vec<Handle>)> {
     let prefix = key(tool, "");
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n.starts_with(&prefix)).map(|(_, n, hs)| (n, hs)).collect()
+}
+
+pub fn frames(key: &str, layer: &str) -> Result<Vec<XY>, String> {
+    let found = bridge::entities(&drawn(key))?;
+    Ok(found.iter().flatten().filter_map(|e| match e {
+        EntityType::LwPolyline(l) if l.is_closed && l.common.layer == layer => {
+            l.vertices.iter().map(|v| [v.location.x, v.location.y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])])
+        }
+        _ => None,
+    }).collect())
 }
 
 pub fn replace<R>(

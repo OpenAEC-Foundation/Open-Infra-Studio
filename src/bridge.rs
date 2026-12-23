@@ -16,7 +16,7 @@ use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod refresh;
-pub(crate) use refresh::{refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+pub(crate) use refresh::{as_imported, extent, reaches, AsImported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
 use refresh::{Look, Origin};
 
 #[derive(Clone)]
