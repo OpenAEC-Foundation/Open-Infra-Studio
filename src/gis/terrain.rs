@@ -79,6 +79,10 @@ impl From<NoSource> for String {
     }
 }
 
+fn is_ahn(form: &crate::sources::form::Form) -> bool {
+    form.id.starts_with("ahn")
+}
+
 impl Source {
     fn open(form: &crate::sources::form::Form, layer: &str, site: &Site, model: Model) -> Result<Source, String> {
         let shared = opened(form, layer)?;
@@ -125,7 +129,7 @@ impl Source {
     }
 
     fn find_ahn(site: &Site, model: Model) -> Result<Source, (String, &'static str)> {
-        let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| form.id.starts_with("ahn")) else {
+        let Some((form, layer)) = Self::candidates(site, model).map_err(|e| (e, ""))?.into_iter().find(|(form, _)| is_ahn(form)) else {
             return Err((
                 tr("AHN dekt deze plek niet, alleen Nederland.", "AHN does not cover this place, only the Netherlands.").into(),
                 tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
@@ -152,7 +156,10 @@ impl Source {
     }
 
     pub fn find(site: &Site, model: Model) -> Result<Source, NoSource> {
-        let candidates = Self::candidates(site, model).map_err(NoSource::NotHere)?;
+        let mut candidates = Self::candidates(site, model).map_err(NoSource::NotHere)?;
+        if !crs::in_netherlands(site.lon, site.lat) {
+            candidates.retain(|(form, _)| !is_ahn(form));
+        }
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
             let silent = |e: String| NoSource::NotRead(Self::silent(&heights::form_name(form), &e));
