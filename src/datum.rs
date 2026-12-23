@@ -1,7 +1,6 @@
-mod grid;
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Serialize, Serializer};
 
@@ -44,10 +43,10 @@ fn table() -> &'static Table {
         let mut table = Table::default();
         for line in include_str!("../assets/crs/vertical.tsv").lines() {
             match line.split('\t').collect::<Vec<_>>().as_slice() {
-                ["D", code, name, others] => {
+                ["D", code, name, others, written] => {
                     let code = code.parse().unwrap_or(0);
                     table.names.insert(code, name);
-                    table.codes.insert(key(name), code);
+                    table.codes.extend(written.split('|').filter(|w| !w.is_empty()).chain([*name]).map(|w| (key(w), code)));
                     table.units.extend(others.split_whitespace().filter_map(|o| Some((o.parse().ok()?, code))));
                 }
                 ["V", from, to, accuracy, area, terms] => {
@@ -129,7 +128,12 @@ impl Datum {
 
     pub fn coded(text: &str) -> Option<Datum> {
         let mentioned = text.to_ascii_uppercase().split("EPSG:").nth(1).and_then(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok());
-        mentioned.map(Datum::known).or_else(|| table().codes.get(&key(text)).copied().map(Datum::Known))
+        let named = || {
+            let whole = key(text);
+            let codes = &table().codes;
+            codes.get(&whole).or_else(|| codes.get(whole.strip_suffix("height")?)).copied()
+        };
+        mentioned.map(Datum::known).or_else(|| named().map(Datum::Known))
     }
 
     pub fn declared(text: &str) -> Option<Datum> {
@@ -176,10 +180,22 @@ impl Serialize for Datum {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shift {
     pub metres: f64,
     pub accuracy: Option<f64>,
+    pub better: Option<Refusal>,
+}
+
+const FAILED_RECENTLY: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+pub struct Asked(Option<Instant>);
+
+impl Asked {
+    pub fn now() -> Asked {
+        Asked(Instant::now().checked_sub(FAILED_RECENTLY))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,14 +223,14 @@ fn holds(area: &[f64; 4], [lon, lat]: XY) -> bool {
 }
 
 impl Published {
-    fn metres(&self, place: XY) -> Result<f64, Refusal> {
+    fn metres(&self, place: XY, asked: Asked) -> Result<f64, Refusal> {
         self.terms.iter().try_fold(0.0, |sum, (sign, term)| {
             let metres = match term {
                 Term::Offset(metres) => *metres,
                 Term::Slope { at, offset, per_radian } => {
                     offset + per_radian[1] * (place[1] - at[1]).to_radians() + per_radian[0] * (place[0] - at[0]).to_radians() * place[1].to_radians().cos()
                 }
-                Term::Grid(file) => grid::value(file, place)?.ok_or(Refusal::Elsewhere)?,
+                Term::Grid(file) => crate::gis::crs::height_grid(file, asked.0).map_err(Refusal::Unfetched)?.height(place).ok_or(Refusal::Elsewhere)?,
             };
             Ok(sum + sign * metres)
         })
@@ -226,9 +242,9 @@ pub fn conversions(from: Datum) -> BTreeSet<Datum> {
     table().published.iter().filter_map(|p| if p.from == code { Some(p.to) } else { (p.to == code).then_some(p.from) }).map(Datum::Known).collect()
 }
 
-pub fn shift(from: Datum, to: Datum, place: Option<XY>) -> Result<Shift, Refusal> {
+pub fn shift(from: Datum, to: Datum, place: Option<XY>, asked: Asked) -> Result<Shift, Refusal> {
     if from == to {
-        return Ok(Shift { metres: 0.0, accuracy: Some(0.0) });
+        return Ok(Shift { metres: 0.0, accuracy: Some(0.0), better: None });
     }
     let (Datum::Known(a), Datum::Known(b)) = (from, to) else { return Err(Refusal::Unpublished) };
     let mut refusal = Refusal::Unpublished;
@@ -238,10 +254,45 @@ pub fn shift(from: Datum, to: Datum, place: Option<XY>) -> Result<Shift, Refusal
             refusal = refusal.max(Refusal::Elsewhere);
             continue;
         }
-        match p.metres(place) {
-            Ok(metres) => return Ok(Shift { metres: if p.from == a { metres } else { -metres }, accuracy: p.accuracy }),
+        match p.metres(place, asked) {
+            Ok(metres) => {
+                let better = matches!(refusal, Refusal::Unfetched(_)).then_some(refusal);
+                return Ok(Shift { metres: if p.from == a { metres } else { -metres }, accuracy: p.accuracy, better });
+            }
             Err(why) => refusal = refusal.max(why),
         }
     }
     Err(refusal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metres(from: u32, to: u32, place: XY) -> Shift {
+        shift(Datum::Known(from), Datum::Known(to), Some(place), Asked::now()).unwrap()
+    }
+
+    #[test]
+    fn a_level_is_converted_as_proj_converts_it() {
+        const BLUFF_1955: &str = "nz_linz_blufht1955-nzvd2016.tif";
+        crate::gis::crs::keep_grid(BLUFF_1955, &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/grids").join(BLUFF_1955));
+        for (from, to, place, by_proj_9_8_1) in [
+            (5760, 7839, [168.35, -46.41], -0.28455),
+            (7839, 5760, [168.35, -46.41], 0.28455),
+            (5760, 7839, [168.8, -46.3], -0.251),
+            (5728, 5621, [7.4, 46.9], -0.213465),
+            (5728, 5621, [8.5, 47.4], -0.286395),
+        ] {
+            let found = metres(from, to, place);
+            assert!((found.metres - by_proj_9_8_1).abs() < 1e-5, "{from} → {to} at {place:?}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_coarser_conversion_tells_which_better_one_failed() {
+        let found = metres(5759, 5764, [175.3, -37.6]);
+        assert!((found.metres + 0.1).abs() < 1e-9 && found.accuracy == Some(0.11), "{found:?}");
+        assert!(matches!(found.better, Some(Refusal::Unfetched(_))), "{found:?}");
+    }
 }

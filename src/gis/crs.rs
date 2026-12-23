@@ -1150,8 +1150,8 @@ fn fetch(file: &'static str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Resul
         return super::rdnap::download_package(wanted).map(Fetched::Rdnap);
     }
     static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
-    let url = table().grids.get(file).ok_or_else(|| format!("{file}: {}", tr("geen bron bekend", "no known source")))?;
-    let body = super::http::download(url, wanted)?;
+    let url = table().grids.get(file).map_or_else(|| format!("https://cdn.proj.org/{file}"), |url| url.to_string());
+    let body = super::http::download(&url, wanted)?;
     std::fs::create_dir_all(grid_dir()).map_err(|e| e.to_string())?;
     let part = grid_dir().join(format!("{file}.{}-{}.part", std::process::id(), ATTEMPTS.fetch_add(1, Ordering::Relaxed)));
     let saved = std::fs::write(&part, body).map_err(|e| e.to_string());
@@ -1213,6 +1213,19 @@ fn await_grid(file: &'static str, since: Option<Instant>) -> Result<(), String> 
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+pub(crate) fn height_grid(file: &'static str, since: Option<Instant>) -> Result<Arc<ShiftGrid>, String> {
+    if let Some(grid) = loaded_grid(file) {
+        return Ok(grid);
+    }
+    await_grid(file, since)?;
+    loaded_grid(file).ok_or_else(|| file.to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn keep_grid(file: &'static str, path: &std::path::Path) {
+    shift_grids().lock().unwrap().insert(file, Arc::new(read_grid(file, path).unwrap()));
 }
 
 fn grid_news(file: &'static str) -> GridNews {

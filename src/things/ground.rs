@@ -189,7 +189,7 @@ fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
 
 pub(crate) fn datum_of(r: &HeightReference) -> Option<Datum> {
     let written = [r.datum.trim(), r.system.trim()];
-    written.iter().find_map(|t| Datum::coded(t)).or_else(|| written.iter().find_map(|t| Datum::named(t)))
+    written.iter().find_map(|t| Datum::coded(t)).or_else(|| written.iter().find_map(|t| Datum::written(t)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

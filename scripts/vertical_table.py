@@ -22,6 +22,12 @@ HEIGHTS_UP = """
     JOIN unit_of_measure u ON u.code = a.uom_code AND u.auth_name = a.uom_auth_name
     WHERE v.auth_name = 'EPSG' AND a.orientation = 'up' AND v.deprecated = 0
 """
+WRITTEN = """
+    SELECT v.code, v.name FROM vertical_crs v WHERE v.auth_name = 'EPSG'
+    UNION SELECT v.code, d.name FROM vertical_crs v JOIN vertical_datum d ON d.code = v.datum_code AND d.auth_name = v.datum_auth_name WHERE v.auth_name = 'EPSG'
+    UNION SELECT v.code, a.alt_name FROM vertical_crs v JOIN alias_name a ON a.table_name = 'vertical_crs' AND a.auth_name = 'EPSG' AND a.code = v.code WHERE v.auth_name = 'EPSG'
+    UNION SELECT v.code, a.alt_name FROM vertical_crs v JOIN alias_name a ON a.table_name = 'vertical_datum' AND a.auth_name = v.datum_auth_name AND a.code = v.datum_code WHERE v.auth_name = 'EPSG'
+"""
 POSITION_ONLY = {"noop", "axisswap", "unitconvert", "push", "pop"}
 
 
@@ -29,8 +35,33 @@ def number(value):
     return f"{value:.10g}"
 
 
+def database():
+    return sqlite3.connect(Path(pyproj.datadir.get_data_dir()) / "proj.db")
+
+
+def folded(name):
+    return "".join(c for c in name.lower() if c.isalnum())
+
+
+def written_names(known):
+    datum_of = {system: code for code, _, others in known for system in (code, *others)}
+    short = {folded(name) for _, name, _ in known}
+    whose, words = defaultdict(set), {}
+    for system, name in sorted(database().execute(WRITTEN)):
+        plain = re.sub(r"[ _]height$", "", re.sub(r"[ _]*\((m|ft|ftUS)\)$", "", name)).replace("_", " ")
+        key = folded(plain)
+        if system in datum_of and "/" not in plain and len(key) > 2 and not key.isdigit() and key not in short:
+            whose[key].add(datum_of[system])
+            words[key] = plain
+    names = defaultdict(list)
+    for key, codes in sorted(whose.items()):
+        if len(codes) == 1:
+            names[codes.pop()].append(words[key])
+    return names
+
+
 def datums():
-    db = sqlite3.connect(Path(pyproj.datadir.get_data_dir()) / "proj.db")
+    db = database()
     by_datum = defaultdict(list)
     for code, name, datum, factor in db.execute(HEIGHTS_UP):
         by_datum[datum].append((factor != 1.0, code, name))
@@ -98,7 +129,8 @@ def main():
     pairs = [p for p in itertools.combinations(areas, 2) if overlap(areas[p[0]], areas[p[1]])]
     with Pool(options.jobs) as pool:
         conversions = [line for lines in pool.imap(published, pairs, chunksize=16) for line in lines]
-    datum_lines = [f"D\t{code}\t{name}\t{' '.join(map(str, others))}" for code, name, others in known]
+    written = written_names(known)
+    datum_lines = [f"D\t{code}\t{name}\t{' '.join(map(str, others))}\t{'|'.join(written[code])}" for code, name, others in known]
     options.out.write_text("\n".join(datum_lines + conversions) + "\n")
 
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
-use crate::datum::{self, Datum, Refusal};
+use crate::datum::{self, Asked, Datum, Refusal};
 use crate::gis::crs::{self, Placement};
 use crate::lang::tr;
 use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, PropertySource, Row, StartAt, Zero};
@@ -54,9 +54,13 @@ fn compared(m: &Measurement, claimed_datum: Option<&str>) -> Result<Compared, St
         return Err(differ(Refusal::Unpublished.says()));
     }
     let transformer = crs::Transformer::new(&m.sample.crs, "EPSG:4326")?;
+    let asked = Asked::now();
     let converted = |row: &Row| {
         let at = row.at.ok_or_else(|| differ(tr("geef elke rij at: [x, y] in het stelsel van sample, dan rekent de controle om", "give every row at: [x, y] in the CRS of sample, and the check converts").into()))?;
-        let shift = datum::shift(theirs, ours, Some(transformer.apply(at)?)).map_err(|why| differ(why.says()))?;
+        let shift = datum::shift(theirs, ours, Some(transformer.apply(at)?), asked).map_err(|why| differ(why.says()))?;
+        if let Some(why) = shift.better {
+            return Err(differ(why.says()));
+        }
         Ok::<_, String>(Row { reference: row.reference + shift.metres, ..row.clone() })
     };
     Ok(Compared { rows: m.rows.iter().map(converted).collect::<Result<_, _>>()?, from: Some(theirs) })
