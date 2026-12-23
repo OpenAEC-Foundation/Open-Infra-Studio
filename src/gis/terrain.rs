@@ -131,8 +131,9 @@ impl Source {
                 tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
             ));
         };
-        let src = Source::open(&form, &layer, site, model).map_err(|e| (Self::unusable("AHN", &e), ""))?;
-        match src.holds_data(site).map_err(|e| (Self::silent("AHN", &e), ""))? {
+        let silent = |e: String| (Self::silent("AHN", &e), "");
+        let src = Source::open(&form, &layer, site, model).map_err(silent)?;
+        match src.holds_data(site).map_err(silent)? {
             true => Ok(src),
             false => Err((format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area")), "")),
         }
@@ -154,23 +155,18 @@ impl Source {
         let candidates = Self::candidates(site, model).map_err(NoSource::NotHere)?;
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
-            let name = heights::form_name(form);
-            let src = Source::open(form, layer, site, model).map_err(|e| NoSource::NotRead(Self::unusable(&name, &e)))?;
-            if i == last || src.holds_data(site).map_err(|e| NoSource::NotRead(Self::silent(&name, &e)))? {
+            let silent = |e: String| NoSource::NotRead(Self::silent(&heights::form_name(form), &e));
+            let src = Source::open(form, layer, site, model).map_err(silent)?;
+            if i == last || src.holds_data(site).map_err(silent)? {
                 return Ok(src);
             }
         }
         Err(NoSource::NotHere(Self::none_here(site, model)))
     }
 
-    fn unusable(source: &str, why: &str) -> String {
-        format!("{source} {} ({why}). {}", tr("is hier niet te gebruiken", "cannot be used here"),
-            tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
-    }
-
     fn silent(source: &str, why: &str) -> String {
-        format!("{source} {} ({why}). {}", tr("is nu niet te bereiken", "cannot be reached now"),
-            tr("Er is geen andere hoogtebron voor in de plaats genomen. Probeer het later opnieuw.", "No other height source was used in its place. Try again later."))
+        format!("{source} {} ({why}). {}", tr("geeft nu geen hoogtes", "gives no heights now"),
+            tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
     }
 
     fn none_here(site: &Site, model: Model) -> String {
