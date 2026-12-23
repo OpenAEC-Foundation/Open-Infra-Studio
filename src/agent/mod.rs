@@ -195,11 +195,11 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
     if mode.managed() && cmd.name == "CIV_KLIC3D" {
         let path = args.get("path").and_then(Value::as_str).map(|p| mode.confine(p)).transpose()?;
         if !path.is_some_and(|p| Path::new(&p).exists()) {
-            return Err("CIV_KLIC3D: geef in beheerde modus het pad van een bestaande levering in de werkmap".into());
+            return Err(crate::lang::tr("CIV_KLIC3D: geef in beheerde modus het pad van een bestaande levering in de werkmap", "CIV_KLIC3D: in managed mode, give the path of an existing delivery in the work folder").into());
         }
     }
     if mode.managed() && cmd.name == "CIV_ASSEMBLY" && args.iter().any(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|a| a.name == "copy_to")) {
-        return Err("CIV_ASSEMBLY: copy_to schrijft in de eigen profieltypen, buiten de werkmap; dat kan niet in beheerde modus".into());
+        return Err(crate::lang::tr("CIV_ASSEMBLY: copy_to schrijft in de eigen profieltypen, buiten de werkmap; dat kan niet in beheerde modus", "CIV_ASSEMBLY: copy_to writes to your own assemblies, outside the work folder; managed mode does not allow that").into());
     }
     let filled;
     let args = if cmd.name == "GIS_SITE" {
@@ -378,11 +378,11 @@ impl Mode {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute() && p.is_dir())
             .and_then(|p| p.canonicalize().ok())
-            .ok_or("beheerde modus zonder werkmap: OPENAEC_MAP is geen bestaande absolute map")?;
+            .ok_or(crate::lang::tr("beheerde modus zonder werkmap: OPENAEC_MAP is geen bestaande absolute map", "managed mode without a work folder: OPENAEC_MAP is not an existing absolute folder"))?;
         static FIRST: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         let first = FIRST.get_or_init(|| root.clone());
         if *first != root {
-            return Err(format!("OPENAEC_MAP wijst niet meer naar de werkmap {} van deze sessie", first.display()));
+            return Err(crate::lang::tr_format!("OPENAEC_MAP wijst niet meer naar de werkmap {} van deze sessie", "OPENAEC_MAP no longer points to the work folder {} of this session", first.display()));
         }
         crate::output::hold(&root)?;
         Ok(Mode { root: Some(root) })
@@ -415,10 +415,10 @@ impl Mode {
         let path = check_text(path)?;
         let Some(root) = &self.root else { return Ok(path) };
         if path.trim().is_empty() || (cfg!(unix) && path.contains('\\')) {
-            return Err(format!("pad '{path}': leeg, of met een backslash"));
+            return Err(crate::lang::tr_format!("pad '{path}': leeg, of met een backslash", "path '{path}': empty, or with a backslash"));
         }
         crate::output::no_links(root)?;
-        let outside = || format!("pad '{path}' ligt buiten de werkmap {}", root.display());
+        let outside = || crate::lang::tr_format!("pad '{path}' ligt buiten de werkmap {}", "path '{path}' lies outside the work folder {}", root.display());
         let real = real_path(&root.join(&path)).ok_or_else(outside)?;
         if !real.starts_with(root) {
             return Err(outside());

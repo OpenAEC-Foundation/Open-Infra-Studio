@@ -614,7 +614,7 @@ fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json,
 }
 
 pub fn looks(scale: f64) -> Result<Looks, String> {
-    let target = bridge::target().ok_or("geen tekening actief")?;
+    let target = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let region = bridge::site().map_or(crate::localisation::Region::International, |s| s.region);
     Ok(Looks::new(region, scale, target.unit_factor))
 }

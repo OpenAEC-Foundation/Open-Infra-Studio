@@ -8,13 +8,10 @@ use crate::things::record::Status;
 use crate::sources::meaning;
 use crate::things::kinds::{tokens, Kind, Property, Unit};
 
-const UNITS: &[(&str, Unit)] = &[
-    ("m", Unit::Metre), ("metre", Unit::Metre), ("metres", Unit::Metre), ("meter", Unit::Metre), ("meters", Unit::Metre),
-    ("cm", Unit::Centimetre), ("centimetres", Unit::Centimetre), ("centimeters", Unit::Centimetre),
-    ("mm", Unit::Millimetre), ("millimetres", Unit::Millimetre), ("millimeters", Unit::Millimetre),
-    ("km", Unit::Kilometre),
-    ("ft", Unit::Foot), ("feet", Unit::Foot), ("foot", Unit::Foot),
-];
+fn units() -> impl Iterator<Item = (&'static str, Unit)> {
+    const LENGTHS: [Unit; 6] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot];
+    crate::gis::units::LENGTHS.iter().filter_map(|(word, metres)| Some((*word, LENGTHS.into_iter().find(|u| u.to_si() == *metres)?)))
+}
 
 struct Said {
     parts: Vec<String>,
@@ -154,14 +151,14 @@ pub fn relation(kind: &Kind, role: &str, fields: &[Field], taken: &[&str]) -> Op
 
 pub fn unit(field: &Field) -> Option<(Unit, String)> {
     let parts = tokens(&field.name);
-    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| UNITS.iter().find(|(w, _)| w == last))
-        .map(|(word, unit)| (*unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
+    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| units().find(|(w, _)| w == last))
+        .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
     let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
         let lower = text.to_lowercase();
         let parts = tokens(&lower);
-        let bracketed = UNITS.iter().find(|(w, _)| lower.contains(&format!("({w})")) || lower.contains(&format!("[{w}]")));
-        let spelled = UNITS.iter().filter(|(w, _)| w.len() > 1).find(|(w, _)| parts.iter().any(|p| p == w));
-        bracketed.or(spelled).map(|(_, unit)| (*unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
+        let bracketed = units().find(|(w, _)| lower.contains(&format!("({w})")) || lower.contains(&format!("[{w}]")));
+        let spelled = units().filter(|(w, _)| w.len() > 1).find(|(w, _)| parts.iter().any(|p| p == w));
+        bracketed.or(spelled).map(|(_, unit)| (unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
     });
     let mut said = named.into_iter().chain(written);
     let first = said.next()?;
