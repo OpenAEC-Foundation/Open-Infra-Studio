@@ -1,4 +1,5 @@
 pub mod agent;
+mod areas;
 pub mod bridge;
 pub mod commands;
 pub mod civiel;

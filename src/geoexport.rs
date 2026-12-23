@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::PI;
 use std::io::Write;
 use std::path::Path;
@@ -15,13 +15,10 @@ use crate::geoimport;
 use crate::georest::{self, Frame, REST};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
-use crate::gis::vector::AreaId;
-use crate::identity;
 use crate::lang::tr;
-use crate::object_data::Part;
 use crate::profielkader::{self, Bounds, Frames};
 use crate::things::geodata::{self, Feature, Gathered};
-use crate::things::shape::{Geometry, Ring};
+use crate::things::shape::Geometry;
 
 pub type P3 = [f64; 3];
 
@@ -737,7 +734,7 @@ fn on_the_map(site: &Site, p: P3, f: f64) -> P3 {
 fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elliptic: bool, drawn_for_things: &HashSet<Handle>) -> Report {
     let f = unit_factor.max(1e-9);
     let frames = Frames::new(doc.model_space_entities(), |e| geometry(e, f).map(|g| g.bounds()));
-    let sort_keys: std::collections::HashMap<Handle, u64> = doc
+    let sort_keys: HashMap<Handle, u64> = doc
         .objects
         .values()
         .filter_map(|o| match o {
@@ -750,7 +747,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
     let mut left_out = Vec::new();
     let mut kinds_left_out = BTreeMap::new();
     let mut unmarked = Vec::new();
-    let mut rings = Vec::new();
+    let mut drawn = Vec::new();
     let mut extras = Vec::new();
     for e in doc.model_space_entities() {
         let c = e.common();
@@ -820,7 +817,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             for (k, v) in data {
                 props.entry(k).or_insert(v);
             }
-            rings.push((c.handle, AreaRing::of(e)));
+            drawn.push(e);
             out.push(GeoFeature { geom, props });
             continue;
         }
@@ -846,13 +843,13 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
             extra.insert("attributen".into(), serde_json::Value::Object(apart));
         }
         extras.push((e, extra));
-        rings.push((c.handle, AreaRing::of(e)));
+        drawn.push(e);
         out.push(GeoFeature { geom, props });
     }
     if opt.round_trip {
         keep_the_rest(&mut out, extras, site, f);
     }
-    Report { features: with_holes(doc, out, &rings, opt.round_trip), things: Vec::new(), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
+    Report { features: with_holes(doc, out, &drawn, f, opt.round_trip), things: Vec::new(), hatches_left_out: left_out, kinds_left_out, unmarked_in_frames: unmarked }
 }
 
 fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json::Map<String, serde_json::Value>)>, site: &Site, f: f64) {
@@ -882,69 +879,15 @@ fn keep_the_rest(feats: &mut [GeoFeature], extras: Vec<(&EntityType, serde_json:
     });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Owner {
-    Object(Option<uuid::Uuid>),
-    Area(AreaId),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct AreaRing {
-    owner: Owner,
-    is_hole: bool,
-}
-
-impl AreaRing {
-    fn of(e: &EntityType) -> Option<AreaRing> {
-        match Part::of(e) {
-            Some(Part::Outline(area)) => Some(AreaRing { owner: Owner::Area(area), is_hole: false }),
-            Some(Part::Hole(area)) => Some(AreaRing { owner: Owner::Area(area), is_hole: true }),
-            _ => identity::ring_of(e).map(|ring| AreaRing { owner: Owner::Object(identity::stored_id(e)), is_hole: matches!(ring, Ring::Hole(_)) }),
-        }
-    }
-}
-
-fn lies_within(hole: &[[f64; 2]], outline: &[[f64; 2]]) -> bool {
-    let inside = |side: &&[[f64; 2]]| crate::gis::vector::point_in_ring([(side[0][0] + side[1][0]) / 2.0, (side[0][1] + side[1][1]) / 2.0], outline);
-    hole.windows(2).filter(inside).count() * 2 >= hole.len()
-}
-
-fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, rings: &[(Handle, Option<AreaRing>)], keep_own_data: bool) -> Vec<GeoFeature> {
-    if !rings.iter().any(|r| r.1.is_some_and(|r| r.is_hole)) {
-        return feats;
-    }
-    let ids = identity::Identities::read(doc, uuid::Uuid::nil());
-    let ring = |i: usize| match &feats[i].geom {
-        Geom::Polygon(r) if r.len() == 1 => Some(r[0].iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>()),
-        _ => None,
-    };
-    let area = |r: &[[f64; 2]]| r.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum::<f64>().abs();
-    let identity = |i: usize| ids.get(rings[i].0);
-    let mut outers: std::collections::HashMap<Owner, Vec<(usize, Vec<[f64; 2]>)>> = Default::default();
-    let mut loose: Vec<(usize, Owner)> = Vec::new();
-    for (i, placed) in rings.iter().enumerate().filter_map(|(i, r)| Some((i, r.1?))) {
-        match placed.is_hole {
-            true => loose.push((i, placed.owner)),
-            false => outers.entry(placed.owner).or_default().extend(ring(i).map(|r| (i, r))),
-        }
-    }
+fn with_holes(doc: &CadDocument, feats: Vec<GeoFeature>, drawn: &[&EntityType], f: f64, keep_own_data: bool) -> Vec<GeoFeature> {
+    let at: HashMap<Handle, usize> = drawn.iter().enumerate().map(|(i, e)| (e.common().handle, i)).collect();
+    let one_ring = |i: usize| matches!(&feats[i].geom, Geom::Polygon(rings) if rings.len() == 1);
     let mut holes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for in_the_same_copy in [true, false] {
-        loose.retain(|&(i, owner)| {
-            let (Some(hole), Some(outers)) = (ring(i), outers.get(&owner)) else { return true };
-            let already_held = |held: usize| match owner {
-                Owner::Object(_) => identity(held).part == identity(i).part,
-                Owner::Area(_) => ring(held).as_ref() == Some(&hole),
-            };
-            let fits = |outer: usize| match in_the_same_copy {
-                true => identity(outer).object == identity(i).object,
-                false => !holes.get(&outer).into_iter().flatten().any(|held| already_held(*held)),
-            };
-            let around = outers.iter().filter(|(outer, o)| fits(*outer) && lies_within(&hole, o));
-            let Some((outer, _)) = around.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))) else { return true };
-            holes.entry(*outer).or_default().push(i);
-            false
-        });
+    for hole in crate::areas::holes(doc, drawn.iter().copied(), f) {
+        let (hole, outline) = (at[&hole.handle], at[&hole.outline]);
+        if one_ring(hole) && one_ring(outline) {
+            holes.entry(outline).or_default().push(hole);
+        }
     }
     let mut feats: Vec<Option<GeoFeature>> = feats.into_iter().map(Some).collect();
     for (outer, holes) in holes {
