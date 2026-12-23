@@ -1382,13 +1382,15 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let relief_source = format!("{kind} {file}");
     let relief = match super::terrein::Tin::from_faces(&relief_faces) {
+        Some(tin) if super::levering::Deliveries::read(&super::document(&["tin"], &[])?)?.holds(opt.nlcs.status, &relief_source, None, &tin) => None,
         Some(tin) => {
             use super::levering::{Origin, Placement};
             let placement = Placement::plan(&super::levering::Choice::Default, opt.nlcs.status, Origin::Model, &[(&tin, Default::default())])?;
             let name = format!("{} {file}", crate::lang::tr("Reliëf", "Relief"));
             let mut own = Out::default();
-            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &format!("{kind} {file}"), 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
+            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &relief_source, 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
             if let Some(c) = rgb((128, 140, 104)) {
                 for e in own.entities_mut().filter(|e| matches!(e, EntityType::Mesh(_))) {
                     e.common_mut().color = c;
@@ -1399,11 +1401,18 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         None => None,
     };
-    let (n, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
-        let handles = out.write_import(kind, &crate::bridge::file_source(path))?;
+    let delivery = crate::bridge::Delivery {
+        service: crate::bridge::Service::File,
+        area: Some(area),
+        apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
+        ..Default::default()
+    };
+    let (refreshed, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
+        let refreshed = out.refresh(kind, &crate::bridge::file_source(path), &delivery)?;
+        let handles = &refreshed.drawn;
         let mut placed = None;
         if let Some((placement, status, id)) = &relief {
-            let found = crate::bridge::entities(&handles).unwrap_or_default();
+            let found = crate::bridge::entities(handles).unwrap_or_default();
             let mine: Vec<Handle> = handles
                 .iter()
                 .zip(&found)
@@ -1414,21 +1423,22 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             let replaced = placement.apply(kind, &mine)?;
             placed = Some(placement.report(replaced, &mine));
         }
-        Ok((handles.len(), placed))
+        Ok((refreshed, placed))
     })?;
     super::api::note("objecten", done);
     super::api::note("buiten_gebied", outside);
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(crate::lang::tr_format!(
+    let n = refreshed.in_drawing();
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
         if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
-    ))
+    )))
 }
 
 pub fn see_through(pct: f64, all: bool) -> Result<String, String> {

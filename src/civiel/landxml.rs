@@ -303,7 +303,20 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     } else {
         None
     };
-    let surfaces_new = surfaces_of(&ctx, &x, design);
+    let mut surfaces_new = surfaces_of(&ctx, &x, design);
+    let mut standing = Vec::new();
+    if *choice == super::levering::Choice::Default && !surfaces_new.is_empty() {
+        let doc = super::document(&["tin"], &[])?;
+        let there = super::levering::Deliveries::read(&doc)?;
+        surfaces_new.retain(|(name, tin, is_design, _)| {
+            let status = if *is_design { crate::nlcs::Status::N } else { existing_status };
+            let found = there.holds(status, &file, Some(name), tin);
+            if found {
+                standing.push(crate::lang::tr_format!("oppervlak {name} (staat er al, ongewijzigd)", "surface {name} (already here, unchanged)"));
+            }
+            !found
+        });
+    }
     let ground: Vec<(&Tin, super::levering::Dates)> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).map(|s| (&s.1, s.3.clone())).collect();
     let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, &ground)?;
     let own: Vec<(&str, &str, &str)> = {
@@ -320,7 +333,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         if existing_status == crate::nlcs::Status::B { pairs } else { Vec::new() }
     };
     let mut out = Out::default();
-    let mut parts = Vec::new();
+    let mut parts = standing;
     let mut n_points = 0;
     if !x.points.is_empty() {
         for p in &mut x.points {
@@ -401,12 +414,12 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         writes.push(new.common().layer.clone());
         writes.extend(marks.layers.iter().map(|(spec, _)| spec.name.clone()));
     }
-    let handles = crate::bridge::with_import_undo(&label, || {
+    let refreshed = crate::bridge::with_import_undo(&label, || {
         if !writes.is_empty() {
             crate::bridge::refuse_locked(&label, &writes)?;
         }
         let mut revised_so_far: Vec<EntityType> = Vec::new();
-        let (written, drawn) = crate::bridge::collect_drawn(|| -> Result<Vec<Handle>, String> {
+        let (written, drawn) = crate::bridge::collect_drawn(|| -> Result<crate::bridge::Refreshed, String> {
             for (axis, new, old, name, marks) in revised.iter_mut() {
                 super::as_profiel::revise_in_place(&ctx, name, (&axis_on, &axis_text), axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
                 revised_so_far.push(old.clone());
@@ -415,8 +428,13 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 .filter(|(_, e)| matches!(e, EntityType::Mesh(_)))
                 .filter_map(|(at, e)| Some((at, crate::object_data::value(e, super::terrein::TERRAIN_ID)?.to_string())))
                 .collect();
-            let handles = out.write_import(&label, "LandXML")?;
-            super::landmeten::index_points(&handles, n_points);
+            let delivery = crate::bridge::Delivery {
+                apart: |e| [super::terrein::TERRAIN_ID, "as"].iter().any(|key| crate::object_data::value(e, key).is_some()),
+                ..super::landmeten::from_a_file(true, ctx.opt.point_labels)
+            };
+            let refreshed = out.refresh(&label, "LandXML", &delivery)?;
+            let handles = &refreshed.placed;
+            super::landmeten::index_points(handles, n_points);
             if !surfaces.is_empty() {
                 let meshes: Vec<(Handle, &str)> = mesh_places.iter().filter_map(|(at, id)| Some((*handles.get(*at)?, id.as_str()))).collect();
                 for (status, id) in &surfaces {
@@ -438,7 +456,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                     }
                 }
             }
-            Ok(handles)
+            Ok(refreshed)
         });
         if written.is_err() {
             let present: Vec<(Handle, String)> = crate::bridge::entities(&drawn).unwrap_or_default().into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
@@ -450,7 +468,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         }
         written
     })?;
-    let n = handles.len() + revised.len();
+    let n = refreshed.in_drawing() + revised.len();
     super::api::note("punten", x.points.len());
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
     super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
@@ -473,7 +491,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
     }
-    Ok(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", ")))
+    Ok(refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", "))))
 }
 
 #[derive(Clone, Debug, PartialEq)]

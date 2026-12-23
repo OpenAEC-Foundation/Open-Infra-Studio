@@ -307,7 +307,11 @@ impl Out {
     }
 
     pub(crate) fn refresh_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
-        let refreshed = bridge::credited(label, credits, || bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery)))?;
+        bridge::credited(label, credits, || self.refresh(label, group, delivery))
+    }
+
+    pub(crate) fn refresh(self, label: &str, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery))?;
         api::note("elementen", refreshed.in_drawing());
         Ok(refreshed)
     }
