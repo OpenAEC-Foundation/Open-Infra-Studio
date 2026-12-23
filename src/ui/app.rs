@@ -18,7 +18,7 @@ use crate::gis::geocode::{self, Hit};
 use crate::gis::osm::THEMES;
 use crate::gis::raster::{self, Preview, MAX_TOTAL_PX};
 use crate::gis::servers::{self, MapServer, ServerKind};
-use crate::gis::site::Site;
+use crate::gis::site::{Place, Site};
 use crate::gis::vector::{self, Feature};
 use crate::gis::wfs::WfsResult;
 use crate::basisdata::{self, Cadastre, KlicOptions, NlcsOptions};
@@ -30,6 +30,7 @@ use crate::gis::terrain::{self, Model};
 use crate::gis::pointcloud::{self, Colouring, Edition};
 use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
+use crate::things::views::{fixed, quantity::Rule as Counted};
 use crate::nlcs_check::{self, Report, Rule, Severity};
 use crate::civiel::{self, landmeten::Format, CivielOptions};
 
@@ -853,64 +854,11 @@ struct HoeveelhedenPage {
     result: Option<Quantities>,
 }
 
-fn drawing_status(status: Status) -> &'static str {
-    match status {
-        Status::B => tr(status.label(), "B — existing"),
-        Status::N => tr(status.label(), "N — new"),
-        Status::T => tr(status.label(), "T — temporary"),
-        Status::V => tr(status.label(), "V — to be removed"),
-    }
-}
-
 fn elevation_model(model: Model) -> &'static str {
     match model {
         Model::Ground => tr("DTM — maaiveld", "DTM — ground surface"),
         Model::Surface => tr("DSM — oppervlak (gebouwen, bomen)", "DSM — surface (buildings, trees)"),
     }
-}
-
-fn point_colouring(colouring: Colouring) -> &'static str {
-    match colouring {
-        Colouring::Classification => tr(colouring.label(), "Class"),
-        Colouring::Height => tr(colouring.label(), "Elevation"),
-        Colouring::Rgb => tr(colouring.label(), "RGB (aerial imagery)"),
-    }
-}
-
-fn survey_format(format: Format) -> &'static str {
-    match format {
-        Format::Auto => tr(format.label(), "Automatic"),
-        Format::Pnezd => tr(format.label(), "PNEZD (point, northing, easting, Z, code)"),
-        Format::Penzd => tr(format.label(), "PENZD (point, X, Y, Z, code)"),
-        Format::Nezd => tr(format.label(), "NEZD (northing, easting, Z, code)"),
-        Format::Enzd => tr(format.label(), "ENZD (X, Y, Z, code)"),
-    }
-}
-
-fn severity_label(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Fout => tr(severity.label(), "error"),
-        Severity::Waarschuwing => tr(severity.label(), "warning"),
-        Severity::Info => severity.label(),
-    }
-}
-
-fn rule_title(rule: Rule) -> &'static str {
-    let english = match rule {
-        Rule::LayerName => "Layer name does not follow NLCS",
-        Rule::LayerObject => "Object is absent from the main group",
-        Rule::LayerElement => "Element type is disallowed for the object",
-        Rule::LayerColor => "Layer colour differs from NLCS",
-        Rule::LayerLineweight => "Layer lineweight differs from NLCS",
-        Rule::LayerLinetype => "Layer linetype differs from NLCS",
-        Rule::EntityColor => "Entity colour is not ByLayer",
-        Rule::EntityLineweight => "Entity lineweight is not ByLayer",
-        Rule::EntityLinetype => "Entity linetype is not ByLayer",
-        Rule::LayerZero => "Entities on layer 0",
-        Rule::TextHeight => "Text height does not match an NLCS text class",
-        Rule::EmptyLayer => "Empty NLCS layer",
-    };
-    tr(rule.title(), english)
 }
 
 fn severity_colour(s: Severity) -> Color32 {
@@ -926,21 +874,6 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new((galley.size().x + 12.0).max(84.0), 18.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 9.0, colour);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::BLACK);
-}
-
-fn nl(v: f64, decimals: usize) -> String {
-    let s = format!("{v:.decimals$}");
-    let (int, frac) = s.split_once('.').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((s.clone(), None));
-    let neg = int.starts_with('-');
-    let digits: Vec<char> = int.trim_start_matches('-').chars().collect();
-    let mut grouped = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            grouped.push('.');
-        }
-        grouped.push(*c);
-    }
-    format!("{}{}{}", if neg { "-" } else { "" }, grouped, frac.map(|f| format!(",{f}")).unwrap_or_default())
 }
 
 struct NlcsPage {
@@ -1798,7 +1731,7 @@ impl App {
         if let Some(r) = poll(&mut self.loc.crs_job) {
             match r {
                 Ok(info) if info.proj4.contains("+proj=longlat") => self.err(tr("Kies een geprojecteerd stelsel (in meters) als projectstelsel.", "Choose a projected coordinate system (in metres) for the project.")),
-                Ok(info) => self.place_draft(|site| site.use_crs(&info.code)),
+                Ok(info) => self.place_draft(|site| site.choose_crs(&info.code)),
                 Err(e) => self.err(e),
             }
         }
@@ -1819,20 +1752,21 @@ impl App {
         let draft = self.draft.clone();
         match self.map_section(ui, Some(&draft), Some([draft.lon, draft.lat]), None, &[]) {
             Some(MapEvent::Clicked(ll)) => self.place_draft(|site| {
-                site.place_at(ll[0], ll[1])?;
-                site.label = format!("Kaartpunt {:.5}, {:.5}", ll[1], ll[0]);
+                bridge::place(site, Place::Degrees { lon: ll[0], lat: ll[1], country: "" })?;
+                site.label = crate::lang::tr_format!("Kaartpunt {:.5}, {:.5}", "Map point {:.5}, {:.5}", ll[1], ll[0]);
                 Ok(())
             }),
             Some(MapEvent::RectDrawn(a, b)) => {
-                let corners = crs::transform("EPSG:4326", &self.draft.crs, a).and_then(|pa| Ok((pa, crs::transform("EPSG:4326", &self.draft.crs, b)?)));
                 let mut next = self.draft.clone();
-                let drawn = corners.and_then(|(pa, pb)| {
+                let middle = Place::Degrees { lon: (a[0] + b[0]) / 2.0, lat: (a[1] + b[1]) / 2.0, country: "" };
+                let drawn = bridge::place(&mut next, middle).and_then(|()| {
+                    let [pa, pb] = [crs::transform("EPSG:4326", &next.crs, a)?, crs::transform("EPSG:4326", &next.crs, b)?];
                     next.set_origin(((pa[0] + pb[0]) / 2.0).round(), ((pa[1] + pb[1]) / 2.0).round())?;
                     let unit = next.crs_unit_in_metres();
                     let width = ((pa[0] - pb[0]).abs() * unit).round().max(10.0);
                     let height = ((pa[1] - pb[1]).abs() * unit).round().max(10.0);
                     next.set_size_in_metres(width, height);
-                    next.label = format!("Getekend gebied {} × {} m", width, height);
+                    next.label = crate::lang::tr_format!("Getekend gebied {} × {} m", "Drawn area {} × {} m", width, height);
                     Ok(())
                 });
                 match drawn {
@@ -1921,7 +1855,7 @@ impl App {
                         }
                     });
                     if let Some(c) = chosen {
-                        self.place_draft(|site| site.use_crs(&c));
+                        self.place_draft(|site| site.choose_crs(&c));
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.loc.custom_epsg).hint_text(tr("EPSG-code", "EPSG code")).desired_width(80.0));
                     if ui.add_enabled(self.loc.crs_job.is_none() && !self.loc.custom_epsg.trim().is_empty(), egui::Button::new(tr("Laden", "Load"))).on_hover_text(tr("Zoek de code op in de ingebouwde EPSG- en ESRI-tabel", "Look the code up in the built-in EPSG and ESRI table")).clicked() {
@@ -1943,7 +1877,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut lat).speed(0.0001).fixed_decimals(7).prefix("lat "));
                     let b = ui.add(egui::DragValue::new(&mut lon).speed(0.0001).fixed_decimals(7).prefix("lon "));
                     if a.changed() || b.changed() {
-                        self.place_draft(|site| site.place_at(lon, lat));
+                        self.place_draft(|site| bridge::place(site, Place::Degrees { lon, lat, country: "" }));
                     }
                 });
                 ui.end_row();
@@ -1981,7 +1915,7 @@ impl App {
                     let a = ui.add(egui::DragValue::new(&mut e).speed(1.0).fixed_decimals(3).prefix("X "));
                     let b = ui.add(egui::DragValue::new(&mut n).speed(1.0).fixed_decimals(3).prefix("Y "));
                     if a.changed() || b.changed() {
-                        self.place_draft(|site| site.set_origin(e, n));
+                        self.place_draft(|site| bridge::place(site, Place::Coordinates([e, n])));
                     }
                 });
                 ui.end_row();
@@ -2101,15 +2035,11 @@ impl App {
 
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
-        let code = crs::suggest_for(&h.country, h.lon, h.lat);
-        let mut next = Site { label: h.label.clone(), lon: h.lon, lat: h.lat, origin_given: false, ..self.draft.clone() };
-        match next.use_crs(&code) {
-            Ok(()) => {
-                self.draft = next;
-                self.placed = true;
-            }
-            Err(e) => self.err(e),
-        }
+        self.place_draft(|site| {
+            bridge::place(site, Place::Degrees { lon: h.lon, lat: h.lat, country: &h.country })?;
+            site.label = h.label.clone();
+            Ok(())
+        });
         self.map.center = [h.lon, h.lat];
         self.fit_pending = true;
         self.loc.query = h.label.clone();
@@ -2117,6 +2047,7 @@ impl App {
         self.loc.popup = false;
         self.loc.highlight = None;
         self.loc.typed_at = None;
+        let code = &self.draft.crs;
         self.message = Some((true, tr_format!("Locatie: {} — stelsel {code}. Klik op OK om op te slaan.", "Location: {} · CRS {code}. Click OK to save.", h.label)));
     }
 
@@ -2618,6 +2549,7 @@ impl App {
             bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
+            out.extend(site.outside_caution());
             out.extend(site.position_caution(&crs::Placement::current()));
             if origin || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
@@ -2853,9 +2785,9 @@ impl App {
         group(ui, tr("Tekenstandaard NLCS 5.02", "Drawing standard NLCS 5.02"), |ui| {
             egui::Grid::new("nlcs_std").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("nlcs_status").selected_text(drawing_status(self.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("nlcs_status").selected_text(self.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in Status::ALL {
-                        ui.selectable_value(&mut self.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut self.nlcs.status, st, st.label());
                     }
                 });
                 ui.label(tr("Schaal", "Scale"));
@@ -2946,8 +2878,7 @@ impl App {
                         if let Some(b) = klic_extent(&lev) {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-                            let c = if s.crs == "EPSG:28992" { Ok(c) } else { crs::transform("EPSG:28992", &s.crs, c) };
-                            let placed = c.and_then(|c| s.set_origin((c[0] * 10.0).round() / 10.0, (c[1] * 10.0).round() / 10.0));
+                            let placed = crs::transform("EPSG:28992", "EPSG:4326", c).and_then(|[lon, lat]| bridge::place(&mut s, Place::Degrees { lon, lat, country: "nl" }));
                             if let Err(e) = placed {
                                 self.err(e);
                             } else {
@@ -3100,9 +3031,9 @@ impl App {
                     }
                 });
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("ahn_status").selected_text(drawing_status(o.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ahn_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
                     }
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Hoogtes als tekst", "Elevation labels"));
@@ -3175,9 +3106,9 @@ impl App {
                         }
                     });
                     ui.label(tr("kleur", "colour"));
-                    egui::ComboBox::from_id_salt("ahn_col").selected_text(point_colouring(o.cloud.colouring)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("ahn_col").selected_text(o.cloud.colouring.label()).show_ui(ui, |ui| {
                         for c in Colouring::ALL {
-                            ui.selectable_value(&mut o.cloud.colouring, c, point_colouring(c));
+                            ui.selectable_value(&mut o.cloud.colouring, c, c.label());
                         }
                     });
                 });
@@ -3374,7 +3305,7 @@ impl App {
         if let Some(r) = poll(&mut self.controle.job) {
             match r {
                 Ok(rep) => {
-                    self.message = Some((true, tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings")))));
+                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
                     self.controle.report = Some(rep);
                 }
                 Err(e) => self.err(e),
@@ -3427,6 +3358,10 @@ impl App {
             return;
         };
         group(ui, tr("Resultaat", "Result"), |ui| {
+            if !nlcs_check::applies() {
+                ui.label(RichText::new(nlcs_check::elsewhere()).strong());
+                return;
+            }
             ui.horizontal(|ui| {
                 let score = rep.score();
                 let colour = if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
@@ -3437,11 +3372,14 @@ impl App {
                 });
                 ui.add_space(24.0);
                 for s in [Severity::Fout, Severity::Waarschuwing, Severity::Info] {
-                    badge(ui, &format!("{} {}", rep.count(s), severity_label(s)), severity_colour(s));
+                    badge(ui, &format!("{} {}", rep.count(s), s.label()), severity_colour(s));
                 }
             });
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
             ui.add(bar);
+            if let Some(pictures) = rep.left_out() {
+                ui.label(RichText::new(pictures).small().weak());
+            }
         });
         group(ui, tr("Bevindingen", "Findings"), |ui| {
             if rep.findings.is_empty() {
@@ -3451,8 +3389,8 @@ impl App {
             for (rule, list) in rep.by_rule() {
                 let open = self.controle.open == Some(rule);
                 ui.horizontal(|ui| {
-                    badge(ui, severity_label(rule.severity()), severity_colour(rule.severity()));
-                    let title = format!("{}  {}  ({}×)", rule.code(), rule_title(rule), list.len());
+                    badge(ui, rule.severity().label(), severity_colour(rule.severity()));
+                    let title = format!("{}  {}  ({}×)", rule.code(), rule.title(), list.len());
                     if ui.selectable_label(open, RichText::new(title).strong()).clicked() {
                         self.controle.open = if open { None } else { Some(rule) };
                     }
@@ -3501,7 +3439,7 @@ impl App {
             if ui.add_enabled(self.controle.report.is_some(), egui::Button::new(tr("Rapport opslaan", "Save report"))).clicked() {
                 if let Some(rep) = &self.controle.report {
                     let opt = nlcs_check::Options { scale: self.controle.scale, ..Default::default() };
-                    let path = bridge::beside_drawing("nlcs-controle.md");
+                    let path = bridge::beside_drawing(tr("nlcs-controle.md", "nlcs-check.md"));
                     match std::fs::write(&path, nlcs_check::markdown(rep, &bridge::drawing_name(), &opt)) {
                         Ok(()) => self.ok(tr_format!("Rapport opgeslagen: {}", "Report saved: {}", path.display())),
                         Err(e) => self.err(format!("{}: {e}", path.display())),
@@ -3548,7 +3486,7 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
-        page_header(ui, "quantities", tr("Hoeveelheden", "Quantities"), tr("Aantal, lengte en oppervlakte per NLCS-laag of per object, uit de geometrie van de tekening.", "Count, length and area by NLCS layer or object, calculated from the drawing geometry."));
+        page_header(ui, "quantities", tr("Hoeveelheden", "Quantities"), tr("Aantal, lengte en oppervlakte per laag of per soort object, uit de tekening.", "Count, length and area by layer or kind of object, taken from the drawing."));
         group(ui, tr("Instellingen", "Settings"), |ui| {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.hoev.selection, tr("Alleen de selectie in de tekening", "Selected entities only"));
@@ -3569,26 +3507,26 @@ impl App {
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let filter = self.hoev.filter.trim().to_lowercase();
+        let looks = q.looks();
         let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), tr("Lengte (m)", "Length (m)"), tr("Opp. (m²)", "Area (m²)"), tr("Hoofdmaat", "Main dimension")] {
+                    let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Counted::Area.unit(&looks)));
+                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, tr("Hoofdmaat", "Main dimension")] {
                         ui.label(RichText::new(h).small().strong().color(ACCENT));
                     }
                     ui.end_row();
+                    let shown = |rule: Counted, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
                     let (mut tl, mut ta) = (0.0, 0.0);
                     for r in &rows {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { nl(r.length, 2) } else { "–".into() }));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { nl(r.area, 2) } else { "–".into() }));
-                        let (v, unit) = r.main();
-                        let count = unit == "st";
-                        let unit = if count { tr("st", "pcs") } else { unit };
-                        ui.label(RichText::new(format!("{} {unit}", nl(v, if count { 0 } else { 1 }))).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Counted::Length, r.length) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
+                        ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
                         tl += r.length;
                         ta += r.area;
@@ -3597,15 +3535,15 @@ impl App {
                     ui.label("");
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(nl(tl, 2)).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(nl(ta, 2)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Length, tl)).strong()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Area, ta)).strong()));
                     ui.end_row();
                 });
             });
-            if let Some(note) = q.duplicates_note() {
+            if let Some(note) = q.notes() {
                 ui.horizontal(|ui| {
                     ui.colored_label(WARN, format!("⚠ {note}."));
-                    if ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
+                    if !q.duplicates.is_empty() && ui.small_button(tr("Kopieën selecteren", "Select duplicates")).on_hover_text(tr("Selecteer de dubbel getekende kopieën in de tekening, om ze te controleren of te verwijderen", "Select duplicate entities in the drawing to review or delete them")).clicked() {
                         let copies: Vec<_> = q.duplicates.iter().map(|d| d.2).collect();
                         bridge::spawn_command(move || {
                             if let Err(e) = crate::bridge::select(&copies) {
@@ -3615,7 +3553,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Oppervlakte: gesloten polylijnen (met bogen), cirkels, ellipsen en arceringen (met eilanden). Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Area covers closed polylines (including arcs), circles, ellipses and hatches (including islands). Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen haar eigen omtrek telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside its own outline counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 
@@ -3624,9 +3562,9 @@ impl App {
             if ui.add_enabled(self.hoev.job.is_none(), primary_button(tr("Berekenen", "Calculate"))).clicked() {
                 self.start_quantities();
             }
-            if ui.add_enabled(self.hoev.result.is_some(), egui::Button::new(tr("CSV opslaan", "Save CSV"))).on_hover_text(tr("Puntkomma's en decimale komma's, voor Excel en LibreOffice", "Semicolon delimiters and decimal commas for Excel and LibreOffice")).clicked() {
+            if ui.add_enabled(self.hoev.result.is_some(), egui::Button::new(tr("CSV opslaan", "Save CSV"))).on_hover_text(tr("Puntkomma's en decimale komma's, voor Excel en LibreOffice", "Commas between columns and decimal points, for Excel and LibreOffice")).clicked() {
                 if let Some(q) = &self.hoev.result {
-                    let path = bridge::beside_drawing("hoeveelheden.csv");
+                    let path = bridge::beside_drawing(tr("hoeveelheden.csv", "quantities.csv"));
                     match std::fs::write(&path, hoeveelheden::csv(q)) {
                         Ok(()) => self.ok(tr_format!("Hoeveelheden opgeslagen: {}", "Quantities saved: {}", path.display())),
                         Err(e) => self.err(format!("{}: {e}", path.display())),
@@ -3659,9 +3597,9 @@ impl App {
                     }
                 });
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("civ_status").selected_text(drawing_status(o.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
                     }
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Teksten", "Labels"));
@@ -3672,9 +3610,9 @@ impl App {
             group(&mut cols[0], tr("Punten", "Points"), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr("Bestandsformaat", "File format"));
-                    egui::ComboBox::from_id_salt("civ_format").selected_text(survey_format(o.format)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("civ_format").selected_text(o.format.label()).show_ui(ui, |ui| {
                         for f in Format::ALL {
-                            ui.selectable_value(&mut o.format, f, survey_format(f));
+                            ui.selectable_value(&mut o.format, f, f.label());
                         }
                     });
                 });
@@ -3840,7 +3778,7 @@ impl App {
                             if !(url.contains("{z}") && url.contains("{x}") && url.contains("{y}")) {
                                 return Err(tr("tegel-URL moet {z}, {x} en {y} bevatten", "tile URL must contain {z}, {x} and {y}").into());
                             }
-                            crate::gis::http::Caller::ANONYMOUS.get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| "Tegelserver".to_string()).map_err(String::from)
+                            crate::gis::http::Caller::ANONYMOUS.get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| tr("Tegelserver", "Tile server").to_string()).map_err(String::from)
                         }
                     }));
                 }
@@ -4224,7 +4162,7 @@ impl App {
                 ui.label(RichText::new(crate::lang::tr("PROJECTLOCATIE","PROJECT LOCATION")).small().strong().color(ACCENT));
                 if let Some(s) = bridge::site() {
                     ui.label(RichText::new(&s.label).small());
-                    ui.label(RichText::new(s.region.label()).small().strong());
+                    self.project_region(ui, "menu");
                     if let Some(notice) = s.scale_notice() {
                         ui.label(RichText::new(notice).small().color(WARN));
                     }

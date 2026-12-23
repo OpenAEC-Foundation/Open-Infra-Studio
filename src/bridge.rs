@@ -5,18 +5,20 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
     codec::{Color, EntityType, Handle, LineWeight},
-    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, LayerConfig, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
+    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, InteractiveInputKind, LayerConfig, ObjectPickRef, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::civiel::api::Reply;
-use crate::gis::site::{unit_factor_for_insunits, Site};
+use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
+mod asking;
 mod refresh;
 pub(crate) use refresh::{refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
 #[derive(Clone)]
@@ -48,6 +50,13 @@ struct DrawingSender {
     sender: Box<dyn PluginRequestSender>,
     closed: AtomicBool,
     tab: u64,
+    asking: Asking,
+}
+
+impl DrawingSender {
+    fn new(sender: Box<dyn PluginRequestSender>, tab: u64) -> Self {
+        Self { sender, closed: AtomicBool::new(false), tab, asking: Asking::default() }
+    }
 }
 
 fn leaves_drawing_alone(req: &PluginRequest) -> bool {
@@ -75,16 +84,16 @@ impl PluginRequestSender for DrawingSender {
             ).into()));
         }
         if leaves_drawing_alone(&req) {
-            return self.sender.request(req);
+            return self.asking.ask(&*self.sender, req);
         }
         forget_reads(self.tab);
-        let answer = self.sender.request(req);
+        let answer = self.asking.ask(&*self.sender, req);
         forget_reads(self.tab);
         answer
     }
 
     fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender)? {
             return self.request(req).map(|_| ());
         }
         if !leaves_drawing_alone(&req) {
@@ -156,8 +165,8 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
         }
     }
 
-    let closed = AtomicBool::new(true);
-    let sender = DrawingSender { sender: Box::new(NeverSend), closed, tab: 1 };
+    let sender = DrawingSender::new(Box::new(NeverSend), 1);
+    sender.closed.store(true, Ordering::Release);
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
@@ -201,7 +210,11 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
 pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let (target, site) = workbench_document();
     let keeping = KEEPING.with(|k| k.get());
-    move || with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+    let host_waits = asking::host_waits_for_this_thread();
+    move || {
+        asking::the_host_waits_for_this_thread(host_waits);
+        with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+    }
 }
 
 #[derive(Default)]
@@ -384,7 +397,7 @@ pub(crate) fn known_in_model_space<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub(crate) fn drawing_in_model_space() -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     with_writes_held(|| into_model_space(&t)).map(drop)
 }
 
@@ -405,16 +418,23 @@ pub fn take_reply_id() -> Option<Reply> {
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    host.start_interactive(Box::new(BoundInteractive { command, context }));
+    host.start_interactive(Box::new(BoundInteractive { command, context, _open: OpenCommand::new() }));
 }
 
 struct BoundInteractive {
     command: Box<dyn InteractiveCommand>,
     context: CommandContext,
+    _open: OpenCommand,
 }
 
 impl BoundInteractive {
+    fn look<R>(&self, f: impl FnOnce(&dyn InteractiveCommand) -> R) -> R {
+        let _step = HostStep::begin();
+        f(self.command.as_ref())
+    }
+
     fn call<R>(&mut self, f: impl FnOnce(&mut dyn InteractiveCommand) -> R) -> R {
+        let _step = HostStep::begin();
         let (target, site, reply) = (self.context.target.clone(), self.context.site.clone(), self.context.reply.take());
         crate::gis::crs::Placement::for_interactive_step(|| with_context(target, site, reply, || {
             let out = f(self.command.as_mut());
@@ -430,21 +450,27 @@ impl BoundInteractive {
 }
 
 impl InteractiveCommand for BoundInteractive {
-    fn prompt(&self) -> String { self.command.prompt() }
+    fn prompt(&self) -> String { self.look(|c| c.prompt()) }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep { self.call(|c| c.on_point(pt)) }
     fn on_enter(&mut self) -> CommandStep { self.call(|c| c.on_enter()) }
-    fn needs_object_pick(&self) -> bool { self.command.needs_object_pick() }
+    fn needs_object_pick(&self) -> bool { self.look(|c| c.needs_object_pick()) }
     fn on_object_pick(&mut self, h: Handle, pt: [f64; 3]) -> CommandStep { self.call(|c| c.on_object_pick(h, pt)) }
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> { self.call(|c| c.on_cursor_move(pt)) }
-    fn is_selection_gathering(&self) -> bool { self.command.is_selection_gathering() }
-    fn accepts_drag_selection(&self) -> bool { self.command.accepts_drag_selection() }
+    fn is_selection_gathering(&self) -> bool { self.look(|c| c.is_selection_gathering()) }
+    fn accepts_drag_selection(&self) -> bool { self.look(|c| c.accepts_drag_selection()) }
     fn on_selection_complete(&mut self, handles: Vec<Handle>) -> CommandStep { self.call(|c| c.on_selection_complete(handles)) }
-    fn selection_rejects_locked_layers(&self) -> bool { self.command.selection_rejects_locked_layers() }
-    fn modal_dialog(&self) -> Option<ocs_plugin_api::dialog::DialogDef> { self.command.modal_dialog() }
+    fn selection_rejects_locked_layers(&self) -> bool { self.look(|c| c.selection_rejects_locked_layers()) }
+    fn modal_dialog(&self) -> Option<ocs_plugin_api::dialog::DialogDef> { self.look(|c| c.modal_dialog()) }
     fn on_dialog_response(&mut self, response: ocs_plugin_api::dialog::DialogResponse) -> CommandStep { self.call(|c| c.on_dialog_response(response)) }
     fn take_pending_panel_updates(&mut self) -> Vec<(String, std::collections::HashMap<String, ocs_plugin_api::dialog::DialogValue>)> {
         self.call(|c| c.take_pending_panel_updates())
     }
+    fn on_dialog_action(&mut self, event: ocs_plugin_api::dialog::DialogEvent) -> ocs_plugin_api::dialog::DialogActionResponse { self.call(|c| c.on_dialog_action(event)) }
+    fn on_undo_step(&mut self) -> Option<CommandStep> { self.call(|c| c.on_undo_step()) }
+    fn input_kind(&self) -> InteractiveInputKind { self.look(|c| c.input_kind()) }
+    fn on_text_input(&mut self, text: &str) -> CommandStep { self.call(|c| c.on_text_input(text)) }
+    fn on_object_pick_ref(&mut self, pick: ObjectPickRef) -> CommandStep { self.call(|c| c.on_object_pick_ref(pick)) }
+    fn drafting_base(&self) -> Option<[f64; 3]> { self.look(|c| c.drafting_base()) }
 }
 
 #[derive(Default)]
@@ -490,6 +516,7 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
 }
 
 pub fn attach(host: &mut dyn HostApi) {
+    asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
     let stored = host.read_xrecord(SITE_DICT, SITE_RECORD).ok().and_then(stored_site);
@@ -508,7 +535,7 @@ pub fn attach(host: &mut dyn HostApi) {
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
-            Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })
+            Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
         let notice = stored.as_ref().and_then(Site::scale_notice)
@@ -527,6 +554,7 @@ pub fn attach(host: &mut dyn HostApi) {
 }
 
 pub fn front(host: &mut dyn HostApi) {
+    asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
     if shared().lock().unwrap().target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
@@ -534,7 +562,7 @@ pub fn front(host: &mut dyn HostApi) {
     }
     let doc_path = host.document_path(tab_id);
     let mut s = shared().lock().unwrap();
-    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id })).clone();
+    let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
     s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
@@ -633,7 +661,7 @@ pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
 
 #[cfg(test)]
 pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSender>) -> Target {
-    let sender = Arc::new(DrawingSender { sender, closed: AtomicBool::new(false), tab: tab_id });
+    let sender = Arc::new(DrawingSender::new(sender, tab_id));
     shared().lock().unwrap().drawing_senders.insert(tab_id, sender.clone());
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
@@ -689,18 +717,23 @@ pub fn require_work_folder() -> Result<(), String> {
     let root = std::env::var_os("OPENAEC_MAP").map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_dir())
         .and_then(|p| p.canonicalize().ok())
-        .ok_or("beheerde modus zonder bestaande absolute werkmap")?;
-    let drawing = target().and_then(|t| t.doc_path).ok_or("sla de tekening eerst op in de werkmap")?;
-    let path = drawing.canonicalize().map_err(|_| "de tekening staat niet in de werkmap")?;
-    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or("de tekening staat niet in de werkmap")?;
+        .ok_or(crate::lang::tr("beheerde modus zonder bestaande absolute werkmap", "managed mode without an existing absolute work folder"))?;
+    let drawing = target().and_then(|t| t.doc_path).ok_or(crate::lang::tr("sla de tekening eerst op in de werkmap", "save the drawing in the work folder first"))?;
+    let path = drawing.canonicalize().map_err(|_| crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
+    let parent = drawing.parent().and_then(|p| p.canonicalize().ok()).ok_or(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder"))?;
     if !path.starts_with(&root) || !parent.starts_with(&root) {
-        return Err("de tekening staat niet in de werkmap".into());
+        return Err(crate::lang::tr("de tekening staat niet in de werkmap", "the drawing is not in the work folder").into());
     }
     Ok(())
 }
 
+pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
+    let still_open = self::site().is_none() || query_page(&serde_json::json!({"limit": 1})).is_ok_and(|page| page.entities.is_empty());
+    site.place(at, still_open)
+}
+
 pub fn save_site(site: &Site) -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -711,9 +744,9 @@ pub fn save_site(site: &Site) -> Result<(), String> {
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
         let f = match ask(PluginRequest::GetSystemVariable { name: "INSUNITS".into() })? {
-            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or("INSUNITS niet beschikbaar")?,
+            PluginResponse::SystemVariable(value) => value.and_then(unit_factor_from_variable).ok_or(crate::lang::tr("INSUNITS niet beschikbaar", "INSUNITS not available"))?,
             PluginResponse::Error(e) => return Err(e),
-            other => return Err(format!("onverwacht antwoord: {other:?}")),
+            other => return Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         };
         COMMAND_CONTEXT.with(|c| {
             if let Some(target) = c.borrow_mut().as_mut()
@@ -726,12 +759,12 @@ pub fn save_site(site: &Site) -> Result<(), String> {
         match ask(PluginRequest::RemoveGeoLocation)? {
             PluginResponse::GeoLocationRemoved(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }?;
         match ask(PluginRequest::SetGeoLocation { location: crate::gis::geodata::location_for(site, f) })? {
             PluginResponse::GeoLocationSet(r) => r.map(|_| ()),
             PluginResponse::Error(e) => Err(e),
-            other => Err(format!("onverwacht antwoord: {other:?}")),
+            other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }
     });
     if grouped {
@@ -763,7 +796,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
         match traced(trace_on().then(|| "CreateXRecord SITE".into()), || t.sender.request(PluginRequest::CreateXRecord { dictionary_path: path, name: SITE_RECORD.into(), entries })) {
             Ok(PluginResponse::XRecordCreateResult(Ok(_))) => Ok(()),
             Ok(PluginResponse::XRecordCreateResult(Err(e))) | Ok(PluginResponse::Error(e)) => Err(e),
-            Ok(other) => Err(format!("onverwacht antwoord: {other:?}")),
+            Ok(other) => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             Err(e) => Err(e.to_string()),
         }?;
     }
@@ -778,7 +811,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
 }
 
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let written = site_written(t.tab_id);
     let mut written = written.lock().unwrap();
     if *written { return Ok(false); }
@@ -828,7 +861,7 @@ fn kind(req: &PluginRequest) -> String {
 }
 
 pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     request_on(&t, req)
 }
 
@@ -860,13 +893,17 @@ fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> 
 const REQUESTS_IN_FLIGHT: usize = 64;
 
 pub(crate) fn requests_together(requests: impl ExactSizeIterator<Item = PluginRequest> + Send) -> Result<Vec<Result<PluginResponse, String>>, String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let threads = requests.len().min(REQUESTS_IN_FLIGHT);
+    let host_waits = asking::host_waits_for_this_thread();
     let queue = Mutex::new(requests.enumerate());
     let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
     let mut answers: Vec<(usize, Result<PluginResponse, String>)> = std::thread::scope(|s| {
         let senders: Vec<_> = (0..threads)
-            .map(|_| s.spawn(|| std::iter::from_fn(next).map(|(at, req)| (at, send_on(&t, req))).collect::<Vec<_>>()))
+            .map(|_| s.spawn(|| {
+                asking::the_host_waits_for_this_thread(host_waits);
+                std::iter::from_fn(next).map(|(at, req)| (at, send_on(&t, req))).collect::<Vec<_>>()
+            }))
             .collect();
         senders.into_iter().flat_map(|sender| sender.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
     });
@@ -1174,6 +1211,19 @@ pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     Some(document_of(entities, &layers))
 }
 
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(crate) fn view_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
+    let since = std::time::Instant::now();
+    loop {
+        let seen = view();
+        if seen.is_some() || since.elapsed() > BUSY_WAIT {
+            return seen;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
 fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
@@ -1181,14 +1231,14 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 }
 
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
-    let t = target().ok_or("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad")?;
     let (tx, rx) = std::sync::mpsc::channel();
+    let ask = carried(|| request(PluginRequest::DocumentSnapshot));
     std::thread::spawn(move || {
-        let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
+        let _ = tx.send(ask());
     });
     match rx.recv_timeout(wait) {
         Ok(Ok(PluginResponse::Document(doc))) => Ok(doc),
-        Ok(Ok(other)) => Err(format!("onverwacht antwoord op de tekeningopvraag: {other:?}")),
+        Ok(Ok(other)) => Err(crate::lang::tr_format!("onverwacht antwoord op de tekeningopvraag: {other:?}", "unexpected answer when asking for the drawing: {other:?}")),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(crate::lang::tr(
             "Open CAD Studio stuurde de tekening niet binnen een minuut. Er is niets gewijzigd; probeer het opnieuw.",
@@ -1255,7 +1305,7 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
 pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
     match request(PluginRequest::QueryEntities { query: query.to_string() })? {
         PluginResponse::EntityPage(page) => page,
-        other => Err(format!("onverwacht antwoord op de opvraag: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de opvraag: {other:?}", "unexpected answer to the request: {other:?}")),
     }
 }
 
@@ -1479,7 +1529,7 @@ pub(crate) fn xrecords_put(records: Vec<Put>) -> Result<(), String> {
         return Ok(());
     }
     in_step(|| {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         for (path, name, _) in &records {
             t.sender.post(PluginRequest::CreateXRecord { dictionary_path: path.clone(), name: name.clone(), entries: Vec::new() }).map_err(|e| e.to_string())?;
         }
@@ -1550,7 +1600,7 @@ pub(crate) fn burst(b: Burst) -> Result<(), String> {
 }
 
 pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> Result<Option<Burst>, String>) -> Result<(), String> {
-    let t = target().ok_or("geen tekening actief")?;
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let label = b.label.clone();
     let posts = burst_posts(b);
     let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
@@ -1743,7 +1793,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
             |_| None,
             || match request(PluginRequest::GetEntitiesBatch { handles: missing.clone() })? {
                 PluginResponse::GetEntitiesBatchResult(r) => Ok(missing.iter().copied().zip(r?).collect()),
-                other => Err(format!("onverwacht antwoord: {other:?}")),
+                other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
             },
             |r, got: &HashMap<Handle, Option<EntityType>>| {
                 if r.entities.len() + got.len() <= KEPT_ENTITIES {
@@ -1758,7 +1808,7 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 pub fn selection() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
-        other => Err(format!("onverwacht antwoord op de selectie: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
     }
 }
 
@@ -1818,7 +1868,7 @@ pub(crate) fn follow_views(update: Vec<EntityType>, add: Vec<EntityType>, remove
         let made = adding();
         updated.join().unwrap_or_else(|_| broken()).and(removed.join().unwrap_or_else(|_| broken())).and(made)
     })?;
-    target().ok_or("geen tekening actief")?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
+    target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.sender.post(PluginRequest::SetDirty).map_err(|e| e.0)?;
     Ok(added)
 }
 
@@ -1889,7 +1939,7 @@ fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, Stri
             Ok(n)
         }
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
-        other => Err(format!("onverwacht antwoord: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
 }
 
@@ -2108,7 +2158,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         return write();
     }
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
-        let t = target().ok_or("geen tekening actief")?;
+        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
         return with_command_context(t, site(), None, || with_import_undo(label, write));
     }
     if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
@@ -4107,7 +4157,7 @@ pub(crate) fn run_unseen(line: &str) -> Result<(), String> {
 fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
     match command_step(step)?.as_str() {
         "completed" => Ok(()),
-        _ => Err(format!("Open CAD Studio heeft '{line}' niet voltooid")),
+        _ => Err(crate::lang::tr_format!("Open CAD Studio heeft '{line}' niet voltooid", "Open CAD Studio did not finish '{line}'")),
     }
 }
 
@@ -4120,7 +4170,7 @@ pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
                 None => Ok(result.status),
             }
         }
-        other => Err(format!("onverwacht antwoord op {step:?}: {other:?}")),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord op {step:?}: {other:?}", "unexpected answer to {step:?}: {other:?}")),
     }
 }
 
@@ -4257,7 +4307,7 @@ fn at_world_origin(cloud: &mut EntityType) -> bool {
 
 pub fn execute(command: &str) -> Result<(), String> {
     match request(PluginRequest::ExecuteCommand(command.into()))? {
-        PluginResponse::Bool(false) => Err(format!("Open CAD Studio voerde '{}' niet uit", command.split_whitespace().next().unwrap_or(""))),
+        PluginResponse::Bool(false) => Err(crate::lang::tr_format!("Open CAD Studio voerde '{}' niet uit", "Open CAD Studio did not run '{}'", command.split_whitespace().next().unwrap_or(""))),
         _ => Ok(()),
     }
 }
@@ -4299,10 +4349,17 @@ pub fn view_rect() -> Option<[f64; 4]> {
 }
 
 pub fn beside_drawing(suffix: &str) -> PathBuf {
-    file_beside(target().and_then(|t| t.doc_path), suffix)
+    let target = target();
+    let tab = target.as_ref().map_or(0, |t| t.tab_id);
+    file_beside(target.and_then(|t| t.doc_path), tab, suffix)
 }
 
-fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
+fn session_started() -> &'static str {
+    static STARTED: OnceLock<String> = OnceLock::new();
+    STARTED.get_or_init(|| chrono::Local::now().format("%Y%m%d-%H%M%S").to_string())
+}
+
+fn file_beside(doc: Option<PathBuf>, tab: u64, suffix: &str) -> PathBuf {
     let suffix: String = suffix.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).collect();
     let suffix = suffix.as_str();
     match doc {
@@ -4310,12 +4367,12 @@ fn file_beside(doc: Option<PathBuf>, suffix: &str) -> PathBuf {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
             p.parent().map(|d| d.join(format!("{stem}_{suffix}"))).unwrap_or_else(|| crate::gis::servers::config_dir().join(suffix))
         }
-        None => crate::gis::servers::config_dir().join(format!("tekening_{suffix}")),
+        None => crate::gis::servers::config_dir().join(format!("{}-{}-{tab}_{suffix}", crate::lang::tr("tekening", "drawing"), session_started())),
     }
 }
 
 pub fn drawing_name() -> String {
-    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "(niet opgeslagen tekening)".into())
+    target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| crate::lang::tr("(niet opgeslagen tekening)", "(unsaved drawing)").into())
 }
 
 pub fn image_dir() -> PathBuf {
@@ -4327,6 +4384,15 @@ pub fn image_dir() -> PathBuf {
         }
         None => crate::gis::servers::config_dir().join("kaarten"),
     }
+}
+
+pub fn image_apart_from_drawing() -> Option<String> {
+    target().filter(|t| t.doc_path.is_none())?;
+    Some(crate::lang::tr_format!(
+        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
+        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
+        image_dir().display()
+    ))
 }
 
 #[cfg(test)]
@@ -4772,11 +4838,11 @@ mod tests {
     #[test]
     fn a_name_stays_one_file_beside_the_drawing() {
         let doc = PathBuf::from("/werkmap/tekening.dwg");
-        assert_eq!(file_beside(Some(doc.clone()), "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
-        let out = file_beside(Some(doc.clone()), "corridor_a/../../../outside/overwrite.csv");
+        assert_eq!(file_beside(Some(doc.clone()), 1, "punten.csv"), PathBuf::from("/werkmap/tekening_punten.csv"));
+        let out = file_beside(Some(doc.clone()), 1, "corridor_a/../../../outside/overwrite.csv");
         assert_eq!(out, PathBuf::from("/werkmap/tekening_corridor_a_.._.._.._outside_overwrite.csv"));
         assert_eq!(out.parent(), Some(std::path::Path::new("/werkmap")));
-        assert_eq!(file_beside(Some(doc), "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
+        assert_eq!(file_beside(Some(doc), 1, "a\\..\\b\nc.csv"), PathBuf::from("/werkmap/tekening_a_.._b_c.csv"));
     }
 }
 

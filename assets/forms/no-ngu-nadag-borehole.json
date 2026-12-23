@@ -1,0 +1,827 @@
+{
+  "attribution": "Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Norges geologiske undersøkelse (NGU). Kilde: NADAG; rapport/dataeier: se det enkelte borehullet i NADAG",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west18",
+    "checked": "2026-12-22T18:34:39.537221039+01:00",
+    "digest": "3abaf96e5a775b6a",
+    "expect": {
+      "values": [
+        {
+          "equals": 18.7,
+          "id": "000d6bd2-693f-42c0-a9e3-4cc47e6f71d2",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5941",
+          "equals": 15.9,
+          "id": "000d6bd2-693f-42c0-a9e3-4cc47e6f71d2",
+          "layer": "nadag:GB_standard",
+          "property": "ground_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 25.3,
+          "id": "0025de1c-7216-4714-bf9b-615b5331e045",
+          "property": "depth",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "409 objects, 13 pieces of evidence found",
+    "sample": {
+      "area": [
+        262300,
+        6649700,
+        262600,
+        6650000
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "NO"
+  ],
+  "coverage": {
+    "box": [
+      4.0,
+      57.8,
+      31.4,
+      71.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "no-ngu-nadag-borehole",
+  "label": {
+    "en": "Boreholes with level and depth",
+    "nl": "Boringen met hoogte en diepte"
+  },
+  "layers": [
+    {
+      "name": "nadag:GB_standard"
+    }
+  ],
+  "limits": {
+    "page_size": 1000
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "stedfestelse (posisjon)"
+      },
+      "identifier": {
+        "at": "field lokalid",
+        "says": "lokalid"
+      },
+      "kind": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "Punktene i NADAGs kartinnsyn representerer geotekniske borehull (GB)"
+      },
+      "properties.depth": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehull/queryables?f=json",
+        "says": "Lengste boret lengde for borehullsundersøkelsene i dette borhullet [m]"
+      },
+      "properties.depth.defined": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehullunders/queryables?f=json",
+        "says": "Total lengde av borehullets forløp, tilsvarer dyp ved vertikal boring [m]"
+      },
+      "properties.depth.unit": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehull/queryables?f=json",
+        "says": "Lengste boret lengde for borehullsundersøkelsene i dette borhullet [m]"
+      },
+      "properties.ground_level": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehull/queryables?f=json",
+        "says": "Terrenghøyde ved start borehull [m]"
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehull/queryables?f=json",
+        "says": "Referansesystem for høydeangivelse, som EPSG-kode."
+      },
+      "properties.ground_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://ws.geonorge.no/hoydedata/v1/punkt",
+              "datum": "EPSG:5941",
+              "said": {
+                "at": "page https://register.geonorge.no/data/documents/Produktspesifikasjoner_fkb-laser_v9_fkb-laser-v30-2021-01-01_.pdf",
+                "says": "HøydeReferanse EPSG 5941 Vertikalt datum, NN2000 høyde"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 50,
+            "on": "2026-12-22",
+            "result": "Kartverket's ground height (NN2000) minus hoeyde. Rows only from two reports whose data owner is named: 25 boreholes with 0 drawn at random from report 'Jaren stasjon', no. 10219492-09 (Multiconsult), and 25 with a level from report 'Stasjonstiltak Rygge', no. 10242271-506 (Sweco Norge); data owner of both: Bane NOR. Source: NADAG, NGU. Of those with 0, 0 lie within 3 m of the ground (ground 204.31 to 210.35 m); of the others 24. 4543 of 278942 boreholes in NN2000 with a level have 0. So 0 is a level that was not recorded.",
+            "rows": [
+              {
+                "id": "c0308ee7-6840-4bcb-be8e-854f372769b1",
+                "reference": 206.75,
+                "value": 0
+              },
+              {
+                "id": "162bdd01-e288-498f-9dc1-531fa82cc44e",
+                "reference": 205.93,
+                "value": 0
+              },
+              {
+                "id": "5a58ed9f-0eb8-4f1b-a600-f83d0bcbc325",
+                "reference": 206.66,
+                "value": 0
+              },
+              {
+                "id": "85ae1fd5-67aa-49f3-a9dd-57b1424bd698",
+                "reference": 206.96,
+                "value": 0
+              },
+              {
+                "id": "359e73f4-b86c-4b08-ab36-e1413fd76386",
+                "reference": 207.06,
+                "value": 0
+              },
+              {
+                "id": "223cee8e-382e-40c3-806f-a15dc2b4b93e",
+                "reference": 204.31,
+                "value": 0
+              },
+              {
+                "id": "11e5c3be-dc4e-4bcc-8533-5e9c97915eb5",
+                "reference": 206.47,
+                "value": 0
+              },
+              {
+                "id": "82cbe14c-ee5f-4f5f-9897-3854efd50eca",
+                "reference": 206.67,
+                "value": 0
+              },
+              {
+                "id": "e00e24d8-d2a9-42bf-9570-6cc7fa818d22",
+                "reference": 207.68,
+                "value": 0
+              },
+              {
+                "id": "2fb3afc9-a7bd-4ad1-8f41-291e23cf4ede",
+                "reference": 206.47,
+                "value": 0
+              },
+              {
+                "id": "2354e224-37be-475b-8966-a3cebc809c89",
+                "reference": 206.62,
+                "value": 0
+              },
+              {
+                "id": "6718eaf7-c6a0-4bda-8f3e-c67f3059432d",
+                "reference": 206.69,
+                "value": 0
+              },
+              {
+                "id": "9ba8146f-19ac-4549-9268-0115f04534f0",
+                "reference": 206.71,
+                "value": 0
+              },
+              {
+                "id": "3fe8400c-3e63-45c5-a0db-d70ddffe0442",
+                "reference": 206.65,
+                "value": 0
+              },
+              {
+                "id": "394b193b-f73d-4fab-ab3c-979e778dfdab",
+                "reference": 206.49,
+                "value": 0
+              },
+              {
+                "id": "a1b5a3b5-6dc4-4d5c-8041-039cbc1e0634",
+                "reference": 206.81,
+                "value": 0
+              },
+              {
+                "id": "97019003-39e3-4707-8d11-b1aba796e2e0",
+                "reference": 207.01,
+                "value": 0
+              },
+              {
+                "id": "7cc9a8c5-acda-4d4c-abb9-2ad2cee28396",
+                "reference": 206.9,
+                "value": 0
+              },
+              {
+                "id": "91be1582-e9e0-4f38-a358-f189cf131302",
+                "reference": 206.97,
+                "value": 0
+              },
+              {
+                "id": "ad20f16b-e447-48d3-a656-6429906da46e",
+                "reference": 206.51,
+                "value": 0
+              },
+              {
+                "id": "e157ef8a-25b0-4019-b01a-89446fc5fb06",
+                "reference": 206.62,
+                "value": 0
+              },
+              {
+                "id": "742f6b92-e096-4726-bf18-211d9c507959",
+                "reference": 204.38,
+                "value": 0
+              },
+              {
+                "id": "05aada13-78e0-4a21-9246-67521e8a375b",
+                "reference": 210.35,
+                "value": 0
+              },
+              {
+                "id": "28c98d42-8663-492e-88f1-de49c90336fe",
+                "reference": 206.54,
+                "value": 0
+              },
+              {
+                "id": "53539382-2f48-4835-b200-952fe2ac62ac",
+                "reference": 207.01,
+                "value": 0
+              },
+              {
+                "id": "54e39a63-93bb-40be-8cf1-9ba58fe66e3b",
+                "reference": 24.71,
+                "value": 24.78
+              },
+              {
+                "id": "556dbdaa-b042-417b-9f0c-f32c50d386d3",
+                "reference": 27.68,
+                "value": 27.79
+              },
+              {
+                "id": "55f0e4e9-ed95-4003-84bb-fb838f771492",
+                "reference": 27.09,
+                "value": 27.17
+              },
+              {
+                "id": "56b0a495-89a6-4608-aee5-e956ff8639e0",
+                "reference": 21.62,
+                "value": 21.62
+              },
+              {
+                "id": "57e7be2a-e96e-4eea-bc46-44f0fd95eeb4",
+                "reference": 19.98,
+                "value": 23.99
+              },
+              {
+                "id": "57f6f1be-2db9-4b1a-97d5-371486697f84",
+                "reference": 28.8,
+                "value": 29.67
+              },
+              {
+                "id": "582cd0d6-be17-49be-bdc0-8b5651f36215",
+                "reference": 25.76,
+                "value": 25.77
+              },
+              {
+                "id": "5836aebd-10df-4998-93a7-75e1b77c784b",
+                "reference": 27.08,
+                "value": 27.14
+              },
+              {
+                "id": "584ed415-2cbb-4f78-b8ef-e75a56c143dc",
+                "reference": 27.6,
+                "value": 27.58
+              },
+              {
+                "id": "5a011324-5783-421a-bf45-53468d09f1a4",
+                "reference": 48.46,
+                "value": 48.44
+              },
+              {
+                "id": "5a0f1d77-dd08-404a-879f-b895a199956e",
+                "reference": 24.11,
+                "value": 24.12
+              },
+              {
+                "id": "5a2aa358-ba80-4092-a8ae-264cc1fe4228",
+                "reference": 29.6,
+                "value": 29.61
+              },
+              {
+                "id": "5a3ea447-a14a-4b1e-a218-87a330a0ab5c",
+                "reference": 28.41,
+                "value": 28.46
+              },
+              {
+                "id": "5bd6ec2f-b54d-4f70-9284-ff7a02653155",
+                "reference": 27.64,
+                "value": 27.71
+              },
+              {
+                "id": "5c6600df-f67a-4de9-80d8-7a7555043ae5",
+                "reference": 26.11,
+                "value": 26.17
+              },
+              {
+                "id": "5cee13db-46d0-4ab7-aab1-6bbe75b504e0",
+                "reference": 24.25,
+                "value": 24.3
+              },
+              {
+                "id": "5d422026-d122-441a-9c82-d80ec0c6c33c",
+                "reference": 24.52,
+                "value": 24.52
+              },
+              {
+                "id": "5d4cc199-a767-4a03-9954-f81f98b7a807",
+                "reference": 24.42,
+                "value": 24.44
+              },
+              {
+                "id": "5d9d14e8-c3bd-475c-9fcf-6fef4bc722c3",
+                "reference": 0.61,
+                "value": 0.62
+              },
+              {
+                "id": "5ee09625-b872-40b3-907d-f80df15ae9b2",
+                "reference": 26.19,
+                "value": 26.24
+              },
+              {
+                "id": "60392f25-6b17-4923-82e1-766d984c5931",
+                "reference": 23.72,
+                "value": 23.77
+              },
+              {
+                "id": "62e4838f-f22f-4a23-8963-8a6ffb8dab71",
+                "reference": 28.07,
+                "value": 28.05
+              },
+              {
+                "id": "6579e288-58f4-4e15-b404-958c1e6b3555",
+                "reference": 25.57,
+                "value": 26.57
+              },
+              {
+                "id": "65a6a566-dc1c-460f-ab38-3990a32a086a",
+                "reference": 1.06,
+                "value": 0.99
+              },
+              {
+                "id": "666c3162-c807-4d12-8c2b-18babe08b10e",
+                "reference": 20.63,
+                "value": 20.69
+              }
+            ],
+            "sample": {
+              "area": [
+                252160,
+                6583895,
+                259596,
+                6703844
+              ],
+              "crs": "EPSG:25833"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://ws.geonorge.no/hoydedata/v1/punkt",
+              "datum": "EPSG:5941",
+              "said": {
+                "at": "page https://register.geonorge.no/data/documents/Produktspesifikasjoner_fkb-laser_v9_fkb-laser-v30-2021-01-01_.pdf",
+                "says": "HøydeReferanse EPSG 5941 Vertikalt datum, NN2000 høyde"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west18",
+            "expect": [
+              -3,
+              3
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "Kartverket's ground height (NN2000) minus hoeyde, with other reports than the first measurement. Rows only from three reports of Trondheim kommune, which is both data owner (oppdragsgiver) and contractor (oppdragstaker): R.0019, R.0887 and R.0701-4. Source: NADAG, NGU. Of 30 with 0 drawn at random from R.0019 and R.0887, none lies within 3 m of the ground (ground 11.07 to 218.87 m); of 30 with a level drawn at random from R.0887 and R.0701-4, all 30 do. Wider look without rows: of all 262 boreholes of Trondheim kommune with 0, 10 lie within 3 m of 0; of 400 drawn at random from the other owners' boreholes with 0, 13 do, about what ground near the sea gives by chance. So 0 is a level that was not recorded.",
+            "rows": [
+              {
+                "id": "4170eed3-7c47-4d70-84e7-059dbba19757",
+                "reference": 215.76,
+                "value": 0
+              },
+              {
+                "id": "2879f243-be9f-45e9-b977-c894f2346764",
+                "reference": 196.25,
+                "value": 0
+              },
+              {
+                "id": "dcd1a769-f1d8-4bc4-8bbf-a256b83f0b51",
+                "reference": 12.62,
+                "value": 0
+              },
+              {
+                "id": "a63bf2e4-afee-414c-a70d-bffa846151ac",
+                "reference": 11.07,
+                "value": 0
+              },
+              {
+                "id": "8e03c023-935d-4559-8f30-827fc303dff8",
+                "reference": 205.52,
+                "value": 0
+              },
+              {
+                "id": "526f1b2a-283a-40e7-80e2-a34ebf2ceba1",
+                "reference": 196.47,
+                "value": 0
+              },
+              {
+                "id": "470e9a82-8b8c-455b-8d69-fd86a3452d32",
+                "reference": 12.89,
+                "value": 0
+              },
+              {
+                "id": "b2da6545-3d1f-4676-b462-9dcebdecccae",
+                "reference": 12.35,
+                "value": 0
+              },
+              {
+                "id": "d2aa4b49-cea3-4bbb-93db-cb63e7f8f96c",
+                "reference": 218.5,
+                "value": 0
+              },
+              {
+                "id": "b36643b9-a1c5-4fe4-9a46-a09459e0a01a",
+                "reference": 11.8,
+                "value": 0
+              },
+              {
+                "id": "fecdeea9-fed0-46e8-bfd1-bd3b99c06de2",
+                "reference": 206.68,
+                "value": 0
+              },
+              {
+                "id": "afc420f9-e62d-48bf-82c0-3214ddcfcfc7",
+                "reference": 12.11,
+                "value": 0
+              },
+              {
+                "id": "7cae6255-5171-411c-b339-3c4220b0dabe",
+                "reference": 15.5,
+                "value": 0
+              },
+              {
+                "id": "ab8c032f-fd0b-4763-8da2-ecebf60ea97a",
+                "reference": 191.1,
+                "value": 0
+              },
+              {
+                "id": "5eff1e8d-d0a1-46c5-87ef-26449ccb31cf",
+                "reference": 12.64,
+                "value": 0
+              },
+              {
+                "id": "ec10d78b-a626-42ad-92e3-da2d63898fb4",
+                "reference": 218.87,
+                "value": 0
+              },
+              {
+                "id": "5c0eb7ba-d342-4ad2-8ed7-f3981ecb19c3",
+                "reference": 14.55,
+                "value": 0
+              },
+              {
+                "id": "fabc2185-e47b-4eea-a377-1cbf33177634",
+                "reference": 202.92,
+                "value": 0
+              },
+              {
+                "id": "8cfca17b-6761-470b-adcf-439f211b61f8",
+                "reference": 15.83,
+                "value": 0
+              },
+              {
+                "id": "b970ab61-bef0-445a-84fa-dd4217ca52e8",
+                "reference": 11.23,
+                "value": 0
+              },
+              {
+                "id": "38ac4807-e83f-47a6-8c5c-2d05aaff60ce",
+                "reference": 196.27,
+                "value": 0
+              },
+              {
+                "id": "f10197ea-994b-4416-978a-994e5a25077a",
+                "reference": 15.81,
+                "value": 0
+              },
+              {
+                "id": "35c12de6-797d-46e3-9951-992176f7a91a",
+                "reference": 11.59,
+                "value": 0
+              },
+              {
+                "id": "cc267fcc-e730-4e7b-860b-bfa8fbdc3391",
+                "reference": 192.37,
+                "value": 0
+              },
+              {
+                "id": "d49d8588-8c67-4f61-8864-810868dff042",
+                "reference": 202.9,
+                "value": 0
+              },
+              {
+                "id": "94a81b93-73d7-41ee-bde2-84dc0c617dfd",
+                "reference": 15.66,
+                "value": 0
+              },
+              {
+                "id": "b56c34eb-9219-456b-ab91-16a9e7249f8f",
+                "reference": 11.6,
+                "value": 0
+              },
+              {
+                "id": "c4d5389a-41c5-4b92-b121-65ee67ec81b8",
+                "reference": 12.99,
+                "value": 0
+              },
+              {
+                "id": "e3c3ba9b-42f1-4194-a559-008e0fae0dbf",
+                "reference": 13.64,
+                "value": 0
+              },
+              {
+                "id": "4ec986dd-d7f8-4696-aa41-ade552ccabd9",
+                "reference": 217.23,
+                "value": 0
+              },
+              {
+                "id": "c0111c0a-2af6-40c7-a690-437c9ccfd765",
+                "reference": 181.2,
+                "value": 181.76
+              },
+              {
+                "id": "5361be33-582d-451b-8ba4-db08c4c471e1",
+                "reference": 147.7,
+                "value": 147.22
+              },
+              {
+                "id": "4b3c564a-d23b-493e-a320-7ab37b975fa4",
+                "reference": 146.54,
+                "value": 146.22
+              },
+              {
+                "id": "039b32fc-8eff-4794-8228-e1f6351eabfb",
+                "reference": 180.41,
+                "value": 181.26
+              },
+              {
+                "id": "56fe100c-828f-4fba-9b60-c85f1f2e6b1e",
+                "reference": 147.3,
+                "value": 148.22
+              },
+              {
+                "id": "675dbf62-39c0-4d20-b73b-b335caee35b0",
+                "reference": 147.36,
+                "value": 146.22
+              },
+              {
+                "id": "3ff8bc63-e91b-4bc0-bcdf-7a4f3e2370c5",
+                "reference": 146.97,
+                "value": 146.22
+              },
+              {
+                "id": "d5499888-1015-445d-98af-7675d4f3aacd",
+                "reference": 219.95,
+                "value": 219.76
+              },
+              {
+                "id": "c4b656b4-f53c-4e64-8e99-c87c4c5ec370",
+                "reference": 221.57,
+                "value": 221.26
+              },
+              {
+                "id": "eeb44049-da06-4ae7-ae6f-24d0459f38a1",
+                "reference": 147.44,
+                "value": 147.22
+              },
+              {
+                "id": "9d63366b-ff54-45d7-964a-225d11d9857a",
+                "reference": 147.15,
+                "value": 145.22
+              },
+              {
+                "id": "57673bdb-107d-43cf-906f-52ec40655ce0",
+                "reference": 219.82,
+                "value": 219.76
+              },
+              {
+                "id": "aa2ba7c8-d247-42de-87ec-9825cb9a196b",
+                "reference": 147.68,
+                "value": 146.22
+              },
+              {
+                "id": "a82472b3-028a-4123-ace6-38d832089402",
+                "reference": 189.31,
+                "value": 189.26
+              },
+              {
+                "id": "9b9bbaeb-ad49-4bab-8542-e5ac7c5a765b",
+                "reference": 148.47,
+                "value": 147.22
+              },
+              {
+                "id": "50ec0789-2895-45e8-b707-6995262533b9",
+                "reference": 166.99,
+                "value": 167.26
+              },
+              {
+                "id": "dee3dc5c-1f11-4cfc-b327-6de4b409a6d1",
+                "reference": 173.98,
+                "value": 174.26
+              },
+              {
+                "id": "aaf39f2a-38fe-4459-b625-14171b4284de",
+                "reference": 159.75,
+                "value": 159.21
+              },
+              {
+                "id": "be115935-22eb-42ab-83c9-17b01538a471",
+                "reference": 149.84,
+                "value": 149.22
+              },
+              {
+                "id": "fa5d9d85-d7d2-46c5-9a9c-bd51985cc5b8",
+                "reference": 179.28,
+                "value": 180.26
+              },
+              {
+                "id": "a0f14799-c627-4e8c-afe7-1a206f720c2f",
+                "reference": 147.52,
+                "value": 148.22
+              },
+              {
+                "id": "1c9dd703-73d2-4d8a-9d2a-d620366ade91",
+                "reference": 146.6,
+                "value": 147.22
+              },
+              {
+                "id": "51df19fb-cef3-4d64-9303-ef2596085024",
+                "reference": 145.39,
+                "value": 145.22
+              },
+              {
+                "id": "9156b8d4-75cf-45da-bd08-12083bf10f32",
+                "reference": 147.02,
+                "value": 145.22
+              },
+              {
+                "id": "a5d41819-4000-4108-ba93-e1be4532372d",
+                "reference": 146.0,
+                "value": 146.22
+              },
+              {
+                "id": "962f11fd-3ac1-45a8-a1ab-f0afa0df2ffe",
+                "reference": 146.31,
+                "value": 147.22
+              },
+              {
+                "id": "2b5727b9-b9bf-463a-80b8-7a5f26431e4a",
+                "reference": 221.51,
+                "value": 221.26
+              },
+              {
+                "id": "94ad7648-7514-4d81-b8e0-8748e71260be",
+                "reference": 150.2,
+                "value": 150.22
+              },
+              {
+                "id": "b912b633-8429-4671-8407-33e6c380280e",
+                "reference": 147.09,
+                "value": 146.22
+              },
+              {
+                "id": "af4d3368-35cf-46d5-aedc-6094e480645d",
+                "reference": 166.91,
+                "value": 169.21
+              }
+            ],
+            "sample": {
+              "area": [
+                259747,
+                7038215,
+                277273,
+                7043162
+              ],
+              "crs": "EPSG:25833"
+            }
+          }
+        }
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://geo.ngu.no/api/features/grunnundersokelser_utvidet/collections/geotekniskborehull/queryables?f=json",
+        "says": "Terrenghøyde ved start borehull [m]"
+      },
+      "properties.purpose": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "geotekniske borehull (GB)"
+      },
+      "quality": {
+        "at": "field maalemetode",
+        "says": "maalemetode"
+      },
+      "status": {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "Punktene i NADAGs kartinnsyn representerer geotekniske borehull (GB)"
+      }
+    },
+    "identifier": [
+      "lokalid"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "maksboretlengde",
+        "range": [
+          0.1,
+          1500
+        ],
+        "unit": "m"
+      },
+      "ground_level": {
+        "datum": "EPSG:5941",
+        "from": "hoeyde",
+        "missing": [
+          {
+            "field": "hoeyde_ref",
+            "values": [
+              "NN54",
+              "Ukjent høydereferanse",
+              "",
+              null
+            ]
+          },
+          0
+        ],
+        "range": [
+          -600,
+          2500
+        ],
+        "unit": "m"
+      },
+      "purpose": {
+        "value": "geotechnical"
+      }
+    },
+    "quality": {
+      "from": "maalemetode"
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Geotechnical boreholes of Norway with ground level and drilled length (NADAG)",
+    "no": "Geotekniske borehull (NADAG)"
+  },
+  "provider": "Norges geologiske undersøkelse (NGU)",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "Datasettet er gjort tilgjengelig under Norsk lisens for offentlige data (NLOD)."
+      },
+      {
+        "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+        "says": "Ved bruk av data skal det refereres til rapport/dataeier."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://data.norge.no/nlod/no/1.0",
+        "says": "bruke informasjonen, til ethvert formål og i enhver sammenheng"
+      },
+      "copies": {
+        "at": "page https://data.norge.no/nlod/no/1.0",
+        "says": "kopiere informasjonen og tilgjengeliggjøre informasjonen for andre"
+      },
+      "public_sample": {
+        "at": "page https://data.norge.no/nlod/no/1.0",
+        "says": "kopiere informasjonen og tilgjengeliggjøre informasjonen for andre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
+      "https://data.norge.no/nlod/no/1.0"
+    ]
+  },
+  "url": "https://geo.ngu.no/geoserver/ows?service=WFS"
+}

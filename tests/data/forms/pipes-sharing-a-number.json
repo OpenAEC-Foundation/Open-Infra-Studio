@@ -1,0 +1,42 @@
+{
+  "form": 1,
+  "id": "pipes-sharing-a-number",
+  "revision": 1,
+  "name": {
+    "en": "Pipes of which two share a number"
+  },
+  "provider": "Invented",
+  "subject": "utilities",
+  "attribution": "invented",
+  "technique": "ogcapi_features",
+  "url": "https://example.org/ogc",
+  "layers": [
+    {
+      "name": "pipes"
+    }
+  ],
+  "request_crs": "EPSG:2154",
+  "axis_order": "auto",
+  "limits": {},
+  "delivery": "objects",
+  "meaning": {
+    "kind": "water_main",
+    "identifier": [
+      "number"
+    ],
+    "identity": "unknown",
+    "complete": "unknown",
+    "properties": {},
+    "evidence": {
+      "kind": {
+        "says": "pipes",
+        "at": "layer"
+      },
+      "identifier": {
+        "says": "number",
+        "at": "field number"
+      }
+    }
+  },
+  "filled_by": "test"
+}

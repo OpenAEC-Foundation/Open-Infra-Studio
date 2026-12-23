@@ -124,7 +124,10 @@
       }
     }
   },
-  "label": {"nl": "Waterleidingen (Calgary)"},
+  "label": {
+    "en": "Water mains",
+    "nl": "Waterleidingen"
+  },
   "countries": ["CA"],
   "name": {
     "en": "Water mains, Calgary"

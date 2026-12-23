@@ -25,6 +25,7 @@ impl PluginRequestSender for Drawing {
             Q::CloseDocumentViewV4 { .. } => A::Ok,
             Q::GetSelection => A::Selection(vec![Handle::from(1u64)]),
             Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
+            Q::UpdateXRecords { updates } => A::UpdateXRecordsResult(Ok(updates.iter().map(|_| Ok(Handle::from(2u64))).collect())),
             Q::GetEntitiesBatch { handles } => {
                 let pause = self.pause.lock().unwrap().take();
                 if let Some((entered, resume)) = pause {

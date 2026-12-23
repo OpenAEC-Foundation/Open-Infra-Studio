@@ -1,0 +1,199 @@
+{
+  "attribution": "Source: the Government of the Hong Kong SAR, CSDI Portal; Highways Department",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-three",
+    "checked": "2026-12-22T18:56:27.325298814+01:00",
+    "digest": "c60248c5d93e836a",
+    "expect": {
+      "count": [
+        378,
+        568
+      ],
+      "values": [
+        {
+          "equals": 13,
+          "id": "RTR0136952",
+          "property": "height",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 6,
+          "id": "RTR0136952",
+          "property": "crown_diameter",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 0.255,
+          "id": "RTR0136952",
+          "property": "trunk_diameter",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 9,
+          "id": "RTR0136951",
+          "property": "height",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 4,
+          "id": "RTR0136951",
+          "property": "crown_diameter",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 0.188,
+          "id": "RTR0136951",
+          "property": "trunk_diameter",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 8,
+          "id": "RTR0136977",
+          "property": "height",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 5,
+          "id": "RTR0136977",
+          "property": "crown_diameter",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 0.175,
+          "id": "RTR0136977",
+          "property": "trunk_diameter",
+          "tolerance": 0.0005
+        }
+      ]
+    },
+    "result": "473 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        838150,
+        832110,
+        838230,
+        832190
+      ],
+      "crs": "EPSG:2326"
+    }
+  },
+  "coverage": {
+    "box": [
+      113.83,
+      22.13,
+      114.45,
+      22.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "hk-highway-tree",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field TREE_ID",
+        "says": "Tree ID"
+      },
+      "kind": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "This feature covers trees with diameter 95mm or greater at breast height"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "SPREAD Tree spread in m"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "SPREAD Tree spread in m"
+      },
+      "properties.height": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "HEIGHT Overall tree height above ground to"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/GIS_Specifications/GIS_Specifications_of_HyD_version_1.pdf",
+        "says": "the top of the tree crown within +/- 0.5m"
+      },
+      "properties.trunk_diameter": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "Diameter at Breast Height (DBH) at"
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "page https://www.hyd.gov.hk/en/technical_references/technical_document/handover_of_vegetation/doc/Requirement.pdf",
+        "says": "1.3m above the adjacent ground or root level in mm"
+      }
+    },
+    "identifier": [
+      "TREE_ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "TREE_ID",
+      "VEG_ID",
+      "OVT_ID",
+      "MAINT_DIST",
+      "SPEC_TYPE",
+      "TR_LEVEL"
+    ],
+    "kind": "tree",
+    "properties": {
+      "crown_diameter": {
+        "from": "SPREAD",
+        "unit": "m"
+      },
+      "height": {
+        "from": "HEIGHT",
+        "unit": "m"
+      },
+      "trunk_diameter": {
+        "from": "DBH",
+        "unit": "mm"
+      }
+    }
+  },
+  "name": {
+    "en": "Roadside trees of Hong Kong (Highways Department)"
+  },
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "CSDI Portal is an online one-stop geospatial information service"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "copies": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      },
+      "public_sample": {
+        "at": "page https://portal.csdi.gov.hk/csdi-webpage/doc/TNC",
+        "says": "You are allowed to browse, download, distribute, reproduce, hyperlink to and print the Data for both commercial and non-commercial purposes on a free-of-charge basis"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://portal.csdi.gov.hk/csdi-webpage/doc/TNC"
+    ]
+  },
+  "url": "https://portal.csdi.gov.hk/server/rest/services/common/hyd_rcd_1632210213867_60179/FeatureServer"
+}

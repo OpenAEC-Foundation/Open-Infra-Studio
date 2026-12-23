@@ -1,0 +1,138 @@
+{
+  "attribution": "Københavns Kommune, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord3",
+    "checked": "2026-12-22T18:47:17.701691872+01:00",
+    "digest": "8fa88fe8b19f17b9",
+    "expect": {
+      "values": [
+        {
+          "equals": "Acer pseudoplatanus",
+          "id": "c5a24ab6-480a-4ced-a835-a5ba4ec71a28",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "724533.835 6174817.266",
+          "id": "c5a24ab6-480a-4ced-a835-a5ba4ec71a28",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "36 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        724383,
+        6174667,
+        724683,
+        6174967
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      12.45,
+      55.61,
+      12.65,
+      55.74
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "dk-copenhagen-street-tree",
+  "label": {
+    "en": "Street trees (Copenhagen)",
+    "nl": "Straatbomen (Kopenhagen)"
+  },
+  "layers": [
+    {
+      "name": "k101:gadetraer"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field uuid",
+        "says": "uuid"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=gadetraeer",
+        "says": "Gadetræer i Københavns Kommune."
+      },
+      "properties.species": {
+        "at": "field traeart",
+        "says": "traeart"
+      },
+      "status": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=gadetraeer",
+        "says": "Gadetræer i Københavns Kommune."
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "traeart"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Gadetræer i København",
+    "en": "Street trees of Copenhagen"
+  },
+  "provider": "Københavns Kommune",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=gadetraeer",
+        "says": "CC-BY-4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=gadetraeer",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows"
+}

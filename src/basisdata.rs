@@ -39,7 +39,7 @@ impl NlcsOptions {
 }
 
 fn target() -> Result<Target, String> {
-    bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
+    bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
 pub(crate) struct Batch {
@@ -111,7 +111,7 @@ fn prop_string(v: &serde_json::Value) -> Option<String> {
 
 pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = bgt::fetch(site, collections, progress)?;
-    progress("BGT tekenen…".into());
+    progress(crate::lang::tr("BGT tekenen…", "Drawing the BGT…").into());
     bgt_place(site, &data, opt)
 }
 
@@ -132,9 +132,9 @@ const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
 
 fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    let mut msg = format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen.");
+    let mut msg = crate::lang::tr_format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen.", "BGT: {total} objects → {elements} entities on {layers} NLCS layers.");
     if unmapped > 0 {
-        msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
+        msg.push_str(&crate::lang::tr_format!(" {unmapped} zonder NLCS-object overgeslagen.", " {unmapped} without an NLCS object skipped."));
     }
     msg
 }
@@ -253,7 +253,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
-    let obj = nlcs::object_by_name("KG", "GRENS_PERCEEL").ok_or("NLCS-object KG GRENS_PERCEEL ontbreekt")?;
+    let obj = nlcs::object_by_name("KG", "GRENS_PERCEEL").ok_or(crate::lang::tr("NLCS-object KG GRENS_PERCEEL ontbreekt", "NLCS object KG GRENS_PERCEEL is missing"))?;
     let line_spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
     let text_spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
     let ltscale = opt.scale / 1000.0 * f;
@@ -281,8 +281,8 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
     let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
-    let (refreshed, _) = batch.refresh("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
-    Ok(refreshed.tell(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
+    let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
+    Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 
 fn data_pairs(on: bool, pairs: &[(&str, String)]) -> Option<ExtendedDataRecord> {
@@ -395,7 +395,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
-    Ok(refreshed.tell(format!("KLIC {}: {drawn} objecten → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
+    Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {drawn} objecten → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {drawn} objects → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }
 
 fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch) -> (usize, usize) {
@@ -431,7 +431,10 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
         let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
         let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
-        let lines: Vec<(Vec<XY>, bool)> = polygons.iter().flatten().map(|r| (r.clone(), true)).chain(rest_lines).collect();
+        let lines: vector::Drawn = polygons.iter().flat_map(|rings| {
+            let area = vector::AreaId::of(rings);
+            rings.iter().enumerate().map(move |(i, r)| (r.clone(), vector::Stroke::of_ring(area, i)))
+        }).chain(rest_lines).collect();
         let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;

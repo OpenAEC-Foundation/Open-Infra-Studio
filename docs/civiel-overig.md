@@ -153,7 +153,7 @@ Without a TIN in the drawing, an AHN TIN every `CEL=` m (default 1) is made in m
 `CIV_CATCHMENT` computes the catchment of each outlet:
 
 - **Outlets:** picked points (`PUNTEN=x,y;…`, or click them and press Enter), or the points, blocks and circles on the layers of `LAAG=` (`*` wildcards). For example `LAAG=*KOLK*` takes the gullies of a coded survey or of GWSW.
-- **Ground:** a grid of `CEL=` m (default 1), sampled from the TIN in the drawing, or fetched from the height source with `BRON=AHN`. The height source is AHN in the Netherlands, worldwide terrain tiles elsewhere.
+- **Ground:** a grid of `CEL=` m (default 1), sampled from the TIN in the drawing, or fetched from AHN with `BRON=AHN`. Without `BRON=` and without a TIN the program picks the height source: AHN in the Netherlands, worldwide terrain tiles elsewhere. When the source cannot be reached the command says so and changes nothing; another source never takes its place.
 - **Method:**
   - Depressions are filled with Priority-Flood (Barnes, Lehman and Mulla, 2014, *Computers & Geosciences* 62, 117–127).
   - Each cell drains to its steepest lower neighbour of the eight (D8: O'Callaghan and Mark, 1984, *Computer Vision, Graphics and Image Processing* 28, 323–344).

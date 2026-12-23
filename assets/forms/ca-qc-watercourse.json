@@ -1,0 +1,180 @@
+{
+  "attribution": "© Gouvernement du Québec, Géobase du réseau hydrographique du Québec (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na9",
+    "checked": "2026-12-22T20:41:01.404859709+01:00",
+    "digest": "4fac62a13c291942",
+    "expect": {
+      "count": [
+        57,
+        57
+      ],
+      "values": [
+        {
+          "equals": "Ruisseau des Eaux Fraîches",
+          "id": "24807235",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Rivière Nelson",
+          "id": "24807342",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Rivière Nelson",
+          "id": "24807343",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ruisseau des Prises d'Eau",
+          "id": "24807365",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ruisseau des Eaux Fraîches",
+          "id": "24807791",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "57 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -71.42,
+        46.86,
+        -71.36,
+        46.9
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.8,
+      44.9,
+      -57.0,
+      62.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-qc-watercourse",
+  "label": {
+    "en": "Streams and small rivers (Quebec)",
+    "nl": "Beken en kleine rivieren (Québec)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYPECE",
+          "op": "in",
+          "value": [
+            10,
+            43,
+            45
+          ]
+        },
+        {
+          "field": "FONCTION",
+          "op": "in",
+          "value": [
+            1,
+            8
+          ]
+        }
+      ],
+      "name": "15"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Eau courante qui s’écoule dans un"
+      },
+      "properties.name": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Toponyme provenant de la BDTQ ou de TOPOS"
+      },
+      "quality": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Code de précision planimétrique"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "PERENNITE",
+      "TYPECE",
+      "DATE_SOURCE"
+    ],
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "TOPONYME"
+      }
+    },
+    "quality": {
+      "from": "CODE_PRECI_PLANI"
+    }
+  },
+  "name": {
+    "en": "Watercourses mapped as a single line, Quebec (GRHQ); without lines through lakes and wide rivers, culverts, piped, diffuse and theoretical courses"
+  },
+  "provider": "Ministère des Ressources naturelles et des Forêts",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=grhq",
+        "says": "Attribution (CC-BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=grhq",
+      "https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://servicescarto.mrnf.gouv.qc.ca/pes/rest/services/Territoire/GRHQ_WMS/MapServer"
+}

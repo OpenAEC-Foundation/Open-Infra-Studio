@@ -1,8 +1,10 @@
+pub mod behind;
 pub mod change;
 pub mod check;
 mod border;
 pub mod copies;
 pub mod follow;
+pub mod geodata;
 pub mod ground;
 pub mod issue;
 pub mod journal;
@@ -42,8 +44,10 @@ use kinds::{Kind, Kinds};
 
 use reconcile::Binding;
 
+pub const VERBS: &[&str] = &["GIS_SOURCE", "GIS_UPDATE", "GIS_THING", "GIS_CHANGES", "GIS_ISSUE", "GIS_THINGS_INSPECT", "GIS_THINGS_EDIT", "GIS_THINGS_SECTION", "GIS_THINGS_QUANTITIES", "GIS_THINGS_VIEW"];
+
 pub fn handles(verb: &str) -> bool {
-    (verb.starts_with("GIS_THINGS_") || matches!(verb, "GIS_SOURCE" | "GIS_THING" | "GIS_CHANGES" | "GIS_ISSUE" | "GIS_UPDATE")) && crate::settings::things()
+    VERBS.contains(&verb) && crate::settings::things()
 }
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -95,7 +99,7 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     let a = Args::parse(text);
     let verb = verb.to_ascii_uppercase();
     let Some(target) = bridge::target() else {
-        bridge::error("geen tekening actief");
+        bridge::error(crate::lang::tr("geen tekening actief", "no active drawing"));
         return;
     };
     let site = bridge::site();
@@ -196,12 +200,11 @@ fn yes(a: &Args, key: &str) -> bool {
 }
 
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
-    let Some(text) = a.str("AREA") else { return Ok(Area { crs: site.crs.clone(), bbox: site.bbox() }) };
-    let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
-    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
-    let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
-    let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-    Ok(Area { crs: parts.get(4).map_or_else(|| site.crs.clone(), |c| c.to_ascii_uppercase()), bbox: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)] })
+    let here = Area { crs: site.crs.clone(), bbox: site.bbox() };
+    match a.str("AREA") {
+        Some(text) => Area::given(text, Some(&here)),
+        None => Ok(here),
+    }
 }
 
 fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
@@ -412,7 +415,7 @@ pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
 fn inspect(a: &Args) -> Result<Json, String> {
     let t0 = Instant::now();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    let doc = bridge::view().ok_or("de gedeelde weergave van de tekening is niet beschikbaar")?;
+    let doc = bridge::view().ok_or(crate::lang::tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared view of the drawing is not available"))?;
     let view_ms = t0.elapsed().as_millis() as u64;
     let j = read_journal()?;
     let kinds = copies::kinds()?;
@@ -461,7 +464,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let originals_wanted = yes(a, "ORIGINALS");
         let mut rows: HashMap<(Uuid, u32), Vec<XRecordEntry>> = HashMap::new();
         let source = a.str("SOURCE");
-        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).is_some_and(|o| o.source.as_deref() == Some(s)));
+        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {
@@ -490,7 +493,7 @@ fn listed(a: &Args, key: &str) -> Vec<String> {
 }
 
 fn section(a: &Args) -> Result<Json, String> {
-    let unit_factor = bridge::target().ok_or("geen tekening actief")?.unit_factor;
+    let unit_factor = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let line = a.points("LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in tekeningcoördinaten", "LINE missing: the cut line as x,y;x,y in drawing coordinates").to_string())?;
     let spec = views::section::Spec {
         name: a.str("NAME").unwrap_or("").to_string(),

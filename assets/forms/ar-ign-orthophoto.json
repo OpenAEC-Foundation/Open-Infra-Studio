@@ -1,0 +1,100 @@
+{
+  "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-argentina",
+    "checked": "2026-12-22T19:01:19.109685806+01:00",
+    "digest": "fff94c8707907076",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://imagenes.ign.gob.ar/geoserver/gwc/service/tms/1.0.0/mosaicos_vuelos@EPSG%3A3857@png/17/44437/51952.png",
+          "id": "-6450979.439 -4153282.369 -6450673.691 -4152976.621",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -6450979.439,
+        -4153282.369,
+        -6450673.691,
+        -4152976.621
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "AR"
+  ],
+  "coverage": {
+    "box": [
+      -72.4,
+      -54.9,
+      -55.7,
+      -22.4
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "ar-ign-orthophoto",
+  "label": {
+    "en": "Aerial photo, parts of the country (Argentina)",
+    "nl": "Luchtfoto, delen van het land (Argentinië)"
+  },
+  "layers": [
+    {
+      "name": "tiles"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial image mosaics of the IGN, Argentina",
+    "es": "Mosaicos de vuelos fotogramétricos del IGN"
+  },
+  "provider": "Instituto Geográfico Nacional de la República Argentina",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "xyz",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "commercial": {
+        "at": "page https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "copies": {
+        "at": "page https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "public_sample": {
+        "at": "page https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://imagenes.ign.gob.ar/geoserver/ows?service=wms&version=1.3.0&request=GetCapabilities"
+    ]
+  },
+  "tiles": {
+    "max_zoom": 20,
+    "min_zoom": 12
+  },
+  "url": "https://imagenes.ign.gob.ar/geoserver/gwc/service/tms/1.0.0/mosaicos_vuelos@EPSG%3A3857@png/{z}/{x}/{-y}.png"
+}

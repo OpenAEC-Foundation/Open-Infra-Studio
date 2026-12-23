@@ -78,7 +78,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Gebouwen (Brandenburg, ALKIS)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "de": "Gebäude (Brandenburg, ALKIS)",
     "en": "Buildings (Brandenburg, ALKIS)"

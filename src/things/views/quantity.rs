@@ -7,7 +7,7 @@ use serde_json::{json, Value as Json};
 use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
-use super::{fixed, level, number, tag, Drawn, Looks, Sheet, Shown, Stored};
+use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::things::copies::FORM_PATH;
@@ -23,6 +23,41 @@ pub enum Rule {
     Count,
     Length,
     Area,
+}
+
+impl Rule {
+    pub fn unit(self, looks: &Looks) -> &'static str {
+        match (self, looks.feet()) {
+            (Rule::Count, _) => looks.words("st", "pcs"),
+            (Rule::Length, false) => "m",
+            (Rule::Length, true) => "ft",
+            (Rule::Area, false) => "m²",
+            (Rule::Area, true) => "ft²",
+        }
+    }
+
+    pub fn converted(self, looks: &Looks, amount: f64) -> f64 {
+        match self {
+            Rule::Count => amount,
+            Rule::Length => looks.from_metres(amount),
+            Rule::Area => looks.from_metres(looks.from_metres(amount)),
+        }
+    }
+
+    pub fn formatted(self, looks: &Looks, amount: f64) -> String {
+        fixed(self.converted(looks, amount), if self == Rule::Count { 0 } else { 1 }, looks.language)
+    }
+}
+
+pub fn rules(kind: &Kind) -> Vec<Rule> {
+    kind.count
+        .iter()
+        .map(|c| match c {
+            Count::Count { .. } => Rule::Count,
+            Count::Length { .. } => Rule::Length,
+            Count::Area { .. } => Rule::Area,
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +86,7 @@ impl Key {
 pub(crate) struct Rows {
     pub(crate) entries: Vec<Row>,
     things: usize,
+    facts: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -68,33 +104,15 @@ pub struct Row {
 
 impl Row {
     pub fn unit(&self, looks: &Looks) -> String {
-        match (self.rule, looks.feet()) {
-            (Rule::Count, _) => looks.words("st", "pcs").to_string(),
-            (Rule::Length, false) => "m".into(),
-            (Rule::Length, true) => "ft".into(),
-            (Rule::Area, false) => "m²".into(),
-            (Rule::Area, true) => "ft²".into(),
-        }
-    }
-
-    fn converted(&self, looks: &Looks, amount: f64) -> f64 {
-        match self.rule {
-            Rule::Count => amount,
-            Rule::Length => looks.from_metres(amount),
-            Rule::Area => looks.from_metres(looks.from_metres(amount)),
-        }
+        self.rule.unit(looks).to_string()
     }
 
     pub fn shown_amount(&self, looks: &Looks) -> f64 {
-        self.converted(looks, self.amount)
-    }
-
-    fn formatted(&self, looks: &Looks, amount: f64) -> String {
-        fixed(self.converted(looks, amount), if self.rule == Rule::Count { 0 } else { 1 }, looks.language)
+        self.rule.converted(looks, self.amount)
     }
 
     pub fn amount_text(&self, looks: &Looks) -> String {
-        self.formatted(looks, self.amount)
+        self.rule.formatted(looks, self.amount)
     }
 
     pub fn description(&self, looks: &Looks) -> String {
@@ -236,7 +254,16 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
             a.keys.iter().zip(&b.keys).map(|(x, y)| x.order(y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         })
     });
-    Rows { entries: found, things }
+    let facts = facts(&found);
+    Rows { entries: found, things, facts }
+}
+
+fn facts(rows: &[Row]) -> u64 {
+    super::facts(rows.iter().map(|r| format!("{} {:?} {:?} {:.3}", r.kind, r.rule, r.keys, r.amount)))
+}
+
+pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, ground: u64) -> Result<u64, String> {
+    Ok(prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, false)?.0.facts)
 }
 
 pub(crate) fn report(rows: &[Row], looks: &Looks) -> Json {
@@ -286,15 +313,23 @@ pub(crate) fn sources_credited() -> Vec<String> {
     out
 }
 
-pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, marked: &HashSet<Uuid>, details: bool) -> Result<(Rows, Looks), String> {
+pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, details: bool) -> Result<(Rows, Looks), String> {
     let scale = view.spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(500.0);
     let looks = super::looks(scale)?;
-    Ok((grouped(shown, kinds, &wanted(view), &looks, marked, details), looks))
+    let selected = wanted(view);
+    let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, details);
+    if !marked.is_empty() {
+        rows.facts = grouped(shown, kinds, &selected, &looks, &HashSet::new(), false).facts;
+    }
+    if needs_levels(view, kinds) {
+        rows.facts = rows.facts.wrapping_add(*ground);
+    }
+    Ok((rows, looks))
 }
 
 pub(crate) fn layout(view: &Stored, rows: &Rows, looks: &Looks, credits: &[String]) -> Drawn {
     let at = view.spec.get("at").and_then(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).unwrap_or([0.0, 0.0]);
-    render(view.id, &rows.entries, rows.things, looks, at, credits)
+    render(view.id, rows, looks, at, credits)
 }
 
 pub(crate) fn complete(view: &Stored, rows: &Rows, looks: &Looks) -> Drawn {
@@ -303,8 +338,8 @@ pub(crate) fn complete(view: &Stored, rows: &Rows, looks: &Looks) -> Drawn {
     drawn
 }
 
-pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, marked: &HashSet<Uuid>) -> Result<Drawn, String> {
-    let (rows, looks) = prepare(view, shown, kinds, marked, true)?;
+pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, levels: &Levels) -> Result<Drawn, String> {
+    let (rows, looks) = prepare(view, shown, kinds, levels, true)?;
     Ok(complete(view, &rows, &looks))
 }
 
@@ -334,12 +369,12 @@ fn description_lines(mut words: &str, columns: usize) -> Vec<&str> {
 
 pub fn table(view: Uuid, rows: &[Row], looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let things = rows.iter().flat_map(|r| r.things.iter()).collect::<HashSet<_>>().len();
-    let mut drawn = render(view, rows, things, looks, at, credits);
+    let mut drawn = render(view, &Rows { entries: rows.to_vec(), things, facts: facts(rows) }, looks, at, credits);
     drawn.report["rows"] = report(rows, looks);
     drawn
 }
 
-fn render(view: Uuid, rows: &[Row], things: usize, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
+fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let lines = looks.sheet(Sheet::Table, false);
     let texts = looks.sheet(Sheet::Table, true);
     let k = looks.paper(1.0);
@@ -356,6 +391,7 @@ fn render(view: Uuid, rows: &[Row], things: usize, looks: &Looks, at: XY, credit
         }
         crate::tekenblad::text_pen(&mut e, mm);
         written.push((texts.layer.clone(), tag(e, thing, what, view)));
+        written.len() - 1
     };
     use TextHorizontalAlignment::{Left, Right};
     text(0.0, -5.0, looks.words("HOEVEELHEDEN", "QUANTITIES"), 3.5, Left, view, "quantity-frame");
@@ -397,7 +433,7 @@ fn render(view: Uuid, rows: &[Row], things: usize, looks: &Looks, at: XY, credit
             let total = rows[subtotal_start..=n].iter().map(|o| o.amount).sum();
             dividers.push(y);
             text(cols[1] + 2.0, y + row_h / 2.0, looks.words("totaal", "total"), 2.0, Left, view, "quantity-total");
-            text(cols[3] - 2.0, y + row_h / 2.0, &r.formatted(looks, total), 2.0, Right, view, "quantity-total");
+            text(cols[3] - 2.0, y + row_h / 2.0, &r.rule.formatted(looks, total), 2.0, Right, view, "quantity-total");
             text(cols[3] + 2.0, y + row_h / 2.0, &r.unit(looks), 2.0, Left, view, "quantity-total");
             y += row_h;
         }
@@ -427,13 +463,14 @@ fn render(view: Uuid, rows: &[Row], things: usize, looks: &Looks, at: XY, credit
     let mut foot = y + row_h * 0.8;
     let made = chrono::Local::now().format("%Y-%m-%d").to_string();
     let note = format!("{} {} · {} {made}", things, looks.words("objecten geteld uit de tekening", "things counted from the drawing"), looks.words("stand", "as of"));
-    text(0.0, foot, &note, 1.8, Left, view, "quantity-frame");
+    let noted = text(0.0, foot, &note, 1.8, Left, view, "quantity-frame");
     if !credits.is_empty() {
         foot += row_h * 0.6;
         text(0.0, foot, &format!("{}: {}", looks.words("Bronnen", "Sources"), credits.join("; ")), 1.8, Left, view, "quantity-frame");
     }
+    crate::identity::state_facts(&mut written[noted].1, *facts);
     out.append(&mut written);
-    Drawn { entities: out, report: json!({"rows": [], "at": at, "size": [width * k, (foot + 3.0) * k]}) }
+    Drawn { entities: out, report: json!({"rows": [], "at": at, "size": [width * k, (foot + 3.0) * k]}), things: Vec::new() }
 }
 
 #[cfg(test)]

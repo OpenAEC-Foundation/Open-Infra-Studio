@@ -1,0 +1,198 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east22",
+    "checked": "2026-12-22T20:59:45.282345075+01:00",
+    "digest": "f96d9df81203fc73",
+    "expect": {
+      "values": [
+        {
+          "equals": "shrubs",
+          "id": "234253",
+          "property": "cover",
+          "tolerance": 0
+        },
+        {
+          "equals": "grass",
+          "id": "234319",
+          "property": "cover",
+          "tolerance": 0
+        },
+        {
+          "equals": "385203.800 6673215.567",
+          "id": "234253",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "47 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        385117,
+        6673175,
+        385417,
+        6673475
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-green-area",
+  "label": {
+    "nl": "Groenvlakken (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Nurmikko",
+            "Luonnonnurmi/apilanurmi",
+            "Niityt",
+            "A, niitto 2 x, jäte poistetaan",
+            "B, niitto 1 x, jäte poistetaan",
+            "C, niitto 2 x, jätettä ei poisteta",
+            "D, niitto 1 x, jätettä ei poisteta",
+            "E, käsityövaltaiset kohteet",
+            "F, vesomalla hoidettavat niityt",
+            "H, arvoniityt, erillinen hoito-ohje",
+            "Pensasryhmät/massaistutukset",
+            "Pensasaidanne (vapaasti kasv.)",
+            "Näkemäalueen pensaat",
+            "Perennat",
+            "Kesäkukkaryhmät",
+            "Ryhmäruusut",
+            "Metsä",
+            "Ruovikko"
+          ]
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_eiliikenne_alue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "field alatyyppi",
+        "says": "Nurmikko"
+      },
+      "properties.cover": {
+        "at": "field alatyyppi",
+        "says": "Nurmikko"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "green_area",
+    "position": null,
+    "properties": {
+      "cover": {
+        "from": "alatyyppi",
+        "map": {
+          "A, niitto 2 x, jäte poistetaan": "meadow",
+          "B, niitto 1 x, jäte poistetaan": "meadow",
+          "C, niitto 2 x, jätettä ei poisteta": "meadow",
+          "D, niitto 1 x, jätettä ei poisteta": "meadow",
+          "E, käsityövaltaiset kohteet": "meadow",
+          "F, vesomalla hoidettavat niityt": "meadow",
+          "H, arvoniityt, erillinen hoito-ohje": "meadow",
+          "Kesäkukkaryhmät": "flower_bed",
+          "Luonnonnurmi/apilanurmi": "grass",
+          "Metsä": "woodland",
+          "Niityt": "meadow",
+          "Nurmikko": "grass",
+          "Näkemäalueen pensaat": "shrubs",
+          "Pensasaidanne (vapaasti kasv.)": "shrubs",
+          "Pensasryhmät/massaistutukset": "shrubs",
+          "Perennat": "flower_bed",
+          "Ruovikko": "reed",
+          "Ryhmäruusut": "flower_bed"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Green areas (Helsinki)",
+    "fi": "Viheralueiden osat (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

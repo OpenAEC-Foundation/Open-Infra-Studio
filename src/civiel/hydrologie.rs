@@ -894,7 +894,7 @@ impl DropSession {
             let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
             DropGround::Fetched {
                 flow: Flow::new(tin),
-                source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.label()),
+                source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.described()),
                 credit: bron.attribution().to_owned(),
             }
         };
@@ -1050,7 +1050,8 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         }
     }
     let site = ctx.site.clone().ok_or_else(|| tr("stel eerst de projectlocatie in (GIS_SITE): daar hangen de hoogtes aan", "set the project location first (GIS_SITE): the heights depend on it"))?;
-    let src = crate::gis::terrain::Source::for_site(&site, crate::gis::terrain::Model::Ground)?;
+    let pick = if want.as_deref() == Some("AHN") { crate::gis::terrain::Source::ahn } else { crate::gis::terrain::Source::for_site };
+    let src = pick(&site, crate::gis::terrain::Model::Ground)?;
     let b = src.bbox(&site)?;
     let cells = ((b[2] - b[0]) / req.cell) * ((b[3] - b[1]) / req.cell);
     if cells > 4.0e6 {
@@ -1077,7 +1078,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         if scrs == dcrs { Some(q) } else { crate::gis::crs::transform(&scrs, &dcrs, q).ok() }
     });
     crate::bridge::note_source(src.attribution());
-    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.label(), a.cell) })
+    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
 }
 
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {

@@ -315,7 +315,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
             out.put(&band_layers[b], [square(ctx.drawn_at(at(i, j)), half, &band_layers[b].name)]);
         }
     }
-    let data = record(&[("zetting", tr("zettingskaart", "settlement map").into()), ("methode", format!("{:?}", req.method)), ("tijd_jaar", format!("{}", req.years)), ("gamma_kn_m3", format!("{}", req.gamma))]);
+    let data = record(&[("zetting", "zettingskaart".into()), ("methode", format!("{:?}", req.method)), ("tijd_jaar", format!("{}", req.years)), ("gamma_kn_m3", format!("{}", req.gamma))]);
     out.put(&fill_l, [coloured(outline.iter().map(|p| ctx.drawn_at(*p)).collect(), true, &fill_l, k, None, Some(&data))]);
     let mut contour_count = 0;
     for b in 1..n_bands {

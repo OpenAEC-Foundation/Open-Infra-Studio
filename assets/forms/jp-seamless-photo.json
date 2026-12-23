@@ -1,0 +1,80 @@
+{
+  "attribution": "出典：国土地理院 (地理院タイル, https://maps.gsi.go.jp/development/ichiran.html); データソース：Landsat8画像（GSI,TSIC,GEO Grid/AIST）, Landsat8画像（courtesy of the U.S. Geological Survey）, 海底地形（GEBCO）; GRUS画像（© Axelspace）",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-six",
+    "checked": "2026-12-22T20:02:39.719650770+01:00",
+    "digest": "01d29d5fdf59f723",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/17/116423/51613.jpg",
+          "id": "15558604.233 4256625.231 15558909.982 4256930.979",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        15558604.233,
+        4256625.231,
+        15558909.982,
+        4256930.979
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "coverage": {
+    "box": [
+      122.0,
+      20.0,
+      154.0,
+      46.0
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "jp-seamless-photo",
+  "layers": [
+    {
+      "name": "tiles"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Seamless aerial photo of Japan (GSI)"
+  },
+  "provider": "Geospatial Information Authority of Japan (GSI)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "xyz",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html",
+        "says": "基本測量成果以外で出典の記載のみで利用可能なものは、出典を記載いただくことで、申請なくご利用いただけます。"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "unclear",
+    "copies": "unclear",
+    "evidence": {
+      "automated": {
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html",
+        "says": "地理院タイルをウェブサイトやソフトウェア、アプリケーション上でリアルタイムに読み込んで利用する場合、地理院タイルは出典の明示のみで申請不要でご利用いただけます。"
+      }
+    },
+    "public_sample": "unclear",
+    "read": [
+      "https://maps.gsi.go.jp/development/ichiran.html"
+    ]
+  },
+  "tiles": {
+    "max_zoom": 18,
+    "min_zoom": 9
+  },
+  "url": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg"
+}

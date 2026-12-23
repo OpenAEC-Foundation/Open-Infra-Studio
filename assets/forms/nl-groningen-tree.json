@@ -61,6 +61,10 @@
   "filled_by": "forms-nl",
   "form": 1,
   "id": "nl-groningen-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "layers": [
     {
       "filter": [

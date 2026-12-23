@@ -1,0 +1,88 @@
+{
+  "attribution": "內政部國土測繪中心 (NLSC, Taiwan), 國土測繪圖資服務雲",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-five",
+    "checked": "2026-12-22T20:14:29.074137292+01:00",
+    "digest": "10f7f19c333581cc",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://wmts.nlsc.gov.tw/wmts/B5000/default/GoogleMapsCompatible/19/225898/437896",
+          "id": "13433960.595 2770460.090 13434037.032 2770536.527",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        13433960.595,
+        2770460.09,
+        13434037.032,
+        2770536.527
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "TW"
+  ],
+  "coverage": {
+    "box": [
+      119.2,
+      21.85,
+      122.1,
+      25.35
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "tw-topo-5000",
+  "layers": [
+    {
+      "name": "tiles"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Topographic map of Taiwan 1:5,000 (NLSC)"
+  },
+  "provider": "National Land Surveying and Mapping Center, Ministry of the Interior (Taiwan)",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "xyz",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://maps.nlsc.gov.tw/S09SOA/Download.action?fileName=%E5%85%8D%E7%94%B3%E8%AB%8B%E6%9C%8D%E5%8B%99%E4%BB%8B%E6%8E%A5%E8%AA%AA%E6%98%8E%E8%A1%A8.pdf",
+        "says": "基本地形圖(全國最新) B5000"
+      },
+      {
+        "at": "page https://maps.nlsc.gov.tw/S09SOA/homePage.action?in_type=web",
+        "says": "提供對象不限， 無需申請"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "unclear",
+    "copies": "unclear",
+    "evidence": {
+      "automated": {
+        "at": "page https://maps.nlsc.gov.tw/S09SOA/homePage.action?in_type=web",
+        "says": "提供對象不限"
+      }
+    },
+    "public_sample": "unclear",
+    "read": [
+      "https://maps.nlsc.gov.tw/S09SOA/homePage.action?in_type=web",
+      "https://maps.nlsc.gov.tw/S09SOA/Download.action?fileName=%E5%85%8D%E7%94%B3%E8%AB%8B%E6%9C%8D%E5%8B%99%E4%BB%8B%E6%8E%A5%E8%AA%AA%E6%98%8E%E8%A1%A8.pdf"
+    ]
+  },
+  "tiles": {
+    "max_zoom": 19,
+    "min_zoom": 7
+  },
+  "url": "https://wmts.nlsc.gov.tw/wmts/B5000/default/GoogleMapsCompatible/{z}/{y}/{x}"
+}

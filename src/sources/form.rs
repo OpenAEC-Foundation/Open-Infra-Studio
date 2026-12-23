@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,6 +135,10 @@ pub enum Op {
     Null,
     #[serde(rename = "notnull")]
     NotNull,
+    #[serde(rename = "starts")]
+    StartsWith,
+    #[serde(rename = "notstarts")]
+    NotStartsWith,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -143,6 +148,32 @@ pub struct Filter {
     pub op: Op,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+}
+
+impl Filter {
+    pub fn drops_empty(&self) -> bool {
+        match self.op {
+            Op::Equal | Op::Less | Op::Greater | Op::StartsWith => true,
+            Op::In => !self.accepts_null(),
+            Op::NotEqual | Op::NotStartsWith | Op::Null | Op::NotNull => false,
+        }
+    }
+
+    pub fn accepts_null(&self) -> bool {
+        self.op == Op::In && self.value.as_ref().and_then(Value::as_array).is_some_and(|list| list.iter().any(Value::is_null))
+    }
+
+    pub fn accepted(&self) -> impl Iterator<Item = &Value> {
+        self.value.as_ref().and_then(Value::as_array).into_iter().flatten().filter(|v| !v.is_null())
+    }
+
+    pub fn beginnings(&self) -> Vec<&str> {
+        match &self.value {
+            Some(Value::Array(texts)) => texts.iter().filter_map(Value::as_str).collect(),
+            Some(text) => text.as_str().into_iter().collect(),
+            None => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -195,6 +226,50 @@ pub struct Tiles {
     pub span: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<String>,
+}
+
+fn in_a_file() -> String {
+    "file".to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sheets {
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_crs: Option<FieldMap<String>>,
+    #[serde(default = "in_a_file")]
+    pub technique: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<Filter>,
+}
+
+impl Sheets {
+    pub fn index_of(&self, form: &Form) -> Form {
+        Form {
+            technique: self.technique.clone(),
+            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
+            filter: self.filter.clone(),
+            crs: self.crs.clone(),
+            request_crs: None,
+            axis_order: AxisOrder::Auto,
+            delivery: Delivery::Objects,
+            limits: Limits { max_pixels: None, ..form.limits.clone() },
+            alternatives: Vec::new(),
+            meaning: None,
+            tiles: None,
+            sheets: None,
+            encoding: None,
+            cell: None,
+            ..form.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -356,6 +431,21 @@ pub enum Direction {
 pub enum Zero {
     East,
     North,
+    West,
+    South,
+}
+
+impl Zero {
+    pub const ALL: [Zero; 4] = [Zero::East, Zero::North, Zero::West, Zero::South];
+
+    pub fn from_east(self) -> f64 {
+        match self {
+            Zero::East => 0.0,
+            Zero::North => FRAC_PI_2,
+            Zero::West => PI,
+            Zero::South => PI + FRAC_PI_2,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -591,6 +681,8 @@ pub struct Evidence {
     pub except: Option<Box<Measurement>>,
 }
 
+pub const OWN_ID: &str = "@id";
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
@@ -767,6 +859,10 @@ impl Meaning {
         claims
     }
 
+    pub fn numbered_by_own_id(&self) -> bool {
+        self.identifier.iter().any(|field| field == OWN_ID)
+    }
+
     pub fn mere_numbers(&self) -> BTreeSet<&String> {
         let told: BTreeSet<String> = self.properties.values().flat_map(PropertySource::fields_asked).collect();
         self.identifier.iter().filter(|field| !told.contains(*field)).collect()
@@ -785,6 +881,7 @@ impl Meaning {
         for source in self.properties.values() {
             fields.extend(source.fields_asked());
         }
+        fields.remove(OWN_ID);
         fields
     }
 
@@ -952,6 +1049,8 @@ pub struct Form {
     pub name: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub label: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub note: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finest: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -990,6 +1089,8 @@ pub struct Form {
     pub limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Tiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<Sheets>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1091,6 +1192,10 @@ impl Form {
         self.name.get("en").map_or(self.id.as_str(), String::as_str)
     }
 
+    pub fn reading_note(&self) -> Option<&str> {
+        self.note.get(crate::sources::draft::language()).or_else(|| self.note.get("en")).map(String::as_str)
+    }
+
     pub fn alternative(&self, name: &str) -> Result<Form, String> {
         let chosen = self.alternatives.iter().find(|a| a.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
             let known: Vec<&str> = self.alternatives.iter().map(|a| a.name.as_str()).collect();
@@ -1175,10 +1280,33 @@ impl Form {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
     }
 
-    pub fn placing(&self, layer: &str, placement: &crs::Placement, from: &str, to: &str) -> Result<crs::Transformer, String> {
+    pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
         match self.meaning(layer).and_then(|m| m.position.as_ref()) {
-            Some(position) => placement.published(from, &position.kept_in, &position.publishing()?, to),
-            None => placement.transformer(from, to),
+            Some(position) => placement.published(served, &position.kept_in, &position.publishing()?, to),
+            None => placement.unexplained(served, to),
+        }
+    }
+
+    fn position_measured_within(&self, layer: &str) -> Option<f64> {
+        let meaning = self.meaning(layer).filter(|m| m.position.is_some())?;
+        meaning.evidence.get("position")?.measured.as_ref()?.accuracy
+    }
+
+    pub fn position_doubt(&self, layer: &str) -> Option<String> {
+        self.position_measured_within(layer).map(|metres| format!("{} {metres} m; {}", tr("de positie bij de leverancier zelf is gemeten tot op", "the supplier's own position was measured to within"), tr("dat komt bij de omzetting", "that comes on top of the conversion")))
+    }
+
+    pub fn with_position_doubt(&self, layer: &str, converted: String) -> String {
+        match self.position_doubt(layer) {
+            Some(doubt) => format!("{}; {doubt}.", converted.trim_end_matches('.')),
+            None => converted,
+        }
+    }
+
+    pub fn accuracy(&self, layer: &str, converted: crs::Accuracy) -> crs::Accuracy {
+        match (self.position_measured_within(layer), converted) {
+            (None, _) | (_, crs::Accuracy::Unknown) => converted,
+            (Some(within), _) => crs::Accuracy::Within(converted.metres() + within),
         }
     }
 
@@ -1289,6 +1417,23 @@ impl Form {
         }
         if self.cell.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
             p.add("cell", format!("{:?}", self.cell), tr("meters per cel, boven 0", "metres per cell, above 0"));
+        }
+        if let Some(sheets) = &self.sheets {
+            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
+                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
+            }
+            if sheets.link.trim().is_empty() {
+                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
+            }
+            if crate::sources::techniques::find(&sheets.technique).is_err() {
+                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
+            }
+            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
+                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
+            }
+            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
+                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
+            }
         }
         if let Some(tiles) = &self.tiles {
             if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
@@ -1408,14 +1553,19 @@ fn check_filter(at: &str, filter: &Filter, p: &mut Problems) {
     }
     let ok = match (filter.op, &filter.value) {
         (Op::Null | Op::NotNull, None) => true,
-        (Op::In, Some(Value::Array(values))) => !values.is_empty() && values.iter().all(scalar),
+        (Op::In, Some(Value::Array(_))) => filter.accepted().next().is_some() && filter.accepted().all(scalar),
         (Op::Equal | Op::NotEqual | Op::Less | Op::Greater, Some(value)) => scalar(value),
+        (Op::StartsWith | Op::NotStartsWith, Some(value)) => {
+            let texts = filter.beginnings();
+            texts.len() == value.as_array().map_or(1, Vec::len) && !texts.is_empty() && texts.iter().all(|t| !t.trim().is_empty())
+        }
         _ => false,
     };
     if !ok {
         let right = match filter.op {
             Op::Null | Op::NotNull => tr("geen value bij null en notnull", "no value with null and notnull"),
-            Op::In => tr("value: een lijst van waarden", "value: a list of values"),
+            Op::In => tr("value: een lijst van waarden; null erbij houdt ook rijen waar het veld leeg is", "value: a list of values; null among them keeps rows where the field is empty too"),
+            Op::StartsWith | Op::NotStartsWith => tr("value: het begin van de tekst, of een lijst daarvan", "value: the beginning of the text, or a list of them"),
             _ => tr("value: één tekst of getal", "value: one text or number"),
         };
         p.add(format!("{at}.value"), format!("{:?}", filter.value), right);
@@ -1727,7 +1877,7 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     let angle = quantity == Some(Quantity::Angle);
     if angle != (source.direction.is_some() && source.zero.is_some()) || (!angle && (source.direction.is_some() || source.zero.is_some())) {
-        let right = if angle { tr("direction (ccw of cw) en zero (east of north)", "direction (ccw or cw) and zero (east or north)") } else { tr("weglaten: alleen een hoek heeft ze", "leave them out: only an angle has them") };
+        let right = if angle { tr("direction (ccw of cw) en zero (north, east, south of west)", "direction (ccw or cw) and zero (north, east, south or west)") } else { tr("weglaten: alleen een hoek heeft ze", "leave them out: only an angle has them") };
         p.add(format!("{at}.direction"), format!("{:?} {:?}", source.direction, source.zero), right);
     }
 }

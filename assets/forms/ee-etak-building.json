@@ -1754,7 +1754,10 @@
       }
     }
   },
-  "label": {"nl": "Gebouwen (Estland, ETAK)"},
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "name": {
     "en": "Buildings (Estonia, ETAK)",
     "et": "Hooned (ETAK)"

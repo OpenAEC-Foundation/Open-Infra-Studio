@@ -173,7 +173,7 @@ pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Resu
 }
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
-    thing.identifier.clone().or_else(|| meaning::text(&feature["id"]))
+    thing.identifier.clone().or_else(|| meaning::id(&feature["id"]))
 }
 
 fn content(text: &str) -> u64 {
@@ -356,14 +356,20 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(nowhere) = delivery.without_position() {
+            report["without_position"] = json!(nowhere);
+        }
+        if let Some(assumed) = delivery.code_page_assumed() {
+            report["code_page_assumed"] = json!(assumed);
+        }
         if let Some(missing) = delivery.companions_refused() {
             report["companions_refused"] = json!(missing);
         }
-        if left_out > 0 {
-            report["left_out"] = json!(left_out);
-        }
         if let Some(why) = delivery.nothing_here() {
             report["nothing_here"] = json!(why);
+        }
+        if left_out > 0 {
+            report["left_out"] = json!(left_out);
         }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
@@ -379,7 +385,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
-        let transform = request.form.placing(layer, &placement, &delivery.crs, &setting.site.crs)?;
+        let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
@@ -443,6 +449,19 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             }
         }
         drop(features);
+        let mut routes_without_grid = Vec::new();
+        if let Some(shortfall) = placement.shortfall(&setting.site.crs) {
+            if !request.incomplete {
+                report["placed"] = json!(0);
+                report["held_back"] = json!(format!("{} {shortfall} {}",
+                    tr("Niet geplaatst, omdat het correctiegrid voor de juiste plek er niet is; anders staat deze levering straks naast wat later wel met het grid komt.", "Not placed, because the correction grid for the right position is not here; this delivery would otherwise stand beside what later does arrive with the grid."),
+                    tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
+                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+                continue;
+            }
+            report["without_grid"] = json!(shortfall);
+            routes_without_grid.extend(placement.routes());
+        }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
         for (what, n) in reached {
             report[what] = json!(n);
@@ -455,6 +474,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
         report["absent_fields"] = json!(outcome.absent_fields);
+        if let Some(note) = request.form.reading_note() {
+            report["reading"] = json!(note);
+        }
         if let Some(note) = request.form.terms_note() {
             report["terms"] = json!(note);
         }
@@ -473,12 +495,13 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
             report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
         }
-        let accuracy = transform.accuracy();
-        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if accuracy.metres() == 0.0 {
+        let accuracy = request.form.accuracy(layer, transform.accuracy());
+        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
-            accuracy.describe()
+            transform.accuracy().describe()
         });
+        let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
             "metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
             "says": position,
@@ -502,6 +525,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             crs: delivery.crs.clone(),
             quality: request.form.meaning(layer).and_then(|m| m.quality.as_ref()).map(|q| q.statements()).unwrap_or_default(),
             position,
+            routes_without_grid,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
@@ -514,7 +538,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
 
 impl Prepared {
     pub fn incomplete(&self) -> Vec<String> {
-        self.deliveries.iter().filter(|d| !d.header.complete && !d.things.is_empty()).flat_map(|d| d.report["short"].as_array().cloned().unwrap_or_default()).filter_map(|s| s.as_str().map(str::to_owned)).collect()
+        self.deliveries.iter().filter(|d| !d.things.is_empty()).flat_map(|d| {
+            let short = if d.header.complete { Vec::new() } else { d.report["short"].as_array().cloned().unwrap_or_default() };
+            short.into_iter().chain([d.report["without_grid"].clone()])
+        }).filter_map(|s| s.as_str().map(str::to_owned)).collect()
     }
 }
 
@@ -569,8 +596,9 @@ fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals:
 pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String> {
     let t0 = Instant::now();
     let earlier = earlier_deliveries()?;
-    let doc = bridge::view().ok_or_else(unavailable)?;
+    let doc = bridge::view_once_free().ok_or_else(unavailable)?;
     let here = here(&doc, &p.form, &earlier);
+    let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
     let again = p.again;
@@ -613,6 +641,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "already": already,
         "already_from": already_from(found, &earlier),
         "again": again,
+        "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
         "layers": p.deliveries.iter().map(|d| d.report.clone()).collect::<Vec<_>>(),
@@ -720,7 +749,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         let head = bridge::xrecords_read(&path(journal::PATH), &["HEAD"])?;
         p.timings.insert("burst_ms", sent.elapsed().as_millis() as u64);
         let checked = Instant::now();
-        let doc = bridge::view().ok_or_else(unavailable)?;
+        let Some(doc) = bridge::view_once_free() else { return Ok(None) };
         let index = reconcile::index(&doc);
         let touches_chambers = p.kinds.iter().any(|k| k.kind == levels::CHAMBER || k.relations.values().any(|to| to == levels::CHAMBER));
         let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
@@ -746,7 +775,8 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         outcome = Some((drawn, marked, part, landed, journaled));
         Ok((!whole).then_some(back))
     })?;
-    let (drawn, marked, part, landed, journaled) = outcome.ok_or_else(unavailable)?;
+    report["read_back"] = json!(outcome.is_some());
+    let (drawn, marked, part, landed, journaled) = outcome.unwrap_or_else(|| (Vec::new(), Vec::new(), BTreeMap::new(), count, true));
     if landed != count || !journaled {
         return Err(format!(
             "{} ({landed} {} {count} {}{}). {}",
@@ -778,6 +808,14 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     Ok((report, drawn))
 }
 
+pub fn unfinished(report: &Json) -> Vec<String> {
+    let mut said = Vec::new();
+    if report["read_back"] == false {
+        said.push(tr("De tekening was bezet: of alles heel is aangekomen, is niet nagekeken.", "The drawing was busy: whether everything arrived whole was not looked at.").to_string());
+    }
+    said
+}
+
 fn called(layer: &Json) -> &str {
     layer["called"].as_str().or(layer["layer"].as_str()).unwrap_or_default()
 }
@@ -795,8 +833,22 @@ pub fn nothing_here(report: &Json) -> Vec<String> {
     }).collect()
 }
 
-pub fn companions_refused(report: &Json) -> Vec<String> {
-    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["companions_refused"].as_str()))
+pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
+    let mut fields: BTreeMap<&str, Option<u64>> = BTreeMap::new();
+    for note in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["notes"].as_array().into_iter().flatten()).filter(|n| n["note"] == "empty-filtered") {
+        let so_far = fields.entry(note["field"].as_str().unwrap_or_default()).or_insert(Some(0));
+        *so_far = so_far.zip(note["count"].as_u64()).map(|(a, b)| a + b);
+    }
+    fields.into_iter().map(|(field, count)| match count {
+        Some(1) => format!("{} «{field}» {}", tr("1 object heeft geen waarde in", "1 object has no value in"), tr("en is daarom weggelaten door het filter van het formulier.", "and was therefore left out by the form's filter.")),
+        Some(count) => format!("{count} {} «{field}» {}", tr("objecten hebben geen waarde in", "objects have no value in"), tr("en zijn daarom weggelaten door het filter van het formulier.", "and were therefore left out by the form's filter.")),
+        None => format!("{} «{field}» {}", tr("Objecten zonder waarde in", "Objects without a value in"), tr("laat het filter van het formulier ook weg; of ze er zijn en hoeveel, zegt de leverancier niet.", "are left out by the form's filter too; whether there are any, and how many, the supplier does not say.")),
+    }).collect()
+}
+
+pub fn said_of_the_file(report: &Json) -> Vec<String> {
+    let layers = || report["layers"].as_array().into_iter().flatten();
+    distinct(["companions_refused", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
 pub fn says(report: &Json) -> String {
@@ -823,7 +875,8 @@ pub fn says(report: &Json) -> String {
         parts.push(late.to_string());
     }
     parts.extend(nothing_here(report));
-    parts.extend(companions_refused(report));
+    parts.extend(left_out_for_being_empty(report));
+    parts.extend(said_of_the_file(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
@@ -832,8 +885,15 @@ pub fn says(report: &Json) -> String {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
         }
     }
+    for old in report["elsewhere"].as_array().into_iter().flatten() {
+        parts.push(format!("{} {}: {} {} {}; {}", tr("let op,", "note,"), old["layer"].as_str().unwrap_or(""),
+            tr("eerder geplaatst en staat ongeveer", "placed earlier and stands about"), super::update::metres(old["metres"].as_f64().unwrap_or(0.0)),
+            tr("naast de plek volgens de omzetting van nu", "from its position by the conversion of now"),
+            tr("GIS_UPDATE zet het recht", "GIS_UPDATE puts it right")));
+    }
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
-    parts.extend(counted("left_out", tr("weggelaten door het filter van het formulier", "left out by the form's filter")));
+    let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
+    parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
     if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
         parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
     }
@@ -841,7 +901,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
-    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    parts.extend(["reading", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
@@ -852,6 +912,7 @@ pub fn says(report: &Json) -> String {
     if differs + missing > 0 {
         parts.push(format!("{} {differs} {}, {missing} {}", tr("hoogtes:", "elevations:"), tr("in een ander peil dan het project", "in another datum than the project's"), tr("zonder peil", "without datum")));
     }
+    parts.extend(unfinished(report));
     parts.extend(report["levels_conflict"]["says"].as_str().map(str::to_string));
     parts.extend(report["ground_under_part"]["says"].as_str().map(str::to_string));
     parts.join("; ")

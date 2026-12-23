@@ -40,6 +40,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-green",
+  "label": {
+    "en": "Planted green",
+    "nl": "Groenvoorziening"
+  },
   "layers": [
     {
       "filter": [

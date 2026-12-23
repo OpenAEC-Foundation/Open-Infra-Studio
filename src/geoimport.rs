@@ -17,8 +17,10 @@ use crate::georest::{self, Frame, REST};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
 use crate::gis::site::Site;
+use crate::gis::vector::AreaId;
 use crate::identity;
 use crate::lang::tr;
+use crate::object_data::Part;
 
 #[derive(Clone, Debug, Default)]
 pub struct Export {
@@ -536,19 +538,19 @@ fn same_nesting(xy: &Value, public: &Value) -> bool {
 
 fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String> {
     let pos = |c: &Value, z: &Value| -> Result<([f64; 2], Option<f64>), String> {
-        let a = c.as_array().ok_or("coördinaat")?;
-        let (x, y) = (a.first().and_then(Value::as_f64).ok_or("x")?, a.get(1).and_then(Value::as_f64).ok_or("y")?);
+        let a = c.as_array().ok_or(tr("ongeldige coördinaat", "invalid coordinate"))?;
+        let (x, y) = (a.first().and_then(Value::as_f64).ok_or(tr("ongeldige x", "invalid x"))?, a.get(1).and_then(Value::as_f64).ok_or(tr("ongeldige y", "invalid y"))?);
         Ok((shift.xy([x, y])?, z.as_f64().or_else(|| a.get(2).and_then(Value::as_f64))))
     };
     let point = |c: &Value, z: &Value| pos(c, z).map(|(xy, z)| Geom::point(xy, z));
     let line = |c: &Value, z: &Value| -> Result<Vec<P3>, String> {
-        c.as_array().ok_or("lijn")?.iter().enumerate().map(|(i, p)| {
+        c.as_array().ok_or(tr("ongeldige lijn", "invalid line"))?.iter().enumerate().map(|(i, p)| {
             let ([x, y], h) = pos(p, &z[i])?;
             Ok([x, y, h.unwrap_or(0.0)])
         }).collect()
     };
     let rings = |c: &Value, z: &Value| -> Result<Vec<Vec<P3>>, String> {
-        c.as_array().ok_or("vlak")?.iter().enumerate().map(|(i, r)| line(r, &z[i])).collect()
+        c.as_array().ok_or(tr("ongeldig vlak", "invalid polygon"))?.iter().enumerate().map(|(i, r)| line(r, &z[i])).collect()
     };
     let c = &g["coordinates"];
     Ok(match g["type"].as_str() {
@@ -588,6 +590,9 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     let mut outer = None;
     for (nth, feat) in rings {
         let feat = feat.as_ref();
+        if let Some((0, _)) = nth {
+            outer = None;
+        }
         let extra = if x.version >= 1 { feat.props.get(geoexport::CAD_EXTRA).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null) } else { Value::Null };
         let b = Builder { site, f, site_unit, shape_unit, shift: &shift, back: &back, exact, from: x.frame.as_ref(), version: x.version, feat, extra, text_m, rounding_m: x.rounding_m };
         match b.placed(block) {
@@ -607,10 +612,18 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 if let Some(moved) = moved {
                     e.as_entity_mut().apply_transform(&moved);
                 }
-                match nth {
-                    Some(0) => outer = Some(identity::join_ring(&mut e, None, 0)),
-                    Some(n) if outer.is_some() => {
-                        identity::join_ring(&mut e, outer, n);
+                match (nth, outer) {
+                    (Some((0, new)), _) => {
+                        let area = match Part::of(&e) {
+                            Some(Part::Outline(kept)) => kept,
+                            _ => new,
+                        };
+                        Part::Outline(area).mark(&mut e);
+                        outer = Some((identity::join_ring(&mut e, None, 0), area));
+                    }
+                    (Some((n, _)), Some((of, area))) => {
+                        identity::join_ring(&mut e, Some(of), n);
+                        Part::Hole(area).mark(&mut e);
                     }
                     _ => {}
                 }
@@ -628,7 +641,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
     Ok(out)
 }
 
-fn rings_apart(f: &GeoFeature) -> Vec<(Option<u32>, Cow<'_, GeoFeature>)> {
+fn rings_apart(f: &GeoFeature) -> Vec<(Option<(u32, AreaId)>, Cow<'_, GeoFeature>)> {
     let filled = matches!(f.props.get("cad_type").map(String::as_str), Some("arcering" | "vlak"));
     let rings = match &f.geom {
         Geom::Polygon(r) if r.len() > 1 && !filled => r,
@@ -639,7 +652,8 @@ fn rings_apart(f: &GeoFeature) -> Vec<(Option<u32>, Cow<'_, GeoFeature>)> {
         None => f.props.clone(),
         Some(hole) => own.get(hole).cloned().unwrap_or_else(|| added_hole(&f.props)),
     };
-    rings.iter().enumerate().map(|(i, r)| (Some(i as u32), Cow::Owned(GeoFeature { geom: Geom::Polygon(vec![r.clone()]), props: props(i) }))).collect()
+    let area = AreaId::of(&rings.iter().map(|r| r.iter().map(|p| [p[0], p[1]]).collect()).collect::<Vec<_>>()).of_object(f.props.iter().flat_map(|(k, v)| [k.as_str(), v.as_str()]));
+    rings.iter().enumerate().map(|(i, r)| (Some((i as u32, area)), Cow::Owned(GeoFeature { geom: Geom::Polygon(vec![r.clone()]), props: props(i) }))).collect()
 }
 
 fn added_hole(outer: &BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -801,6 +815,7 @@ impl Builder<'_> {
                 let c = |i: usize| self.at(r[i.min(r.len() - 1)]);
                 EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
             }
+            _ if matches!(g, Geom::Point(_) | Geom::Point2D(_)) => EntityType::Point(Point::at(self.at(point(g)?))),
             _ => self.polyline(shape)?,
         };
         Some((e, None))

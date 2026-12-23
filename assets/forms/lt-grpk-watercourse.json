@@ -1,0 +1,195 @@
+{
+  "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord5",
+    "checked": "2026-12-22T18:59:14.763555544+01:00",
+    "digest": "69ee04da0df7778f",
+    "expect": {
+      "count": [
+        38,
+        44
+      ],
+      "values": [
+        {
+          "equals": "ditch",
+          "id": "84C8EDD8-AE1E-4B6E-992A-04C3B3112678",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "301DEA40-E931-480C-83DF-37CC094F5F7A",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "D2B84578-FF21-4BE2-B18E-8D1622841141",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "69124C1C-17F0-4236-9D67-E9620F51CF52",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Paltis",
+          "id": "584788F2-AA3C-469E-AFFC-F96C9788957D",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Paltis",
+          "id": "E899AC50-7F3E-45BB-8DB0-8FD512FA6DF8",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "41 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        500000,
+        6150000,
+        503000,
+        6153000
+      ],
+      "crs": "EPSG:3346"
+    }
+  },
+  "countries": [
+    "LT"
+  ],
+  "coverage": {
+    "box": [
+      20.9,
+      53.85,
+      26.9,
+      56.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lt-grpk-watercourse",
+  "label": {
+    "en": "Rivers, canals and ditches",
+    "nl": "Rivieren, kanalen en sloten"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "GKODAS",
+          "op": "in",
+          "value": [
+            "hc1",
+            "hc3",
+            "hc31",
+            "hc32",
+            "hc33"
+          ]
+        }
+      ],
+      "name": "20"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Upių ašinės linijos – per vidurį išilgai upių"
+      },
+      "identifier": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Objekto identifikavimo kodas"
+      },
+      "kind": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Vandentakio tipas"
+      },
+      "properties.name": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Hidrografijos objekto pavadinimas"
+      },
+      "properties.water_type": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Vandentakio tipas (įvedama skaitinė reikšmė)"
+      },
+      "status": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
+      }
+    },
+    "identifier": [
+      "TOP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "VARDAS"
+      },
+      "water_type": {
+        "from": "TIPAS",
+        "map": {
+          "1": "river",
+          "2": "canal",
+          "3": "ditch"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Rivers, canals and ditches of Lithuania (reference base cadastre GRPK)",
+    "lt": "Vandentakių ašinės linijos (GRPK)"
+  },
+  "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.lt/geoportal/web/en/open-data",
+        "says": "License: CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.lt/geoportal/web/en/open-data",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoportal.lt/mapproxy/gisc_grpk/MapServer"
+}

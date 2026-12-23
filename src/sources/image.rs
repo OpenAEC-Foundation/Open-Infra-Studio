@@ -30,6 +30,7 @@ pub enum Note {
     TileLimit,
     TilesMissing,
     Partial,
+    Blank,
 }
 
 impl Note {
@@ -39,6 +40,7 @@ impl Note {
             Note::TileLimit => format!("{} {} {}", tr("Grover getekend dan gevraagd: zo fijn heeft dit gebied meer dan", "Drawn coarser than asked: this fine the area takes more than"), raster::MAX_TILES, tr("tegels. Kies een kleiner gebied voor meer detail.", "tiles. Choose a smaller area for more detail.")),
             Note::TilesMissing => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
             Note::Partial => tr("De dienst zegt dat hij maar een deel van dit gebied dekt.", "The service says it covers only part of this area.").into(),
+            Note::Blank => raster::blank_says().into(),
         }
     }
 }
@@ -106,9 +108,12 @@ pub fn server<'a>(form: &'a Form, key: Option<&'a str>, cancelled: &'a dyn Fn() 
 }
 
 pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
-    let pictured = server.pictures(asked)?;
+    let mut pictured = server.pictures(asked)?;
     if pictured.images.is_empty() {
         return Err(tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.").into());
+    }
+    if raster::all_blank(&pictured.images) {
+        pictured.notes.push(Note::Blank);
     }
     Ok(pictured)
 }
@@ -187,7 +192,8 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
                 let legends = legends(server.caller(), &pictured.legends, &out_dir);
                 let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
                 crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
-                Ok(std::iter::once(says).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
+                let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
+                Ok(std::iter::once(says).chain(doubt).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
             });
             drop(placing);
             match outcome {

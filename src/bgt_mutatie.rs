@@ -7,6 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use crate::gis::crs::{self, XY};
 use crate::gis::site::Site;
+use crate::lang::{tr, tr_format};
 use crate::nlcs;
 
 pub struct Options {
@@ -241,12 +242,21 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
+    fn bgt_word(self) -> &'static str {
         match self {
             Kind::Nieuw => "nieuw",
             Kind::Gewijzigd => "gewijzigd",
             Kind::Beeindigd => "beëindigd",
         }
+    }
+
+    fn label(self) -> &'static str {
+        let english = match self {
+            Kind::Nieuw => "new",
+            Kind::Gewijzigd => "changed",
+            Kind::Beeindigd => "ended",
+        };
+        tr(self.bgt_word(), english)
     }
 }
 
@@ -775,7 +785,7 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         });
     }
     if !outside.is_empty() {
-        m.issues.push(Issue { severity: Severity::Melding, layer: String::new(), handles: outside.clone(), message: format!("{} element(en) zonder objectgegevens buiten het projectgebied (legenda, details) overgeslagen.", outside.len()) });
+        m.issues.push(Issue { severity: Severity::Melding, layer: String::new(), handles: outside.clone(), message: crate::lang::tr_format!("{} element(en) zonder objectgegevens buiten het projectgebied (legenda, details) overgeslagen.", "{} element(s) without object data outside the project area (legend, details) skipped.", outside.len()) });
         m.skipped += outside.len();
     }
 
@@ -796,9 +806,9 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
             layer: String::new(),
             handles: Vec::new(),
             message: if m.bronhouder.is_empty() {
-                "Geen bronhouder: geef de code van de gemeente (bijv. G0505 voor Dordrecht) mee, of importeer eerst de BGT.".into()
+                crate::lang::tr("Geen bronhouder: geef de code van de gemeente (bijv. G0505 voor Dordrecht) mee, of importeer eerst de BGT.", "No source holder: give the code of the municipality (e.g. G0505 for Dordrecht), or import the BGT first.").into()
             } else {
-                format!("Bronhoudercode '{}' klopt niet: een letter en vier cijfers (bijv. G0505).", m.bronhouder)
+                crate::lang::tr_format!("Bronhoudercode '{}' klopt niet: een letter en vier cijfers (bijv. G0505).", "Source holder code '{}' is wrong: one letter and four digits (e.g. G0505).", m.bronhouder)
             },
         });
     }
@@ -870,7 +880,7 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
     }
 
     if !on_new.is_empty() {
-        m.issues.push(Issue { severity: Severity::Melding, layer: String::new(), handles: on_new.clone(), message: format!("{} BGT-object(en) staan op lagen met status N; die blijven zoals ze zijn. Zet ze op R om ze te wijzigen of op V om ze te beëindigen.", on_new.len()) });
+        m.issues.push(Issue { severity: Severity::Melding, layer: String::new(), handles: on_new.clone(), message: crate::lang::tr_format!("{} BGT-object(en) staan op lagen met status N; die blijven zoals ze zijn. Zet ze op R om ze te wijzigen of op V om ze te beëindigen.", "{} BGT object(s) are on layers with status N; they stay as they are. Set them to R to change them or to V to end them.", on_new.len()) });
     }
 
     let mut groups: BTreeMap<(String, char), Vec<usize>> = BTreeMap::new();
@@ -880,7 +890,7 @@ pub fn build(doc: &CadDocument, site: &Site, opt: &Options) -> Mutation {
         }
         match p.status {
             'N' | 'R' => groups.entry((p.layer.clone(), p.status)).or_default().push(i),
-            'V' => m.issues.push(Issue { severity: Severity::Melding, layer: p.layer.clone(), handles: vec![p.handle], message: "Te verwijderen element zonder BGT-identificatie: niet in de mutatie.".into() }),
+            'V' => m.issues.push(Issue { severity: Severity::Melding, layer: p.layer.clone(), handles: vec![p.handle], message: crate::lang::tr("Te verwijderen element zonder BGT-identificatie: niet in de mutatie.", "Element to be removed has no BGT identification: not in the mutation.").into() }),
             _ => {}
         }
     }
@@ -945,7 +955,7 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
         if cand.other.is_empty() {
             m.skipped += 1;
         } else {
-            issue(m, Severity::Melding, format!("{} wordt (nog) niet als BGT-mutatie uitgevoerd.", cand.other.join(", ").to_lowercase()));
+            issue(m, Severity::Melding, crate::lang::tr_format!("{} wordt (nog) niet als BGT-mutatie uitgevoerd.", "{} is not written as a BGT mutation (yet).", cand.other.join(", ").to_lowercase()));
         }
         return None;
     }
@@ -958,11 +968,11 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     let classes: Vec<Class> = cand.classes.iter().copied().filter(fits).collect();
     if classes.is_empty() {
         let what = match geometry {
-            Geometry::Line(_) => "een open lijn",
-            Geometry::Point(_) => "een punt of symbool",
-            _ => "een vlak",
+            Geometry::Line(_) => crate::lang::tr("een open lijn", "an open line"),
+            Geometry::Point(_) => crate::lang::tr("een punt of symbool", "a point or symbol"),
+            _ => crate::lang::tr("een vlak", "an area"),
         };
-        issue(m, Severity::Waarschuwing, format!("{what} op een laag voor {}: niet in de mutatie (sluit de lijn, of teken het op de juiste laag).", cand.classes.iter().map(|c| c.name()).collect::<Vec<_>>().join("/")));
+        issue(m, Severity::Waarschuwing, crate::lang::tr_format!("{what} op een laag voor {}: niet in de mutatie (sluit de lijn, of teken het op de juiste laag).", "{what} on a layer for {}: not in the mutation (close the line, or draw it on the right layer).", cand.classes.iter().map(|c| c.name()).collect::<Vec<_>>().join("/")));
         return None;
     }
 
@@ -979,9 +989,10 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     } else {
         None
     };
+    let (object_data, nlcs_layer, existing_object) = (tr("objectgegevens", "object data"), tr("NLCS-laag", "NLCS layer"), tr("bestaand object", "existing object"));
     let class = match (given_class, beneath, classes.as_slice()) {
         (Some(c), _, _) => {
-            source.push("objectgegevens".to_string());
+            source.push(object_data.to_string());
             c
         }
         (None, Some((e, share)), _) => {
@@ -990,7 +1001,7 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
         }
         (None, None, [only]) => *only,
         (None, None, many) => {
-            issue(m, Severity::Fout, format!("Niet eenduidig: {} kan {} zijn. Geef objectgegevens 'objecttype' mee, of teken het over het bestaande BGT-object.", nlcs::humanize(layer.split('-').nth(3).unwrap_or(layer)), many.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
+            issue(m, Severity::Fout, crate::lang::tr_format!("Niet eenduidig: {} kan {} zijn. Geef objectgegevens 'objecttype' mee, of teken het over het bestaande BGT-object.", "Ambiguous: {} can be {}. Give the object data 'objecttype', or draw it over the existing BGT object.", nlcs::humanize(layer.split('-').nth(3).unwrap_or(layer)), many.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")));
             return None;
         }
     };
@@ -1005,11 +1016,11 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
         }
         let functie = attrs.get(&Attr::Functie).cloned();
         let value = if let Some(v) = data.get(a.key()).filter(|v| !v.is_empty()) {
-            Some((v.clone(), "objectgegevens"))
+            Some((v.clone(), object_data))
         } else {
             match cand.agreed(class, functie.as_deref(), a) {
-                Ok(Some(v)) => Some((v, "NLCS-laag")),
-                Ok(None) | Err(_) => beneath.and_then(|(e, _)| e.data.get(a.key()).filter(|v| !v.is_empty()).map(|v| (v.clone(), "bestaand object"))).or_else(|| match cand.agreed(class, functie.as_deref(), a) {
+                Ok(Some(v)) => Some((v, nlcs_layer)),
+                Ok(None) | Err(_) => beneath.and_then(|(e, _)| e.data.get(a.key()).filter(|v| !v.is_empty()).map(|v| (v.clone(), existing_object))).or_else(|| match cand.agreed(class, functie.as_deref(), a) {
                     Err(options) => {
                         if a.required(class) {
                             open.push(format!("{}: {}", a.key(), options.iter().map(|o| o.to_lowercase()).collect::<Vec<_>>().join(" | ")));
@@ -1024,11 +1035,11 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
             match canonical(class, a, &v) {
                 Some(c) => {
                     attrs.insert(a, c.to_string());
-                    if from != "NLCS-laag" && !source.iter().any(|s| s == from) && from != "bestaand object" {
+                    if from == object_data && !source.iter().any(|s| s == from) {
                         source.push(from.to_string());
                     }
                 }
-                None => issue(m, Severity::Waarschuwing, format!("{} '{}' staat niet in de IMGeo-waardelijst {}: weggelaten.", a.key(), v, a.list(class))),
+                None => issue(m, Severity::Waarschuwing, crate::lang::tr_format!("{} '{}' staat niet in de IMGeo-waardelijst {}: weggelaten.", "{} '{}' is not in the IMGeo value list {}: left out.", a.key(), v, a.list(class))),
             }
         }
     }
@@ -1037,12 +1048,12 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     }
     let missing: Vec<&str> = Attr::ALL.iter().filter(|a| a.required(class) && !attrs.contains_key(a)).map(|a| a.key()).collect();
     if !missing.is_empty() {
-        let hint = if open.is_empty() { String::new() } else { format!(" (keuze: {})", open.join("; ")) };
-        issue(m, Severity::Fout, format!("{}: {} onbekend{hint}. Geef het mee in de objectgegevens, of teken over het bestaande BGT-object.", class.name(), missing.join(" en ")));
+        let hint = if open.is_empty() { String::new() } else { crate::lang::tr_format!(" (keuze: {})", " (choice: {})", open.join("; ")) };
+        issue(m, Severity::Fout, crate::lang::tr_format!("{}: {} onbekend{hint}. Geef het mee in de objectgegevens, of teken over het bestaande BGT-object.", "{}: {} unknown{hint}. Give it in the object data, or draw over the existing BGT object.", class.name(), missing.join(tr(" en ", " and "))));
         return None;
     }
     if source.is_empty() {
-        source.push("NLCS-laag".into());
+        source.push(nlcs_layer.into());
     }
     Some(Feature {
         kind: Kind::Nieuw,
@@ -1073,30 +1084,30 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
                 }
                 holes.retain(|h| h.len() >= 3);
                 if outer.len() < 3 {
-                    say(Severity::Fout, "minder dan drie punten.".into());
+                    say(Severity::Fout, crate::lang::tr("minder dan drie punten.", "fewer than three points.").into());
                     continue;
                 }
                 let n: usize = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
                 if n > 5000 {
-                    say(Severity::Fout, format!("{n} punten; de BGT staat er hoogstens 5000 toe. Deel het object op."));
+                    say(Severity::Fout, crate::lang::tr_format!("{n} punten; de BGT staat er hoogstens 5000 toe. Deel het object op.", "{n} points; the BGT allows 5000 at most. Split the object."));
                 }
                 for r in std::iter::once(&*outer).chain(holes.iter()) {
                     if let Some(p) = self_crossing(r, true) {
-                        say(Severity::Fout, format!("de rand snijdt zichzelf bij X {:.3} Y {:.3}.", p[0], p[1]));
+                        say(Severity::Fout, crate::lang::tr_format!("de rand snijdt zichzelf bij X {:.3} Y {:.3}.", "the edge crosses itself at X {:.3} Y {:.3}.", p[0], p[1]));
                         break;
                     }
                 }
                 let a = ring_area(outer).abs();
                 if a < 1.0 {
-                    say(Severity::Waarschuwing, format!("heel klein vlak ({a:.2} m²)."));
+                    say(Severity::Waarschuwing, crate::lang::tr_format!("heel klein vlak ({a:.2} m²).", "very small area ({a:.2} m²)."));
                 }
             }
             Geometry::Line(l) => {
                 *l = clean(l, false);
                 if l.len() < 2 {
-                    say(Severity::Fout, "lijn zonder lengte.".into());
+                    say(Severity::Fout, crate::lang::tr("lijn zonder lengte.", "line without length.").into());
                 } else if let Some(p) = self_crossing(l, false) {
-                    say(Severity::Fout, format!("de lijn snijdt zichzelf bij X {:.3} Y {:.3}.", p[0], p[1]));
+                    say(Severity::Fout, crate::lang::tr_format!("de lijn snijdt zichzelf bij X {:.3} Y {:.3}.", "the line crosses itself at X {:.3} Y {:.3}.", p[0], p[1]));
                 }
             }
             Geometry::Point(p) => *p = [mm(p[0]), mm(p[1])],
@@ -1110,7 +1121,7 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
             }
         }
         if f.class == Class::Pand && f.bag_pnd.is_none() && !f.plan {
-            say(Severity::Waarschuwing, "geen BAG-pandidentificatie (bag_pnd); vul die in het BGT-pakket aan.".into());
+            say(Severity::Waarschuwing, crate::lang::tr("geen BAG-pandidentificatie (bag_pnd); vul die in het BGT-pakket aan.", "no BAG building identification (bag_pnd); add it in the BGT software.").into());
         }
     }
     m.issues.extend(issues);
@@ -1120,7 +1131,7 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
         for b in &live[i + 1..] {
             let o = overlap(&a.geometry, &b.geometry);
             if o > 0.1 {
-                m.issues.push(Issue { severity: Severity::Fout, layer: a.layer.clone(), handles: a.handles.iter().chain(&b.handles).copied().collect(), message: format!("{} {} en {} {} overlappen (± {o:.1} m²): op maaiveld mogen vlakken niet overlappen.", a.class.name(), short(&a.lokaal_id), b.class.name(), short(&b.lokaal_id)) });
+                m.issues.push(Issue { severity: Severity::Fout, layer: a.layer.clone(), handles: a.handles.iter().chain(&b.handles).copied().collect(), message: crate::lang::tr_format!("{} {} en {} {} overlappen (± {o:.1} m²): op maaiveld mogen vlakken niet overlappen.", "{} {} and {} {} overlap (± {o:.1} m²): areas at ground level must not overlap.", a.class.name(), short(&a.lokaal_id), b.class.name(), short(&b.lokaal_id)) });
             }
         }
     }
@@ -1129,7 +1140,7 @@ fn check(m: &mut Mutation, existing: &[Existing]) {
         for e in existing.iter().filter(|e| !touched.contains(&e.lokaal_id.as_str()) && e.class.partition() && e.data.get("relatieve_hoogteligging").is_none_or(|v| v == "0")) {
             let o = overlap(&a.geometry, &e.geometry);
             if o > 0.1 {
-                m.issues.push(Issue { severity: Severity::Waarschuwing, layer: a.layer.clone(), handles: a.handles.clone(), message: format!("{} {} overlapt het bestaande {} {} (± {o:.1} m²): neem dat ook mee (laag R om te wijzigen, V om te beëindigen).", a.class.name(), short(&a.lokaal_id), e.class.name(), short(&e.lokaal_id)) });
+                m.issues.push(Issue { severity: Severity::Waarschuwing, layer: a.layer.clone(), handles: a.handles.clone(), message: crate::lang::tr_format!("{} {} overlapt het bestaande {} {} (± {o:.1} m²): neem dat ook mee (laag R om te wijzigen, V om te beëindigen).", "{} {} overlaps the existing {} {} (± {o:.1} m²): include that one too (layer R to change it, V to end it).", a.class.name(), short(&a.lokaal_id), e.class.name(), short(&e.lokaal_id)) });
             }
         }
     }
@@ -1221,7 +1232,7 @@ fn member(f: &Feature, bronhouder: &str, now: &(String, String)) -> String {
     };
     let gml_id = format!("{}_{}", f.lokaal_id.replace(['-', ':'], ""), now.1.replace(['-', ':', 'T'], ""));
     let mut s = String::new();
-    let _ = writeln!(s, "  <cit:cityObjectMember>\n    <!-- {} {}{} -->", f.kind.label(), c.name(), if f.plan { " (plantopografie)" } else { "" });
+    let _ = writeln!(s, "  <cit:cityObjectMember>\n    <!-- {} {}{} -->", f.kind.bgt_word(), c.name(), if f.plan { " (plantopografie)" } else { "" });
     let _ = write!(s, "    <{element} gml:id=\"{}\">", esc(&gml_id));
     let creation = match f.kind {
         Kind::Nieuw => now.0.clone(),
@@ -1324,8 +1335,8 @@ pub fn gml(m: &Mutation, now: &(String, String)) -> String {
 }
 
 pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::HashSet<Handle>>) -> Result<String, String> {
-    let site = crate::bridge::site().ok_or("stel eerst de projectlocatie in (GIS → Locatie)")?;
-    let t = crate::bridge::target().ok_or("geen tekening actief")?;
+    let site = crate::bridge::site().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie)", "set the project location first (GIS → Location)"))?;
+    let t = crate::bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = crate::bridge::snapshot()?;
     let opt = Options { bronhouder: bronhouder.into(), as_built, unit_factor: t.unit_factor, only, now: Options::now() };
     let m = build(&doc, &site, &opt);
@@ -1354,14 +1365,14 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     }
     crate::civiel::api::note("rapport", md_path.display().to_string());
     if m.features.is_empty() {
-        return Ok(format!("BGT-mutatie: niets om te leveren ({}). Rapport: {}", summary(&m), md_path.display()));
+        return Ok(crate::lang::tr_format!("BGT-mutatie: niets om te leveren ({}). Rapport: {}", "BGT mutation: nothing to deliver ({}). Report: {}", summary(&m), md_path.display()));
     }
-    Ok(format!("BGT-mutatie: {}. GML: {} — rapport: {}", summary(&m), gml_path.display(), md_path.display()))
+    Ok(crate::lang::tr_format!("BGT-mutatie: {}. GML: {} — rapport: {}", "BGT mutation: {}. GML: {} — report: {}", summary(&m), gml_path.display(), md_path.display()))
 }
 
 pub fn summary(m: &Mutation) -> String {
-    format!(
-        "{} nieuw, {} gewijzigd, {} beëindigd; {} fout(en), {} waarschuwing(en)",
+    crate::lang::tr_format!(
+        "{} nieuw, {} gewijzigd, {} beëindigd; {} fout(en), {} waarschuwing(en)", "{} new, {} changed, {} ended; {} error(s), {} warning(s)",
         m.count(Kind::Nieuw),
         m.count(Kind::Gewijzigd),
         m.count(Kind::Beeindigd),
@@ -1372,38 +1383,38 @@ pub fn summary(m: &Mutation) -> String {
 
 pub fn markdown(m: &Mutation, drawing: &str, gml_name: &str, now: &(String, String)) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "# BGT-mutatie — {drawing}\n");
-    let _ = writeln!(s, "{} · bronhouder {} · {}\n", now.1.replace('T', " "), if m.bronhouder.is_empty() { "onbekend" } else { &m.bronhouder }, summary(m));
+    let _ = writeln!(s, "{}\n", tr_format!("# BGT-mutatie — {drawing}", "# BGT mutation — {drawing}"));
+    let _ = writeln!(s, "{} · {} {} · {}\n", now.1.replace('T', " "), tr("bronhouder", "source holder"), if m.bronhouder.is_empty() { tr("onbekend", "unknown") } else { &m.bronhouder }, summary(m));
     if m.features.is_empty() {
-        let _ = writeln!(s, "Geen GML: er is niets om te leveren.\n");
+        let _ = writeln!(s, "{}\n", tr("Geen GML: er is niets om te leveren.", "No GML: there is nothing to deliver."));
     } else {
-        let _ = writeln!(s, "Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n");
+        let _ = writeln!(s, "{}", tr_format!("Bestand: `{gml_name}` (IMGeo-GML 2.1.1). Het BGT-pakket van de bronhouder leest dit in; aanleveren aan de LV-BGT gaat als StUF-Geo IMGeo via BRAVO.\n", "File: `{gml_name}` (IMGeo GML 2.1.1). The BGT software of the source holder reads it; delivery to the national BGT goes as StUF-Geo IMGeo through BRAVO.\n"));
     }
     let plan = m.features.iter().filter(|f| f.plan).count();
     if plan > 0 {
-        let _ = writeln!(s, "{plan} object(en) uit lagen met status N zijn **plantopografie** (plus-status `plan`): toekomstige topografie hoort niet in de BGT zelf. Is het werk zo aangelegd, maak de mutatie dan opnieuw als gerealiseerd.\n");
+        let _ = writeln!(s, "{}", tr_format!("{plan} object(en) uit lagen met status N zijn **plantopografie** (plus-status `plan`): toekomstige topografie hoort niet in de BGT zelf. Is het werk zo aangelegd, maak de mutatie dan opnieuw als gerealiseerd.\n", "{plan} object(s) from layers with status N are **planned topography** (plus status `plan`): future topography does not belong in the BGT itself. Once the work is built, make the mutation again as realised.\n"));
     }
     if !m.issues.is_empty() {
-        let _ = writeln!(s, "## Meldingen\n\n| Ernst | Laag | Handles | Melding |\n|---|---|---|---|");
+        let _ = writeln!(s, "{}\n|---|---|---|---|", tr("## Meldingen\n\n| Ernst | Laag | Handles | Melding |", "## Findings\n\n| Severity | Layer | Handles | Finding |"));
         for i in &m.issues {
             let sev = match i.severity {
-                Severity::Fout => "Fout",
-                Severity::Waarschuwing => "Waarschuwing",
-                Severity::Melding => "Melding",
+                Severity::Fout => tr("Fout", "Error"),
+                Severity::Waarschuwing => tr("Waarschuwing", "Warning"),
+                Severity::Melding => tr("Melding", "Note"),
             };
             let h: Vec<String> = i.handles.iter().take(6).map(|h| format!("{:X}", u64::from(*h))).collect();
             let _ = writeln!(s, "| {sev} | {} | {} | {} |", i.layer, h.join(" "), i.message.replace('|', "/"));
         }
         s.push('\n');
     }
-    let _ = writeln!(s, "## Objecten\n\n| Mutatie | Klasse | lokaalID | Functie / type | Fysiek voorkomen | m² | Bron van de kenmerken |\n|---|---|---|---|---|---|---|");
+    let _ = writeln!(s, "{}\n|---|---|---|---|---|---|---|", tr("## Objecten\n\n| Mutatie | Klasse | lokaalID | Functie / type | Fysiek voorkomen | m² | Bron van de kenmerken |", "## Objects\n\n| Mutation | Class | lokaalID | Function / type | Physical appearance | m² | Source of the properties |"));
     for f in &m.features {
         let ft = [Attr::Functie, Attr::Type].iter().filter_map(|a| f.attrs.get(a)).cloned().chain([Attr::PlusFunctie, Attr::PlusType].iter().filter_map(|a| f.attrs.get(a)).map(|v| format!("({v})"))).collect::<Vec<_>>().join(" ");
         let fy = [Attr::Fysiek, Attr::PlusFysiek].iter().filter_map(|a| f.attrs.get(a)).cloned().collect::<Vec<_>>().join(" / ");
         let area = f.geometry.area();
         let _ = writeln!(s, "| {}{} | {} | {} | {} | {} | {} | {} |", f.kind.label(), if f.plan { " (plan)" } else { "" }, f.class.name(), f.lokaal_id, ft, fy, if area > 0.0 { format!("{area:.1}") } else { String::new() }, f.source);
     }
-    let _ = writeln!(s, "\n## Niet gecontroleerd\n\n- Gaten in de maaiveldbedekking: alleen de bronhouder ziet de hele omgeving. Neem aangrenzende objecten mee waarvan de rand verandert.\n- Gedeelde hoekpunten met buurobjecten (een hoekpunt van de buur op de rand moet ook in de eigen rand zitten).\n- Plaatsbepalingspunten (PBP) en WAS=WAS: die voegt het BGT-pakket van de bronhouder toe bij het maken van het StUF-bericht.\n- {} element(en) niet op een NLCS-laag voor de BGT (tijdelijk, annotatie of geen NLCS-laag); {} bestaand(e) BGT-object(en) ongewijzigd.", m.skipped, m.unchanged);
+    let _ = writeln!(s, "{}", tr_format!("\n## Niet gecontroleerd\n\n- Gaten in de maaiveldbedekking: alleen de bronhouder ziet de hele omgeving. Neem aangrenzende objecten mee waarvan de rand verandert.\n- Gedeelde hoekpunten met buurobjecten (een hoekpunt van de buur op de rand moet ook in de eigen rand zitten).\n- Plaatsbepalingspunten (PBP) en WAS=WAS: die voegt het BGT-pakket van de bronhouder toe bij het maken van het StUF-bericht.\n- {} element(en) niet op een NLCS-laag voor de BGT (tijdelijk, annotatie of geen NLCS-laag); {} bestaand(e) BGT-object(en) ongewijzigd.", "\n## Not checked\n\n- Gaps in the ground cover: only the source holder sees the whole surroundings. Include adjoining objects whose edge changes.\n- Shared vertices with neighbouring objects (a vertex of the neighbour on the edge must also be in your own edge).\n- Position points (PBP) and WAS=WAS: the source holder's BGT software adds those when it makes the StUF message.\n- {} element(s) not on an NLCS layer for the BGT (temporary, annotation or no NLCS layer); {} existing BGT object(s) unchanged.", m.skipped, m.unchanged));
     s
 }
 
@@ -1466,7 +1477,7 @@ mod tests {
         assert_eq!(f.attrs.get(&Attr::PlusFysiek).map(String::as_str), Some("asfalt"));
         assert!(f.lokaal_id.starts_with("G0505.") && f.lokaal_id.len() == 38, "{}", f.lokaal_id);
         assert!(f.source.contains("overlap"), "{}", f.source);
-        assert!(m.issues.iter().any(|i| i.severity == Severity::Waarschuwing && i.message.contains("overlapt het bestaande")), "{:?}", m.issues);
+        assert!(m.issues.iter().any(|i| i.severity == Severity::Waarschuwing && i.message.contains(crate::lang::tr("overlapt het bestaande", "overlaps the existing"))), "{:?}", m.issues);
     }
 
     #[test]
@@ -1480,7 +1491,7 @@ mod tests {
         assert_eq!(m.features.len(), 1);
         assert!(m.features[0].plan);
         assert_eq!(m.features[0].attrs.get(&Attr::Functie).map(String::as_str), Some("fietspad"));
-        assert!(m.issues.iter().any(|i| i.severity == Severity::Fout && i.message.contains("Niet eenduidig")), "{:?}", m.issues);
+        assert!(m.issues.iter().any(|i| i.severity == Severity::Fout && i.message.contains(crate::lang::tr("Niet eenduidig", "Ambiguous"))), "{:?}", m.issues);
     }
 
     #[test]
@@ -1569,7 +1580,7 @@ mod tests {
         o.bronhouder = "G0505".into();
         let m = build(&doc, &s, &o);
         assert_eq!(m.features.len(), 1, "{:?}", m.issues);
-        let outside: Vec<&Issue> = m.issues.iter().filter(|i| i.message.contains("buiten het projectgebied")).collect();
+        let outside: Vec<&Issue> = m.issues.iter().filter(|i| i.message.contains(crate::lang::tr("buiten het projectgebied", "outside the project area"))).collect();
         assert_eq!(outside.len(), 1, "{:?}", m.issues);
         assert_eq!(outside[0].handles, [far], "the legend sample is no detail beside the plan: {:?}", m.issues);
     }

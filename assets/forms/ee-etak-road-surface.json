@@ -101,7 +101,10 @@
       "all": "existing"
     }
   },
-  "label": {"nl": "Wegvlakken (Estland, ETAK)"},
+  "label": {
+    "en": "Road surfaces",
+    "nl": "Wegvlakken"
+  },
   "name": {
     "en": "Road surfaces (Estonia, ETAK)",
     "et": "Teed, pinnad (ETAK)"

@@ -38,6 +38,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "nl-bgt-sign",
+  "label": {
+    "en": "Signs",
+    "nl": "Borden"
+  },
   "layers": [
     {
       "filter": [

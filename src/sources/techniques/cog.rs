@@ -2,13 +2,17 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value as Json;
 
+use super::file;
 use super::geotiff::Cog;
 use crate::gis::crs::{self, Transformer};
+use crate::gis::downloads;
 use crate::gis::http::{self, Caller};
+use crate::gis::rasterbestand;
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw};
+use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
+use crate::sources::{form, sheets};
 
 pub struct Reader;
 
@@ -20,6 +24,112 @@ enum Locator {
     Pattern { template: String, span: f64, index: Option<Index> },
     Stac { items: String },
     Catalogue { collection: String, items: Option<Vec<Item>> },
+    Sheets { asked: form::Sheets, index: sheets::Index },
+}
+
+enum Grid {
+    Cog(Box<Cog>),
+    Whole(Raw),
+}
+
+impl Grid {
+    fn on_disk(file: &file::GridFile) -> Result<Grid, Fault> {
+        let path = &file.path;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        let text = || std::fs::read(path).map(http::decode_text).map_err(|e| Fault::Failed(format!("{name} · {e}")));
+        if file.ending == "asc" {
+            let grid = rasterbestand::read_asc(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?;
+            return Ok(Grid::Whole(Raw { at: Lattice { x0: grid.x0, y1: grid.y1, dx: grid.cell, dy: grid.cell, w: grid.w, h: grid.h }, z: grid.z }));
+        }
+        if file.ending == "xyz" {
+            return Ok(Grid::Whole(points_as_grid(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?));
+        }
+        Ok(Grid::Cog(Box::new(Cog::on_disk(path)?)))
+    }
+
+    fn lattice(&self) -> Lattice {
+        match self {
+            Grid::Cog(cog) => cog.georef.lattice,
+            Grid::Whole(raw) => raw.at,
+        }
+    }
+
+    fn cell(&self) -> f64 {
+        self.lattice().dx
+    }
+
+    fn extent(&self) -> [f64; 4] {
+        self.lattice().bbox()
+    }
+
+    fn crs(&self) -> Option<&String> {
+        match self {
+            Grid::Cog(cog) => cog.georef.crs.as_ref(),
+            Grid::Whole(_) => None,
+        }
+    }
+
+    fn read(&mut self, b: [f64; 4], cell: f64, band: u32, nodata: &[f64]) -> Result<Raw, String> {
+        match self {
+            Grid::Cog(cog) => cog.read(b, cell, band, nodata),
+            Grid::Whole(raw) => {
+                let mut part = cut(raw, b);
+                part.z.iter_mut().filter(|z| nodata.contains(&f64::from(**z))).for_each(|z| *z = f32::NAN);
+                Ok(part)
+            }
+        }
+    }
+}
+
+fn cut(raw: &Raw, b: [f64; 4]) -> Raw {
+    let l = raw.at;
+    let span = |from: f64, to: f64, most: usize| {
+        let first = (from.floor().max(0.0) as usize).min(most);
+        first..((to.floor() + 1.0).clamp(0.0, most as f64) as usize).max(first)
+    };
+    let columns = span((b[0] - l.x0) / l.dx, (b[2] - l.x0) / l.dx, l.w);
+    let rows = span((l.y1 - b[3]) / l.dy, (l.y1 - b[1]) / l.dy, l.h);
+    let at = Lattice { x0: l.x0 + columns.start as f64 * l.dx, y1: l.y1 - rows.start as f64 * l.dy, w: columns.len(), h: rows.len(), ..l };
+    Raw { at, z: rows.flat_map(|r| &raw.z[r * l.w + columns.start..r * l.w + columns.end]).copied().collect() }
+}
+
+fn points_as_grid(text: &str) -> Result<Raw, String> {
+    const MOST_CELLS: f64 = 1e8;
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    for (at, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
+        let numbers: Vec<f64> = line.split(|c: char| c.is_whitespace() || c == ';' || c == ',').filter(|n| !n.is_empty()).map_while(|n| n.parse().ok()).collect();
+        match numbers[..] {
+            [x, y, z, ..] => points.push([x, y, z]),
+            _ if at == 0 => {}
+            _ => return Err(format!("{} {}: «{line}»", tr("regel", "line"), at + 1)),
+        }
+    }
+    let side = |axis: usize| {
+        let mut values: Vec<f64> = points.iter().map(|p| p[axis]).collect();
+        values.sort_unstable_by(f64::total_cmp);
+        let step = values.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 1e-6).fold(f64::MAX, f64::min);
+        let (low, high) = values.first().zip(values.last()).map_or((0.0, 0.0), |(a, b)| (*a, *b));
+        (low, high, step, ((high - low) / step).round() + 1.0)
+    };
+    let ((west, _, dx, w), (_, north, dy, h)) = (side(0), side(1));
+    if dx == f64::MAX || dy == f64::MAX || w * h > MOST_CELLS {
+        return Err(tr("deze punten vormen geen raster", "these points form no grid").into());
+    }
+    let at = Lattice { x0: west - dx / 2.0, y1: north + dy / 2.0, dx, dy, w: w as usize, h: h as usize };
+    let mut z = vec![f32::NAN; at.w * at.h];
+    for [x, y, height] in points {
+        let (column, row) = ((x - west) / dx, (north - y) / dy);
+        if (column - column.round()).abs() > 0.05 || (row - row.round()).abs() > 0.05 {
+            return Err(tr("deze punten vormen geen raster", "these points form no grid").into());
+        }
+        z[row.round() as usize * at.w + column.round() as usize] = height as f32;
+    }
+    Ok(Raw { at, z })
+}
+
+fn is_grid(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
 }
 
 struct Index {
@@ -33,7 +143,7 @@ impl Index {
             Some(names) => names,
             unread => {
                 let text = http::decode_text(server.get(&self.url)?.body);
-                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_file(n)).map(str::to_owned).collect();
+                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_grid(n)).map(str::to_owned).collect();
                 names.sort_unstable();
                 names.dedup();
                 unread.insert(names)
@@ -56,8 +166,6 @@ struct Item {
     when: String,
     href: String,
 }
-
-const FETCHERS: usize = 16;
 
 fn chosen<'a>(item: &'a Json, asset: &std::collections::BTreeMap<String, Json>) -> Option<&'a str> {
     let assets = item["assets"].as_object()?;
@@ -86,34 +194,19 @@ fn catalogued(caller: &Caller, collection: &Json, url: &str, asset: &std::collec
     if let Some(kept) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Vec<Item>>(&b).ok()) {
         return Ok(kept);
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let found = std::sync::Mutex::new(Vec::new());
-    let failed = std::sync::Mutex::new(None);
-    std::thread::scope(|scope| {
-        for _ in 0..FETCHERS.min(links.len()) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(link) = links.get(i) else { break };
-                match caller.get_json(link) {
-                    Ok(item) => {
-                        let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>()).filter(|b| b.len() >= 4);
-                        if let (Some(b), Some(href)) = (bbox, chosen(&item, asset).and_then(|h| http::joined(link, h)).map(|h| caller.without_key(&h))) {
-                            let (west, south, east, north) = if b.len() >= 6 { (b[0], b[1], b[3], b[4]) } else { (b[0], b[1], b[2], b[3]) };
-                            found.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Item { bbox: [west, south, east, north], when: when(&item), href });
-                        }
-                    }
-                    Err(e) => {
-                        failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(e.told(|says| format!("{link} · {says}")));
-                        break;
-                    }
-                }
-            });
-        }
-    });
-    if let Some(e) = failed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        return Err(e.into());
-    }
-    let mut items = found.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut items = Vec::new();
+    downloads::side_by_side(downloads::CONNECTIONS, links, |link| caller.get_json(link), |link, answer| -> Result<Vec<String>, Fault> {
+        let item = answer.map_err(|e| e.told(|says| format!("{link} · {says}")))?;
+        let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>());
+        let bbox = match bbox.as_deref() {
+            Some([west, south, _, east, north, _, ..]) => Some([*west, *south, *east, *north]),
+            Some([west, south, east, north]) => Some([*west, *south, *east, *north]),
+            _ => None,
+        };
+        let href = chosen(&item, asset).and_then(|h| http::joined(&link, h)).map(|h| caller.without_key(&h));
+        items.extend(bbox.zip(href).map(|(bbox, href)| Item { bbox, when: when(&item), href }));
+        Ok(Vec::new())
+    })?;
     items.sort_by(|a, b| a.href.cmp(&b.href));
     if std::fs::create_dir_all(&store).is_ok() {
         let _ = std::fs::write(&file, serde_json::to_vec(&items).unwrap_or_default());
@@ -194,9 +287,10 @@ struct Files {
     band: u32,
     nodata: Vec<f64>,
     asset: std::collections::BTreeMap<String, Json>,
-    open: HashMap<String, Cog>,
+    open: HashMap<String, Vec<Grid>>,
     order: Vec<String>,
     absent: BTreeSet<String>,
+    sheets: HashMap<String, sheets::Link>,
     said: String,
 }
 
@@ -204,6 +298,11 @@ impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
         match &mut self.locator {
             Locator::File(url) => Ok(vec![url.clone()]),
+            Locator::Sheets { asked, index } => {
+                let links = index.touching(server, asked, b)?;
+                self.sheets.extend(links.iter().map(|link| (link.url.clone(), link.clone())));
+                Ok(links.into_iter().map(|link| link.url).collect())
+            }
             Locator::Pattern { template, span, index } => {
                 let span = *span;
                 let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
@@ -268,25 +367,31 @@ impl Files {
         }
     }
 
-    fn cog(&mut self, server: &Server, url: &str) -> Result<Option<&mut Cog>, Fault> {
+    fn grids(&mut self, server: &Server, url: &str) -> Result<Option<&mut Vec<Grid>>, Fault> {
         if self.absent.contains(url) {
             return Ok(None);
         }
         if !self.open.contains_key(url) {
-            match Cog::open(server.caller(), url) {
-                Ok(cog) => {
+            let grids = if is_file(url) {
+                Cog::open(server.caller(), url).map(|cog| vec![Grid::Cog(Box::new(cog))]).map_err(|e| if e.is_missing() { None } else { Some(Fault::from(e)) })
+            } else {
+                let kept = file::grids(server, url).and_then(|files| files.iter().map(Grid::on_disk).collect());
+                kept.map_err(|e| Some(e).filter(|e| !matches!(e, Fault::Answered { status: 404 | 410, .. })))
+            };
+            match grids {
+                Ok(grids) => {
                     if self.order.len() >= OPEN {
                         let old = self.order.remove(0);
                         self.open.remove(&old);
                     }
                     self.order.push(url.to_owned());
-                    self.open.insert(url.to_owned(), cog);
+                    self.open.insert(url.to_owned(), grids);
                 }
-                Err(e) if e.is_missing() => {
+                Err(None) => {
                     self.absent.insert(url.to_owned());
                     return Ok(None);
                 }
-                Err(e) => return Err(e.into()),
+                Err(Some(fault)) => return Err(fault),
             }
         }
         Ok(self.open.get_mut(url))
@@ -312,18 +417,78 @@ impl Coverage for Files {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
-        let (band, nodata) = (self.band, self.nodata.clone());
+        let mut elsewhere: Option<Turned> = None;
+        let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
         for url in self.urls(server, b)? {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let Some(cog) = self.cog(server, &url)? else { continue };
-            let raw = cog.read(b, cell, band, &nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
-            if raw.at.w > 0 {
-                pieces.push(raw);
+            let sheet = self.sheets.get(&url).cloned();
+            for grid in self.grids(server, &url)?.into_iter().flatten() {
+                let its = sheet.as_ref().and_then(|sheet| sheet.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
+                if its.is_none() && sheet.as_ref().is_some_and(|sheet| !file::meets(Some(sheet.extent), grid.extent())) {
+                    return Err(Fault::Failed(format!("{url} · {}", tr("dit blad ligt niet waar de index het aanwijst; noem het stelsel van de bladen in sheets.sheet_crs", "this sheet does not lie where the index points; name the system of the sheets in sheets.sheet_crs"))));
+                }
+                if let Some(before) = elsewhere.take_if(|turned| its.as_ref() != Some(&turned.its)) {
+                    pieces.extend(before.back(b, cell)?);
+                }
+                let (into, b, cell) = match its {
+                    None => (&mut pieces, b, cell),
+                    Some(its) => {
+                        let turned = match &mut elsewhere {
+                            Some(going_on) => going_on,
+                            none => none.insert(Turned::between(&own, its, b, cell)?),
+                        };
+                        (&mut turned.raws, turned.b, turned.cell)
+                    }
+                };
+                let raw = grid.read(b, cell, band, &nodata).map_err(|e| Fault::Failed(format!("{url} · {e}")))?;
+                if raw.at.w > 0 && raw.at.h > 0 {
+                    into.push(raw);
+                }
             }
         }
+        if let Some(last) = elsewhere {
+            pieces.extend(last.back(b, cell)?);
+        }
         Ok(pieces)
+    }
+}
+
+struct Turned {
+    its: String,
+    to_sheet: Transformer,
+    from_sheet: Transformer,
+    b: [f64; 4],
+    cell: f64,
+    raws: Vec<Raw>,
+}
+
+impl Turned {
+    fn between(own: &str, its: String, b: [f64; 4], cell: f64) -> Result<Turned, Fault> {
+        crs::ensure(own)?;
+        crs::ensure(&its)?;
+        let (to_sheet, from_sheet) = (Transformer::new(own, &its)?, Transformer::new(&its, own)?);
+        let around = envelope(b, &to_sheet)?;
+        let [x, y] = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        let (at, east, north) = (to_sheet.apply([x, y])?, to_sheet.apply([x + cell, y])?, to_sheet.apply([x, y + cell])?);
+        let cell = (east[0] - at[0]).hypot(east[1] - at[1]).min((north[0] - at[0]).hypot(north[1] - at[1])) * 1.001;
+        let margin = 2.0 * cell;
+        Ok(Turned { its, to_sheet, from_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell, raws: Vec::new() })
+    }
+
+    fn back(&self, b: [f64; 4], cell: f64) -> Result<Option<Raw>, Fault> {
+        let mut filled = Vec::new();
+        for raw in &self.raws {
+            let [w, s, e, n] = envelope(raw.at.bbox(), &self.from_sheet)?;
+            filled.push([w - cell, s - cell, e + cell, n + cell]);
+        }
+        let Some(b) = filled.into_iter().reduce(file::around_both).and_then(|filled| file::overlap(filled, b)) else { return Ok(None) };
+        let (x0, y1) = ((b[0] / cell).floor() * cell, (b[3] / cell).ceil() * cell);
+        let at = Lattice { x0, y1, dx: cell, dy: cell, w: ((b[2] - x0) / cell).ceil() as usize, h: ((y1 - b[1]) / cell).ceil() as usize };
+        let centre = |i: usize| [x0 + ((i % at.w) as f64 + 0.5) * cell, y1 - ((i / at.w) as f64 + 0.5) * cell];
+        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(&self.raws, x, y, true));
+        Ok(Some(Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect() }))
     }
 }
 
@@ -331,8 +496,13 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let form = server.form;
     let url = form.url.clone();
     let asset = server.layer.asset.clone();
-    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), said: String::new() };
-    if patterned(&url) {
+    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), sheets: HashMap::new(), said: String::new() };
+    if let Some(asked) = form.sheets.clone() {
+        if files.crs.is_empty() {
+            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bladen", "the CRS of the sheets"))));
+        }
+        files.locator = Locator::Sheets { asked, index: sheets::Index::seen_in(&files.crs) };
+    } else if patterned(&url) {
         let span = form.tiles.as_ref().and_then(|t| t.span).filter(|s| *s > 0.0).ok_or_else(|| Fault::Failed(format!("tiles.span · {}", tr("de breedte van één bestand in het stelsel van crs, bij een adres met {west}/{south}", "the width of one file in the CRS of crs, with an address holding {west}/{south}"))))?;
         if form.crs.is_none() {
             return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
@@ -352,7 +522,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
         files.said = crate::sources::fetch::said(&collection);
         files.locator = Locator::Catalogue { collection: url.clone(), items: None };
-    } else if !is_file(&url) {
+    } else if !is_grid(&url) {
         let root = url.trim_end_matches('/');
         let collection = server.json(&format!("{root}/collections/{}", server.layer.name))?;
         if files.crs.is_empty() {
@@ -369,13 +539,13 @@ fn files(server: &Server) -> Result<Files, Fault> {
     }
     if files.crs.is_empty() || files.cell.is_none() {
         if let Locator::File(url) = &files.locator {
-            let cog = Cog::open(server.caller(), url)?;
+            let url = url.clone();
+            let first = files.grids(server, &url)?.and_then(|grids| grids.first()).map(|grid| (grid.crs().cloned(), grid.cell()));
+            let (crs, cell) = first.ok_or_else(|| Fault::Failed(format!("{url} · {}", tr("er is hier geen bestand", "there is no file here"))))?;
             if files.crs.is_empty() {
-                files.crs = cog.georef.crs.clone().unwrap_or_default();
+                files.crs = crs.unwrap_or_default();
             }
-            files.cell = files.cell.or(Some(cog.georef.lattice.dx));
-            files.open.insert(url.clone(), cog);
-            files.order.push(url.clone());
+            files.cell = files.cell.or(Some(cell));
         }
     }
     if files.crs.is_empty() {

@@ -106,7 +106,8 @@
   "form": 1,
   "id": "uy-montevideo-manhole",
   "label": {
-    "nl": "Rioolputten (Montevideo)"
+    "en": "Manholes",
+    "nl": "Rioolputten"
   },
   "layers": [
     {

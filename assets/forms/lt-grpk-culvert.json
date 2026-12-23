@@ -1,0 +1,156 @@
+{
+  "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord5",
+    "checked": "2026-12-22T18:58:44.301766710+01:00",
+    "digest": "5fd20d3babde60c7",
+    "expect": {
+      "count": [
+        15,
+        19
+      ],
+      "values": [
+        {
+          "equals": "501314.250 6152422.250",
+          "id": "66409174-2D23-49FC-BEA4-A118CAC31869",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "502768.000 6151976.500",
+          "id": "F75B4476-00B3-4847-B3F7-858A54ABE078",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "501256.250 6152230.250",
+          "id": "DEDDB464-701B-4F50-801A-2A45734EC564",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "17 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        500000,
+        6150000,
+        503000,
+        6153000
+      ],
+      "crs": "EPSG:3346"
+    }
+  },
+  "countries": [
+    "LT"
+  ],
+  "coverage": {
+    "box": [
+      20.9,
+      53.85,
+      26.9,
+      56.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "lt-grpk-culvert",
+  "label": {
+    "en": "Culverts",
+    "nl": "Duikers"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "GKODAS",
+          "op": "in",
+          "value": [
+            "hc1op0",
+            "hc3op0",
+            "hc31op0",
+            "hc32op0",
+            "hc33op0"
+          ]
+        }
+      ],
+      "name": "20"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Vamzdinių vandens pralaidų ašinės linijos"
+      },
+      "identifier": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Objekto identifikavimo kodas"
+      },
+      "kind": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "Vamzdinių vandens pralaidų ašinės linijos"
+      },
+      "status": {
+        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
+        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
+      }
+    },
+    "identifier": [
+      "TOP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "culvert",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Culverts of Lithuania (reference base cadastre GRPK)",
+    "lt": "Vamzdinės vandens pralaidos (GRPK)"
+  },
+  "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoportal.lt/geoportal/web/en/open-data",
+        "says": "License: CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoportal.lt/geoportal/web/en/open-data",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geoportal.lt/mapproxy/gisc_grpk/MapServer"
+}
