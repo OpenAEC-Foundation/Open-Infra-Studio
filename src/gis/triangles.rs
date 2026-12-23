@@ -126,3 +126,39 @@ impl Cells {
         &self.triangles[row * self.across + column]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_near_tampere_lies_where_proj_puts_it_and_comes_back() {
+        let two_triangles_of_the_finnish_net = serde_json::json!({
+            "input_crs": "EPSG:2393",
+            "output_crs": "EPSG:3067",
+            "vertices_columns": ["source_x", "source_y", "target_x", "target_y"],
+            "triangles_columns": ["idx_vertex1", "idx_vertex2", "idx_vertex3"],
+            "vertices": [
+                [3315866.648, 6845311.982, 315770.877, 6842440.798],
+                [3328751.317, 6858956.972, 328650.305, 6856080.344],
+                [3331508.062, 6815679.557, 331406.187, 6812820.366],
+                [3350128.987, 6828787.033, 350019.57, 6825922.741],
+            ],
+            "triangles": [[3, 0, 2], [3, 1, 0]],
+        });
+        let file = std::env::temp_dir().join(format!("ois-triangles-{}.json", std::process::id()));
+        std::fs::write(&file, two_triangles_of_the_finnish_net.to_string()).unwrap();
+        let read = super::super::shiftgrid::ShiftGrid::open("fi.json", &file);
+        let _ = std::fs::remove_file(&file);
+        let net = read.unwrap();
+        let (old, new) = (Projection::of("EPSG:2393").unwrap(), Projection::of("EPSG:3067").unwrap());
+        let near = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001;
+        for (kkj, by_proj_9_8_1) in [([3328000.0, 6825000.0], [327899.4788, 6822137.0481]), ([3331582.0, 6844352.0], [331479.9335, 6841481.2987])] {
+            let there = new.forward(net.forward(old.inverse(kkj).unwrap()).unwrap()).unwrap();
+            assert!(near(there, by_proj_9_8_1), "{kkj:?} → {there:?}");
+            let back = old.forward(net.inverse(new.inverse(by_proj_9_8_1).unwrap()).unwrap()).unwrap();
+            assert!(near(back, kkj), "{by_proj_9_8_1:?} → {back:?}");
+        }
+        assert!(net.forward(old.inverse([3500000.0, 7000000.0]).unwrap()).is_none());
+    }
+}
