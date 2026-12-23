@@ -345,6 +345,15 @@ impl Caller {
         self.finish(url, response)
     }
 
+    pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
+        let (address, query) = url.split_once('?').unwrap_or((url, ""));
+        let response = self.follow(address, |at, key| {
+            let request = default_agent().post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
+            carrying(headers.iter().fold(request, |r, (name, value)| r.header(*name, *value)), key).send(query)
+        })?;
+        self.finish(address, response)
+    }
+
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
         let response = self.call(url, |at| {
             let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
