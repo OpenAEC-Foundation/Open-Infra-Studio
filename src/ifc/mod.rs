@@ -419,6 +419,11 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
+fn shown(d: &Data, key: &str) -> Option<String> {
+    let object = if get(d, "corridor").is_some() { "corridor" } else { "" };
+    get(d, key).map(|v| crate::lang::shown_name(object, key, v).into_owned())
+}
+
 fn road_of(d: &Data) -> Option<String> {
     match (get(d, "corridor"), get(d, "as_handle")) {
         (Some(c), Some(axis)) => Some(format!("{c} #{}", axis.to_ascii_uppercase())),
@@ -547,7 +552,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "VH" if is_mesh && get(data, "laag").is_some() => {
             class("IfcCourse", Some(if get(data, "rol") == Some("verharding") { "PAVEMENT" } else { "USERDEFINED" }), get(data, "laag").map(str::to_string))
         }
-        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(str::to_string)) },
+        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), shown(data, "oppervlak")) },
         "GW" if o.starts_with("WATERGANG") && (is_mesh || road_of(data).is_some()) => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "VH" => match o {
             _ if o.starts_with("ONVERHARD") => class("IfcGeographicElement", Some("TERRAIN"), ot),
@@ -1233,11 +1238,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                         (Role::Terrain, Some(name)) => name.to_string(),
                         (Role::Building, _) => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
                         (Role::Stratum, _) => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
-                        _ => get(&data, "naam")
-                            .or_else(|| get(&data, "name"))
-                            .or_else(|| get(&data, "put"))
-                            .or_else(|| get(&data, "leiding"))
-                            .map(str::to_string)
+                        _ => ["naam", "name", "put", "leiding"]
+                            .iter()
+                            .find_map(|key| shown(&data, key))
                             .or_else(|| match &geo {
                                 Geo::Text { value, .. } => Some(value.clone()),
                                 _ => None,
