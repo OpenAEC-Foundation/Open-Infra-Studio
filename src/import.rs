@@ -594,7 +594,7 @@ mod import_layer_tests {
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
                 Q::RemoveEntities { handles } => A::Bools(handles.into_iter().map(|h| doc.remove_entity(h).is_some()).collect()),
                 Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
-                Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
+                Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::ListXRecords { .. } => A::XRecordNames(Ok(Vec::new())),
@@ -957,7 +957,7 @@ mod tests {
             .expect("GIS-PAND must carry OPENINFRA XDATA");
         assert!(record.values.contains(&XDataValue::String("bouwjaar=1984".into())));
         assert!(record.values.contains(&XDataValue::String("identificatie=0503100000000001".into())));
-        assert!(drawing.object_data_written().is_empty());
+        assert_eq!(drawing.object_data_written(), vec![(Handle::new(1), record.clone())]);
     }
 
     #[test]
@@ -1010,6 +1010,6 @@ mod tests {
         for i in [3, 4, 6] {
             assert_eq!(records[i].unwrap().values, [XDataValue::String("active=true".into()), expected("stops")]);
         }
-        assert!(drawing.object_data_written().is_empty());
+        assert_eq!(drawing.object_data_written(), vec![(Handle::new(2), records[1].unwrap().clone())]);
     }
 }

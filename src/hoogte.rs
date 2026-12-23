@@ -142,11 +142,19 @@ impl Out {
     fn write(self, label: &str, credit: &str) -> Result<usize, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
+            let mut first_data = None;
             for (spec, e) in self.layers {
                 ensure_layer(&spec);
+                if first_data.is_none() {
+                    first_data = e.iter().find_map(|x| x.common().extended_data.get_record(bridge::XDATA_APP).cloned());
+                }
                 all.extend(e);
             }
-            bridge::add_entities_handles(label, all).map(|h| h.len())
+            let handles = bridge::add_entities_handles(label, all)?;
+            if let (Some(h), Some(r)) = (handles.first(), first_data) {
+                bridge::register_object_data(*h, r);
+            }
+            Ok(handles.len())
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
@@ -665,7 +673,7 @@ mod tests {
                     PluginRequest::GetEntitiesBatch { .. } => return Err(PluginRequestError("disconnected".into())),
                     PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
                     PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { line } } => {
                         self.lines.lock().unwrap().push(line);
                         PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
