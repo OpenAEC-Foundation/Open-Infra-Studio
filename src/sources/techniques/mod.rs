@@ -3,7 +3,7 @@ use crate::sources::fetch::Technique;
 
 macro_rules! techniques {
     ($($name:ident),+) => {
-        $(mod $name;)+
+        $(pub(crate) mod $name;)+
         const ALL: &[(&str, &dyn Technique)] = &[$((stringify!($name), &$name::Reader)),+];
     };
 }

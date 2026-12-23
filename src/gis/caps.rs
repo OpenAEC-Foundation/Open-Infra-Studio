@@ -41,7 +41,7 @@ impl WmsCaps {
             self.layers.iter().find(|l| l.name == name)
                 .ok_or_else(|| crate::lang::tr_format!("WMS-laag '{name}' ontbreekt bij deze dienst.", "This service has no WMS layer named '{name}'."))
         };
-        let mut parts = names.split(',').map(str::trim);
+        let mut parts = self.names(names).into_iter();
         let mut layer = find(parts.next().unwrap())?.clone();
         for name in parts {
             let next = find(name)?;
@@ -67,8 +67,23 @@ impl WmsCaps {
         Ok(layer)
     }
 
+    pub fn names<'a>(&self, joined: &'a str) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        let mut rest = joined.trim();
+        loop {
+            let ends = rest.match_indices(',').map(|(at, _)| at).chain([rest.len()]);
+            let known = ends.rev().find(|&end| self.layers.iter().any(|l| l.name == rest[..end].trim()));
+            let end = known.or_else(|| rest.find(',')).unwrap_or(rest.len());
+            names.push(rest[..end].trim());
+            match rest.get(end + 1..) {
+                Some(more) => rest = more.trim_start(),
+                None => return names,
+            }
+        }
+    }
+
     pub fn scale_range(&self, layer: &str) -> [f64; 2] {
-        layer.split(',').map(str::trim).fold([0.0, f64::INFINITY], |[lo, hi], name| {
+        self.names(layer).into_iter().fold([0.0, f64::INFINITY], |[lo, hi], name| {
             match self.scales.iter().find(|(n, _)| n == name) {
                 Some((_, [min, max])) => [lo.max(*min), hi.min(*max)],
                 None => [lo, hi],

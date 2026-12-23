@@ -118,7 +118,7 @@ impl Raw {
     }
 }
 
-fn height_in(pieces: &[Raw], x: f64, y: f64, joined: bool) -> Option<f64> {
+pub(super) fn height_in(pieces: &[Raw], x: f64, y: f64, joined: bool) -> Option<f64> {
     let beyond = |x: f64, y: f64| if joined { pieces.iter().find_map(|p| p.nearest(x, y)) } else { None };
     pieces.iter().find_map(|p| p.bilinear(x, y, &beyond))
 }

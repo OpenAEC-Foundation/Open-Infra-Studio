@@ -24,6 +24,7 @@ mod planning_render;
 mod planning;
 mod pr57_regressions;
 mod profile_update;
+mod sheets_and_axes;
 mod shapefile_text;
 mod things_dwg;
 mod things_fetch;
