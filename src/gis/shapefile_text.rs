@@ -9,12 +9,20 @@ use shapefile::dbase::{encoding::EncodingRs, FieldValue, ReaderBuilder, Record};
 use crate::lang::tr;
 
 const HEADER: usize = 32;
+const TYPE_IN_COLUMN: usize = 11;
+const END_OF_COLUMNS: u8 = b'\r';
 const ANSI_OF_AN_UNNAMED_COMPUTER: u8 = 0x57;
 const LONGEST_LABEL: usize = 64;
 const TEXTS_TO_JUDGE_BY: usize = 1000;
 const LONGEST_CHARACTER: usize = 4;
 
-pub(crate) type Reader = shapefile::Reader<BufReader<File>, BufReader<File>>;
+pub(crate) type Reader = shapefile::Reader<BufReader<File>, NumbersInFull>;
+
+pub(crate) struct NumbersInFull {
+    file: BufReader<File>,
+    at: u64,
+    float_types: Vec<u64>,
+}
 
 pub(crate) struct Text {
     page: CodePage,
@@ -49,8 +57,43 @@ pub(crate) fn open(path: &Path) -> Result<Reader, shapefile::Error> {
     if !table.exists() {
         return Err(shapefile::Error::MissingDbf);
     }
-    let records = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED)).open(table)?;
+    let (table, has_memo) = NumbersInFull::of(File::open(&table)?);
+    let builder = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED));
+    let memo = ["dbt", "fpt"].iter().filter(|_| has_memo).find_map(|ending| File::open(path.with_extension(ending)).ok());
+    let records = match memo {
+        Some(memo) => builder.build_with_memo(table, NumbersInFull { file: BufReader::new(memo), at: 0, float_types: Vec::new() })?,
+        None => builder.build(table)?,
+    };
     Ok(shapefile::Reader::new(shapes, records))
+}
+
+impl NumbersInFull {
+    fn of(mut table: File) -> (NumbersInFull, bool) {
+        let columns = columns(&mut table).map(|(columns, _)| columns).unwrap_or_default();
+        let float_types = columns.iter().enumerate().filter(|(_, column)| column[TYPE_IN_COLUMN] == b'F')
+            .map(|(nth, _)| ((nth + 1) * HEADER + TYPE_IN_COLUMN) as u64).collect();
+        let has_memo = columns.iter().any(|column| column[TYPE_IN_COLUMN] == b'M');
+        (NumbersInFull { file: BufReader::new(table), at: 0, float_types }, has_memo)
+    }
+}
+
+impl Read for NumbersInFull {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.file.read(into)?;
+        let end = self.at + read as u64;
+        for place in self.float_types.iter().filter(|place| (self.at..end).contains(place)) {
+            into[(place - self.at) as usize] = b'N';
+        }
+        self.at = end;
+        Ok(read)
+    }
+}
+
+impl Seek for NumbersInFull {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
+    }
 }
 
 impl Text {
@@ -87,7 +130,6 @@ impl Text {
         match value {
             FieldValue::Character(Some(s)) | FieldValue::Memo(s) => Value::String(self.read(s).trim().to_string()),
             FieldValue::Numeric(Some(n)) | FieldValue::Double(n) | FieldValue::Currency(n) => serde_json::Number::from_f64(*n).map(Value::Number).unwrap_or(Value::Null),
-            FieldValue::Float(Some(n)) => serde_json::Number::from_f64(*n as f64).map(Value::Number).unwrap_or(Value::Null),
             FieldValue::Integer(i) => Value::from(*i),
             FieldValue::Logical(Some(b)) => Value::Bool(*b),
             FieldValue::Date(Some(d)) => Value::String(format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())),
@@ -238,24 +280,37 @@ fn claim_inside(table: &mut File) -> Option<Claim> {
     }
 }
 
-fn accented(table: &mut File) -> std::io::Result<Vec<Sample>> {
+fn columns(table: &mut File) -> std::io::Result<(Vec<[u8; HEADER]>, u64)> {
     table.rewind()?;
-    let mut table = BufReader::new(table);
     let mut header = [0; HEADER];
+    let mut columns = Vec::new();
     table.read_exact(&mut header)?;
-    let first_record = u64::from(u16::from_le_bytes([header[8], header[9]]));
+    let first_record = u16::from_le_bytes([header[8], header[9]]);
+    for _ in 1..usize::from(first_record) / HEADER {
+        let mut column = [0; HEADER];
+        table.read_exact(&mut column)?;
+        if column[0] == END_OF_COLUMNS {
+            break;
+        }
+        columns.push(column);
+    }
+    table.rewind()?;
+    Ok((columns, first_record.into()))
+}
+
+fn accented(table: &mut File) -> std::io::Result<Vec<Sample>> {
+    let (described, first_record) = columns(table)?;
+    let mut table = BufReader::new(table);
     let mut samples = Vec::new();
     let mut columns = Vec::new();
     let mut record_length = 1;
-    for _ in 1..first_record / HEADER as u64 {
-        let mut column = [0; HEADER];
-        table.read_exact(&mut column)?;
+    for column in described {
         let width = usize::from(column[16]);
-        if column[11] == b'C' {
+        if column[TYPE_IN_COLUMN] == b'C' {
             columns.push(record_length..record_length + width);
         }
         record_length += width;
-        let name = column[..11].split(|b| *b == 0).next().unwrap_or_default();
+        let name = column[..TYPE_IN_COLUMN].split(|b| *b == 0).next().unwrap_or_default();
         samples.extend(Sample::accented(name, 10));
     }
     table.seek(SeekFrom::Start(first_record))?;
