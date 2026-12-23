@@ -546,13 +546,22 @@ impl Features<'_> {
     }
 
     fn hits(&self, bbox: [f64; 4]) -> Option<u64> {
-        self.counted(&self.params(Some(bbox), None, 0, true, true))
+        let page = self.counted(&self.params(Some(bbox), None, 0, true, true))?;
+        page.matched.or(page.counted)
     }
 
-    fn counted(&self, params: &[(&'static str, String)]) -> Option<u64> {
+    fn counted(&self, params: &[(&'static str, String)]) -> Option<gml::Page> {
         let fetched = self.server.get(&self.url(params)).ok()?;
-        let page = gml::read(&http::decode_text(fetched.body), &*self.metres, None).ok()?;
-        page.matched.or(page.counted)
+        gml::read(&http::decode_text(fetched.body), &*self.metres, None).ok()
+    }
+
+    fn whole_count(&self, page: &gml::Page) -> Option<u64> {
+        let is_the_limit = |n: u64| n > 0 && self.count_default == Some(n);
+        match page.matched {
+            Some(matched) => Some(matched).filter(|n| !is_the_limit(*n)),
+            None if self.version.starts_with('2') && page.counted == Some(0) => None,
+            None => page.counted.filter(|n| !is_the_limit(*n) && !may_be_cut_off(*n, u64::MAX)),
+        }
     }
 }
 
@@ -669,7 +678,7 @@ impl Session for Features<'_> {
         let (_, geometry) = self.filter.as_ref()?;
         let mut params = self.params(Some(bbox), None, 0, true, true);
         params.iter_mut().find(|(name, _)| *name == "FILTER")?.1 = self.filter_in(filters, geometry, Some(bbox));
-        self.counted(&params).filter(|count| !may_be_cut_off(*count, u64::MAX))
+        self.whole_count(&self.counted(&params)?)
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {

@@ -120,6 +120,7 @@ pub struct LeftOut {
     pub of: u64,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub with_an_empty: BTreeMap<String, u64>,
+    pub empty_not_counted: Vec<String>,
     pub looked: Looked,
 }
 
@@ -420,17 +421,22 @@ impl Look<'_> {
             return Ok(None);
         }
         let Some(bbox) = self.whole_box(session.area_crs()) else { return Ok(None) };
-        let count = |filters: &[&Filter]| self.clock.time(|| Ok(session.count_where(bbox, filters)));
+        let count = |filters: &[&Filter]| self.clock.time(|| match session.count_where(bbox, filters) {
+            None if (self.stop)() => Err(Fault::Cancelled),
+            counted => Ok(counted),
+        });
         let Some(kept) = count(&filters)? else { return Ok(None) };
         let Some(of) = count(&[])?.filter(|of| *of >= kept) else { return Ok(None) };
-        let mut with_an_empty = BTreeMap::new();
+        let (mut with_an_empty, mut empty_not_counted) = (BTreeMap::new(), Vec::new());
         for field in self.fields_that_drop_empty() {
             let empty = Filter { field: field.clone(), op: Op::Null, value: None };
-            if let Some(n) = count(&[&empty])?.filter(|n| *n > 0) {
-                with_an_empty.insert(field, n);
+            match count(&[&empty])? {
+                Some(0) => {}
+                Some(n) => drop(with_an_empty.insert(field, n)),
+                None => empty_not_counted.push(field),
             }
         }
-        Ok(Some(LeftOut { objects: of - kept, of, with_an_empty, looked: Looked::WholeLayer }))
+        Ok(Some(LeftOut { objects: of - kept, of, with_an_empty, empty_not_counted, looked: Looked::WholeLayer }))
     }
 
     fn filters(&self) -> impl Iterator<Item = &Filter> {
@@ -456,6 +462,7 @@ impl Look<'_> {
                 let empty = rows.iter().filter(|row| row["properties"].get(&field).is_some_and(meaning::blank)).count() as u64;
                 (empty > 0).then_some((field, empty))
             }).collect(),
+            empty_not_counted: Vec::new(),
             looked: Looked::AroundTheSample,
         }), Ok))
     }

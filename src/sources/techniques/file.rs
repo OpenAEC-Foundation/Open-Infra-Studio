@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -599,12 +600,17 @@ fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite:
     Ok((known > 0).then_some(index))
 }
 
-fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>) -> Result<u64, String> {
-    let count = || -> rusqlite::Result<u64> {
+fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, going: &mut dyn FnMut() -> bool) -> Result<u64, String> {
+    let mut count = || -> rusqlite::Result<u64> {
         let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let Some(index) = index_of(&db, table, geometry)?.filter(|_| area.is_some()) else { return Ok(0) };
-        let sql = format!("SELECT count(*) FROM {} WHERE rowid NOT IN (SELECT id FROM {})", files::sql_name(table), files::sql_name(&index));
-        db.query_row(&sql, [], |r| r.get::<_, i64>(0)).map(i64::unsigned_abs)
+        let mut statement = db.prepare(&format!("SELECT rowid NOT IN (SELECT id FROM {}) FROM {}", files::sql_name(&index), files::sql_name(table)))?;
+        let mut rows = statement.query([])?;
+        let mut nowhere = 0;
+        while let Some(row) = rows.next()?.filter(|_| going()) {
+            nowhere += u64::from(row.get::<_, bool>(0)?);
+        }
+        Ok(nowhere)
     };
     count().map_err(|e| format!("GeoPackage: {e}"))
 }
@@ -694,15 +700,23 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
     Ok(())
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, String> {
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
     let mut nowhere = 0;
+    let stopped = Cell::new(false);
+    let going = || {
+        stopped.set(stopped.get() || cancelled());
+        !stopped.get()
+    };
     let mut within = |feature: Json| {
+        if !going() {
+            return false;
+        }
         let bounds = bounds(&feature["geometry"]);
         nowhere += u64::from(bounds.is_none());
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
-    match source {
-        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area).and_then(|unread| {
+    let read = match source {
+        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area, &mut { going }).and_then(|unread| {
             package(path, table, geometry, area, &mut within)?;
             Ok(unread)
         }),
@@ -716,7 +730,8 @@ fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> b
             }
             Ok(*unread)
         }
-    }.map(|unread| unread + nowhere)
+    };
+    if stopped.get() { Err(Fault::Cancelled) } else { Ok(read? + nowhere) }
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -793,6 +808,7 @@ impl Opening<'_> {
 }
 
 struct Download<'a> {
+    server: &'a Server<'a>,
     opening: Opening<'a>,
     crs: String,
     nowhere: u64,
@@ -872,12 +888,12 @@ pub(super) struct Several<'a> {
     whole: bool,
 }
 
-pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several<'a>, Fault> {
+pub(super) fn several<'a>(server: &'a Server<'a>, urls: &[String]) -> Result<Several<'a>, Fault> {
     let mut parts = Vec::new();
     for url in urls {
         for opening in openings(server, url)? {
             let crs = opening.crs()?;
-            parts.push(Download { opening, crs, nowhere: 0 });
+            parts.push(Download { server, opening, crs, nowhere: 0 });
         }
     }
     let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
@@ -940,7 +956,7 @@ impl Session for Several<'_> {
             groups.entry(Json::Object(row.clone()).to_string()).or_insert((row, 0)).1 += 1;
         };
         if let Err(error) = self.parts.iter().try_for_each(|part| part.each_passing(None, filters, &mut add)) {
-            return Some(Err(error.into()));
+            return Some(Err(error));
         }
         let mut rows: Vec<_> = groups.into_values().map(|(row, n)| (row, Some(n))).collect();
         rows.sort_by(|a, b| b.1.cmp(&a.1));
@@ -964,7 +980,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
-    read(&opening.opened.source, None, &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
         count += 1;
         if let Some(b) = bounds(&feature["geometry"]) {
             let a = bbox.get_or_insert(b);
@@ -999,8 +1015,8 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 }
 
 impl Download<'_> {
-    fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), String> {
-        read(&self.opening.opened.source, bbox, &mut |mut feature| {
+    fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
             let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
@@ -1026,7 +1042,7 @@ impl Session for Download<'_> {
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched) = (Vec::new(), 0u64);
-        let read = read(&self.opening.opened.source, Some(bbox), &mut |mut feature| {
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |mut feature| {
             if !filters.is_empty() {
                 let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
@@ -1040,14 +1056,13 @@ impl Session for Download<'_> {
             }
             true
         });
-        let end = match read {
-            Err(error) => End::Failed(error.into()),
+        match read {
+            Err(fault) => Part { features, matched: None, end: fault.into() },
             Ok(nowhere) => {
                 self.nowhere = nowhere;
-                if matched > room { End::Capped } else { End::All }
+                Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
             }
-        };
-        Part { features, matched: Some(matched), end }
+        }
     }
 
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {

@@ -677,7 +677,7 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
                 findings.take(&format!("{} ({})", answer.claim, answer.field), answer.judged());
             }
             match look.left_out() {
-                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked, "with_an_empty": dropped.with_an_empty})),
+                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked, "with_an_empty": dropped.with_an_empty, "empty_not_counted": dropped.empty_not_counted})),
                 Some(Err(why)) => findings.take("filter", Judged::NotLookedAt(why)),
                 None => {}
             }
