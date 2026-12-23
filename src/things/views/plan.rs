@@ -39,7 +39,7 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         let found = value(name);
         asked += 1;
         let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
-        let opening = if matches!(found, Value::Unknown(_)) && kind.sizes_by(name) { kind.bore(value).ok() } else { None };
+        let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
         known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
         out.push_str(&match found {
             _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
