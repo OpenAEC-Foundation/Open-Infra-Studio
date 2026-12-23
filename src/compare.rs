@@ -419,7 +419,7 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
         "riool/leiding" => match field {
             "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
             "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
-            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
+            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "dekking_gelegd" | "wanddikte" | "binnendiameter" | "type" => true,
             _ => false,
         },
         "as" => field == "lengte_m",
@@ -1331,6 +1331,7 @@ fn field_info(key: &str) -> FieldInfo {
         "dekking_van" => i("dekking begin", "cover start", Unit::Metre),
         "dekking_naar" => i("dekking eind", "cover end", Unit::Metre),
         "dekking_berekend" => i("kleinste dekking", "least cover", Unit::Metre),
+        "dekking_gelegd" => i("dekking bij het leggen", "cover when laid", Unit::Text),
         "dekking_min" => i("minimale dekking", "minimum cover", Unit::Metre),
         "van" => i("van put", "from manhole", Unit::Text),
         "naar" => i("naar put", "to manhole", Unit::Text),
