@@ -93,7 +93,7 @@ impl PluginRequestSender for DrawingSender {
     }
 
     fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
-        if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender, &req)? {
+        if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender)? {
             return self.request(req).map(|_| ());
         }
         if !leaves_drawing_alone(&req) {
@@ -210,7 +210,11 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
 pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let (target, site) = workbench_document();
     let keeping = KEEPING.with(|k| k.get());
-    move || with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+    let host_waits = asking::host_waits_for_this_thread();
+    move || {
+        asking::the_host_waits_for_this_thread(host_waits);
+        with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+    }
 }
 
 #[derive(Default)]
@@ -1227,12 +1231,10 @@ fn full_snapshot() -> Result<Box<ocs_plugin_api::host::Document>, String> {
 }
 
 fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api::host::Document>, String> {
-    let t = target().ok_or(crate::lang::tr("geen tekening actief — klik eerst in Open CAD Studio op het GIS-tabblad", "no active drawing — first click the GIS tab in Open CAD Studio"))?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let host_waits = asking::host_waits_for_this_thread();
+    let ask = carried(|| request(PluginRequest::DocumentSnapshot));
     std::thread::spawn(move || {
-        asking::the_host_waits_for_this_thread(host_waits);
-        let _ = tx.send(with_command_context(t, None, None, || request(PluginRequest::DocumentSnapshot)));
+        let _ = tx.send(ask());
     });
     match rx.recv_timeout(wait) {
         Ok(Ok(PluginResponse::Document(doc))) => Ok(doc),
