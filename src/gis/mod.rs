@@ -36,6 +36,7 @@ pub mod shiftgrid;
 pub mod site;
 pub mod terrain;
 pub mod tilegrid;
+pub mod triangles;
 pub mod vector;
 pub mod wfs;
 pub mod wkt;
