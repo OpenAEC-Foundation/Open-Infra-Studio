@@ -1,10 +1,12 @@
 
+use std::collections::HashMap;
+
 use super::geotiff;
 use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw};
+use crate::sources::heights::{self, Coverage, Grids, Raw, Wanted};
 
 pub struct Reader;
 
@@ -157,6 +159,7 @@ struct Grid {
     band: u32,
     nodata: Vec<f64>,
     version: &'static str,
+    ahead: HashMap<String, Result<http::Fetched, Fault>>,
 }
 
 impl Coverage for Grid {
@@ -176,9 +179,19 @@ impl Coverage for Grid {
         self.described.extent
     }
 
+    fn fetch_ahead(&mut self, server: &Server, wanted: &[Wanted], cell: f64) {
+        let urls: Vec<String> = wanted.iter().map(|w| self.address(server, self.version, w.bbox, cell)).collect();
+        self.ahead.clear();
+        let _ = server.get_each(urls, String::clone, |url, answer| {
+            self.ahead.insert(url, answer);
+            Ok(())
+        });
+    }
+
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
-        let body = match self.fetched(server, self.version, b, cell) {
-            Err(fault) if self.version == VERSION && may_know_another_version(&fault) => {
+        let version = if self.ahead.contains_key(&self.address(server, VERSION, b, cell)) { VERSION } else { self.version };
+        let body = match self.fetched(server, version, b, cell) {
+            Err(fault) if version == VERSION && may_know_another_version(&fault) => {
                 if let Some(tiff) = describe_in(server, FIRST_VERSION).ok().and_then(|d| d.tiff) {
                     self.described.tiff = Some(tiff);
                 }
@@ -195,7 +208,7 @@ impl Coverage for Grid {
 }
 
 impl Grid {
-    fn fetched(&self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
+    fn address(&self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> String {
         let d = &self.described;
         let [x, y] = &d.labels;
         let native = d.cell.or(server.form.cell);
@@ -210,12 +223,17 @@ impl Grid {
         if let Some(native) = native.filter(|native| version != FIRST_VERSION && cell > native * 1.01) {
             url.push_str(&format!("&SCALEFACTOR={}", native / cell));
         }
-        let answer = server.get(&url)?.body;
+        url
+    }
+
+    fn fetched(&mut self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
+        let url = self.address(server, version, b, cell);
+        let answer = self.ahead.remove(&url).unwrap_or_else(|| server.get(&url))?.body;
         let said = (!geotiff::is_tiff(&answer)).then(|| http::service_error(&String::from_utf8_lossy(&answer[..answer.len().min(1 << 16)]))).flatten();
         match (tiff_in(answer), said) {
             (Some(tiff), _) => Ok(tiff),
             (None, Some(said)) => Err(Fault::Failed(said)),
-            (None, None) => Err(Fault::Failed(format!("WCS {} · {}", d.id, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))),
+            (None, None) => Err(Fault::Failed(format!("WCS {} · {}", self.described.id, tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))),
         }
     }
 }
@@ -224,7 +242,7 @@ impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         let described = describe(server)?;
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| "image/tiff".into());
-        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form), version: VERSION }))
+        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form), version: VERSION, ahead: HashMap::new() }))
     }
 }
 
