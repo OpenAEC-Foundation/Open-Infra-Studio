@@ -169,7 +169,7 @@ impl Ctx {
     }
 
     pub fn layer_in(&self, status: nlcs::Status, group: &str, name: &str, el: Element) -> Result<LayerSpec, String> {
-        let obj = nlcs::object_by_name(group, name).ok_or_else(|| format!("NLCS-object {group} {name} ontbreekt"))?;
+        let obj = nlcs::object_by_name(group, name).ok_or_else(|| crate::lang::tr_format!("NLCS-object {group} {name} ontbreekt", "NLCS object {group} {name} is missing"))?;
         Ok(nlcs::layer(obj, status, &self.opt.nlcs.discipline, el))
     }
 
@@ -731,9 +731,9 @@ pub fn info() -> Result<String, String> {
     let mut corridors = Vec::new();
     for e in doc.model_space_entities() {
         if let Some(name) = data_value(e, "lengteprofiel") {
-            frames.push(json!({"handle": h(e), "naam": name, "as": data_value(e, "as")}));
+            frames.push(json!({"handle": h(e), "naam": crate::lang::shown_name("lengteprofiel", "lengteprofiel", &name), "as": data_value(e, "as")}));
         } else if let Some(name) = data_value(e, "ontwerpprofiel") {
-            designs.push(json!({"handle": h(e), "naam": name, "as": data_value(e, "as"), "pvi": data_value(e, "pvi")}));
+            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": data_value(e, "pvi")}));
         } else if data_value(e, "corridor").is_some() && matches!(e, EntityType::Polyline3D(_)) {
             corridors.push(json!({"handle": h(e), "naam": data_value(e, "corridor"), "sjabloon": data_value(e, "sjabloon")}));
         } else if let (Some(name), Some(al)) = (data_value(e, "as"), as_profiel::Alignment::from_entity(e)) {

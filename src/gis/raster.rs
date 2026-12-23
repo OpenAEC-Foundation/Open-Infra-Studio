@@ -145,7 +145,7 @@ pub(crate) fn warp(src: &RgbaImage, to_source: &Transformer, src_bbox: [f64; 4],
 }
 
 fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
-    image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| format!("afbeelding onleesbaar: {e}"))
+    image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| crate::lang::tr_format!("afbeelding onleesbaar: {e}", "unreadable image: {e}"))
 }
 
 pub(crate) fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<PathBuf, String> {
@@ -1339,7 +1339,7 @@ fn fetch_tiles(caller: &Caller, server: &MapServer, plan: &XyzPlan, progress: &d
             return Err(Error::from(tr("Afgebroken.", "Cancelled.")));
         }
         done += 1;
-        progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
+        progress(crate::lang::tr_format!("Tegels ophalen {done}/{total} (zoom {z})…", "Fetching tiles {done}/{total} (zoom {z})…"));
         image::imageops::overlay(&mut canvas, &tile?, (tx - x0) * 256, (ty - y0) * 256);
         Ok(tiles.by_ref().collect())
     })?;
@@ -1408,7 +1408,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
         (x1 + 1) as f64 * size - ORIGIN,
         ORIGIN - y0 as f64 * size,
     ];
-    progress(format!("Herprojecteren naar {}…", site.crs));
+    progress(crate::lang::tr_format!("Herprojecteren naar {}…", "Reprojecting to {}…", site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
     Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, limited, lacking: z < deepest })
