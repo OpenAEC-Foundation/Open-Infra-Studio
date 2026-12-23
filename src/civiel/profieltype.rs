@@ -29,6 +29,7 @@ struct AsmFile {
     naam: String,
     #[serde(default)]
     omschrijving: String,
+    omschrijving_en: Option<String>,
     #[serde(default)]
     bronnen: Vec<String>,
     talud: Option<f64>,
@@ -318,7 +319,10 @@ pub fn parse(text: &str) -> Result<Assembly, String> {
     }
     let mut a = Assembly::symmetric(&name, Vec::new());
     a.sides = [left, right];
-    a.description = f.omschrijving;
+    a.description = match (crate::lang::current(), f.omschrijving_en) {
+        (crate::lang::Lang::En, Some(english)) => english,
+        _ => f.omschrijving,
+    };
     a.sources = f.bronnen;
     a.fill = f.talud.unwrap_or(3.0).max(0.1);
     a.cut = f.ingraving.unwrap_or(2.0).max(0.1);

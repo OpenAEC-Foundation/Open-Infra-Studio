@@ -115,7 +115,6 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
             tr("Let op, WMS-delen ontbreken na opnieuw proberen:", "Warning, WMS parts are missing after retrying:")
         ));
     }
-    message.extend(bridge::image_apart_from_drawing().map(|note| format!(" {note}")));
     message
 }
 
@@ -364,7 +363,7 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
         e.common_mut().layer = layer.into();
         e.common_mut().color = Color::ByLayer;
     }
-    let label = "GIS basispunt";
+    let label = crate::lang::tr("GIS basispunt", "GIS base point");
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(1));
         bridge::append_entities(label, None, ents, &[])

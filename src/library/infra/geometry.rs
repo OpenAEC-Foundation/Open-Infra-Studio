@@ -222,7 +222,7 @@ pub(super) fn build_at(item: &Item, p: &Placement, metres_per_unit: f64) -> Resu
         path = rect(0., 0., l, w)
     }
     if path.len() > MOST_POINTS {
-        return Err("maximaal 4096 padpunten".into());
+        return Err(crate::lang::tr("maximaal 4096 padpunten", "at most 4096 path points").into());
     }
     if item.kind == "line" {
         if path.len() < 2 || path.windows(2).any(|v| dist(v[0], v[1]) < 1e-8) {

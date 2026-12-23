@@ -656,12 +656,12 @@ impl InteractiveCommand for PlaceCmd {
             if guard.is_none() {
                 match landmeten::Placer::new(&civiel::settings()) {
                     Ok(p) => *guard = Some(p),
-                    Err(e) => return bridge::error(&format!("Punt plaatsen: {e}")),
+                    Err(e) => return bridge::error(&format!("{}: {e}", tr("Punt plaatsen", "Place point"))),
                 }
             }
             match guard.as_mut().unwrap().place([pt[0], pt[1]]) {
                 Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("Punt plaatsen: {e}")),
+                Err(e) => bridge::error(&format!("{}: {e}", tr("Punt plaatsen", "Place point"))),
             }
         });
         CommandStep::NeedPoint
@@ -973,7 +973,7 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
                 None => 1.0,
                 Some(s) if s.starts_with('R') => 1.0,
                 Some(s) if s.starts_with('L') => -1.0,
-                Some(_) => return Err("ZIJDE: LINKS | RECHTS".into()),
+                Some(_) => return Err(tr("ZIJDE: LINKS of RECHTS", "ZIJDE: LINKS or RECHTS").into()),
             };
             let n = ratio("TALUD")?;
             let width = args.f64("BREEDTE")?.or(args.f64("AFSTAND")?);
@@ -1298,7 +1298,7 @@ fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::ag
 fn bag_style(args: &Args) -> Result<civiel::model3d::BagStyle, String> {
     use civiel::model3d::BagStyle;
     match args.str("STIJL") {
-        Some(s) => BagStyle::parse(s).ok_or_else(|| "STIJL: mooi, maquette, realistisch of nlcs".to_string()),
+        Some(s) => BagStyle::parse(s).ok_or_else(|| tr("STIJL: mooi, maquette, realistisch of nlcs", "STIJL: mooi, maquette, realistisch or nlcs").to_string()),
         None => Ok(match args.str("KLEUR") {
             None => BagStyle::Mooi,
             Some(_) => if realistic(args)? { BagStyle::Realistisch } else { BagStyle::Nlcs },
@@ -1311,7 +1311,7 @@ fn realistic(args: &Args) -> Result<bool, String> {
         None => Ok(true),
         Some(k) if k.starts_with("real") || k == "foto" || k == "natuurlijk" => Ok(true),
         Some(k) if k == "nlcs" || k == "laag" => Ok(false),
-        Some(_) => Err("KLEUR: realistisch of nlcs".into()),
+        Some(_) => Err(tr("KLEUR: realistisch of nlcs", "KLEUR: realistisch or nlcs").into()),
     }
 }
 
@@ -1501,7 +1501,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 None => terrein::Surface::Auto,
                 Some(s) if s == "B" || s == "BESTAAND" => terrein::Surface::Status('B'),
                 Some(s) if s == "N" || s == "ONTWERP" => terrein::Surface::Status('N'),
-                Some(_) => return Err("OPPERVLAK: B (bestaand) of N (ontwerp)".into()),
+                Some(_) => return Err(tr("OPPERVLAK: B (bestaand) of N (ontwerp)", "OPPERVLAK: B (existing) or N (design)").into()),
             };
             if verb == "CIV_CONTOURS" {
                 job(host, tr("Hoogtelijnen", "Contours"), id, move |p| terrein::contours(&o, which, p));

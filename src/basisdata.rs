@@ -111,7 +111,7 @@ fn prop_string(v: &serde_json::Value) -> Option<String> {
 
 pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = bgt::fetch(site, collections, progress)?;
-    progress("BGT tekenen…".into());
+    progress(crate::lang::tr("BGT tekenen…", "Drawing the BGT…").into());
     bgt_place(site, &data, opt)
 }
 
@@ -281,7 +281,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
     let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
-    let (refreshed, _) = batch.refresh("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
+    let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
     Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 

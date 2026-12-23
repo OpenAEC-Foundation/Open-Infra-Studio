@@ -125,17 +125,17 @@ impl Choice {
             .find(|g| g.id.eq_ignore_ascii_case(&self.guideline))
             .ok_or_else(|| {
                 let ids = all.iter().map(|g| g.id.as_str()).collect::<Vec<_>>().join(", ");
-                tx(format!("onbekende richtlijn '{}'; kies {ids}", self.guideline), format!("unknown guideline '{}'; choose {ids}", self.guideline))
+                crate::lang::tr_format!("onbekende richtlijn '{}'; kies {ids}", "unknown guideline '{}'; choose {ids}", self.guideline)
             })?;
         let c = g
             .category(&self.category)
             .ok_or_else(|| {
                 let ids = g.categorieen.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", ");
-                tx(format!("{} kent geen categorie '{}'; kies {ids}", g.id, self.category), format!("{} has no category '{}'; choose {ids}", g.id, self.category))
+                crate::lang::tr_format!("{} kent geen categorie '{}'; kies {ids}", "{} has no category '{}'; choose {ids}", g.id, self.category)
             })?;
         let l = c.snelheden.iter().find(|l| (l.v - self.v).abs() < 1e-6).ok_or_else(|| {
             let vs = c.snelheden.iter().map(|l| format!("{}", l.v)).collect::<Vec<_>>().join(", ");
-            tx(format!("{} {} heeft geen ontwerpsnelheid {} km/h; kies {vs}", g.id, c.id, self.v), format!("{} {} has no design speed {} km/h; choose {vs}", g.id, c.id, self.v))
+            crate::lang::tr_format!("{} {} heeft geen ontwerpsnelheid {} km/h; kies {vs}", "{} {} has no design speed {} km/h; choose {vs}", g.id, c.id, self.v)
         })?;
         Ok((g.clone(), c.clone(), l.clone()))
     }
@@ -188,7 +188,7 @@ pub fn check_plan(al: &Alignment, f: f64, g: &Guideline, l: &Limits) -> Vec<Find
                 if let Some(req) = l.r_overgang.as_ref().filter(|v| r < v.v) {
                     let straight = |j: Option<usize>| j.and_then(|j| al.segs.get(j)).is_some_and(|s| matches!(s, Seg::Line { .. }));
                     if straight(i.checked_sub(1)) || straight(Some(i + 1)) {
-                        let text = if nl() { crate::lang::tr_format!("boog R = {} m zonder overgangsboog (nodig onder R = {} m)", "curve R = {} m without a transition curve (needed below R = {} m)", comma(r, 0), comma(req.v, 0)) } else { format!("curve R = {} m without transition curve (needed below R = {} m)", comma(r, 0), comma(req.v, 0)) };
+                        let text = crate::lang::tr_format!("boog R = {} m zonder overgangsboog (nodig onder R = {} m)", "curve R = {} m without a transition curve (needed below R = {} m)", comma(r, 0), comma(req.v, 0));
                         out.push(Finding { s0, s1, check: "overgangsboog", value: r, limit: req.v, source: g.cite(req), severity: "fout", text });
                     }
                 }
@@ -236,12 +236,12 @@ pub fn check_profile(pvis: &[Pvi], g: &Guideline, l: &Limits) -> Vec<Finding> {
         let (s0, s1) = (w[0].s, w[1].s);
         if let Some(max) = &l.helling_max {
             if gr.abs() > max.v + 1e-9 {
-                out.push(Finding { s0, s1, check: "helling_max", value: gr.abs(), limit: max.v, source: g.cite(max), severity: "fout", text: tx(format!("helling {} % > {} %", comma(gr.abs(), 2), comma(max.v, 1)), format!("grade {} % > {} %", comma(gr.abs(), 2), comma(max.v, 1))) });
+                out.push(Finding { s0, s1, check: "helling_max", value: gr.abs(), limit: max.v, source: g.cite(max), severity: "fout", text: crate::lang::tr_format!("helling {} % > {} %", "grade {} % > {} %", comma(gr.abs(), 2), comma(max.v, 1)) });
             }
         }
         if let Some(min) = &l.helling_min {
             if gr.abs() < min.v - 1e-9 {
-                out.push(Finding { s0, s1, check: "helling_min", value: gr.abs(), limit: min.v, source: g.cite(min), severity: "let op", text: tx(format!("helling {} % < {} % (afwatering)", comma(gr.abs(), 2), comma(min.v, 1)), format!("grade {} % < {} % (drainage)", comma(gr.abs(), 2), comma(min.v, 1))) });
+                out.push(Finding { s0, s1, check: "helling_min", value: gr.abs(), limit: min.v, source: g.cite(min), severity: "let op", text: crate::lang::tr_format!("helling {} % < {} % (afwatering)", "grade {} % < {} % (drainage)", comma(gr.abs(), 2), comma(min.v, 1)) });
             }
         }
     }
@@ -283,7 +283,7 @@ pub fn check_superelevation(e: f64, len_m: f64, g: &Guideline, l: &Limits) -> Ve
             limit: max.v,
             source: g.cite(max),
             severity: "fout",
-            text: tx(format!("verkanting {} % > {} %", comma(e, 1), comma(max.v, 1)), format!("superelevation {} % > {} %", comma(e, 1), comma(max.v, 1))),
+            text: crate::lang::tr_format!("verkanting {} % > {} %", "superelevation {} % > {} %", comma(e, 1), comma(max.v, 1)),
         }],
         _ => Vec::new(),
     }
@@ -346,7 +346,7 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
             .map(|g| format!("{} ({}): {}", g.id, g.naam, g.categorieen.iter().map(|c| format!("{} {}", c.id, c.snelheden.iter().map(|l| format!("{}", l.v)).collect::<Vec<_>>().join("/"))).collect::<Vec<_>>().join(", ")))
             .collect();
         let text = text.join(" | ");
-        return Ok(tx(format!("Ontwerpcriteria — kies RICHTLIJN= CATEGORIE= V=: {text}"), format!("Design criteria — choose RICHTLIJN= CATEGORIE= V=: {text}")));
+        return Ok(crate::lang::tr_format!("Ontwerpcriteria — kies RICHTLIJN= CATEGORIE= V=: {text}", "Design criteria — choose RICHTLIJN= CATEGORIE= V=: {text}"));
     };
     let (g, c, l) = choice.resolve(&all)?;
     *store().lock().unwrap() = Some(choice.clone());
@@ -354,9 +354,9 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
     let mut on_axis = String::new();
     if let Some(h) = axis_h {
         let ht = super::api::handle_text(h);
-        let e = crate::bridge::entities(&[h])?.into_iter().next().flatten().ok_or_else(|| tx(format!("geen element met handle {ht}"), format!("no entity with handle {ht}")))?;
+        let e = crate::bridge::entities(&[h])?.into_iter().next().flatten().ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
         if Alignment::from_entity(&e).is_none() {
-            return Err(tx(format!("{ht} is geen as"), format!("{ht} is not an alignment")));
+            return Err(crate::lang::tr_format!("{ht} is geen as", "{ht} is not an alignment"));
         }
         let mut pairs: Vec<(String, String)> = e
             .common()
@@ -377,7 +377,7 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
         let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         crate::bridge::register_object_data(h, record(&refs));
         let axis_name = super::data_value(&e, "as").unwrap_or_else(|| ht.clone());
-        on_axis = tx(format!(" Vastgelegd op {axis_name}."), format!(" Stored on {axis_name}."));
+        on_axis = crate::lang::tr_format!(" Vastgelegd op {axis_name}.", " Stored on {axis_name}.");
     }
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))
 }
@@ -443,7 +443,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
             }
         }
     }
-    let written = if out.is_empty() { 0 } else { out.write(&format!("Toets {name}"))? };
+    let written = if out.is_empty() { 0 } else { out.write(&crate::lang::tr_format!("Toets {name}", "Check {name}"))? };
     let errors = found.iter().filter(|f| f.severity == "fout").count();
     super::api::note("criteria", limits_json(&g, &c, &l));
     super::api::note("keuze", choice.text());
@@ -470,23 +470,12 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let profile = if pvis.is_some() { "" } else { crate::lang::tr(" (geen ontwerpprofiel: alleen het horizontale alignement)", " (no design profile: the horizontal alignment only)") };
     let (gid, v) = (g.id.to_uppercase(), l.v);
     if found.is_empty() {
-        return Ok(tx(format!("{name} voldoet aan {gid} {} {v} km/h{profile}.", c.naam), format!("{name} meets {gid} {} {v} km/h{profile}.", c.naam)));
+        return Ok(crate::lang::tr_format!("{name} voldoet aan {gid} {} {v} km/h{profile}.", "{name} meets {gid} {} {v} km/h{profile}.", c.naam));
     }
     let list: Vec<String> = found.iter().take(8).map(|fd| format!("{} {}", station(al.start + fd.s0), fd.text)).collect();
     let (cat, advice, more) = (&c.naam, found.len() - errors, if found.len() > 8 { " …" } else { "" });
     let list = list.join("; ");
-    Ok(tx(
-        format!("{name} tegen {gid} {cat} {v} km/h: {errors} overtreding(en), {advice} aandachtspunt(en){profile} — {list}{more} — {written} elementen."),
-        format!("{name} against {gid} {cat} {v} km/h: {errors} violation(s), {advice} point(s) of attention{profile} — {list}{more} — {written} entities."),
-    ))
-}
-
-fn nl() -> bool {
-    crate::lang::current() == crate::lang::Lang::Nl
-}
-
-fn tx(nl_text: String, en_text: String) -> String {
-    if nl() { nl_text } else { en_text }
+    Ok(crate::lang::tr_format!("{name} tegen {gid} {cat} {v} km/h: {errors} overtreding(en), {advice} aandachtspunt(en){profile} — {list}{more} — {written} elementen.", "{name} against {gid} {cat} {v} km/h: {errors} violation(s), {advice} point(s) of attention{profile} — {list}{more} — {written} entities."))
 }
 
 fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignment) -> EntityType {

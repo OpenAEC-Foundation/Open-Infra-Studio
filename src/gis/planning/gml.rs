@@ -103,11 +103,11 @@ fn coords(
             crate::lang::tr("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan", "GML refers to geometry outside the file; provide a self-contained GML file"),
         )?;
         if !seen.insert(id.into()) {
-            return Err("kringverwijzing in GML".into());
+            return Err(crate::lang::tr("kringverwijzing in GML", "circular reference in GML").into());
         }
         let out = coords(
             *ids.get(id)
-                .ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?,
+                .ok_or_else(|| crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}"))?,
             ids,
             seen,
             depth + 1,
@@ -164,7 +164,7 @@ fn curve<'a, 'i>(node: Node<'a, 'i>, walk: &mut Walk<'a, 'i, '_>) -> Result<Opti
             let id = href.strip_prefix('#').ok_or_else(|| {
                 CurveError::Invalid(crate::lang::tr("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan", "GML refers to geometry outside the file; provide a self-contained GML file").into())
             })?;
-            ids.get(id).copied().ok_or_else(|| CurveError::Invalid(format!("ontbrekende GML-geometrie {id}")))
+            ids.get(id).copied().ok_or_else(|| CurveError::Invalid(crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}")))
         },
         walk.metres,
     );
@@ -197,11 +197,11 @@ fn geometry<'a, 'i>(
             .strip_prefix('#')
             .ok_or(crate::lang::tr("externe GML-geometriereferentie wordt niet automatisch opgehaald", "an external GML geometry reference is not fetched automatically"))?;
         if !seen.insert(id.into()) {
-            return Err("kringverwijzing in GML".into());
+            return Err(crate::lang::tr("kringverwijzing in GML", "circular reference in GML").into());
         }
         let g = geometry(
             *ids.get(id)
-                .ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?,
+                .ok_or_else(|| crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}"))?,
             walk,
             seen,
             depth + 1,
@@ -227,7 +227,7 @@ fn geometry<'a, 'i>(
             .count()
             != 1
         {
-            return Err("IMRO-polygoon moet één buitenring bevatten".into());
+            return Err(crate::lang::tr("IMRO-polygoon moet één buitenring bevatten", "an IMRO polygon must have exactly one outer ring").into());
         }
         let mut drawable = true;
         for boundary in boundaries {
@@ -284,7 +284,7 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
             .map(|a| a.value().to_string())
         {
             if ids.insert(id.clone(), n).is_some() {
-                return Err(format!("dubbel GML-ID {id}"));
+                return Err(crate::lang::tr_format!("dubbel GML-ID {id}", "duplicate GML id {id}"));
             }
         }
     }
@@ -296,7 +296,7 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
         }
         let code = format!("EPSG:{code}");
         if crs.as_ref().is_some_and(|c| c != &code) {
-            return Err("GML bevat verschillende coördinatenstelsels".into());
+            return Err(crate::lang::tr("GML bevat verschillende coördinatenstelsels", "the GML contains different coordinate systems").into());
         }
         crs = Some(code);
     }

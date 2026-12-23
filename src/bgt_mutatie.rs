@@ -242,12 +242,21 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
+    fn bgt_word(self) -> &'static str {
         match self {
             Kind::Nieuw => "nieuw",
             Kind::Gewijzigd => "gewijzigd",
             Kind::Beeindigd => "beëindigd",
         }
+    }
+
+    fn label(self) -> &'static str {
+        let english = match self {
+            Kind::Nieuw => "new",
+            Kind::Gewijzigd => "changed",
+            Kind::Beeindigd => "ended",
+        };
+        tr(self.bgt_word(), english)
     }
 }
 
@@ -980,9 +989,10 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     } else {
         None
     };
+    let (object_data, nlcs_layer, existing_object) = (tr("objectgegevens", "object data"), tr("NLCS-laag", "NLCS layer"), tr("bestaand object", "existing object"));
     let class = match (given_class, beneath, classes.as_slice()) {
         (Some(c), _, _) => {
-            source.push("objectgegevens".to_string());
+            source.push(object_data.to_string());
             c
         }
         (None, Some((e, share)), _) => {
@@ -1006,11 +1016,11 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
         }
         let functie = attrs.get(&Attr::Functie).cloned();
         let value = if let Some(v) = data.get(a.key()).filter(|v| !v.is_empty()) {
-            Some((v.clone(), "objectgegevens"))
+            Some((v.clone(), object_data))
         } else {
             match cand.agreed(class, functie.as_deref(), a) {
-                Ok(Some(v)) => Some((v, "NLCS-laag")),
-                Ok(None) | Err(_) => beneath.and_then(|(e, _)| e.data.get(a.key()).filter(|v| !v.is_empty()).map(|v| (v.clone(), "bestaand object"))).or_else(|| match cand.agreed(class, functie.as_deref(), a) {
+                Ok(Some(v)) => Some((v, nlcs_layer)),
+                Ok(None) | Err(_) => beneath.and_then(|(e, _)| e.data.get(a.key()).filter(|v| !v.is_empty()).map(|v| (v.clone(), existing_object))).or_else(|| match cand.agreed(class, functie.as_deref(), a) {
                     Err(options) => {
                         if a.required(class) {
                             open.push(format!("{}: {}", a.key(), options.iter().map(|o| o.to_lowercase()).collect::<Vec<_>>().join(" | ")));
@@ -1025,7 +1035,7 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
             match canonical(class, a, &v) {
                 Some(c) => {
                     attrs.insert(a, c.to_string());
-                    if from != "NLCS-laag" && !source.iter().any(|s| s == from) && from != "bestaand object" {
+                    if from == object_data && !source.iter().any(|s| s == from) {
                         source.push(from.to_string());
                     }
                 }
@@ -1038,12 +1048,12 @@ fn new_feature(m: &mut Mutation, cand: &Candidates, existing: &[Existing], layer
     }
     let missing: Vec<&str> = Attr::ALL.iter().filter(|a| a.required(class) && !attrs.contains_key(a)).map(|a| a.key()).collect();
     if !missing.is_empty() {
-        let hint = if open.is_empty() { String::new() } else { format!(" (keuze: {})", open.join("; ")) };
-        issue(m, Severity::Fout, crate::lang::tr_format!("{}: {} onbekend{hint}. Geef het mee in de objectgegevens, of teken over het bestaande BGT-object.", "{}: {} unknown{hint}. Give it in the object data, or draw over the existing BGT object.", class.name(), missing.join(" en ")));
+        let hint = if open.is_empty() { String::new() } else { crate::lang::tr_format!(" (keuze: {})", " (choice: {})", open.join("; ")) };
+        issue(m, Severity::Fout, crate::lang::tr_format!("{}: {} onbekend{hint}. Geef het mee in de objectgegevens, of teken over het bestaande BGT-object.", "{}: {} unknown{hint}. Give it in the object data, or draw over the existing BGT object.", class.name(), missing.join(tr(" en ", " and "))));
         return None;
     }
     if source.is_empty() {
-        source.push("NLCS-laag".into());
+        source.push(nlcs_layer.into());
     }
     Some(Feature {
         kind: Kind::Nieuw,
@@ -1222,7 +1232,7 @@ fn member(f: &Feature, bronhouder: &str, now: &(String, String)) -> String {
     };
     let gml_id = format!("{}_{}", f.lokaal_id.replace(['-', ':'], ""), now.1.replace(['-', ':', 'T'], ""));
     let mut s = String::new();
-    let _ = writeln!(s, "  <cit:cityObjectMember>\n    <!-- {} {}{} -->", f.kind.label(), c.name(), if f.plan { " (plantopografie)" } else { "" });
+    let _ = writeln!(s, "  <cit:cityObjectMember>\n    <!-- {} {}{} -->", f.kind.bgt_word(), c.name(), if f.plan { " (plantopografie)" } else { "" });
     let _ = write!(s, "    <{element} gml:id=\"{}\">", esc(&gml_id));
     let creation = match f.kind {
         Kind::Nieuw => now.0.clone(),
@@ -1357,7 +1367,7 @@ pub fn export(bronhouder: &str, as_built: bool, only: Option<std::collections::H
     if m.features.is_empty() {
         return Ok(crate::lang::tr_format!("BGT-mutatie: niets om te leveren ({}). Rapport: {}", "BGT mutation: nothing to deliver ({}). Report: {}", summary(&m), md_path.display()));
     }
-    Ok(format!("BGT-mutatie: {}. GML: {} — rapport: {}", summary(&m), gml_path.display(), md_path.display()))
+    Ok(crate::lang::tr_format!("BGT-mutatie: {}. GML: {} — rapport: {}", "BGT mutation: {}. GML: {} — report: {}", summary(&m), gml_path.display(), md_path.display()))
 }
 
 pub fn summary(m: &Mutation) -> String {
@@ -1373,8 +1383,8 @@ pub fn summary(m: &Mutation) -> String {
 
 pub fn markdown(m: &Mutation, drawing: &str, gml_name: &str, now: &(String, String)) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "# BGT-mutatie — {drawing}\n");
-    let _ = writeln!(s, "{} · bronhouder {} · {}\n", now.1.replace('T', " "), if m.bronhouder.is_empty() { tr("onbekend", "unknown") } else { &m.bronhouder }, summary(m));
+    let _ = writeln!(s, "{}\n", tr_format!("# BGT-mutatie — {drawing}", "# BGT mutation — {drawing}"));
+    let _ = writeln!(s, "{} · {} {} · {}\n", now.1.replace('T', " "), tr("bronhouder", "source holder"), if m.bronhouder.is_empty() { tr("onbekend", "unknown") } else { &m.bronhouder }, summary(m));
     if m.features.is_empty() {
         let _ = writeln!(s, "{}\n", tr("Geen GML: er is niets om te leveren.", "No GML: there is nothing to deliver."));
     } else {

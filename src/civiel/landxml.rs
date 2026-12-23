@@ -70,7 +70,7 @@ fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<
 fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Option<XY>, String> {
     let Some(n) = n else { return Ok(None) };
     let v = point_values(n, unit, points, 0)?;
-    if !(2..=3).contains(&v.len()) { return Err(format!("LandXML: {} verwacht twee of drie coördinaten", local(&n))); }
+    if !(2..=3).contains(&v.len()) { return Err(crate::lang::tr_format!("LandXML: {} verwacht twee of drie coördinaten", "LandXML: {} needs two or three coordinates", local(&n))); }
     Ok(Some([v[1], v[0]]))
 }
 
@@ -128,7 +128,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         let parsed = (|| -> Result<(), String> {
         let v = point_values(p, unit, &points, 0)?;
         if !(2..=3).contains(&v.len()) {
-            return Err("LandXML: CgPoint verwacht twee of drie coördinaten".into());
+            return Err(crate::lang::tr("LandXML: CgPoint verwacht twee of drie coördinaten", "LandXML: CgPoint needs two or three coordinates").into());
         }
         let name = p.attribute("name").or(p.attribute("oID")).unwrap_or("").to_string();
         if p.attribute("pntRef").is_some() && name.is_empty() && p.text().is_none_or(|text| text.trim().is_empty()) { return Ok(()); }
@@ -151,7 +151,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if let Some(pnts) = child(def, "Pnts") {
             for p in children(pnts, "P") {
                 let v = point_values(p, unit, &points, 0)?;
-                if v.len() != 3 { return Err("LandXML: TIN-punt verwacht drie coördinaten".into()); }
+                if v.len() != 3 { return Err(crate::lang::tr("LandXML: TIN-punt verwacht drie coördinaten", "LandXML: a TIN point needs three coordinates").into()); }
                 if let Some(id) = p.attribute("id") {
                     ids.insert(id.to_string(), [v[1], v[0], v[2]]);
                 }
@@ -342,7 +342,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let (spec, _, id) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
         surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), id));
         let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
-        parts.push(format!("oppervlak {name}{} ({} driehoeken)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
+        parts.push(crate::lang::tr_format!("oppervlak {name}{} ({} driehoeken)", "surface {name}{} ({} triangles)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
@@ -380,11 +380,11 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 axis_handles.push(None);
             }
         }
-        parts.push(format!(
-            "as {} ({:.0} m{}{})",
+        parts.push(crate::lang::tr_format!(
+            "as {} ({:.0} m{}{})", "alignment {} ({:.0} m{}{})",
             a.name,
             al.length() / ctx.f,
-            if a.spirals > 0 { format!(", {} overgangsbogen", a.spirals) } else { String::new() },
+            if a.spirals > 0 { crate::lang::tr_format!(", {} overgangsbogen", ", {} transition curves", a.spirals) } else { String::new() },
             match axis_handles.last() {
                 Some(Some(h)) => trf!(", herzien: {}", ", revised: {}", super::api::handle_text(*h)),
                 _ => String::new(),

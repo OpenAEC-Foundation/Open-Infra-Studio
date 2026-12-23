@@ -54,6 +54,24 @@ pub struct Report {
     pub things_skipped: BTreeMap<String, usize>,
 }
 
+fn left_out(reason: &str) -> &str {
+    let english = match reason {
+        "lege mesh" => "empty mesh",
+        "lege tekst" => "empty text",
+        "kaartbeeld (raster)" => "map image (raster)",
+        "arcering" => "hatch",
+        "blokverwijzing" => "block reference",
+        "maatvoering" => "dimension",
+        "ander DWG-type" => "other DWG type",
+        "tekst" => "text",
+        "profiel- en dwarsprofielweergave" => "profile and cross section views",
+        "tekenblad en profielkader" => "sheet and profile frame",
+        "profieltype" => "cross section type",
+        _ => reason,
+    };
+    crate::lang::tr(reason, english)
+}
+
 impl Report {
     pub fn objects(&self) -> usize {
         self.classes.values().sum()
@@ -76,7 +94,7 @@ impl Report {
             self.path.display()
         );
         if !self.skipped.is_empty() {
-            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{} {v}", left_out(k))).collect();
             s.push_str(&format!("; {}: {}", tr("niet in IFC", "not in IFC"), sk.join(", ")));
         }
         let listed = |m: &BTreeMap<String, usize>| m.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", ");

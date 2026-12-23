@@ -22,19 +22,19 @@ pub struct CrsInfo {
     pub proj4: String,
 }
 
-const COMMON: &[(&str, &str)] = &[
-    ("EPSG:28992", "Nederland"),
-    ("EPSG:4326", "Wereld"),
-    ("EPSG:4258", "Europa"),
-    ("EPSG:3857", "Wereld (webkaarten)"),
-    ("EPSG:25831", "Europa (0°–6°O)"),
-    ("EPSG:25832", "Europa (6°–12°O)"),
-    ("EPSG:25833", "Europa (12°–18°O)"),
-    ("EPSG:31370", "België"),
-    ("EPSG:3812", "België"),
-    ("EPSG:27700", "Verenigd Koninkrijk"),
-    ("EPSG:2056", "Zwitserland"),
-    ("EPSG:2154", "Frankrijk"),
+const COMMON: &[(&str, &str, &str)] = &[
+    ("EPSG:28992", "Nederland", "Netherlands"),
+    ("EPSG:4326", "Wereld", "World"),
+    ("EPSG:4258", "Europa", "Europe"),
+    ("EPSG:3857", "Wereld (webkaarten)", "World (web maps)"),
+    ("EPSG:25831", "Europa (0°–6°O)", "Europe (0°–6°E)"),
+    ("EPSG:25832", "Europa (6°–12°O)", "Europe (6°–12°E)"),
+    ("EPSG:25833", "Europa (12°–18°O)", "Europe (12°–18°E)"),
+    ("EPSG:31370", "België", "Belgium"),
+    ("EPSG:3812", "België", "Belgium"),
+    ("EPSG:27700", "Verenigd Koninkrijk", "United Kingdom"),
+    ("EPSG:2056", "Zwitserland", "Switzerland"),
+    ("EPSG:2154", "Frankrijk", "France"),
 ];
 
 pub const SURVEY_GRADE: f64 = 0.05;
@@ -346,7 +346,7 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
 }
 
 pub fn builtin_list() -> Vec<CrsInfo> {
-    COMMON.iter().filter_map(|(code, _)| known(code)).collect()
+    COMMON.iter().filter_map(|(code, ..)| known(code)).collect()
 }
 
 pub fn utm_code_for(lon: f64, lat: f64) -> String {
@@ -446,7 +446,7 @@ pub fn known(code: &str) -> Option<CrsInfo> {
     if let Some((key, crs)) = find(&normalized) {
         let t = table();
         let horizontal = t.horizontal(crs);
-        let region = COMMON.iter().find(|(c, _)| *c == key).map_or_else(|| t.area_name(crs).to_string(), |(_, r)| r.to_string());
+        let region = COMMON.iter().find(|(c, ..)| *c == key).map_or_else(|| t.area_name(crs), |(_, nl, en)| tr(nl, en)).to_string();
         let proj4 = match horizontal.kind {
             Kind::Geocentric => "+proj=geocent".into(),
             _ => horizontal.proj.to_string(),

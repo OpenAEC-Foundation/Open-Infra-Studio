@@ -567,7 +567,7 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
-    progress(format!("Puntenwolk schrijven ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
+    progress(lang::tr_format!("Puntenwolk schrijven ({:.0} MB)…", "Writing the point cloud ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
     let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
     let credit = crate::lang::tr_format!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", c.edition.short());

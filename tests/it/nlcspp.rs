@@ -93,7 +93,7 @@ fn the_examples_written_as_v12_1() {
         let back = nlcspp::xml::read(&x).unwrap();
         assert_eq!(back.objects.len(), d.objects.iter().filter(|o| nlcspp::model::model().object(&o.kind).is_some()).count());
         std::fs::write(out.join(format!("{name}-v12.1.xml")), x).unwrap();
-        let findings = nlcspp::check::check(&d, Some(op));
+        let findings = nlcspp::check::check(&d, Some(op), nlcspp::check::Language::Dutch);
         let list_errors: Vec<String> = findings.iter().filter(|f| f.level == nlcspp::Level::Fout && f.message.contains("keuzelijst")).map(|f| format!("{}/{}", f.object, f.field)).collect();
         std::fs::write(out.join(format!("{name}-keuzelijstfouten.json")), serde_json::to_string(&list_errors).unwrap()).unwrap();
     }

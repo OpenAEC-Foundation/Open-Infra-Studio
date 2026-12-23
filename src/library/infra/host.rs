@@ -637,7 +637,7 @@ fn entities_at(
     }
     let built = geometry::build_at(item, p, metres_per_unit)?;
     let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
-    let status = nlcs::Status::from_code(&p.status).ok_or("status")?;
+    let status = nlcs::Status::from_code(&p.status).ok_or(crate::lang::tr("onbekende status", "unknown status"))?;
     let mut layers = vec![];
     let mut out = vec![];
     for (part_index, part) in built.parts.into_iter().enumerate() {
@@ -647,7 +647,7 @@ fn entities_at(
             "S" => Element::S,
             "A" => Element::A,
             "T" => Element::T,
-            _ => return Err("elementtype".into()),
+            _ => return Err(crate::lang::tr("onbekend elementtype", "unknown element type").into()),
         };
         if !nlcs::element_allowed(obj, element.code()) {
             return Err(crate::lang::tr("element niet toegestaan", "element not allowed").into());
@@ -817,14 +817,14 @@ fn check_parent(
     let parent = network
         .iter()
         .find(|p| p.instance == link.instance)
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let actual = doc
         .model_space_entities()
         .find(|e| {
             placement_key(e) == Some((parent.instance.as_str(), parent.item.as_str()))
                 && primary(e).is_some()
         })
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let mut built = geometry::build(super::find(&parent.item)?, parent)?;
     connection_check(doc, units)(actual, parent, &mut built);
     let available = if link.port.starts_with("edge-") {
@@ -975,7 +975,7 @@ pub fn update(
         check_parent(&doc, p, &solved, t.unit_factor)?;
     }
     let incomplete =
-        || "onderdelenaantal gewijzigd of object onvolledig; update afgebroken".to_string();
+        || crate::lang::tr("aantal onderdelen gewijzigd of object onvolledig; update afgebroken", "the number of parts changed or the object is incomplete; update stopped").to_string();
     let originals = members(&doc, |id, item| affected.get(id) == Some(&item));
 
     let mut replacements = vec![];
@@ -1004,7 +1004,7 @@ pub fn update(
         replacements.extend(es);
     }
     match request(PluginRequest::UpdateEntitiesTransaction {
-        label: "Open Infra: verbonden infra bijwerken".into(),
+        label: crate::lang::tr("Open Infra: verbonden infra bijwerken", "Open Infra: update connected infra").into(),
         entities: replacements,
     })? {
         PluginResponse::EntityTransactionResult(Ok(())) => {}

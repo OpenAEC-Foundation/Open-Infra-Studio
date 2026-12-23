@@ -16,14 +16,14 @@ pub enum Theme {
 impl Theme {
     pub fn label(self) -> &'static str {
         match self {
-            Theme::Building => "gebouwen",
-            Theme::Transport => "wegen",
-            Theme::Vegetation => "groen",
+            Theme::Building => crate::lang::tr("gebouwen", "buildings"),
+            Theme::Transport => crate::lang::tr("wegen", "roads"),
+            Theme::Vegetation => crate::lang::tr("groen", "vegetation"),
             Theme::Water => "water",
-            Theme::LandUse => "terrein",
-            Theme::Relief => "reliëf",
-            Theme::Bridge => "kunstwerken",
-            Theme::Other => "overig",
+            Theme::LandUse => crate::lang::tr("terrein", "land use"),
+            Theme::Relief => crate::lang::tr("reliëf", "relief"),
+            Theme::Bridge => crate::lang::tr("kunstwerken", "bridges"),
+            Theme::Other => crate::lang::tr("overig", "other"),
         }
     }
 }
@@ -98,7 +98,7 @@ fn xml_text(node: Node) -> String {
 
 fn dimension(node: Node, fallback: usize) -> Result<usize, String> {
     let dim = node.ancestors().find_map(|a| a.attribute("srsDimension").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(fallback);
-    if dim < 2 { return Err("CityGML: dimensie kleiner dan twee".into()); }
+    if dim < 2 { return Err(crate::lang::tr("CityGML: dimensie kleiner dan twee", "CityGML: dimension smaller than two").into()); }
     Ok(dim)
 }
 
@@ -117,7 +117,7 @@ fn coordinates(node: Node, fallback: usize) -> Result<Vec<[f64; 3]>, String> {
             .map(|v| coordinate_number(v, ".")).collect::<Result<Vec<_>, _>>()?;
         let dim = dimension(node, if local(&node) == "pos" { values.len() } else { fallback })?;
         if values.len() % dim != 0 || (local(&node) == "pos" && values.len() != dim) {
-            return Err("CityGML: onvolledige coördinaattuple".into());
+            return Err(crate::lang::tr("CityGML: onvolledige coördinaattuple", "CityGML: incomplete coordinate tuple").into());
         }
         return Ok(values.chunks_exact(dim).map(point).collect());
     }
@@ -130,7 +130,7 @@ fn coordinates(node: Node, fallback: usize) -> Result<Vec<[f64; 3]>, String> {
     for tuple in tuples {
         let values = tuple.split(cs).map(|v| coordinate_number(v, decimal)).collect::<Result<Vec<_>, _>>()?;
         let dim = *expected.get_or_insert(dimension(node, values.len())?);
-        if values.len() != dim { return Err("CityGML: onvolledige coordinates-tuple".into()); }
+        if values.len() != dim { return Err(crate::lang::tr("CityGML: onvolledige coordinates-tuple", "CityGML: incomplete coordinates tuple").into()); }
         out.push(point(&values));
     }
     Ok(out)
@@ -309,7 +309,7 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     let stack = depth.checked_mul(32 * 1024).and_then(|s| s.checked_add(2 * 1024 * 1024)).ok_or(crate::lang::tr("XML stackgrootte niet beschikbaar", "XML stack size not available"))?;
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, parse).map_err(|e| e.to_string())?;
-        handle.join().map_err(|_| "XML-parser gestopt".to_string())?
+        handle.join().map_err(|_| crate::lang::tr("de XML-parser is gestopt", "the XML parser stopped").to_string())?
     })
 }
 

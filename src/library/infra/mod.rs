@@ -80,7 +80,7 @@ impl Item {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
         {
-            return Err("instantie-ID: maximaal 128 letters, cijfers, - of _".into());
+            return Err(crate::lang::tr("instantie-ID: maximaal 128 letters, cijfers, - of _", "instance ID: at most 128 letters, digits, - or _").into());
         }
         if !p.path.is_empty() && !matches!(self.kind.as_str(), "line" | "area") {
             return Err(crate::lang::tr("PATH is alleen toegestaan voor lijnen en vlakken", "PATH is allowed for lines and areas only").into());
@@ -205,7 +205,7 @@ pub fn catalog() -> Result<&'static [Item], String> {
                 return Err(crate::lang::tr_format!("{}: onbekende soort, vorm of meetregel", "{}: unknown kind, shape or measurement rule", i.id));
             }
             if !ids.insert(i.id.clone()) {
-                return Err(format!("dubbel ID {}", i.id));
+                return Err(crate::lang::tr_format!("dubbel ID {}", "duplicate ID {}", i.id));
             }
             let obj = crate::nlcs::object(i.object_id)
                 .ok_or_else(|| crate::lang::tr_format!("{}: onbekend NLCS-object", "{}: unknown NLCS object", i.id))?;

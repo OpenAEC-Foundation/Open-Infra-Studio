@@ -97,7 +97,7 @@ fn worker(f: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static
             Ok(v) => {
                 let redrawn = host::redrawn_notice(&v);
                 api::note("infra", v);
-                bridge::info(&["Infra-opdracht voltooid".to_string()].into_iter().chain(redrawn).collect::<Vec<_>>().join(". "));
+                bridge::info(&[crate::lang::tr("Infra-opdracht voltooid", "Infra command done").to_string()].into_iter().chain(redrawn).collect::<Vec<_>>().join(". "));
             }
             Err(e) => bridge::error(&e),
         });
@@ -114,7 +114,7 @@ pub fn dispatch(host_api: &mut dyn HostApi, cmd: &str) {
             ) {
                 Ok(items) => {
                     api::note("items", serde_json::to_value(items).unwrap_or_default());
-                    bridge::reply(true, "Infra-catalogus");
+                    bridge::reply(true, crate::lang::tr("Infra-catalogus", "Infra catalogue"));
                     host_api.push_info(crate::lang::tr("[Open Infra] Infra-catalogus beschikbaar; GIS_INFRA_LIBRARY opent het venster.", "[Open Infra] Infra catalogue available; GIS_INFRA_LIBRARY opens the panel."));
                 }
                 Err(e) => {
@@ -289,11 +289,11 @@ impl InteractiveCommand for Insert {
             .map(|i| i.kind.as_str())
             .unwrap_or("point");
         if matches!(kind, "line" | "area") {
-            "Infra: volgende hoekpunt; Enter = plaatsen, Esc = annuleren".into()
+            crate::lang::tr("Infra: volgende hoekpunt; Enter = plaatsen, Esc = annuleren", "Infra: next vertex; Enter = place, Esc = cancel").into()
         } else if self.points.is_empty() {
-            "Infra: invoegpunt".into()
+            crate::lang::tr("Infra: invoegpunt", "Infra: insertion point").into()
         } else {
-            "Infra: richting; Enter = oost".into()
+            crate::lang::tr("Infra: richting; Enter = oost", "Infra: direction; Enter = east").into()
         }
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {

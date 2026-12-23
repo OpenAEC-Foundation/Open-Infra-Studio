@@ -142,7 +142,7 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     let mut z = Vec::new();
     for (i, token) in lines.flat_map(|l| l.split_whitespace()).enumerate() {
         if i >= count {
-            return Err(format!("ASC: meer dan {count} rasterwaarden"));
+            return Err(crate::lang::tr_format!("ASC: meer dan {count} rasterwaarden", "ASC: more than {count} grid values"));
         }
         let value = token.parse::<f64>().map_err(|_| crate::lang::tr_format!("ASC: ongeldige rasterwaarde {}: '{token}'", "ASC: invalid grid value {}: '{token}'", i + 1))?;
         if nodata.is_some_and(|n| n == value || (n.is_nan() && value.is_nan())) {
@@ -154,7 +154,7 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
         }
     }
     if z.len() != count {
-        return Err(format!("ASC: {} waarden, {count} verwacht", z.len()));
+        return Err(crate::lang::tr_format!("ASC: {} waarden, {count} verwacht", "ASC: {} values, {count} expected", z.len()));
     }
     Ok(Grid { x0, y1, cell, w, h, z })
 }
@@ -215,7 +215,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
 fn image_from_tiff(bytes: &[u8]) -> Result<RgbaImage, String> {
     match read_geotiff(bytes) {
         Ok(Raster::Image { img, .. }) => Ok(img),
-        _ => Err("TIFF onleesbaar".into()),
+        _ => Err(crate::lang::tr("TIFF onleesbaar", "TIFF cannot be read").into()),
     }
 }
 
@@ -284,7 +284,7 @@ fn to_site(placement: &super::crs::Placement, site: &Site, img: RgbaImage, bbox:
 
 fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &Path, f: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     let (lo, hi) = grid.range().ok_or(crate::lang::tr("het hoogtemodel heeft geen waarden", "the elevation model has no values"))?;
-    progress("Reliëf en hoogtelijnen…".into());
+    progress(crate::lang::tr("Reliëf en hoogtelijnen…", "Relief and contours…").into());
     let cell = grid.cell * super::crs::metres_per_unit(crs).unwrap_or(1.0);
     let shade = hillshade(grid, cell);
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
@@ -317,7 +317,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
             }
         }
     }
-    let label = format!("Hoogtemodel {name}");
+    let label = crate::lang::tr_format!("Hoogtemodel {name}", "Elevation model {name}");
     let refreshed = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);

@@ -854,64 +854,11 @@ struct HoeveelhedenPage {
     result: Option<Quantities>,
 }
 
-fn drawing_status(status: Status) -> &'static str {
-    match status {
-        Status::B => tr(status.label(), "B — existing"),
-        Status::N => tr(status.label(), "N — new"),
-        Status::T => tr(status.label(), "T — temporary"),
-        Status::V => tr(status.label(), "V — to be removed"),
-    }
-}
-
 fn elevation_model(model: Model) -> &'static str {
     match model {
         Model::Ground => tr("DTM — maaiveld", "DTM — ground surface"),
         Model::Surface => tr("DSM — oppervlak (gebouwen, bomen)", "DSM — surface (buildings, trees)"),
     }
-}
-
-fn point_colouring(colouring: Colouring) -> &'static str {
-    match colouring {
-        Colouring::Classification => tr(colouring.label(), "Class"),
-        Colouring::Height => tr(colouring.label(), "Elevation"),
-        Colouring::Rgb => tr(colouring.label(), "RGB (aerial imagery)"),
-    }
-}
-
-fn survey_format(format: Format) -> &'static str {
-    match format {
-        Format::Auto => tr(format.label(), "Automatic"),
-        Format::Pnezd => tr(format.label(), "PNEZD (point, northing, easting, Z, code)"),
-        Format::Penzd => tr(format.label(), "PENZD (point, X, Y, Z, code)"),
-        Format::Nezd => tr(format.label(), "NEZD (northing, easting, Z, code)"),
-        Format::Enzd => tr(format.label(), "ENZD (X, Y, Z, code)"),
-    }
-}
-
-fn severity_label(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Fout => tr(severity.label(), "error"),
-        Severity::Waarschuwing => tr(severity.label(), "warning"),
-        Severity::Info => severity.label(),
-    }
-}
-
-fn rule_title(rule: Rule) -> &'static str {
-    let english = match rule {
-        Rule::LayerName => "Layer name does not follow NLCS",
-        Rule::LayerObject => "Object is absent from the main group",
-        Rule::LayerElement => "Element type is disallowed for the object",
-        Rule::LayerColor => "Layer colour differs from NLCS",
-        Rule::LayerLineweight => "Layer lineweight differs from NLCS",
-        Rule::LayerLinetype => "Layer linetype differs from NLCS",
-        Rule::EntityColor => "Entity colour is not ByLayer",
-        Rule::EntityLineweight => "Entity lineweight is not ByLayer",
-        Rule::EntityLinetype => "Entity linetype is not ByLayer",
-        Rule::LayerZero => "Entities on layer 0",
-        Rule::TextHeight => "Text height does not match an NLCS text class",
-        Rule::EmptyLayer => "Empty NLCS layer",
-    };
-    tr(rule.title(), english)
 }
 
 fn severity_colour(s: Severity) -> Color32 {
@@ -2838,9 +2785,9 @@ impl App {
         group(ui, tr("Tekenstandaard NLCS 5.02", "Drawing standard NLCS 5.02"), |ui| {
             egui::Grid::new("nlcs_std").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("nlcs_status").selected_text(drawing_status(self.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("nlcs_status").selected_text(self.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in Status::ALL {
-                        ui.selectable_value(&mut self.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut self.nlcs.status, st, st.label());
                     }
                 });
                 ui.label(tr("Schaal", "Scale"));
@@ -3084,9 +3031,9 @@ impl App {
                     }
                 });
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("ahn_status").selected_text(drawing_status(o.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("ahn_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
                     }
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Hoogtes als tekst", "Elevation labels"));
@@ -3159,9 +3106,9 @@ impl App {
                         }
                     });
                     ui.label(tr("kleur", "colour"));
-                    egui::ComboBox::from_id_salt("ahn_col").selected_text(point_colouring(o.cloud.colouring)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("ahn_col").selected_text(o.cloud.colouring.label()).show_ui(ui, |ui| {
                         for c in Colouring::ALL {
-                            ui.selectable_value(&mut o.cloud.colouring, c, point_colouring(c));
+                            ui.selectable_value(&mut o.cloud.colouring, c, c.label());
                         }
                     });
                 });
@@ -3425,7 +3372,7 @@ impl App {
                 });
                 ui.add_space(24.0);
                 for s in [Severity::Fout, Severity::Waarschuwing, Severity::Info] {
-                    badge(ui, &format!("{} {}", rep.count(s), severity_label(s)), severity_colour(s));
+                    badge(ui, &format!("{} {}", rep.count(s), s.label()), severity_colour(s));
                 }
             });
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
@@ -3442,8 +3389,8 @@ impl App {
             for (rule, list) in rep.by_rule() {
                 let open = self.controle.open == Some(rule);
                 ui.horizontal(|ui| {
-                    badge(ui, severity_label(rule.severity()), severity_colour(rule.severity()));
-                    let title = format!("{}  {}  ({}×)", rule.code(), rule_title(rule), list.len());
+                    badge(ui, rule.severity().label(), severity_colour(rule.severity()));
+                    let title = format!("{}  {}  ({}×)", rule.code(), rule.title(), list.len());
                     if ui.selectable_label(open, RichText::new(title).strong()).clicked() {
                         self.controle.open = if open { None } else { Some(rule) };
                     }
@@ -3650,9 +3597,9 @@ impl App {
                     }
                 });
                 ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("civ_status").selected_text(drawing_status(o.nlcs.status)).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
                     for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, drawing_status(st));
+                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
                     }
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Teksten", "Labels"));
@@ -3663,9 +3610,9 @@ impl App {
             group(&mut cols[0], tr("Punten", "Points"), |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr("Bestandsformaat", "File format"));
-                    egui::ComboBox::from_id_salt("civ_format").selected_text(survey_format(o.format)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("civ_format").selected_text(o.format.label()).show_ui(ui, |ui| {
                         for f in Format::ALL {
-                            ui.selectable_value(&mut o.format, f, survey_format(f));
+                            ui.selectable_value(&mut o.format, f, f.label());
                         }
                     });
                 });
@@ -3831,7 +3778,7 @@ impl App {
                             if !(url.contains("{z}") && url.contains("{x}") && url.contains("{y}")) {
                                 return Err(tr("tegel-URL moet {z}, {x} en {y} bevatten", "tile URL must contain {z}, {x} and {y}").into());
                             }
-                            crate::gis::http::Caller::ANONYMOUS.get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| "Tegelserver".to_string()).map_err(String::from)
+                            crate::gis::http::Caller::ANONYMOUS.get_image(&url.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")).map(|_| tr("Tegelserver", "Tile server").to_string()).map_err(String::from)
                         }
                     }));
                 }

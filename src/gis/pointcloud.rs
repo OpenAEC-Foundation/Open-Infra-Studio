@@ -57,9 +57,9 @@ impl Colouring {
     pub const ALL: [Colouring; 3] = [Colouring::Classification, Colouring::Height, Colouring::Rgb];
     pub fn label(self) -> &'static str {
         match self {
-            Colouring::Classification => "Klasse",
-            Colouring::Height => "Hoogte",
-            Colouring::Rgb => "RGB (luchtfoto)",
+            Colouring::Classification => crate::lang::tr("Klasse", "Class"),
+            Colouring::Height => crate::lang::tr("Hoogte", "Height"),
+            Colouring::Rgb => crate::lang::tr("RGB (luchtfoto)", "RGB (aerial photo)"),
         }
     }
 }
@@ -162,7 +162,7 @@ impl Seek for RangeReader {
             SeekFrom::Current(d) => self.pos as i64 + d,
         };
         if next < 0 {
-            return Err(std::io::Error::other("seek voor het begin"));
+            return Err(std::io::Error::other(crate::lang::tr("sprong voor het begin van het bestand", "seek before the start of the file")));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -208,7 +208,7 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
         let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
@@ -246,7 +246,7 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
     let n = tiles.len();
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
-        progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
+        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", edition.short(), k + 1, n));
         stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;

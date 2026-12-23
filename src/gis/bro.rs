@@ -29,6 +29,13 @@ impl Kind {
             Kind::Bhr => "boring",
         }
     }
+
+    pub fn told(self) -> &'static str {
+        match self {
+            Kind::Cpt => tr("sonderingen", "CPTs"),
+            Kind::Bhr => tr("boringen", "boreholes"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -101,7 +108,7 @@ fn pos(n: Node) -> Option<(XY, String)> {
 
 fn rejection(doc: &Document) -> Option<String> {
     let root = doc.root_element();
-    (text_of(root, "responseType").as_deref() == Some("rejection")).then(|| text_of(root, "rejectionReason").unwrap_or_else(|| "verzoek geweigerd".into()))
+    (text_of(root, "responseType").as_deref() == Some("rejection")).then(|| text_of(root, "rejectionReason").unwrap_or_else(|| crate::lang::tr("verzoek geweigerd", "request refused").into()))
 }
 
 fn point_of(n: Node, cpt: bool) -> Point {
@@ -134,7 +141,7 @@ pub struct SearchResult {
 }
 
 pub fn parse_characteristics(xml: &str) -> Result<SearchResult, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbaar antwoord ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbaar antwoord ({e})", "BRO: unreadable answer ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
@@ -177,7 +184,7 @@ fn search_box(kind: Kind, b: [f64; 4], depth: u32) -> Result<SearchResult, Strin
             }
             Ok(all)
         }
-        r => r.map_err(|e| format!("BRO {}: {e}", kind.label())),
+        r => r.map_err(|e| format!("BRO, {}: {e}", kind.told())),
     }
 }
 
@@ -229,7 +236,7 @@ pub struct Cpt {
 }
 
 pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbare sondering ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbare sondering ({e})", "BRO: unreadable CPT ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
@@ -312,6 +319,20 @@ impl Grond {
             Grond::Antropogeen => "antropogeen",
             Grond::Onbekend => "onbekend",
         }
+    }
+
+    pub fn told(self) -> &'static str {
+        let english = match self {
+            Grond::Grind => "gravel",
+            Grond::Zand => "sand",
+            Grond::SiltigZand => "silty/clayey sand",
+            Grond::Silt => "silt/loam",
+            Grond::Klei => "clay",
+            Grond::Veen => "peat",
+            Grond::Antropogeen => "made ground",
+            Grond::Onbekend => "unknown",
+        };
+        tr(self.label(), english)
     }
 
     pub fn rgb(self) -> (u8, u8, u8) {
@@ -531,7 +552,7 @@ fn layer_of(l: Node) -> Option<Interval> {
 }
 
 pub fn parse_bhr(xml: &str) -> Result<Bhr, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbare boring ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbare boring ({e})", "BRO: unreadable borehole ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }

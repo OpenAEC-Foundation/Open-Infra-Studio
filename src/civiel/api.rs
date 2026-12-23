@@ -50,31 +50,10 @@ fn point(t: &str) -> Result<Vec<f64>, String> {
     parts.iter().map(|p| p.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("geen punt x,y: '{t}'", "not a point x,y: '{t}'"))).collect()
 }
 
-pub const SETTINGS: &[(&str, &str)] = &[
-    ("SCHAAL", "tekenschaal, 500 voor 1:500"),
-    ("STATUS", "tekenstatus B, N, T of V"),
-    ("FORMAAT", "puntbestand: AUTO, PNEZD, PENZD, NEZD, ENZD"),
-    ("LABELS", "puntlabels ja/nee"),
-    ("MAXRIBBE", "TIN: langste driehoekszijde (m)"),
-    ("AFSTAND", "TIN uit AHN: puntafstand (m)"),
-    ("INTERVAL", "hoogtelijnen: interval (m)"),
-    ("HOOFD", "hoogtelijnen: elke n-de is een hoofdlijn"),
-    ("STREEP", "as: streepjes om de (m)"),
-    ("STATIONERING", "as: stationering om de (m)"),
-    ("STAP", "profielen: monsterafstand (m)"),
-    ("OVERHOGING", "lengteprofiel: overhoging"),
-    ("BOOG", "ontwerpprofiel: lengte verticale bogen (m)"),
-    ("OM", "dwarsprofielen: om de (m)"),
-    ("LINKS", "dwarsprofielen: breedte links (m)"),
-    ("RECHTS", "dwarsprofielen: breedte rechts (m)"),
-    ("DOVERHOGING", "dwarsprofielen: overhoging"),
-    ("PERRIJ", "dwarsprofielen per rij"),
-    ("VERSCHUIVING", "as verschuiven: afstanden, links < 0, bijv. -3.5;3.5"),
-    ("BANDEN", "hoogteanalyse: aantal banden"),
-    ("CEL", "grondverzet: rastercel (m)"),
-    ("PEIL", "grondverzet: peil (m)"),
-    ("SJABLOON", "corridor: weg, fietspad, snelweg of dijk"),
-    ("FREQUENTIE", "corridor: dwarsprofiel om de (m)"),
+const SETTINGS: &[&str] = &[
+    "SCHAAL", "STATUS", "FORMAAT", "LABELS", "MAXRIBBE", "AFSTAND", "INTERVAL", "HOOFD",
+    "STREEP", "STATIONERING", "STAP", "OVERHOGING", "BOOG", "OM", "LINKS", "RECHTS",
+    "DOVERHOGING", "PERRIJ", "VERSCHUIVING", "BANDEN", "CEL", "PEIL", "SJABLOON", "FREQUENTIE",
 ];
 
 impl Args {
@@ -172,7 +151,7 @@ impl Args {
                 "ID" => {}
                 k if own.contains(&k) => {}
                 "SCHAAL" => o.nlcs.scale = f()?.max(1.0),
-                "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or("STATUS: B, N, T of V")?,
+                "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or(crate::lang::tr("STATUS: B, N, T of V", "STATUS: B, N, T or V"))?,
                 "FORMAAT" => {
                     o.format = match v.to_ascii_uppercase().as_str() {
                         "AUTO" => Format::Auto,
@@ -180,7 +159,7 @@ impl Args {
                         "PENZD" | "PENZ" | "PXYZD" => Format::Penzd,
                         "NEZD" | "NEZ" => Format::Nezd,
                         "ENZD" | "ENZ" | "XYZ" => Format::Enzd,
-                        _ => return Err("FORMAAT: AUTO, PNEZD, PENZD, NEZD of ENZD".into()),
+                        _ => return Err(crate::lang::tr("FORMAAT: AUTO, PNEZD, PENZD, NEZD of ENZD", "FORMAAT: AUTO, PNEZD, PENZD, NEZD or ENZD").into()),
                     }
                 }
                 "LABELS" => o.point_labels = !matches!(v.to_ascii_lowercase().as_str(), "nee" | "no" | "0" | "false" | "uit"),
@@ -206,7 +185,7 @@ impl Args {
                 "FREQUENTIE" => o.corridor_every = f()?.max(0.5),
                 k => {
                     let mut known: Vec<&str> = own.to_vec();
-                    known.extend(SETTINGS.iter().map(|(k, _)| *k));
+                    known.extend(SETTINGS);
                     known.push("ID");
                     return Err(crate::lang::tr_format!("onbekend argument {k}=; bekend: {}", "unknown argument {k}=; known: {}", known.join(", ")));
                 }

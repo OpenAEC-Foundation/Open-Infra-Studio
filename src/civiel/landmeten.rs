@@ -58,10 +58,10 @@ impl Format {
 
     pub fn label(self) -> &'static str {
         match self {
-            Format::Auto => "Automatisch",
-            Format::Pnezd => "PNEZD (punt, noord, oost, Z, code)",
-            Format::Penzd => "PENZD (punt, X, Y, Z, code)",
-            Format::Nezd => "NEZD (noord, oost, Z, code)",
+            Format::Auto => crate::lang::tr("Automatisch", "Automatic"),
+            Format::Pnezd => crate::lang::tr("PNEZD (punt, noord, oost, Z, code)", "PNEZD (point, northing, easting, Z, code)"),
+            Format::Penzd => crate::lang::tr("PENZD (punt, X, Y, Z, code)", "PENZD (point, X, Y, Z, code)"),
+            Format::Nezd => crate::lang::tr("NEZD (noord, oost, Z, code)", "NEZD (northing, easting, Z, code)"),
             Format::Enzd => "ENZD (X, Y, Z, code)",
         }
     }

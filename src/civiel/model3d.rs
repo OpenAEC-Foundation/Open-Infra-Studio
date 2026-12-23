@@ -299,7 +299,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
         return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
     }
     let photo = photo.wait()?;
-    progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
+    progress(crate::lang::tr_format!("3D BAG: {} panden omzetten…", "3D BAG: converting {} buildings…", buildings.len()));
     let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
     let roofs = spec(ctx, "OG", "BEBOUWING")?;
@@ -408,7 +408,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
             out.put(&walls, win.finish(&walls.name, rgb((44, 54, 68)), Some(&d)));
         }
     }
-    progress("3D BAG tekenen…".into());
+    progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
     let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
     super::api::note("panden", buildings.len());
@@ -420,8 +420,8 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
         "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
         lod.code(),
         buildings.len(),
-        if cut { format!(" (maximum {max} bereikt; verhoog MAX=)") } else { String::new() },
-        if panes > 0 { format!(" en {panes} ramen") } else { String::new() },
+        if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
+        if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name
     ))
@@ -629,7 +629,7 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
             })
             .collect();
         if !meshes.is_empty() {
-            moved = crate::bridge::update_entities("Waterpeil", meshes)?;
+            moved = crate::bridge::update_entities(crate::lang::tr("Waterpeil", "Water level"), meshes)?;
         }
     }
     if moved == 0 {
@@ -642,7 +642,7 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
         let d = record(&[("bron", "waterpeil".into()), ("peil_m_nap", format!("{level:.2}"))]);
         let mut out = Out::default();
         out.put(&layer, mb.finish(&layer.name, Some(Color::Rgb { r: 38, g: 112, b: 168 }), Some(&d)));
-        let handles = out.write_handles("Waterpeil")?;
+        let handles = out.write_handles(crate::lang::tr("Waterpeil", "Water level"))?;
         crate::bridge::index_add("waterpeil", "vlak", &handles, true);
     }
     let share = share_below(&ctx, b, level, progress)?;
@@ -987,7 +987,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
             }
         }
     }
-    progress("BGT in 3D tekenen…".into());
+    progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
     let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
@@ -996,7 +996,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
     super::api::note("driehoeken", faces);
     Ok(crate::lang::tr_format!(
         "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.",
-        if skipped > 0 { format!(", {skipped} overgeslagen") } else { String::new() }
+        if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
     ))
 }
 
@@ -1338,10 +1338,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     if done == 0 {
         return Err(crate::lang::tr_format!(
             "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
-            if skipped > 0 { format!(" ({skipped} zonder bruikbare geometrie)") } else { String::new() }
+            if skipped > 0 { crate::lang::tr_format!(" ({skipped} zonder bruikbare geometrie)", " ({skipped} without usable geometry)") } else { String::new() }
         ));
     }
-    progress("CityGML tekenen…".into());
+    progress(crate::lang::tr("CityGML tekenen…", "Drawing the CityGML…").into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1389,7 +1389,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
-        if skipped > 0 { format!("; {skipped} overgeslagen") } else { String::new() },
+        if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
     ))
 }
@@ -1413,9 +1413,9 @@ pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
             changed.push(e);
         }
     }
-    let n = crate::bridge::update_entities("Maaiveld doorzichtig", changed)?;
+    let n = crate::bridge::update_entities(crate::lang::tr("Maaiveld doorzichtig", "Ground transparency"), changed)?;
     super::api::note("elementen", n);
-    Ok(if pct <= 0.0 { crate::lang::tr_format!("Maaiveld weer dicht: {n} vlakken.", "Ground opaque again: {n} surfaces.") } else { crate::lang::tr_format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", "Ground {pct:.0} % transparent: {n} surfaces{}; cables, pipes and CPTs stay opaque.", if all { " (ook gebouwen)" } else { "" }) })
+    Ok(if pct <= 0.0 { crate::lang::tr_format!("Maaiveld weer dicht: {n} vlakken.", "Ground opaque again: {n} surfaces.") } else { crate::lang::tr_format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", "Ground {pct:.0} % transparent: {n} surfaces{}; cables, pipes and CPTs stay opaque.", if all { crate::lang::tr(" (ook gebouwen)", " (also buildings)") } else { "" }) })
 }
 
 pub fn klic_depth(thema: &str) -> f64 {
@@ -1557,7 +1557,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     if per_theme.is_empty() {
         return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
     }
-    progress("KLIC in 3D tekenen…".into());
+    progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
     let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);

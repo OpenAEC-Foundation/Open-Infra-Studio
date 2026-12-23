@@ -66,8 +66,8 @@ pub fn attach(
         return Err(crate::lang::tr("aansluitrichtingen botsen: gebruik een ingaande en uitgaande poort", "connection directions clash: use an incoming and an outgoing port").into());
     }
     if a.system.is_empty() || a.system != b.system {
-        return Err(format!(
-            "aansluitsysteem verschilt: {} / {}",
+        return Err(crate::lang::tr_format!(
+            "aansluitsysteem verschilt: {} / {}", "connection systems differ: {} / {}",
             a.system, b.system
         ));
     }
@@ -157,7 +157,7 @@ fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
             ready.push(p);
         }
         if next.len() == before {
-            return Err("kringverbinding of ontbrekend bovenliggend object".into());
+            return Err(crate::lang::tr("kringverbinding of ontbrekend bovenliggend object", "circular connection or missing parent object").into());
         }
         pending = next;
     }
@@ -167,7 +167,7 @@ fn solve(mut pending: Vec<Placement>) -> Result<Vec<Placement>, String> {
             if !occupied.insert((l.instance.clone(), l.port.clone()))
                 || !occupied.insert((p.instance.clone(), l.own_port.clone()))
             {
-                return Err("aansluitpunt is al bezet".into());
+                return Err(crate::lang::tr("aansluitpunt is al bezet", "the connection point is already taken").into());
             }
         }
     }

@@ -15,8 +15,8 @@ pub enum Severity {
 impl Severity {
     pub fn label(self) -> &'static str {
         match self {
-            Severity::Fout => "fout",
-            Severity::Waarschuwing => "waarschuwing",
+            Severity::Fout => tr("fout", "error"),
+            Severity::Waarschuwing => tr("waarschuwing", "warning"),
             Severity::Info => "info",
         }
     }
@@ -57,17 +57,17 @@ impl Rule {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Rule::LayerName => crate::lang::tr("Laagnaam niet volgens NLCS", "Layer name not according to NLCS"),
+            Rule::LayerName => crate::lang::tr("Laagnaam niet volgens NLCS", "Layer name does not follow NLCS"),
             Rule::LayerObject => crate::lang::tr("Object bestaat niet in de hoofdgroep", "Object does not exist in the main group"),
-            Rule::LayerElement => crate::lang::tr("Elementtype niet toegestaan voor het object", "Element type not allowed for the object"),
+            Rule::LayerElement => crate::lang::tr("Elementtype niet toegestaan voor het object", "Element type is not allowed for the object"),
             Rule::LayerColor => crate::lang::tr("Laagkleur wijkt af van NLCS", "Layer colour differs from NLCS"),
-            Rule::LayerLineweight => crate::lang::tr("Laaglijndikte wijkt af van NLCS", "Layer line weight differs from NLCS"),
-            Rule::LayerLinetype => crate::lang::tr("Laaglijntype wijkt af van NLCS", "Layer line type differs from NLCS"),
-            Rule::EntityColor => crate::lang::tr("Kleur van elementen niet DuLaag (ByLayer)", "Colour of elements not ByLayer"),
-            Rule::EntityLineweight => crate::lang::tr("Lijndikte van elementen niet DuLaag (ByLayer)", "Line weight of elements not ByLayer"),
-            Rule::EntityLinetype => crate::lang::tr("Lijntype van elementen niet DuLaag (ByLayer)", "Line type of elements not ByLayer"),
-            Rule::LayerZero => crate::lang::tr("Elementen op laag 0", "Elements on layer 0"),
-            Rule::TextHeight => crate::lang::tr("Teksthoogte geen NLCS-tekstklasse", "Text height is no NLCS text class"),
+            Rule::LayerLineweight => crate::lang::tr("Laaglijndikte wijkt af van NLCS", "Layer lineweight differs from NLCS"),
+            Rule::LayerLinetype => crate::lang::tr("Laaglijntype wijkt af van NLCS", "Layer linetype differs from NLCS"),
+            Rule::EntityColor => crate::lang::tr("Kleur van elementen niet DuLaag (ByLayer)", "Entity colour is not ByLayer"),
+            Rule::EntityLineweight => crate::lang::tr("Lijndikte van elementen niet DuLaag (ByLayer)", "Entity lineweight is not ByLayer"),
+            Rule::EntityLinetype => crate::lang::tr("Lijntype van elementen niet DuLaag (ByLayer)", "Entity linetype is not ByLayer"),
+            Rule::LayerZero => crate::lang::tr("Elementen op laag 0", "Entities on layer 0"),
+            Rule::TextHeight => crate::lang::tr("Teksthoogte geen NLCS-tekstklasse", "Text height does not match an NLCS text class"),
             Rule::EmptyLayer => crate::lang::tr("Lege NLCS-laag", "Empty NLCS layer"),
         }
     }
@@ -226,7 +226,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         let parsed = match nlcs::parse_layer(&name) {
             Ok(p) => p,
             Err(why) => {
-                report.findings.push(Finding { rule: Rule::LayerName, layer: name, message: format!("{why} — {} element(en)", elements.len()), handles: handles(), repair: None });
+                report.findings.push(Finding { rule: Rule::LayerName, layer: name, message: crate::lang::tr_format!("{why} — {} element(en)", "{why} — {} element(s)", elements.len()), handles: handles(), repair: None });
                 continue;
             }
         };
@@ -259,7 +259,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerColor,
                 layer: name.clone(),
-                message: format!("kleur {} — NLCS {}", describe_color(&layer.color), spec.color),
+                message: crate::lang::tr_format!("kleur {} — NLCS {}", "colour {} — NLCS {}", describe_color(&layer.color), spec.color),
                 handles: Vec::new(),
                 repair: None,
             });
@@ -270,7 +270,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 report.findings.push(Finding {
                     rule: Rule::LayerLineweight,
                     layer: name.clone(),
-                    message: format!("lijndikte {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
+                    message: crate::lang::tr_format!("lijndikte {} — NLCS {:.2} mm", "lineweight {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
                     handles: Vec::new(),
                     repair: None,
                 });
@@ -281,7 +281,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerLinetype,
                 layer: name.clone(),
-                message: format!("lijntype {} — NLCS {}", layer.line_type, spec.linetype),
+                message: crate::lang::tr_format!("lijntype {} — NLCS {}", "linetype {} — NLCS {}", layer.line_type, spec.linetype),
                 handles: Vec::new(),
                 repair: None,
             });
@@ -366,18 +366,18 @@ fn describe_color(c: &Color) -> String {
     match c {
         Color::Index(i) => i.to_string(),
         Color::Rgb { r, g, b } => format!("RGB {r},{g},{b}"),
-        Color::ByLayer => "DuLaag".into(),
-        Color::ByBlock => "DuBlok".into(),
-        Color::None => "geen".into(),
+        Color::ByLayer => tr("DuLaag", "ByLayer").into(),
+        Color::ByBlock => tr("DuBlok", "ByBlock").into(),
+        Color::None => tr("geen", "none").into(),
     }
 }
 
 fn describe_lineweight(l: &LineWeight) -> String {
     match l {
         LineWeight::Value(v) => format!("{:.2} mm", *v as f64 / 100.0),
-        LineWeight::ByLayer => "DuLaag".into(),
-        LineWeight::ByBlock => "DuBlok".into(),
-        LineWeight::Default => "standaard".into(),
+        LineWeight::ByLayer => tr("DuLaag", "ByLayer").into(),
+        LineWeight::ByBlock => tr("DuBlok", "ByBlock").into(),
+        LineWeight::Default => tr("standaard", "default").into(),
     }
 }
 

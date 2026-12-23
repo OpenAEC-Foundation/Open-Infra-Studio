@@ -276,6 +276,13 @@ pub fn objects(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str)
     Ok(out)
 }
 
+pub fn language() -> check::Language {
+    match crate::lang::current() {
+        crate::lang::Lang::Nl => check::Language::Dutch,
+        crate::lang::Lang::En => check::Language::English,
+    }
+}
+
 pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str, project: &Project) -> Result<(String, Vec<Finding>, usize), String> {
     let found = objects(doc, site, unit_factor, operator)?;
     let mut d = Delivery { root: "NLCSnetbeheer".into(), version: Some("12.1".into()), operator: Some(operator.to_string()), ..Default::default() };
@@ -300,7 +307,7 @@ pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str
     d.project = Some(p);
     let mut findings = Vec::new();
     for (o, lay) in &found {
-        if let Some(w) = check::check_layer(o, lay, Some(operator)) {
+        if let Some(w) = check::check_layer(o, lay, Some(operator), language()) {
             findings.push(w);
         }
     }
@@ -308,7 +315,7 @@ pub fn delivery(doc: &CadDocument, site: &Site, unit_factor: f64, operator: &str
     let n = objects.len();
     d.objects = objects;
     findings.extend(refs);
-    findings.extend(check::check(&d, Some(operator)));
+    findings.extend(check::check(&d, Some(operator), language()));
     findings.sort_by(|a, b| a.level.cmp(&b.level).then(a.object.cmp(&b.object)));
     Ok((xml::write(&d, operator, "EPSG:28992"), findings, n))
 }

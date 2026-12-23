@@ -74,7 +74,7 @@ fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> R
     let sem: Vec<Part> = g["semantics"]["surfaces"].as_array().into_iter().flatten().map(|s| part_of(s["type"].as_str().unwrap_or(""))).collect();
     let invalid = || crate::lang::tr_format!("CityJSON: object {id}: ongeldige geometrie of vertexindex", "CityJSON: object {id}: invalid geometry or vertex index");
     fn array(v: &Value) -> Result<&Vec<Value>, String> {
-        v.as_array().ok_or_else(|| "CityJSON: geometrie-array verwacht".into())
+        v.as_array().ok_or_else(|| crate::lang::tr("CityJSON: geometrie-array verwacht", "CityJSON: geometry array expected").into())
     }
     let ring = |r: &Value| -> Result<Vec<[f64; 3]>, String> {
         let points = array(r)?.iter().map(|i| {
@@ -155,7 +155,7 @@ fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dy
     for (n, (id, raw)) in doc.objects.iter().enumerate() {
         if n % 5000 == 0 && n > 0 { progress(crate::lang::tr_format!("CityJSON: {n} van {} objecten…", "CityJSON: {n} of {} objects…", doc.objects.len())); }
         let parsed = (|| -> Result<Option<CityObject>, String> {
-            let o: Value = serde_json::from_str(raw.get()).map_err(|e| format!("onleesbaar object: {e}"))?;
+            let o: Value = serde_json::from_str(raw.get()).map_err(|e| crate::lang::tr_format!("onleesbaar object: {e}", "unreadable object: {e}"))?;
             if o["children"].as_array().is_some_and(|c| !c.is_empty()) { return Ok(None); }
             let parent: Option<Value> = o["parents"].get(0).and_then(Value::as_str).and_then(|p| doc.objects.get(p)).and_then(|r| serde_json::from_str(r.get()).ok());
             convert(id, &o, parent.as_ref(), &doc.vertices)
@@ -196,7 +196,7 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
             read_objects(&f, &mut model, Some(line_number), keep, progress);
         }
     } else {
-        progress("CityJSON ontleden…".into());
+        progress(crate::lang::tr("CityJSON ontleden…", "Reading the CityJSON…").into());
         let t0 = std::time::Instant::now();
         let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
         if std::env::var_os("CITY_TIMING").is_some() {
@@ -204,7 +204,7 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
         }
         let t = match doc.transform.take() {
             Some(t) => Some(t),
-            None => serde_json::from_value(doc.metadata.as_ref().map(|m| m["transform"].clone()).unwrap_or(Value::Null)).map_err(|e| format!("CityJSON: transformatie: {e}"))?,
+            None => serde_json::from_value(doc.metadata.as_ref().map(|m| m["transform"].clone()).unwrap_or(Value::Null)).map_err(|e| crate::lang::tr_format!("CityJSON: transformatie: {e}", "CityJSON: transform: {e}"))?,
         };
         apply(&t, &mut doc.vertices);
         read_objects(&doc, &mut model, None, keep, progress);
