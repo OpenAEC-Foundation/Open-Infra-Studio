@@ -65,6 +65,20 @@ fn opened(form: &crate::sources::form::Form, layer: &str) -> Result<Arc<Mutex<Gr
     Ok(ground)
 }
 
+#[derive(Clone, Debug)]
+pub enum NoSource {
+    NotHere(String),
+    NotRead(String),
+}
+
+impl From<NoSource> for String {
+    fn from(e: NoSource) -> String {
+        match e {
+            NoSource::NotHere(why) | NoSource::NotRead(why) => why,
+        }
+    }
+}
+
 impl Source {
     fn open(form: &crate::sources::form::Form, layer: &str, site: &Site, model: Model) -> Result<Source, String> {
         let shared = opened(form, layer)?;
@@ -117,9 +131,8 @@ impl Source {
                 tr(" Laat AHN weg, dan kiest het programma een hoogtebron en zegt het welke.", " Leave AHN out and the program chooses a height source and says which one."),
             ));
         };
-        let silent = |e: String| (Self::silent("AHN", &e), "");
-        let src = Source::open(&form, &layer, site, model).map_err(silent)?;
-        match src.holds_data(site).map_err(silent)? {
+        let src = Source::open(&form, &layer, site, model).map_err(|e| (Self::unusable("AHN", &e), ""))?;
+        match src.holds_data(site).map_err(|e| (Self::silent("AHN", &e), ""))? {
             true => Ok(src),
             false => Err((format!("{}: {}", src.label, tr("geen hoogtes in het projectgebied", "no heights in the project area")), "")),
         }
@@ -134,16 +147,25 @@ impl Source {
     }
 
     pub fn for_site(site: &Site, model: Model) -> Result<Source, String> {
-        let candidates = Self::candidates(site, model)?;
+        Self::find(site, model).map_err(String::from)
+    }
+
+    pub fn find(site: &Site, model: Model) -> Result<Source, NoSource> {
+        let candidates = Self::candidates(site, model).map_err(NoSource::NotHere)?;
         let last = candidates.len().saturating_sub(1);
         for (i, (form, layer)) in candidates.iter().enumerate() {
-            let silent = |e: String| Self::silent(&heights::form_name(form), &e);
-            let src = Source::open(form, layer, site, model).map_err(silent)?;
-            if i == last || src.holds_data(site).map_err(silent)? {
+            let name = heights::form_name(form);
+            let src = Source::open(form, layer, site, model).map_err(|e| NoSource::NotRead(Self::unusable(&name, &e)))?;
+            if i == last || src.holds_data(site).map_err(|e| NoSource::NotRead(Self::silent(&name, &e)))? {
                 return Ok(src);
             }
         }
-        Err(Self::none_here(site, model))
+        Err(NoSource::NotHere(Self::none_here(site, model)))
+    }
+
+    fn unusable(source: &str, why: &str) -> String {
+        format!("{source} {} ({why}). {}", tr("is hier niet te gebruiken", "cannot be used here"),
+            tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
     }
 
     fn silent(source: &str, why: &str) -> String {
