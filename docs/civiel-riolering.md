@@ -38,7 +38,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 
 `STATUS=` sets the NLCS drawing status; a design defaults to **N** (new work). An existing manhole or pipe of the network (`bestaand=ja`) stays at status **B** with its labels, whatever `STATUS=` says. `LABELS=nee` leaves out the labels.
 
-A run whose last (or first) point lies in a manhole of another network joins that network: the manhole is reused and every design pipe of the network is computed again (existing ones keep their levels). This is how a network taken over from GWSW is extended.
+A run whose last (or first) point lies in a manhole of another network joins that network: the manhole is reused, and the pipes that were there keep their inverts unless the new run arrives lower than they start. This is how a network taken over from GWSW is extended.
 
 ### `CIV_SEWER_UPDATE`
 
@@ -55,7 +55,7 @@ Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
 - `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. When a sewer is set to AHN and AHN cannot be read, no other source takes its place: the check and the length profile go on without ground and say so, and a sewer is not updated when the ground at a manhole, or anywhere along a design pipe, is unknown.
 
-The levels are computed again, the network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
+A pipe is laid again only when the update reaches it: it is named, one of its properties changes, its length changes, the ground under it differs from the ground it was laid on, or the pipe it takes its level from arrives at another level. Every other pipe keeps its inverts, also in a drawing made with an earlier version. Pipes that were not named and still got other inverts are listed in the reply with their old and new inverts, the first three in the text and all of them in the data (`bob_verschoven`). `LEIDING=P101-P102` without anything else lays that pipe again by the current rules. The network is redrawn, its length profile is redrawn in its place, and old check markers are removed (run the check again). The update is one undo step.
 
 ### Ground levels and their reference
 
@@ -172,7 +172,7 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 
 To see what a GWSW file that came back changed before taking it over, compare it with the drawing: `CIV_COMPARE MET=<file>.ttl` ([civiel-uitwisseling.md](civiel-uitwisseling.md#comparing-with-another-version)).
 
-A new run that ends in one of these manholes joins the network. It is computed from its own ground and rules, and warned when it arrives below the invert of the existing outgoing pipe. A design taken over is a design like any other: joining it, or `CIV_SEWER_UPDATE`, computes its pipes again by the design rules, which can move the levels the file gave.
+A new run that ends in one of these manholes joins the network. It is computed from its own ground and rules, and warned when it arrives below the invert of the existing outgoing pipe. A design taken over is a design like any other: joining it, or `CIV_SEWER_UPDATE`, lays a pipe again by the design rules when the change reaches it, and otherwise keeps the levels the file gave.
 
 ## How the invert levels are computed
 
