@@ -29,6 +29,8 @@ const SHOWN: usize = 20;
 const ENDS: usize = 5;
 const UNANSWERED: usize = 2;
 const WORLD: [f64; 4] = [-180.0, -85.0, 180.0, 85.0];
+const EDGE: f64 = 0.01;
+const LEAST_EDGE: f64 = 1e-5;
 const NEARBY_SIDES: f64 = 5.0;
 const NEARBY_OBJECTS: u64 = 2000;
 const WIDER_SIDES: [f64; 3] = [5.0, 25.0, 125.0];
@@ -406,7 +408,7 @@ impl Look<'_> {
 
     fn whole_box(&self, crs: &str) -> Option<[f64; 4]> {
         let extent = self.offered.extent.or(self.form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);
-        Transformer::new("EPSG:4326", crs).and_then(|t| envelope(extent, &t)).ok()
+        Transformer::new("EPSG:4326", crs).and_then(|t| envelope(with_its_edge(extent), &t)).ok()
     }
 
     fn left_out_of_the_layer(&self) -> Result<Option<LeftOut>, Fault> {
@@ -875,6 +877,11 @@ impl Beyond {
             _ => Judged::Good,
         }
     }
+}
+
+fn with_its_edge([w, s, e, n]: [f64; 4]) -> [f64; 4] {
+    let (x, y) = ((e - w) * EDGE + LEAST_EDGE, (n - s) * EDGE + LEAST_EDGE);
+    [(w - x).max(WORLD[0]).min(w), (s - y).max(WORLD[1]).min(s), (e + x).min(WORLD[2]).max(e), (n + y).min(WORLD[3]).max(n)]
 }
 
 fn cannot_search_by_the_identifier() -> String {
