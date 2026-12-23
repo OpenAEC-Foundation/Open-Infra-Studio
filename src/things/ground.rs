@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 
-use ocs_plugin_api::host::codec::CadDocument;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Vector3};
 
 use crate::civiel::heights::HeightReference;
 use crate::civiel::levering;
-use crate::civiel::terrein::{clip_to_triangle, Plane};
+use crate::civiel::terrein::{clip_to_triangle, terrain_status, Plane};
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::things::kinds::{Base, Kind};
@@ -48,26 +48,51 @@ pub fn rise(kind: &Kind, r: &Record, bottom: &str, top: &str) -> Option<f64> {
     })
 }
 
+const STATUS: char = 'B';
+
+fn is_ground(e: &EntityType) -> bool {
+    matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) && terrain_status(e) == Some(STATUS)
+}
+
+pub fn print<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> u64 {
+    let mix = |print: u64, with: u64| (print ^ with).wrapping_mul(0x0100_0000_01b3).rotate_left(23);
+    let corner = |print: u64, p: &Vector3| [p.x, p.y, p.z].iter().fold(print, |print, v| mix(print, (v * 1e3).round() as i64 as u64));
+    entities.into_iter().filter(|e| is_ground(e)).fold(0, |all, e| {
+        let told = crate::object_data::fields(e).fold(1, |print, (key, value)| mix(mix(print, crate::identity::hash(key)), crate::identity::hash(value)));
+        all.wrapping_add(match e {
+            EntityType::Mesh(m) => m.faces.iter().flat_map(|f| &f.vertices).fold(m.vertices.iter().fold(told, corner), |print, v| mix(print, *v as u64)),
+            EntityType::Face3D(f) => [&f.first_corner, &f.second_corner, &f.third_corner, &f.fourth_corner].into_iter().fold(told, corner),
+            _ => 0,
+        })
+    })
+}
+
 pub struct Ground {
     surface: RefCell<levering::Ground>,
     unit: f64,
     pub datum: Option<u32>,
     pub names: String,
+    pub print: u64,
 }
 
 impl Ground {
     pub fn read(doc: &CadDocument, unit: f64) -> Result<Option<Ground>, String> {
-        let surface = levering::Ground::read(doc, &['B'])?;
+        let surface = levering::Ground::read(doc, &[STATUS])?;
         if surface.is_empty() {
             return Ok(None);
         }
         let datum = surface.reference().ok().as_ref().and_then(epsg);
         let names = surface.names();
-        Ok(Some(Ground { surface: RefCell::new(surface), unit, datum, names }))
+        Ok(Some(Ground { surface: RefCell::new(surface), unit, datum, names, print: print(doc.entities()) }))
     }
 
     pub fn at(&self, p: XY) -> Option<f64> {
         self.surface.borrow_mut().sample(p).map(|(_, z)| z / self.unit)
+    }
+
+    pub fn lay(&self, t: [XY; 3]) -> Option<Vec<[[f64; 3]; 3]>> {
+        let pieces = self.surface.borrow_mut().lay(t)?;
+        Some(pieces.into_iter().map(|piece| piece.map(|p| [p[0], p[1], p[2] / self.unit])).collect())
     }
 
     pub fn level(&self, datum: Option<u32>) -> Level {
@@ -143,7 +168,7 @@ fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
     })
 }
 
-fn epsg(r: &HeightReference) -> Option<u32> {
+pub(crate) fn epsg(r: &HeightReference) -> Option<u32> {
     let named = [r.datum.trim(), r.system.trim()];
     for text in named {
         let upper = text.to_ascii_uppercase();
@@ -208,6 +233,16 @@ pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, ba
             Some((b, level)) if base.is_none() => Lacking::Property(b.to_string(), level),
             _ => Lacking::Ground(Level::Unknown),
         }),
+    }
+}
+
+pub fn laid(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, t: [XY; 3]) -> Result<Vec<[[f64; 3]; 3]>, Lacking> {
+    match (base, ground) {
+        (Some(_), Some(g)) => match g.level(datum) {
+            Level::At(_) => g.lay(t).ok_or(Lacking::Ground(Level::Unknown)),
+            other => Err(Lacking::Ground(other)),
+        },
+        _ => Err(Lacking::Ground(Level::Unknown)),
     }
 }
 

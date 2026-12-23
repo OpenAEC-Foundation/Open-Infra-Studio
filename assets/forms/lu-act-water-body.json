@@ -1,0 +1,138 @@
+{
+  "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-luhu",
+    "checked": "2026-12-22T18:57:37.828716005+01:00",
+    "digest": "51094aa31a9bae92",
+    "expect": {
+      "values": [
+        {
+          "equals": "78288.18799534807 74100.13075654666",
+          "id": "2 891 706",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "78248.71799535395 75649.2207568881",
+          "id": "2 894 449",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "53 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        76000,
+        74000,
+        79000,
+        77000
+      ],
+      "crs": "EPSG:2169"
+    }
+  },
+  "countries": [
+    "LU"
+  ],
+  "coverage": {
+    "box": [
+      5.7,
+      49.4,
+      6.6,
+      50.2
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "lu-act-water-body",
+  "label": {
+    "nl": "Rivieren, vijvers en bekkens als vlak (Luxemburg)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "NATURE",
+          "op": "in",
+          "value": [
+            0,
+            1,
+            3,
+            4,
+            5,
+            6
+          ]
+        }
+      ],
+      "name": "surface-eau.geojson"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ID",
+        "says": "ID"
+      },
+      "kind": {
+        "at": "page https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
+        "says": "surface d'eau naturelle ou artificielle, permanente ou non"
+      },
+      "status": {
+        "at": "page https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
+        "says": "surface d'eau naturelle ou artificielle, permanente ou non"
+      }
+    },
+    "identifier": [
+      "ID"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Rivers, ponds and basins as areas (Luxembourg)",
+    "fr": "BD-L-TC surface d'eau (Luxembourg)"
+  },
+  "provider": "Administration du cadastre et de la topographie, Luxembourg",
+  "revision": 1,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
+        "says": "cc-zero"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "even for commercial purposes, all without asking permission"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "You can copy, modify, distribute and perform the work"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/deed.en",
+        "says": "You can copy, modify, distribute and perform the work"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
+      "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+    ]
+  },
+  "url": "https://download.data.public.lu/resources/bd-l-tc-surface-deau/20220617-093901/surface-eau.geojson"
+}

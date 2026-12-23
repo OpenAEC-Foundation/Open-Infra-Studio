@@ -53,6 +53,8 @@ pub struct Panel {
     view_known: bool,
     site: Option<[f64; 4]>,
     counted: Option<(TextStyle, String)>,
+    detail: Option<crate::sources::image::Detail>,
+    resolution: Option<f64>,
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
     writing: bool,
@@ -383,6 +385,8 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         }
         ("mine", "change") => {
             panel.picked = index.unwrap_or(0).min(home::shown(panel).len());
+            panel.detail = None;
+            panel.resolution = None;
             panel.asking = None;
             panel.outcome.clear();
             panel.message = None;
@@ -390,6 +394,10 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         }
         ("area", "change") => {
             panel.area = index.unwrap_or(0).min(home::areas(panel) - 1);
+            Next::Count
+        }
+        ("resolution", "change") => {
+            panel.resolution = index.and_then(|i| i.checked_sub(1)).and_then(|i| home::resolutions(panel).get(i).copied());
             Next::Count
         }
         ("place", "click") if kept.is_some() && !busy => Next::Place,

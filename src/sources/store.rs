@@ -1,26 +1,64 @@
 use std::path::{Path, PathBuf};
 
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
 use serde::Serialize;
 
 use crate::lang::tr;
-use crate::sources::form::{Form, Subject};
+use crate::sources::form::{Delivery, Form, Subject};
+
+static SHIPPED: LazyLock<Vec<(Form, bool)>> = LazyLock::new(|| {
+    let texts: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/forms.rs"));
+    texts.iter().filter_map(|(_, text)| Form::parse(text, crate::sources::forms::kinds()).ok().map(|form| { let checked = crate::sources::forms::checked(&form, text); (form, checked) })).collect()
+});
+
+const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Kept {
     pub id: String,
     pub name: String,
     pub finished: bool,
+    pub own: bool,
+    pub delivery: Delivery,
     pub subject: Option<Subject>,
     pub coverage: Option<[f64; 4]>,
     pub key: Option<String>,
     pub provider: String,
     pub words: String,
     pub terms: Option<String>,
+    pub note: Option<String>,
+}
+
+impl Kept {
+    fn of(form: &Form, finished: bool, own: bool) -> Kept {
+        let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
+        let provider = form.provider.clone().unwrap_or_else(|| form.attribution.clone());
+        Kept {
+            name: form.called(language).to_owned(),
+            words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
+            id: form.id.clone(),
+            delivery: form.delivery,
+            subject: form.subject,
+            coverage: form.coverage.as_ref().map(|c| c.bbox),
+            key: form.key.as_ref().map(|k| k.name.clone()),
+            terms: form.terms_note(),
+            note: form.reading_note().map(str::to_owned),
+            provider,
+            finished,
+            own,
+        }
+    }
 }
 
 fn folder(finished: bool) -> PathBuf {
     let forms = crate::gis::servers::config_dir().join("forms");
     if finished { forms } else { forms.join("unfinished") }
+}
+
+fn own_folders() -> impl Iterator<Item = bool> {
+    [true, false].into_iter().filter(|_| crate::settings::things())
 }
 
 fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
@@ -31,8 +69,12 @@ fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
     Ok(folder(finished).join(format!("{id}.json")))
 }
 
+pub fn is_shipped(id: &str) -> bool {
+    SHIPPED.iter().any(|(form, _)| form.id == id)
+}
+
 pub fn free(base: &str) -> String {
-    let taken = |id: &str| [true, false].into_iter().any(|finished| file(id, finished).is_ok_and(|path| path.exists()));
+    let taken = |id: &str| [true, false].into_iter().any(|finished| file(id, finished).is_ok_and(|path| path.exists())) || is_shipped(id);
     (1..).map(|n| if n == 1 { base.to_owned() } else { format!("{base}-{n}") }).find(|id| !taken(id)).unwrap_or_default()
 }
 
@@ -70,20 +112,42 @@ pub fn path_of(id: &str) -> Result<PathBuf, String> {
     Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name")))
 }
 
+pub fn shipped() -> impl Iterator<Item = &'static Form> {
+    let things = crate::settings::things();
+    SHIPPED.iter().filter(move |(form, checked)| offered(&form.id) && (*checked || !things)).map(|(form, _)| form)
+}
+
+fn offered(id: &str) -> bool {
+    crate::settings::things() || BEFORE_THINGS.contains(&id)
+}
+
+pub fn delivering(delivery: Delivery) -> Vec<Form> {
+    list().into_iter().filter(|k| k.finished && k.delivery == delivery && offered(&k.id)).filter_map(|k| open(&k.id).ok().map(|(form, _)| form)).collect()
+}
+
 fn finished(saved: bool, form: &Form, text: &str) -> bool {
     saved && crate::sources::forms::checked(form, text)
 }
 
 pub fn open(id: &str) -> Result<(Form, bool), String> {
-    for saved in [true, false] {
+    let mut own = None;
+    for saved in own_folders() {
         let path = file(id, saved)?;
         if let Ok(text) = std::fs::read_to_string(&path) {
-            let form: Form = serde_json::from_str(&text).map_err(|e| format!("{} · {e}", path.display()))?;
-            let finished = finished(saved, &form, &text);
-            return Ok((form, finished));
+            match serde_json::from_str::<Form>(&text) {
+                Ok(form) if finished(saved, &form, &text) => return Ok((form, true)),
+                read => own = own.or(Some(read.map(|form| (form, false)).map_err(|e| format!("{} · {e}", path.display())))),
+            }
         }
     }
-    Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name")))
+    if let Some(form) = shipped().find(|form| form.id == id) {
+        return Ok((form.clone(), true));
+    }
+    own.unwrap_or_else(|| Err(format!("{id} · {}", tr("geen bron met deze naam", "no source with this name"))))
+}
+
+pub fn unfinished() -> String {
+    tr("Deze bron is nog niet af. Maak hem eerst af en sla hem op.", "This source is not finished yet. Finish it and save it first.").to_owned()
 }
 
 pub fn copy(id: &str) -> Result<String, String> {
@@ -118,7 +182,7 @@ pub fn delete(id: &str) -> Result<(), String> {
 
 pub fn list() -> Vec<Kept> {
     let mut kept = Vec::new();
-    for saved in [true, false] {
+    for saved in own_folders() {
         let Ok(entries) = std::fs::read_dir(folder(saved)) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
@@ -127,13 +191,11 @@ pub fn list() -> Vec<Kept> {
             }
             let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Form>(&t).ok().map(|f| (f, t))) else { continue };
             let finished = finished(saved, &form, &text);
-            let name = form.name.get(if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }).or_else(|| form.name.get("en")).cloned().unwrap_or_else(|| form.id.clone());
-            let provider = form.provider.clone().unwrap_or_else(|| form.attribution.clone());
-            let words = [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().map(str::to_owned).chain(form.name.values().cloned()).collect::<Vec<_>>().join(" ").to_lowercase();
-            let terms = form.terms_note();
-            kept.push(Kept { id: form.id, name, finished, subject: form.subject, coverage: form.coverage.map(|c| c.bbox), key: form.key.map(|k| k.name), provider, words, terms });
+            kept.push(Kept::of(&form, finished, true));
         }
     }
+    let own: BTreeSet<String> = kept.iter().filter(|k| k.finished).map(|k| k.id.clone()).collect();
+    kept.extend(shipped().filter(|form| !own.contains(&form.id)).map(|form| Kept::of(form, true, false)));
     kept.sort_by(|a, b| (!a.finished, a.name.to_lowercase(), &a.id).cmp(&(!b.finished, b.name.to_lowercase(), &b.id)));
     kept
 }

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use serde_json::{json, Map, Value as Json};
 
@@ -7,7 +7,8 @@ use crate::lang::tr;
 use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, StatusSource, Zero};
 
 pub const STATUS: &str = "status";
-use crate::things::kinds::{self, Kind, Kinds, LineEnd, Quantity, Shape, Unit, ValueType};
+pub const POSITION: &str = "position";
+use crate::things::kinds::{Kind, Kinds, LineEnd, Quantity, Shape, Unit, ValueType};
 use crate::things::record::{Elevation, Reason, Status, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +58,7 @@ pub struct Outcome {
     pub things: Vec<Thing>,
     pub refused: Vec<Refused>,
     pub absent_fields: BTreeSet<String>,
+    pub own_ids: bool,
     pub unmapped: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
@@ -90,6 +92,15 @@ impl NoStart {
 }
 
 impl Outcome {
+    pub fn without(&self, field: &str) -> String {
+        let why = match (field == super::form::OWN_ID, self.own_ids) {
+            (true, _) => tr("de dienst geeft zijn objecten geen blijvend eigen nummer: het ontbreekt, of het is bij elk verzoek nieuw", "the service gives its objects no lasting id of their own: it is missing, or new with every request").to_owned(),
+            (false, true) => format!("{} \"{}\"", tr("dit veld komt in geen enkel object voor. De objecten hebben wel een eigen nummer (id); is dat het nummer dat je bedoelt, schrijf dan als identifier:", "no object has this field. The objects do carry an id of their own; if that is the number you mean, write as identifier:"), super::form::OWN_ID),
+            (false, false) => tr("dit veld komt in geen enkel object voor", "no object has this field").to_owned(),
+        };
+        format!("{field} · {why}")
+    }
+
     pub fn without_start(&self) -> Vec<(NoStart, usize)> {
         NoStart::ALL.into_iter().map(|why| (why, self.no_start.values().filter(|w| **w == why).count())).filter(|(_, n)| *n > 0).collect()
     }
@@ -102,6 +113,18 @@ pub fn text(raw: &Json) -> Option<String> {
         Json::Bool(b) => Some(b.to_string()),
         _ => None,
     }
+}
+
+fn undotted(number: &str) -> &str {
+    number.strip_suffix(".0").unwrap_or(number)
+}
+
+pub fn id(raw: &Json) -> Option<String> {
+    text(raw).map(|id| if raw.is_number() { undotted(&id).to_owned() } else { id })
+}
+
+pub fn names(given: &str, identifier: &str) -> bool {
+    given == identifier || given.split('/').map(undotted).eq(identifier.split('/'))
 }
 
 pub(crate) fn number(raw: &Json) -> Option<f64> {
@@ -123,7 +146,7 @@ pub(crate) fn written(raw: &Json, quantity: Option<Quantity>) -> Option<(f64, Op
     quantity.is_some_and(|q| q.accepts(unit)).then_some((found, Some(unit)))
 }
 
-fn blank(raw: &Json) -> bool {
+pub(crate) fn blank(raw: &Json) -> bool {
     raw.is_null() || raw.as_str().is_some_and(|s| s.trim().is_empty())
 }
 
@@ -153,36 +176,55 @@ impl Reader<'_> {
     }
 }
 
+fn filled(template: &str, reader: &mut Reader) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (field, after) = after.split_once('}')?;
+        out.push_str(before);
+        out.push_str(&text(reader.get(field))?);
+        rest = after;
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader, z: Result<Option<f64>, Reason>) -> Value {
     let property = kind.property(name).expect("validated property");
+    for missing in &source.missing {
+        match missing {
+            Missing::When(when) => {
+                let flag = reader.get(&when.field).clone();
+                if when.values.iter().any(|v| same(v, &flag)) {
+                    return Value::Unknown(Reason::DeclaredEmpty);
+                }
+            }
+            Missing::Together(rule) => {
+                let written_here = source.from.as_deref().is_some_and(|field| same(&rule.value, reader.get(field)));
+                if written_here && form::all_hold(&rule.within, |field| reader.get(field).clone()) {
+                    return Value::Unknown(Reason::Sentinel);
+                }
+            }
+            Missing::Outside(_) | Missing::Value(_) => {}
+        }
+    }
+    let marked = |value: &Json| source.missing.iter().any(|m| matches!(m, Missing::Value(v) if same(v, value)));
     if let Some(template) = &source.template {
         let mut out = String::new();
-        let mut rest = template.as_str();
-        for (field, _) in kinds::placeholders(template).unwrap_or_default() {
-            let open = rest.find('{').unwrap_or(rest.len());
-            out.push_str(&rest[..open]);
-            rest = &rest[open + field.len() + 2..];
-            match text(reader.get(&field)) {
+        for (piece, optional) in form::pieces(template).unwrap_or_default() {
+            match filled(piece, reader) {
                 Some(part) => out.push_str(&part),
+                None if optional => {}
                 None => return Value::Unknown(Reason::Absent),
             }
         }
-        out.push_str(rest);
-        return Value::Text(out);
+        return if marked(&Json::from(out.as_str())) { Value::Unknown(Reason::Sentinel) } else { Value::Text(out) };
     }
     if let Some(value) = &source.value {
         return match property.value_type() {
             ValueType::Term => Value::Term(value.as_str().unwrap_or_default().to_owned()),
             _ => Value::Text(value.as_str().unwrap_or_default().to_owned()),
         };
-    }
-    for missing in &source.missing {
-        if let Missing::When(when) = missing {
-            let flag = reader.get(&when.field).clone();
-            if when.values.iter().any(|v| same(v, &flag)) {
-                return Value::Unknown(Reason::DeclaredEmpty);
-            }
-        }
     }
     let raw = match (&source.from, source.geometry) {
         (Some(field), _) => reader.get(field).clone(),
@@ -195,7 +237,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     if blank(&raw) {
         return Value::Unknown(Reason::Absent);
     }
-    if source.missing.iter().any(|m| matches!(m, Missing::Value(v) if same(v, &raw))) {
+    if marked(&raw) {
         return Value::Unknown(Reason::Sentinel);
     }
     match property.value_type() {
@@ -217,11 +259,10 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 None => return Value::Unknown(Reason::Unreadable),
             };
             if property.quantity == Some(Quantity::Angle) {
-                value = match (source.direction, source.zero) {
-                    (Some(Direction::Cw), Some(Zero::East)) => -value,
-                    (Some(Direction::Cw), Some(Zero::North)) => FRAC_PI_2 - value,
-                    (Some(Direction::Ccw), Some(Zero::North)) => FRAC_PI_2 + value,
-                    _ => value,
+                let zero = source.zero.map_or(0.0, Zero::from_east);
+                value = match source.direction {
+                    Some(Direction::Cw) => zero - value,
+                    _ => zero + value,
                 }
                 .rem_euclid(TAU);
             }
@@ -233,7 +274,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             }
             for missing in &source.missing {
                 if let Missing::Outside(rule) = missing {
-                    if rule.removes(value, |field| written(reader.get(field), None).map(|(v, _)| v)) {
+                    if rule.removes(value, |field| reader.get(field).clone()) {
                         return Value::Unknown(Reason::OutOfRange);
                     }
                 }
@@ -310,6 +351,31 @@ fn rings(mut found: Vec<Vec<Vertex>>) -> Result<Vec<Part>, String> {
     Ok(parts)
 }
 
+fn equal_but_for_rounding(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-10 * a.abs().max(1.0)
+}
+
+fn coincide(a: &[Vertex], b: &[Vertex]) -> bool {
+    let together = |(p, q): (&Vertex, &Vertex)| {
+        let heights = match (p.z, q.z) {
+            (Some(p), Some(q)) => equal_but_for_rounding(p, q),
+            (p, q) => p == q,
+        };
+        equal_but_for_rounding(p.x, q.x) && equal_but_for_rounding(p.y, q.y) && heights
+    };
+    a.len() == b.len() && a.iter().zip(b).all(together)
+}
+
+fn each_line_once(lines: Vec<Vec<Vertex>>) -> Vec<Vec<Vertex>> {
+    let mut kept: Vec<Vec<Vertex>> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if !kept.iter().any(|k| coincide(k, &line)) {
+            kept.push(line);
+        }
+    }
+    kept
+}
+
 fn shape(kind: &Kind, geometry: &Json) -> Result<Vec<Part>, String> {
     let wrong = || -> String { format!("{} · {}", kind.id(), tr("de geometrie past niet bij de vorm van de soort", "the geometry does not fit the kind's shape")) };
     let unreadable = || -> String { tr("onleesbare coördinaten", "unreadable coordinates").to_owned() };
@@ -322,8 +388,10 @@ fn shape(kind: &Kind, geometry: &Json) -> Result<Vec<Part>, String> {
             _ => Err(wrong()),
         },
         (Shape::Line, "LineString") => Ok(vec![Part { geometry: Geometry::Line(vertices(coordinates).ok_or_else(unreadable)?), hole_of: None }]),
-        (Shape::Line, "MultiLineString") => coordinates.as_array().ok_or_else(unreadable)?.iter()
-            .map(|l| vertices(l).map(|v| Part { geometry: Geometry::Line(v), hole_of: None }).ok_or_else(unreadable)).collect(),
+        (Shape::Line, "MultiLineString") => {
+            let lines: Vec<Vec<Vertex>> = coordinates.as_array().ok_or_else(unreadable)?.iter().map(vertices).collect::<Option<_>>().ok_or_else(unreadable)?;
+            Ok(each_line_once(lines).into_iter().map(|v| Part { geometry: Geometry::Line(v), hole_of: None }).collect())
+        }
         (Shape::Area, "Polygon") => rings(coordinates.as_array().ok_or_else(unreadable)?.iter().map(vertices).collect::<Option<_>>().ok_or_else(unreadable)?),
         (Shape::Area, "MultiPolygon") => rings(coordinates.as_array().ok_or_else(unreadable)?.iter()
             .flat_map(|p| p.as_array().into_iter().flatten()).map(vertices).collect::<Option<_>>().ok_or_else(unreadable)?),
@@ -467,7 +535,7 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
-    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| text(&get(field))).collect();
+    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| id(&get(field))).collect();
     if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
         return None;
     }
@@ -516,7 +584,14 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     let mut properties = BTreeMap::new();
     for (name, source) in &meaning.properties {
         let end = kind.end_of(name);
-        let value = match convert(source, kind, name, &mut reader, z_at(&parts, end)) {
+        let first = convert(source, kind, name, &mut reader, z_at(&parts, end));
+        let nothing = matches!(first, Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty));
+        let second = source.otherwise.as_deref().filter(|_| nothing && !unproven.contains(&format!("properties.{name}.otherwise")));
+        let (source, found) = match second {
+            Some(next) => (next, convert(next, kind, name, &mut reader, z_at(&parts, end))),
+            None => (source, first),
+        };
+        let value = match found {
             Value::Unknown(Reason::Sentinel) if unproven.contains(&format!("properties.{name}.missing")) => Value::Unknown(Reason::Unproven),
             said @ Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty) => said,
             _ if meaning.property_unproven(unproven, name) || (end.is_some() && start.is_none()) || meaning.definition_unproven(kind, unproven, name) => Value::Unknown(Reason::Unproven),
@@ -553,7 +628,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     let mut relations = BTreeMap::new();
     for (role, relation) in meaning.relations.iter().filter(|(role, _)| !unproven.contains(&format!("relations.{role}")) && (start.is_some() || kind.role_end(role).is_none())) {
         let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).as_deref() == Some(value.as_str())));
-        if let Some(target) = text(reader.get(relation.field())).filter(|_| applies) {
+        if let Some(target) = id(reader.get(relation.field())).filter(|_| applies) {
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
@@ -619,6 +694,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     }
     let present: BTreeSet<&String> = features.iter().filter_map(|f| f["properties"].as_object()).flat_map(|p| p.keys()).collect();
     outcome.absent_fields.retain(|f| !present.contains(f));
+    outcome.own_ids = crate::sources::fetch::numbered(features);
     Ok(outcome)
 }
 
@@ -648,13 +724,13 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     }
     for (layer, outcome) in outcomes {
         for field in &outcome.absent_fields {
-            failures.push(format!("{layer} · {field} · {}", tr("dit veld komt in geen enkel object voor", "no object has this field")));
+            failures.push(format!("{layer} · {}", outcome.without(field)));
         }
     }
-    for expected in &check.expect.values {
+    for expected in check.expect.values.iter().filter(|e| e.property != POSITION) {
         let layer = expected.layer.clone().unwrap_or_else(|| form.layers[0].name.clone());
         let at = |what: String| format!("{layer} · {} · {} · {what}", expected.id, expected.property);
-        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_deref() == Some(expected.id.as_str()))) else {
+        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| names(&expected.id, id)))) else {
             failures.push(at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into()));
             continue;
         };
@@ -682,6 +758,15 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
         }
     }
     failures
+}
+
+impl Thing {
+    pub fn vertices(&self) -> impl Iterator<Item = &Vertex> {
+        self.parts.iter().flat_map(|part| match &part.geometry {
+            Geometry::Point(v) => std::slice::from_ref(v),
+            Geometry::Line(all) | Geometry::Ring(all) => all.as_slice(),
+        })
+    }
 }
 
 fn as_expected(found: &Value) -> String {

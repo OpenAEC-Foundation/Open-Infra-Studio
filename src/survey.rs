@@ -207,7 +207,7 @@ impl Description {
         } else {
             HeightReference::new(&h.datum, &h.system)?
         };
-        let factor = landmeten::metres_per_unit(&h.unit).ok_or_else(||
+        let factor = crate::gis::units::length_in_metres(&h.unit).ok_or_else(||
             format!("{} '{}' · mm, cm, dm, m, km, foot, usSurveyFoot", tr("Onbekende hoogte-eenheid", "Unknown height unit"), h.unit))?;
         Ok((reference, factor))
     }
@@ -363,8 +363,8 @@ impl Description {
             let bytes = bridge::object_data_bytes(&landmeten::survey_record(&point, &source, &reference, &fields));
             if bytes > bridge::OBJECT_DATA_MAX_BYTES {
                 return Err(format!("{} · {bytes} > {} bytes · {}", point.name, bridge::OBJECT_DATA_MAX_BYTES, tr(
-                    "De velden van dit punt passen niet in de objectgegevens van een DWG. Kies de extra velden met keep.",
-                    "The fields of this point do not fit in the object data of a DWG. Select the extra fields with keep.")));
+                    "De velden van dit punt passen niet in de objectgegevens van de tekening. Kies de extra velden met keep.",
+                    "The fields of this point do not fit in the object data of the drawing. Select the extra fields with keep.")));
             }
             rows.push((point, fields));
         }

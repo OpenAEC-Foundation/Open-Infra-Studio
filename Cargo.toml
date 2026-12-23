@@ -6,22 +6,14 @@ description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civie
 license = "GPL-3.0-only"
 repository = "https://github.com/OpenAEC-Foundation/Open-Infra-Studio"
 
-[lib]
-# cdylib: the GIS plugin the host loads; rlib: the engine for `cargo test`
-# and for the Civiel plugin (civiel/).
-crate-type = ["cdylib", "rlib"]
-
 [features]
-# The plugin entry points. The Civiel plugin links this crate without them,
-# so build the two plugins with separate `cargo build -p …` runs.
-default = ["plugin"]
-plugin = []
 # Expose the windows to the desktop's accessibility bus (AT-SPI), so
 # tests/e2e/ui_knoppen.py can find and click every button.
 ui-test = ["eframe/accesskit"]
 
 [workspace]
-members = [".", "civiel", "nlcspp"]
+members = [".", "gis", "civiel", "nlcspp"]
+default-members = [".", "gis", "civiel"]
 
 [dependencies]
 # Stable host contract, pinned to the Open CAD Studio v2026.52 release tag (API 81).
@@ -59,8 +51,9 @@ lerc-rs = "0.8"
 # laz 0.12, which pointcloud-core needs (fixed upstream, not yet released).
 copc-rs = { git = "https://github.com/pka/copc-rs", rev = "1cff2a6be1f4d9a421610c22268af2a920cee1c8" }
 # Local GIS files: Shapefile, GeoPackage (SQLite, built in), KMZ (zip)
-shapefile = "0.9"
+shapefile = { version = "0.9", features = ["encoding_rs"] }
 encoding_rs = "0.8"
+oem_cp = "2.1"
 unicode-width = "0.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

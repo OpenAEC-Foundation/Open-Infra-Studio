@@ -2,6 +2,10 @@
   "form": 1,
   "id": "ign-orthophoto-wms",
   "revision": 1,
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "name": {
     "en": "IGN BD ORTHO orthophoto (France)"
   },
@@ -58,6 +62,7 @@
   "tiles": {
     "format": "image/png"
   },
+  "countries": ["FR"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

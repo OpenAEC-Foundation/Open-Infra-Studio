@@ -1,0 +1,189 @@
+{
+  "attribution": "© Gouvernement du Québec, Géobase du réseau hydrographique du Québec (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na9",
+    "checked": "2026-12-22T20:33:39.610794328+01:00",
+    "digest": "33026ba23b6f01f9",
+    "expect": {
+      "count": [
+        32,
+        32
+      ],
+      "values": [
+        {
+          "equals": "Rivière Saint-Charles",
+          "id": "6101953",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Lac des Eaux Fraîches",
+          "id": "6102114",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Lac Manick",
+          "id": "6102335",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "river",
+          "id": "6101953",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "lake",
+          "id": "6101959",
+          "property": "water_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "32 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -71.42,
+        46.86,
+        -71.36,
+        46.9
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.8,
+      44.9,
+      -57.0,
+      62.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-qc-water",
+  "label": {
+    "en": "Water bodies (Quebec)",
+    "nl": "Wateroppervlakken (Québec)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "TYPECE",
+          "op": "in",
+          "value": [
+            10,
+            21,
+            22,
+            23,
+            42,
+            52,
+            53
+          ]
+        }
+      ],
+      "name": "23"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Entités surfaciques du réseau hydrographique"
+      },
+      "properties.name": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Toponyme provenant de la BDTQ ou de TOPOS"
+      },
+      "properties.water_type": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Classification des types d’entités aquatiques"
+      },
+      "quality": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+        "says": "Code de précision planimétrique"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "PERENNITE",
+      "DATE_SOURCE"
+    ],
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "TOPONYME"
+      },
+      "water_type": {
+        "from": "TYPECE",
+        "map": {
+          "10": "river",
+          "21": "lake",
+          "22": "pond",
+          "23": "reservoir",
+          "42": "canal"
+        }
+      }
+    },
+    "quality": {
+      "from": "CODE_PRECI_PLANI"
+    }
+  },
+  "name": {
+    "en": "Water bodies: lakes, ponds, reservoirs, canals and rivers wide enough to be areas, Quebec (GRHQ)"
+  },
+  "provider": "Ministère des Ressources naturelles et des Forêts",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=grhq",
+        "says": "Attribution (CC-BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=grhq",
+      "https://diffusion.mern.gouv.qc.ca/Diffusion/RGQ/Documentation/GRHQ/Guide_GRHQ.pdf",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://servicescarto.mrnf.gouv.qc.ca/pes/rest/services/Territoire/GRHQ_WMS/MapServer"
+}

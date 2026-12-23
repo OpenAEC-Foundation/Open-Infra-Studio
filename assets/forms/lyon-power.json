@@ -1,0 +1,159 @@
+{
+  "attribution": "Enedis, Métropole de Lyon",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-eu",
+    "checked": "2026-12-22T10:47:16.658573899+01:00",
+    "digest": "6d3240d14cd8f927",
+    "expect": {
+      "count": [
+        103,
+        106
+      ],
+      "values": [
+        {
+          "equals": "underground",
+          "id": "2373",
+          "layer": "enedis:nrj_energie.enedis_reseau",
+          "property": "laid",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "low",
+          "id": "2373",
+          "layer": "enedis:nrj_energie.enedis_reseau",
+          "property": "voltage",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "103 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        842566.659,
+        6519824.367,
+        842766.659,
+        6520024.367
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "coverage": {
+    "box": [
+      4.69314115,
+      45.55710414,
+      5.06118874,
+      45.93843865
+    ]
+  },
+  "countries": ["FR"],
+  "delivery": "objects",
+  "filled_by": "agent-lyon",
+  "form": 1,
+  "id": "lyon-power",
+  "layers": [
+    {
+      "name": "enedis:nrj_energie.enedis_reseau"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://opendata.enedis.fr/data-fair/api/v1/datasets/reseau-souterrain-bt",
+        "says": "Ce jeu de données représente la position des lignes souterraines Basse Tension (BT)"
+      },
+      "identifier": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=enedis:nrj_energie.enedis_reseau",
+        "says": "identifiant technique"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Réseaux électriques Enedis"
+      },
+      "properties.laid": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=enedis:nrj_energie.enedis_reseau",
+        "says": "type de réseau (reseau-bt, reseau-souterrain-bt, reseau-hta, reseau-souterrain-hta)"
+      },
+      "properties.voltage": {
+        "at": "page https://data.grandlyon.com/geoserver/wfs?version=2.0.0&service=WFS&request=DescribeFeatureType&typenames=enedis:nrj_energie.enedis_reseau",
+        "says": "type de réseau (reseau-bt, reseau-souterrain-bt, reseau-hta, reseau-souterrain-hta)"
+      },
+      "status": {
+        "at": "page https://www.data.gouv.fr/datasets/reseaux-electriques-enedis-sur-le-territoire-de-la-metropole-de-lyon",
+        "says": "Données relatives aux réseaux électriques"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "power_cable",
+    "properties": {
+      "laid": {
+        "from": "type",
+        "map": {
+          "reseau-souterrain-bt": "underground",
+          "reseau-souterrain-hta": "underground"
+        }
+      },
+      "voltage": {
+        "from": "type",
+        "map": {
+          "reseau-bt": "low",
+          "reseau-hta": "medium",
+          "reseau-souterrain-bt": "low",
+          "reseau-souterrain-hta": "medium"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "label": {
+    "en": "Power network",
+    "nl": "Elektriciteitsnet"
+  },
+  "name": {
+    "en": "Réseaux électriques Enedis"
+  },
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "ogcapi_features",
+  "terms": {
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de l’adapter, la modifier, l’extraire et la transformer"
+      },
+      "commercial": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "à des fins commerciales ou non"
+      },
+      "copies": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.grandlyon.com/portail/fr/jeux-de-donnees/reseaux-electriques-enedis-sur-le-territoire-de-la-metropole/",
+      "https://www.data.gouv.fr/datasets/reseaux-electriques-enedis-sur-le-territoire-de-la-metropole-de-lyon",
+      "https://opendata.enedis.fr/data-fair/api/v1/datasets/reseau-souterrain-bt",
+      "https://data.grandlyon.com/portail/fr/cgu",
+      "https://www.etalab.gouv.fr/licence-ouverte-open-licence",
+      "https://data.grandlyon.com/portail/fr/assets/licences/ETALAB-Licence-Ouverte-v2.0.pdf"
+    ]
+  },
+  "url": "https://data.grandlyon.com/geoserver/ogc/features/v1"
+}

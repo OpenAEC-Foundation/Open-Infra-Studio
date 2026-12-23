@@ -1,0 +1,149 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east17",
+    "checked": "2026-12-22T20:28:57.429603759+01:00",
+    "digest": "11d5374536d671c3",
+    "expect": {
+      "values": [
+        {
+          "equals": "Svitavský náhon",
+          "id": "1451935",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Svitavský náhon",
+          "id": "1451939",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "-597014.430 -1160677.160",
+          "id": "1451935",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "3 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -597118,
+        -1160759,
+        -596929,
+        -1160472
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-zabaged-water-course",
+  "label": {
+    "nl": "Waterlopen aan de oppervlakte (Tsjechië, ZABAGED)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "typtoku_k",
+          "op": "!=",
+          "value": "004"
+        }
+      ],
+      "name": "93"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "a unique identifier of the feature in ZABAGED"
+      },
+      "kind": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/4_Vodstvo/ft_bh140.html",
+        "says": "which is characterized by a permanent or temporary movement of water in a streambed"
+      },
+      "properties.name": {
+        "at": "field jmeno",
+        "says": "jmeno"
+      },
+      "status": {
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/4_Vodstvo/ft_bh140.html",
+        "says": "which is characterized by a permanent or temporary movement of water in a streambed"
+      }
+    },
+    "identifier": [
+      "fid_zbg"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "jmeno"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Watercourses at the surface (Czechia, ZABAGED)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+        "says": "bezplatně na základě licence Creative Commons CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=CZ&mode=TextMeta&text=dSady_zabaged&side=zabaged&menu=24",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer"
+}

@@ -1,0 +1,168 @@
+{
+  "attribution": "Contains public sector Data made available under the City of Hamilton’s Open Data Licence",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T18:27:13.546080673+01:00",
+    "digest": "454ffa772ef93fe3",
+    "expect": {
+      "values": [
+        {
+          "equals": "carriageway",
+          "id": "47788",
+          "property": "edge",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87016434 43.25691048",
+          "id": "47788",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "carriageway",
+          "id": "47791",
+          "property": "edge",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87183143 43.25600802",
+          "id": "47791",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "carriageway",
+          "id": "47792",
+          "property": "edge",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87183143 43.25600802",
+          "id": "47792",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "carriageway",
+          "id": "47793",
+          "property": "edge",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87225706 43.25611142",
+          "id": "47793",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "101 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        -79.875,
+        43.255,
+        -79.87,
+        43.258
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -80.26,
+      43.04,
+      -79.6,
+      43.48
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-hamilton-road-edge",
+  "label": {
+    "en": "Road edges",
+    "nl": "Wegranden"
+  },
+  "layers": [
+    {
+      "name": "3"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Edge of road taken from the 2017 aerial photography."
+      },
+      "properties.edge": {
+        "at": "field TYPE",
+        "says": "Road Curbed"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "road_edge",
+    "properties": {
+      "edge": {
+        "from": "TYPE",
+        "map": {
+          "Accessway": "driveway",
+          "Road Curbed": "carriageway",
+          "Road Gravel": "unpaved",
+          "Road Paved": "carriageway"
+        }
+      }
+    }
+  },
+  "name": {
+    "en": "Road edges from aerial photographs, Hamilton"
+  },
+  "provider": "City of Hamilton",
+  "request_crs": "EPSG:26917",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/fabb0b46fedd41d1b4b48a8f89f53eb7?f=json",
+        "says": "Open Data Licence Terms and Conditions"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
+        "says": "worldwide, royalty-free, perpetual, non-exclusive licence to use the Data, including for commercial purposes"
+      },
+      "copies": {
+        "at": "page https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
+        "says": "You may copy, modify, publish, translate, adapt, distribute or otherwise use the Data in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
+        "says": "You may copy, modify, publish, translate, adapt, distribute or otherwise use the Data in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.hamilton.ca/city-initiatives/strategies-actions/open-data-licence-terms-and-conditions",
+      "https://www.arcgis.com/sharing/rest/content/items/fabb0b46fedd41d1b4b48a8f89f53eb7?f=json"
+    ]
+  },
+  "url": "https://services.arcgis.com/rYz782eMbySr2srL/arcgis/rest/services/Road_Edge/FeatureServer"
+}

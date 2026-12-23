@@ -457,6 +457,14 @@ makes the profile out of date (`CIV_PROFILES_UPDATE CONTROLE`); a survey
 that gives none of them does not, and neither does one of another height
 reference beside it.
 
+The check also names every corridor, junction, roundabout, sewer, mass haul
+diagram, earthwork volume and sheet set that is out of date, with the reason.
+For a sewer it compares the ground at the manholes and above each pipe that
+lies on a terrain in the drawing over its whole length.
+These you draw again with their own command. What an earlier version drew has
+no record of its sources: the check compares it with the design profile where it
+can, and otherwise says that it was not recorded.
+
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
 the same place, all of them in one step: when a layer one of them draws on
 is locked by hand, the update is refused, names the layer and changes
@@ -578,7 +586,7 @@ An object that carries a name shared by other objects, and whose record changed,
 | `CIV_COMPARE` | `MET=<file>`, `[TEKENEN=nee]`, `[WISSEN=ja]`, `[ID=<name>]` | the differences per object, an overlay, a CSV |
 
 - **Ribbon:** Civiel → Output and 3D (Uitvoer en 3D) → Export (Exporteren) → **Compare with version** (Vergelijken met versie) opens the comparison page in the Open Infra window: the file, a Browse button and whether to draw the overlay. `CIV_COMPARE MET=<file>` typed on the command line opens the same page with the result.
-- **An IFC file** is not read: the plugin cannot read an IFC without importing it. Import it into a new drawing with Open CAD Studio's IFC import, save that as a DWG and compare with the DWG. Each object keeps the GlobalId it had as its identity, so the objects are matched.
+- **An IFC file** is not read: the plugin cannot read an IFC without importing it. Import it into a new drawing with Open CAD Studio's IFC import, save that and compare with it. Each object keeps the GlobalId it had as its identity, so the objects are matched.
 
 **How objects are matched.** By identity (`oi.id`, [above](#object-identity-in-the-ifc-export)), never by name, layer or place: a manhole moved, renamed or put on another layer is the same manhole. An object in only one of the two is new or removed. A GWSW file carries only the manholes and pipes of CIV_SEWER sewers, designed or taken over (`CIV_SEWER_GWSW`); the other objects of the drawing, and GWSW that was only read in, are counted as not compared, not as removed. Against a GWSW file a manhole has the number the export gives it, so a manhole renamed `K1_2` on taking over is still `K1` there, and a network is known by its objects, not by its label. Two drawings in which nothing is the same, not one object and not one plain entity, are not two versions of one drawing: the comparison says so and lists nothing. A base drawing with only topography, in which somebody added a sewer, is a comparison: the sewer is new. Two copies of a drawing from before Open Infra stored a drawing UUID are still versions of one drawing: their library objects and terrains are matched. An object drawn before Open Infra gave its objects an identity is known by its kind, its network or axis and its name instead (a corridor surface by its role as well), so a sewer drawn with an older version is the same sewer after `CIV_SEWER_UPDATE` gives it an identity.
 

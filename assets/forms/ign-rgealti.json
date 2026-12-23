@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "ign-rgealti",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 2,
   "name": {
     "en": "IGN RGE ALTI ground model (mainland France)",
@@ -922,6 +926,7 @@
   },
   "crs": "EPSG:2154",
   "cell": 1.0,
+  "countries": ["FR"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

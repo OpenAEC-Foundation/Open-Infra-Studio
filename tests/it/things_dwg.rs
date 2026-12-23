@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
+use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
-use open_infra::things::record::{Cell, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::record::{Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 use open_infra::things::shape::{self, Geometry};
 
 pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
@@ -143,7 +144,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     records.push(journal::head(2));
     journal::put_in(doc, journal::PATH, records).unwrap();
     let rows: Vec<(Option<String>, String)> = things.iter().map(|t| (t.record.origin.as_ref().unwrap().source.clone(), format!("{{\"identifiant\":{},\"essence\":\"Pirus calleryana\",\"hauteurtotale_m\":6,\"dateplantation\":\"9999-12-31\",\"naturerevetement\":null}}", serde_json::to_string(&t.record.origin.as_ref().unwrap().source).unwrap()))).collect();
-    let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), updated: "2022-08-24".into(), said: vec![
+    let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), routes_without_grid: vec!["EPSG:4326 EPSG:2154 2 ".into()], updated: "2022-08-24".into(), said: vec![
         originals::Said { property: "planted".into(), field: "dateplantation".into(), unit: String::new() },
         originals::Said { property: "roots".into(), field: "hauteurtotale_m".into(), unit: "m".into() },
         originals::Said { property: "guard".into(), field: "naturerevetement".into(), unit: String::new() },
@@ -227,4 +228,101 @@ fn things_survive_in_an_autocad_drawing() {
         assert_eq!(back.entities().count(), lines_before + drawn.things.iter().map(|t| t.handles.len()).sum::<usize>(), "{version:?}");
         check(&back, &drawn, version);
     }
+}
+
+#[test]
+fn things_leave_as_whole_objects_and_come_back_with_their_values() {
+    use open_infra::geoexport;
+    let mut doc = CadDocument::new();
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
+        register(&mut doc, app);
+    }
+    let delivery = Uuid::new_v4();
+    let tree = put(&mut doc, &Geometry::Point([20.0, 80.0, 0.0]), every_kind_of_value(delivery), Some(1.5), Some("Pirus calleryana"));
+    let courtyard = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+    let shed = vec![vec![[100.0, 0.0], [110.0, 0.0], [110.0, 5.0], [100.0, 0.0]]];
+    let building = put(&mut doc, &Geometry::Areas(vec![courtyard, shed]), plain("building@1", delivery, "700101"), None, Some("B1"));
+    let mut pipe = plain("sewer_pipe@2", delivery, "P7");
+    pipe.set("diameter", Layer::Supplied, Value::Number(0.3));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(5709))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(5709))));
+    pipe.set("invert_end", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    let pipe = put(&mut doc, &Geometry::Lines(vec![vec![[60.0, 60.0, 0.0], [90.0, 60.0, 0.0]]]), pipe, None, Some("300"));
+    let mut site = open_infra::gis::site::Site::default();
+    site.crs = "EPSG:28992".into();
+    site.set_origin(104885.0, 425330.0).unwrap();
+    site.absolute = false;
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/things-dwg");
+    std::fs::create_dir_all(&folder).unwrap();
+    let options = geoexport::Options { round_trip: true, whole_things: true, ..Default::default() };
+    let report = geoexport::features_reporting(&doc, &site, 1.0, &options).unwrap();
+    assert_eq!((report.features.len(), report.things.len()), (0, 3), "one object for each thing, its label included");
+    let styles = geoexport::styles(&doc, &report.features, &report.things, 1.0);
+    let (gpkg, json) = (folder.join("things.gpkg"), folder.join("things.geojson"));
+    geoexport::geopackage(&report.features, &report.things, &site, &gpkg, &styles).unwrap();
+    geoexport::geojson(&report.features, &report.things, &site, &styles, &mut std::fs::File::create(&json).unwrap()).unwrap();
+    for file in [&gpkg, &json] {
+        let name = file.display();
+        let read = open_infra::gis::files::read(file, None).unwrap();
+        let of = |id: Uuid| read.features.iter().find(|f| f.props["thing_id"] == id.to_string().as_str()).unwrap_or_else(|| panic!("{name}: {id}"));
+        assert_eq!(read.features.len(), 3, "{name}");
+        assert!(of(tree.id).points.len() == 1 && of(tree.id).lines.is_empty(), "{name}: a tree is a point, not its crown");
+        assert_eq!(of(building.id).areas.len(), 2, "{name}: a building of two parts");
+        let sewer = &of(pipe.id).props;
+        assert_eq!(sewer["invert_start"], -1.85, "{name}: the entered depth");
+        assert!(sewer.get("invert_end").is_none_or(|v| v.is_null()), "{name}: unknown stays empty");
+        assert!(sewer["values_from"].as_str().unwrap().contains("invert_start=corrected"), "{name}: {}", sewer["values_from"]);
+    }
+}
+
+#[test]
+fn a_symbol_stands_at_its_level_in_ifc() {
+    use open_infra::ifc;
+    let mut doc = CadDocument::new();
+    for app in [open_infra::identity::APP, open_infra::identity::VIEW_APP, open_infra::things::record::APP] {
+        register(&mut doc, app);
+    }
+    let delivery = Uuid::new_v4();
+    let symbols = [("gully@1", "grate_level", 12.34), ("manhole@4", "cover_level", 12.75), ("spot_height@1", "elevation", 11.5), ("hydrant@1", "", 0.0)];
+    for (i, (kind, level, z)) in symbols.into_iter().enumerate() {
+        let mut record = plain(kind, delivery, &format!("S{i}"));
+        if !level.is_empty() {
+            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(5709))));
+        }
+        put(&mut doc, &Geometry::Point([10.0 * i as f64, 5.0, 0.0]), record, Some(0.5), None);
+    }
+    let src = ifc::Source { doc: &doc, f: 1.0, site: None, name: "symbols.dwg".into(), drawing: open_infra::identity::drawing_of(&doc) };
+    let mut report = ifc::Report::default();
+    let out = String::from_utf8(ifc::export(&src, &ifc::Options { things: true, ..ifc::Options::default() }, Vec::new(), &mut report).unwrap()).unwrap();
+    let lines: HashMap<&str, &str> = out.lines().filter_map(|l| l.split_once('=')).collect();
+    let referred = |line: &str, at: usize| {
+        let ids: Vec<String> = line.split('#').skip(1).map(|p| format!("#{}", p.chars().take_while(char::is_ascii_digit).collect::<String>())).collect();
+        lines[ids[at].as_str()].to_string()
+    };
+    let level = |class: &str| {
+        let product = lines.values().find(|l| l.starts_with(&format!("{class}("))).unwrap_or_else(|| panic!("no {class}"));
+        let axes = referred(&referred(product, 0), 1);
+        let point = referred(&axes, 0);
+        point.trim_end_matches([')', ';']).rsplit(',').next().unwrap().parse::<f64>().unwrap()
+    };
+    let levels = ["IFCWASTETERMINAL", "IFCDISTRIBUTIONCHAMBERELEMENT", "IFCANNOTATION", "IFCFIRESUPPRESSIONTERMINAL"].map(level);
+    assert_eq!(levels, symbols.map(|(_, _, z)| z));
+    assert_eq!(report.without_body.values().sum::<usize>(), 2, "the manhole without depth and the hydrant without ground are told: {:?}", report.without_body);
+}
+
+#[test]
+fn things_of_a_newer_version_are_still_in_the_drawing() {
+    let mut doc = CadDocument::new();
+    let drawn = draw(&mut doc);
+    for e in doc.entities_mut() {
+        let data = &mut e.common_mut().extended_data;
+        if let Some(mut record) = data.remove_record(open_infra::things::record::APP) {
+            record.values[0] = XDataValue::String("OIT9".into());
+            data.add_record(record);
+        }
+    }
+    let back = save_and_read(&doc, DxfVersion::AC1032, "newer");
+    let report = reconcile(&back, &drawn.journal.checkpoint, &HashMap::new(), &HashSet::from([drawn.delivery]));
+    assert_eq!(report.counts, BTreeMap::from([("newer".to_string(), drawn.things.len())]));
+    assert_eq!((report.things.len(), report.asks), (drawn.things.len(), 0));
 }

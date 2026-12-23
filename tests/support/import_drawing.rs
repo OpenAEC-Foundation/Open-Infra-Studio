@@ -57,6 +57,7 @@ impl PluginRequestSender for Drawing {
                 None => PluginResponse::Error("geen gedeelde weergave".into()),
             },
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+            PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
             PluginRequest::DocumentSnapshot if self.tables.lock().unwrap().is_some() => {
                 PluginResponse::Document(Box::new(self.tables.lock().unwrap().as_ref().unwrap().1.clone().into()))
             }

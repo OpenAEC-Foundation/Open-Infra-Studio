@@ -4,8 +4,8 @@ name: host-pin
 # that pins both plugins to it (as #161 and #181 did by hand) and bumps the
 # version with release notes (as #166 and #183 did), so one merge leaves main
 # ready to release; release-tag.yml then tags it, which starts release.yml.
-# When the plugins do not build or pass their tests against the new host, the
-# pull request still opens, as a draft with the failure, for a person to finish.
+# The pull request is a draft: its text says what somebody checks in the new
+# host before marking it ready, and shows a build or test that failed.
 #
 # Two jobs, because the build runs code from the new, unreviewed host: `build`
 # pins, builds and tests with a read-only token and no secret, and hands over
@@ -77,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/pin_host.py pin "$RUNNER_TEMP/pin"
-      # A failing build or test does not stop the job: it makes the pull request a draft.
+      # A failing build or test does not stop the job: the pull request shows it.
       - name: Wire-schema hash of this build
         id: schema
         if: steps.pin.outcome == 'success'
@@ -136,21 +136,18 @@ jobs:
           ISSUE_TOKEN: ${{ github.token }}
           HAS_PIN_TOKEN: ${{ secrets.HOST_PIN_TOKEN != '' }}
           BRANCH: ${{ steps.apply.outputs.branch }}
-          DRAFT: ${{ steps.apply.outputs.draft }}
           TITLE: ${{ steps.apply.outputs.title }}
         run: |
           printf '%s\n\nMade by .github/workflows/host-pin.yml.\n' "$TITLE" > "$RUNNER_TEMP/message.txt"
           git diff --name-only -z | xargs -0 python3 scripts/api_commit.py "$BRANCH" "$RUNNER_TEMP/message.txt"
           if [ "$HAS_PIN_TOKEN" = true ]; then
-            draft=()
-            [ "$DRAFT" = true ] && draft=(--draft)
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" \
-              --body-file "$RUNNER_TEMP/body.md" "${draft[@]}"
+              --body-file "$RUNNER_TEMP/body.md" --draft
           else
             echo "::warning::HOST_PIN_TOKEN is not set: the branch is pushed, an issue asks for the pull request"
             link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1"
             {
-              echo "The branch \`$BRANCH\` is ready, but this repository has no \`HOST_PIN_TOKEN\`, so the workflow cannot open a pull request that gets CI. [Open it here]($link) with the title and body below."
+              echo "The branch \`$BRANCH\` holds the pin, but this repository has no \`HOST_PIN_TOKEN\`, so the workflow cannot open a pull request that gets CI. [Open it here]($link) as a draft, with the title and body below."
               echo
               echo "**$TITLE**"
               echo

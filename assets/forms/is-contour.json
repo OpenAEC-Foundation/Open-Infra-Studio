@@ -1,0 +1,157 @@
+{
+  "attribution": "Náttúrufræðistofnun, IS 50V (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-pipes2",
+    "checked": "2026-12-22T18:43:26.568460586+01:00",
+    "digest": "1dc2cff1de4b0f1e",
+    "expect": {
+      "values": [
+        {
+          "equals": "major",
+          "id": "78306473-26ed-7038-5b56-f470b68cb629",
+          "property": "interval",
+          "tolerance": 0
+        },
+        {
+          "equals": "minor",
+          "id": "b933f0c1-efb1-f114-54f1-a1fd5eea6f68",
+          "property": "interval",
+          "tolerance": 0
+        },
+        {
+          "equals": 100,
+          "id": "78306473-26ed-7038-5b56-f470b68cb629",
+          "property": "elevation",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "173 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -21.2,
+        64.05,
+        -21.0,
+        64.12
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "IS"
+  ],
+  "coverage": {
+    "box": [
+      -24.6,
+      63.2,
+      -13.4,
+      66.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-pipes",
+  "form": 1,
+  "id": "is-contour",
+  "label": {
+    "en": "Contour lines, 20 m",
+    "is": "Hæðarlínur",
+    "nl": "Hoogtelijnen per 20 m (IJsland)"
+  },
+  "layers": [
+    {
+      "name": "IS_50V:haedarlinur"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Unique identifier of the feature."
+      },
+      "kind": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Hæðarlínur / Contour lines"
+      },
+      "properties.elevation": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Height or depth in metres."
+      },
+      "properties.elevation.unit": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Height or depth in metres."
+      },
+      "properties.interval": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Classification of contour and depth lines by interval."
+      },
+      "status": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
+        "says": "The layer haedarlinur shows contour lines at 20 m and 100 m intervals."
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "contour",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "from": "haeddypimetrar",
+        "unit": "m"
+      },
+      "interval": {
+        "from": "haedardyptarlinur",
+        "map": {
+          "1": "major",
+          "4": "minor",
+          "5": "auxiliary"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Contour lines per 20 m, Iceland (IS 50V)"
+  },
+  "provider": "Náttúrufræðistofnun",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
+        "says": "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://gis.lmi.is/geoserver/wfs"
+}

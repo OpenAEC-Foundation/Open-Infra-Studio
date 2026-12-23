@@ -6,6 +6,7 @@ use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 use super::{record, v3, Ctx, Out};
 use crate::gis::bag3d::{self, Kind, Lod};
 use crate::gis::crs::XY;
+use crate::gis::downloads::{ahead, Ahead};
 use crate::gis::vector::Feature;
 use crate::hoogte::nap;
 use crate::nlcs::{self, Element, LayerSpec};
@@ -110,14 +111,14 @@ impl MeshBuilder {
 }
 
 fn rd_to_drawing(ctx: &Ctx) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let to = crate::gis::vector::data_to_site(&site, "EPSG:28992", &[])?;
     let f = ctx.f;
     Ok(Box::new(move |p: XY| to(p).map(|q| site.to_drawing(q, f))))
 }
 
 fn project_rd_bbox(ctx: &Ctx) -> Result<[f64; 4], String> {
-    let site = ctx.site.as_ref().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     crate::basisdata::rd_bbox(site)
 }
 
@@ -126,7 +127,7 @@ fn spec(ctx: &Ctx, group: &str, name: &str) -> Result<LayerSpec, String> {
 }
 
 fn smooth_ground(bron: &mut super::Hoogtebron, p: XY, f: f64) -> Option<f64> {
-    let r = 1.5 * f;
+    let r = super::SMOOTHED_OVER_M * f;
     let mut v: Vec<f64> = [p, [p[0] + r, p[1]], [p[0] - r, p[1]], [p[0], p[1] + r], [p[0], p[1] - r]].iter().filter_map(|q| bron.height(*q)).collect();
     if v.is_empty() {
         return None;
@@ -269,19 +270,40 @@ fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut M
     made
 }
 
-pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, with_windows: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+#[derive(Clone, Copy)]
+pub struct Buildings {
+    pub lod: Lod,
+    pub max: usize,
+    pub style: BagStyle,
+    pub with_windows: bool,
+}
+
+type FoundBuildings = (Vec<bag3d::Building>, bool);
+type RoofPhoto = Option<(image::RgbaImage, f64)>;
+
+fn roof_photo(bbox: [f64; 4], style: BagStyle) -> Result<RoofPhoto, String> {
+    (style == BagStyle::Mooi).then(|| crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, &|_| {})).transpose()
+}
+
+pub fn bag3d(opt: &super::CivielOptions, wanted: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bbox = project_rd_bbox(&ctx)?;
-    let (buildings, cut) = bag3d::fetch(bbox, lod, max, progress)?;
+    let photo = ahead(move || roof_photo(bbox, wanted.style));
+    let found = bag3d::fetch(bbox, wanted.lod, wanted.max, progress)?;
+    draw_bag3d(&ctx, bbox, wanted, found, photo, progress)
+}
+
+fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): FoundBuildings, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
-        return Err("3D BAG: geen panden in het projectgebied (alleen Nederland)".into());
+        return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
     }
-    let photo = if style == BagStyle::Mooi { Some(crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, progress)?) } else { None };
-    progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
-    let to = rd_to_drawing(&ctx)?;
+    let photo = photo.wait()?;
+    progress(crate::lang::tr_format!("3D BAG: {} panden omzetten…", "3D BAG: converting {} buildings…", buildings.len()));
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
-    let roofs = spec(&ctx, "OG", "BEBOUWING")?;
-    let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
+    let roofs = spec(ctx, "OG", "BEBOUWING")?;
+    let walls = spec(ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let mut out = Out::default();
     let (mut faces, mut panes) = (0, 0);
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
@@ -386,7 +408,7 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
             out.put(&walls, win.finish(&walls.name, rgb((44, 54, 68)), Some(&d)));
         }
     }
-    progress("3D BAG tekenen…".into());
+    progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
     let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
     super::api::note("panden", buildings.len());
@@ -394,12 +416,12 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
     super::api::note("vlakken", faces);
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
-    Ok(format!(
-        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.",
+    Ok(crate::lang::tr_format!(
+        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
         lod.code(),
         buildings.len(),
-        if cut { format!(" (maximum {max} bereikt; verhoog MAX=)") } else { String::new() },
-        if panes > 0 { format!(" en {panes} ramen") } else { String::new() },
+        if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
+        if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name
     ))
@@ -450,24 +472,55 @@ fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
     (q(rgb[0], 8), q(rgb[1], 8), q(rgb[2], 6))
 }
 
-pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+struct GroundToFetch {
+    bron: super::Hoogtebron,
+    foto: crate::gis::foto::Photo,
+    bbox: [f64; 4],
+    cell: f64,
+}
+
+struct PhotoGround {
+    bron: super::Hoogtebron,
+    foto: crate::gis::foto::Photo,
+    grid: crate::gis::terrain::Grid,
+    photo: image::RgbaImage,
+    px: f64,
+}
+
+fn ground_to_fetch(ctx: &Ctx, cell: Option<f64>, photo: Option<&str>) -> Result<GroundToFetch, String> {
     use crate::gis::foto::Photo;
     use crate::lang::tr;
-    let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let foto = Photo::choose(photo, site.lon, site.lat)?;
-    let bron = super::hoogtebron(&ctx)?;
-    let b = bron.src.bbox(&site)?;
+    let bron = super::hoogtebron(ctx)?;
+    let bbox @ [west, south, east, north] = bron.src.bbox(site)?;
     let cell = cell.unwrap_or(if bron.src.fine() { 2.0 } else { 10.0 }).max(bron.src.native_cell());
-    let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
+    let cells = ((east - west) / cell) * ((north - south) / cell);
     if cells > 400_000.0 {
         return Err(format!("{cells:.0} {} {cell} m", tr("cellen is te veel: kies een grotere cel dan", "cells is too many: choose a cell larger than")));
     }
-    progress(format!("{} {}…", bron.label(), tr("ophalen", "fetching")));
-    let mut grid = bron.src.fetch(b, cell, progress)?;
+    Ok(GroundToFetch { bron, foto, bbox, cell })
+}
+
+fn photo_ground(GroundToFetch { bron, foto, bbox, cell }: GroundToFetch, progress: &dyn Fn(String)) -> Result<PhotoGround, String> {
+    progress(format!("{} {}…", bron.label(), crate::lang::tr("ophalen", "fetching")));
+    let mut grid = bron.src.fetch(bbox, cell, progress)?;
     fill_gaps(&mut grid.z, grid.w, grid.h);
     let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
+    Ok(PhotoGround { bron, foto, grid, photo, px })
+}
+
+pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let ground = photo_ground(ground_to_fetch(&ctx, cell, photo)?, progress)?;
+    draw_photo_terrain(&ctx, ground, progress)
+}
+
+fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String)) -> Result<String, String> {
+    use crate::lang::tr;
+    let PhotoGround { bron, foto, grid, photo, px } = ground;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
     let to_site = crate::gis::vector::data_to_site(&site, &bron.src.crs, &[])?;
     let f = ctx.f;
@@ -501,8 +554,8 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
             buckets.entry(quantize(rgb)).or_default().quad(a, bq, cq, d);
         }
     }
-    let layer = spec(&ctx, "OG", "DTM")?;
-    let d = record(&[("bron", format!("{} + {}", bron.label(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
+    let layer = spec(ctx, "OG", "DTM")?;
+    let d = record(&[("bron", format!("{} + {}", bron.described(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
     let mut out = Out::default();
     let mut quads = 0;
     let colours = buckets.len();
@@ -510,7 +563,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_credited("Terrein met luchtfoto", "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
+    let n = out.write_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);
@@ -525,7 +578,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
         tr("in", "in"),
         tr("kleuren", "colours"),
         tr("tot", "to"),
-        bron.label(),
+        bron.described(),
         foto.label(),
         tr("elementen op", "elements on"),
         layer.name
@@ -546,7 +599,7 @@ fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) ->
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
         let bron = super::hoogtebron(ctx)?;
-        progress(format!("{} ophalen…", bron.label()));
+        progress(crate::lang::tr_format!("{} ophalen…", "Fetching {}…", bron.label()));
         let cell = (((b[2] - b[0]) * (b[3] - b[1])) / 100_000.0).sqrt().max(2.0);
         *cache = Some((b, bron.grid(b, cell, progress)?));
     }
@@ -576,30 +629,30 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
             })
             .collect();
         if !meshes.is_empty() {
-            moved = crate::bridge::update_entities("Waterpeil", meshes)?;
+            moved = crate::bridge::update_entities(crate::lang::tr("Waterpeil", "Water level"), meshes)?;
         }
     }
     if moved == 0 {
         let to = rd_to_drawing(&ctx)?;
-        let corner = |x: f64, y: f64| -> Result<P3, String> { to([x, y]).map(|q| [q[0], q[1], z]).ok_or_else(|| "projectgebied buiten het CRS".to_string()) };
+        let corner = |x: f64, y: f64| -> Result<P3, String> { to([x, y]).map(|q| [q[0], q[1], z]).ok_or_else(|| crate::lang::tr("projectgebied buiten het CRS", "project area outside the CRS").to_string()) };
         let mut mb = MeshBuilder::default();
         mb.quad(corner(b[0], b[1])?, corner(b[2], b[1])?, corner(b[2], b[3])?, corner(b[0], b[3])?);
-        let obj = nlcs::object_by_name("OG", "WATER").ok_or("NLCS-object OG WATER ontbreekt")?;
+        let obj = nlcs::object_by_name("OG", "WATER").ok_or(crate::lang::tr("NLCS-object OG WATER ontbreekt", "NLCS object OG WATER is missing"))?;
         let layer = nlcs::layer(obj, nlcs::Status::T, &ctx.opt.nlcs.discipline, Element::G);
         let d = record(&[("bron", "waterpeil".into()), ("peil_m_nap", format!("{level:.2}"))]);
         let mut out = Out::default();
         out.put(&layer, mb.finish(&layer.name, Some(Color::Rgb { r: 38, g: 112, b: 168 }), Some(&d)));
-        let handles = out.write_handles("Waterpeil")?;
+        let handles = out.write_handles(crate::lang::tr("Waterpeil", "Water level"))?;
         crate::bridge::index_add("waterpeil", "vlak", &handles, true);
     }
     let share = share_below(&ctx, b, level, progress)?;
     super::api::note("peil_m_nap", level);
     super::api::note("aandeel_lager", (share * 1000.0).round() / 1000.0);
-    Ok(format!(
-        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.",
+    Ok(crate::lang::tr_format!(
+        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.",
         nap(level, 2),
         share * 100.0,
-        if moved > 0 { " — vlak verschoven" } else { " — watervlak geplaatst op T-…-OG-WATER-G" }
+        if moved > 0 { crate::lang::tr(" — vlak verschoven", " — surface moved") } else { crate::lang::tr(" — watervlak geplaatst op T-…-OG-WATER-G", " — water surface placed on T-…-OG-WATER-G") }
     ))
 }
 
@@ -828,24 +881,86 @@ pub fn default_groups() -> Vec<&'static str> {
     crate::gis::bgt::GROUPS.iter().filter(|g| g.id != "labels" && g.id != "kruinlijnen").map(|g| g.id).collect()
 }
 
-pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool, realistic: bool, progress: &dyn Fn(String)) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in")?;
-    let collections: Vec<&str> = crate::gis::bgt::GROUPS
-        .iter()
-        .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
-        .flat_map(|g| g.collections.iter().copied())
-        .filter(|c| !crate::gis::bgt::is_label(c))
-        .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
-        .collect();
-    if collections.is_empty() {
-        return Err(format!("geen BGT-groepen gekozen; kies uit {}", default_groups().join(", ")));
+pub struct Bgt3d {
+    collections: Vec<&'static str>,
+    with_buildings: bool,
+    realistic: bool,
+}
+
+type Collections = Vec<(String, Vec<Feature>)>;
+
+impl Bgt3d {
+    pub fn of(groups: &[String], with_buildings: bool, realistic: bool) -> Result<Bgt3d, String> {
+        let collections: Vec<&'static str> = crate::gis::bgt::GROUPS
+            .iter()
+            .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
+            .flat_map(|g| g.collections.iter().copied())
+            .filter(|c| !crate::gis::bgt::is_label(c))
+            .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
+            .collect();
+        if collections.is_empty() {
+            return Err(crate::lang::tr_format!("geen BGT-groepen gekozen; kies uit {}", "no BGT groups chosen; choose from {}", default_groups().join(", ")));
+        }
+        Ok(Bgt3d { collections, with_buildings, realistic })
     }
-    let data = crate::gis::bgt::fetch(&site, &collections, progress)?;
+
+    fn is_footprint(&self, collection: &str) -> bool {
+        !self.with_buildings && collection == "pand"
+    }
+
+    fn shape_of(&self, collection: &str) -> Shape {
+        if self.is_footprint(collection) { Shape::Draped } else { shape_of(collection) }
+    }
+
+    fn stands_out(&self) -> bool {
+        self.collections.iter().any(|c| matches!(self.shape_of(c), Shape::Deck | Shape::Extruded))
+    }
+}
+
+fn heights_of_project(opt: &super::CivielOptions, with_surface: bool) -> Result<super::Hoogtebron, String> {
+    let mut bron = super::hoogtebron(&Ctx::new(opt)?)?;
+    bron.load_small_project(with_surface);
+    Ok(bron)
+}
+
+pub fn bgt3d(opt: &super::CivielOptions, wanted: &Bgt3d, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), wanted.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let data = crate::gis::bgt::fetch(&site, &wanted.collections, progress)?;
+    draw_bgt3d(&ctx, wanted, data, heights.wait()?, progress)
+}
+
+pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, buildings: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let bbox = project_rd_bbox(&ctx)?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let collections = bgt.collections.clone();
+    let ground = ground_to_fetch(&ctx, cell, None)?;
+    let objects = ahead(move || crate::gis::bgt::fetch(&site, &collections, &|_| {}));
+    let found = ahead(move || bag3d::fetch(bbox, buildings.lod, buildings.max, &|_| {}));
+    let ground = photo_ground(ground, progress)?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), bgt.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let mut parts = vec![draw_photo_terrain(&ctx, ground, progress)?];
+    let (objects, heights) = (objects.wait()?, heights.wait()?);
+    let photo = ahead(move || roof_photo(bbox, buildings.style));
+    parts.push(draw_bgt3d(&ctx, &bgt, objects, heights, progress)?);
+    parts.push(draw_bag3d(&ctx, bbox, buildings, found.wait()?, photo, progress)?);
+    Ok(parts.join(" | "))
+}
+
+fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoogtebron, progress: &dyn Fn(String)) -> Result<String, String> {
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let opt = &ctx.opt;
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    progress(format!("BGT in 3D: {total} objecten…"));
-    let mut bron = super::hoogtebron(&ctx)?;
-    let to = rd_to_drawing(&ctx)?;
+    progress(crate::lang::tr_format!("BGT in 3D: {total} objecten…", "BGT in 3D: {total} objects…"));
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
     let k = ctx.k;
     let area = site.drawing_rect(f);
@@ -853,8 +968,7 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
     let (mut meshes, mut lines, mut symbols, mut faces, mut skipped) = (0usize, 0usize, 0usize, 0usize, 0usize);
     for (ci, (collection, features)) in data.iter().enumerate() {
         progress(format!("BGT in 3D: {collection} ({}/{})…", ci + 1, data.len()));
-        let footprint = !with_buildings && collection == "pand";
-        let shape = if footprint { Shape::Draped } else { shape_of(collection) };
+        let (footprint, shape) = (wanted.is_footprint(collection), wanted.shape_of(collection));
         for feat in features {
             let Some(obj) = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection)).and_then(nlcs::object) else {
                 skipped += 1;
@@ -863,7 +977,7 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
             let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G);
             let id = feat.props.get("lokaal_id").or_else(|| feat.props.get("identificatie_lokaal_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let d = record(&[("bron", "BGT 3D".into()), ("objecttype", collection.clone()), ("lokaal_id", id), ("nlcs", obj.id.to_string())]);
-            let colour = realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
+            let colour = wanted.realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
             let made = object_3d(&mut bron, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, &mut out, &mut faces);
             match made {
                 Made::Mesh => meshes += 1,
@@ -873,16 +987,16 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
             }
         }
     }
-    progress("BGT in 3D tekenen…".into());
+    progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
     let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
     super::api::note("lijnen", lines);
     super::api::note("symbolen", symbols);
     super::api::note("driehoeken", faces);
-    Ok(format!(
-        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.",
-        if skipped > 0 { format!(", {skipped} overgeslagen") } else { String::new() }
+    Ok(crate::lang::tr_format!(
+        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.",
+        if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
     ))
 }
 
@@ -1065,8 +1179,9 @@ fn normal(r: &[[f64; 3]]) -> [f64; 3] {
 
 pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagStyle, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::citygml::{self, Part, Theme};
+    use crate::gis::units::Stated;
     let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
     let drawing = |crs: &str| -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
@@ -1085,8 +1200,27 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let crs = model.crs.clone().unwrap_or_else(|| site.crs.clone());
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
+    let height_unit = site.height_unit(None, &crs);
+    let unit_used = std::cell::Cell::new(false);
     let outside = model.seen - model.objects.len();
-    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
+    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| {
+        unit_used.set(unit_used.get() || p[2].is_finite());
+        [q[0], q[1], p[2] * height_unit.metres * f]
+    });
+    let measured = |o: &citygml::CityObject| {
+        let height = o.height?;
+        Some(height * match &o.height_unit {
+            Some(Stated::Metres(metres)) => *metres,
+            Some(Stated::Unknown(name)) => {
+                super::api::note_height_unit(&height_unit.for_measured_height_in(name));
+                height_unit.metres
+            }
+            None => {
+                unit_used.set(true);
+                height_unit.metres
+            }
+        })
+    };
     let roofs = spec(&ctx, "OG", "BEBOUWING")?;
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let natural = style != BagStyle::Nlcs;
@@ -1108,7 +1242,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             ("objecttype", o.class.clone()),
             ("identificatie", o.id.clone()),
             ("bouwjaar", o.year.map(|y| y.to_string()).unwrap_or_default()),
-            ("hoogte_m", o.height.map(|h| format!("{h:.2}")).unwrap_or_default()),
+            ("hoogte_m", measured(o).map(|h| format!("{h:.2}")).unwrap_or_default()),
         ]);
         let mut props = serde_json::Map::new();
         props.insert("fysiek_voorkomen".into(), o.look.clone().into());
@@ -1220,14 +1354,17 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         *per_theme.entry(o.theme.label()).or_default() += 1;
     }
+    if unit_used.get() {
+        super::api::note_height_unit(&height_unit);
+    }
     let done: usize = per_theme.values().sum();
     if done == 0 {
-        return Err(format!(
-            "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}",
-            if skipped > 0 { format!(" ({skipped} zonder bruikbare geometrie)") } else { String::new() }
+        return Err(crate::lang::tr_format!(
+            "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
+            if skipped > 0 { crate::lang::tr_format!(" ({skipped} zonder bruikbare geometrie)", " ({skipped} without usable geometry)") } else { String::new() }
         ));
     }
-    progress("CityGML tekenen…".into());
+    progress(crate::lang::tr("CityGML tekenen…", "Drawing the CityGML…").into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1270,12 +1407,12 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(format!(
-        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}",
+    Ok(crate::lang::tr_format!(
+        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
-        if outside > 0 { format!("; {outside} buiten het projectgebied") } else { String::new() },
-        if skipped > 0 { format!("; {skipped} overgeslagen") } else { String::new() },
+        if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
+        if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
     ))
 }
@@ -1299,9 +1436,9 @@ pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
             changed.push(e);
         }
     }
-    let n = crate::bridge::update_entities("Maaiveld doorzichtig", changed)?;
+    let n = crate::bridge::update_entities(crate::lang::tr("Maaiveld doorzichtig", "Ground transparency"), changed)?;
     super::api::note("elementen", n);
-    Ok(if pct <= 0.0 { format!("Maaiveld weer dicht: {n} vlakken.") } else { format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", if all { " (ook gebouwen)" } else { "" }) })
+    Ok(if pct <= 0.0 { crate::lang::tr_format!("Maaiveld weer dicht: {n} vlakken.", "Ground opaque again: {n} surfaces.") } else { crate::lang::tr_format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", "Ground {pct:.0} % transparent: {n} surfaces{}; cables, pipes and CPTs stay opaque.", if all { crate::lang::tr(" (ook gebouwen)", " (also buildings)") } else { "" }) })
 }
 
 pub fn klic_depth(thema: &str) -> f64 {
@@ -1380,8 +1517,8 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
 pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::klic;
     let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
-    progress("KLIC-levering lezen…".into());
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
+    progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
     let lev = klic::read(path)?;
     let mut bron = super::hoogtebron(&ctx)?;
     let to = rd_to_drawing(&ctx)?;
@@ -1441,21 +1578,21 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
     if per_theme.is_empty() {
-        return Err(format!("KLIC {}: geen kabels of leidingen in het projectgebied", lev.meldnummer));
+        return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
     }
-    progress("KLIC in 3D tekenen…".into());
+    progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
     let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());
     super::api::note("diepte_uit_levering", given);
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(format!(
-        "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.",
+    Ok(crate::lang::tr_format!(
+        "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.", "KLIC {} in 3D: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth {} — {n} entities.",
         lev.meldnummer,
         metres,
         themes.join(", "),
-        if given > 0 { format!("{given}× uit de levering, verder de gebruikelijke dekking per thema") } else { "de gebruikelijke dekking per thema (de levering geeft geen diepte)".into() }
+        if given > 0 { crate::lang::tr_format!("{given}× uit de levering, verder de gebruikelijke dekking per thema", "{given}× from the delivery, otherwise the usual cover per theme") } else { crate::lang::tr("de gebruikelijke dekking per thema (de levering geeft geen diepte)", "the usual cover per theme (the delivery gives no depth)").into() }
     ))
 }
 

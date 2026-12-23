@@ -625,7 +625,7 @@ fn holds(outer: &[P], inner: &[P]) -> bool {
     inner.iter().all(|p| point_in_ring(*p, outer) || on_outline(*p))
 }
 
-fn point_in_ring(p: P, r: &[P]) -> bool {
+pub(crate) fn point_in_ring(p: P, r: &[P]) -> bool {
     let mut inside = false;
     for i in 0..r.len() {
         let (a, b) = (r[i], r[(i + 1) % r.len()]);
@@ -1088,7 +1088,7 @@ mod tests {
         let place = Site { crs: "EPSG:3857".into(), origin_e: (w + e) / 2.0, origin_n: (s + n) / 2.0, width: e - w, height: n - s, absolute: true, ..Site::default() };
         let to_site = vector::data_to_site(&place, "EPSG:4326", &out.per_theme[0]).unwrap();
         let (lines, _) = vector::feature_to_drawing(&place, lake[0], &*to_site, 1.0, true);
-        assert!(lines.iter().all(|l| l.1));
+        assert!(lines.iter().all(|l| l.1.is_closed()));
         let rect = place.drawing_rect(1.0);
         let side_len = |l: &Vec<[f64; 2]>, x: f64| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])).filter(|(a, b)| a[0] == x && b[0] == x).map(|(a, b)| (b[1] - a[1]).abs()).sum::<f64>();
         let height = rect[3] - rect[1];
@@ -1117,7 +1117,7 @@ mod tests {
         let (lines, _) = vector::feature_to_drawing(&place, &k.features[0], &|p: [f64; 2]| Some(p), 1.0, true);
         assert_eq!(lines.len(), 2, "{lines:?}");
         for (ring, closed) in &lines {
-            assert!(*closed);
+            assert!(closed.is_closed());
             let mut corners: Vec<(i64, i64)> = ring.iter().map(|p| (p[0] as i64, p[1] as i64)).collect();
             corners.sort_unstable();
             corners.dedup();

@@ -1,0 +1,163 @@
+{
+  "attribution": "EDP Brasil; GEOBASES, Governo do Estado do Espírito Santo",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-brazil-b",
+    "checked": "2026-12-22T20:19:46.843582187+01:00",
+    "digest": "4e3579e2dcc81e75",
+    "expect": {
+      "count": [
+        152,
+        231
+      ],
+      "values": [
+        {
+          "equals": "low",
+          "id": "3162",
+          "property": "voltage",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "underground",
+          "id": "3162",
+          "property": "laid",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "medium",
+          "id": "6614",
+          "property": "voltage",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "underground",
+          "id": "6614",
+          "property": "laid",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "189 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        364300.0,
+        7752800.0,
+        365300.0,
+        7753800.0
+      ],
+      "crs": "EPSG:31984"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -41.9,
+      -21.35,
+      -39.6,
+      -17.85
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-es-power-cable",
+  "label": {
+    "en": "Underground power cables (Espírito Santo, Brazil)",
+    "nl": "Ondergrondse stroomkabels (Espírito Santo, Brazilië)"
+  },
+  "layers": [
+    {
+      "name": "geonode:edp_rede_subterranea_es_epsg_31984"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field fid",
+        "says": "fid"
+      },
+      "kind": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Localização da rede de equipamentos subterrâneos da concessionária de energia elétrica EDP Brasil no Espírito Santo."
+      },
+      "properties.laid": {
+        "at": "field MONTAGEM",
+        "says": "Subterrâneo"
+      },
+      "properties.voltage": {
+        "at": "field TIPO_DISPO",
+        "says": "Rede BT"
+      },
+      "status": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Localização da rede de equipamentos subterrâneos da concessionária de energia elétrica EDP Brasil no Espírito Santo."
+      }
+    },
+    "identifier": [
+      "fid"
+    ],
+    "identity": "unknown",
+    "kind": "power_cable",
+    "position": null,
+    "properties": {
+      "laid": {
+        "from": "MONTAGEM",
+        "map": {
+          "Subterrâneo": "underground"
+        }
+      },
+      "voltage": {
+        "from": "TIPO_DISPO",
+        "map": {
+          "Rede BT": "low",
+          "Rede MT": "medium"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Underground power cables of EDP, Espírito Santo",
+    "pt": "Rede subterrânea da EDP, Espírito Santo"
+  },
+  "provider": "EDP Brasil, via GEOBASES (Governo do Estado do Espírito Santo)",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      },
+      "copies": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      },
+      "public_sample": {
+        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+        "says": "Works in the public domain may be used freely without the permission of the former copyright owner."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full"
+    ]
+  },
+  "url": "https://ide.geobases.es.gov.br/geoserver/ows?service=WFS"
+}

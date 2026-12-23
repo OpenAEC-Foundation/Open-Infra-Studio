@@ -1,0 +1,696 @@
+{
+  "attribution": "Lechner Tudásközpont, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 25.0,
+  "check": {
+    "by": "checker-see-luhu",
+    "checked": "2026-12-22T18:59:30.722908644+01:00",
+    "digest": "eaec55afecae1379",
+    "expect": {
+      "values": [
+        {
+          "equals": 101.42,
+          "id": "650135.0 238865.0",
+          "layer": "EL.DEM25__EL.DEM25",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 103.93,
+          "id": "650510.0 238690.0",
+          "layer": "EL.DEM25__EL.DEM25",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 104.15,
+          "id": "650835.0 238240.0",
+          "layer": "EL.DEM25__EL.DEM25",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "1600 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        650000,
+        238000,
+        651000,
+        239000
+      ],
+      "crs": "EPSG:23700"
+    }
+  },
+  "countries": [
+    "HU"
+  ],
+  "coverage": {
+    "box": [
+      16.1,
+      45.7,
+      22.9,
+      48.6
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -10000000000.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "hu-lechner-dem25",
+  "label": {
+    "en": "Terrain 25 m (Hungary), vertical datum not stated by the supplier",
+    "nl": "Terrein 25 m (Hongarije), hoogtestelsel niet door de leverancier genoemd"
+  },
+  "layers": [
+    {
+      "name": "EL.DEM25__EL.DEM25"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://inspire.lechnerkozpont.hu/geonetwork/srv/eng/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=ddm25md-8def1182-149f-49fd-b0b0-3ce27cc2601e",
+        "says": "derived from the Lechner national digital terrain model"
+      },
+      "properties.height": {
+        "at": "page https://inspire.lechnerkozpont.hu/geonetwork/srv/eng/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=ddm25md-8def1182-149f-49fd-b0b0-3ce27cc2601e",
+        "says": "This dataset provides a digital elevation model (DEM) for Hungary, structured on a regular 25-meter grid."
+      },
+      "properties.height.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-seeurope",
+            "expect": [
+              -20.0,
+              30.0
+            ],
+            "objects": 35,
+            "on": "2026-12-22",
+            "result": "35 cells in Budapest: terrain (Terrarium tiles, zoom 13) minus the value lies between -10.7 and 17.7 m read as metres, median 8.5 m; read as feet between 65.8 and 130.1 m.",
+            "rows": [
+              {
+                "id": "650060.0 238940.0",
+                "reference": 96.7,
+                "value": 98.05
+              },
+              {
+                "id": "650060.0 238740.0",
+                "reference": 96.5,
+                "value": 98.09
+              },
+              {
+                "id": "650060.0 238540.0",
+                "reference": 96.5,
+                "value": 98.29
+              },
+              {
+                "id": "650060.0 238340.0",
+                "reference": 106.16,
+                "value": 104.4
+              },
+              {
+                "id": "650060.0 238140.0",
+                "reference": 191.75,
+                "value": 202.42
+              },
+              {
+                "id": "650210.0 238940.0",
+                "reference": 112.97,
+                "value": 103.79
+              },
+              {
+                "id": "650210.0 238740.0",
+                "reference": 96.93,
+                "value": 102.14
+              },
+              {
+                "id": "650210.0 238540.0",
+                "reference": 96.5,
+                "value": 98.36
+              },
+              {
+                "id": "650210.0 238340.0",
+                "reference": 96.5,
+                "value": 98.2
+              },
+              {
+                "id": "650210.0 238140.0",
+                "reference": 120.41,
+                "value": 104.89
+              },
+              {
+                "id": "650360.0 238940.0",
+                "reference": 121.71,
+                "value": 104.03
+              },
+              {
+                "id": "650360.0 238740.0",
+                "reference": 111.22,
+                "value": 103.6
+              },
+              {
+                "id": "650360.0 238540.0",
+                "reference": 112.42,
+                "value": 103.92
+              },
+              {
+                "id": "650360.0 238340.0",
+                "reference": 96.48,
+                "value": 98.2
+              },
+              {
+                "id": "650360.0 238140.0",
+                "reference": 96.5,
+                "value": 98.41
+              },
+              {
+                "id": "650510.0 238940.0",
+                "reference": 122.57,
+                "value": 104.86
+              },
+              {
+                "id": "650510.0 238740.0",
+                "reference": 118.45,
+                "value": 104.77
+              },
+              {
+                "id": "650510.0 238540.0",
+                "reference": 116.22,
+                "value": 102.67
+              },
+              {
+                "id": "650510.0 238340.0",
+                "reference": 107.95,
+                "value": 103.81
+              },
+              {
+                "id": "650510.0 238140.0",
+                "reference": 96.5,
+                "value": 98.64
+              },
+              {
+                "id": "650660.0 238940.0",
+                "reference": 119.36,
+                "value": 105.25
+              },
+              {
+                "id": "650660.0 238740.0",
+                "reference": 121.11,
+                "value": 104.62
+              },
+              {
+                "id": "650660.0 238540.0",
+                "reference": 118.12,
+                "value": 102.81
+              },
+              {
+                "id": "650660.0 238340.0",
+                "reference": 117.72,
+                "value": 102.68
+              },
+              {
+                "id": "650660.0 238140.0",
+                "reference": 101.92,
+                "value": 106.66
+              },
+              {
+                "id": "650810.0 238940.0",
+                "reference": 120.8,
+                "value": 104.72
+              },
+              {
+                "id": "650810.0 238740.0",
+                "reference": 119.25,
+                "value": 104.96
+              },
+              {
+                "id": "650810.0 238540.0",
+                "reference": 117.18,
+                "value": 103.11
+              },
+              {
+                "id": "650810.0 238340.0",
+                "reference": 111.36,
+                "value": 103.04
+              },
+              {
+                "id": "650810.0 238140.0",
+                "reference": 111.52,
+                "value": 105.63
+              },
+              {
+                "id": "650960.0 238940.0",
+                "reference": 115.52,
+                "value": 104.64
+              },
+              {
+                "id": "650960.0 238740.0",
+                "reference": 112.82,
+                "value": 104.75
+              },
+              {
+                "id": "650960.0 238540.0",
+                "reference": 115.59,
+                "value": 103.75
+              },
+              {
+                "id": "650960.0 238340.0",
+                "reference": 114.06,
+                "value": 104.43
+              },
+              {
+                "id": "650960.0 238140.0",
+                "reference": 114.68,
+                "value": 104.39
+              }
+            ],
+            "sample": {
+              "area": [
+                649997.5,
+                238002.5,
+                650997.5,
+                239002.5
+              ],
+              "crs": "EPSG:23700"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-see-luhu",
+            "expect": [
+              -20.0,
+              30.0
+            ],
+            "objects": 64,
+            "on": "2026-12-22",
+            "result": "64 cells on a regular 750 m step in the forested Matra hills around Kekes, 80 km from the first area, 335 to 944 high: terrain (Terrarium tiles, zoom 13, bilinear) minus the value lies between -9.7 and 28.5 m read as metres, median 11.0 m, 64 of 64 within -20 to 30; read as feet between 223.5 and 664.8 m. The highest cell of the area reads 1016.13 at Hungary's highest summit.",
+            "rows": [
+              {
+                "id": "716385.0 285615.0",
+                "reference": 783.47,
+                "value": 778.98
+              },
+              {
+                "id": "717135.0 285615.0",
+                "reference": 734.0,
+                "value": 724.54
+              },
+              {
+                "id": "717885.0 285615.0",
+                "reference": 579.34,
+                "value": 570.83
+              },
+              {
+                "id": "718635.0 285615.0",
+                "reference": 439.15,
+                "value": 441.95
+              },
+              {
+                "id": "719385.0 285615.0",
+                "reference": 358.78,
+                "value": 353.03
+              },
+              {
+                "id": "720135.0 285615.0",
+                "reference": 349.44,
+                "value": 342.61
+              },
+              {
+                "id": "720885.0 285615.0",
+                "reference": 325.66,
+                "value": 335.31
+              },
+              {
+                "id": "721635.0 285615.0",
+                "reference": 465.95,
+                "value": 471.09
+              },
+              {
+                "id": "716385.0 284865.0",
+                "reference": 691.61,
+                "value": 675.55
+              },
+              {
+                "id": "717135.0 284865.0",
+                "reference": 692.57,
+                "value": 677.41
+              },
+              {
+                "id": "717885.0 284865.0",
+                "reference": 659.71,
+                "value": 650.16
+              },
+              {
+                "id": "718635.0 284865.0",
+                "reference": 561.79,
+                "value": 549.27
+              },
+              {
+                "id": "719385.0 284865.0",
+                "reference": 449.02,
+                "value": 423.56
+              },
+              {
+                "id": "720135.0 284865.0",
+                "reference": 422.92,
+                "value": 408.95
+              },
+              {
+                "id": "720885.0 284865.0",
+                "reference": 435.97,
+                "value": 426.24
+              },
+              {
+                "id": "721635.0 284865.0",
+                "reference": 411.65,
+                "value": 405.22
+              },
+              {
+                "id": "716385.0 284115.0",
+                "reference": 671.72,
+                "value": 661.72
+              },
+              {
+                "id": "717135.0 284115.0",
+                "reference": 617.36,
+                "value": 624.56
+              },
+              {
+                "id": "717885.0 284115.0",
+                "reference": 603.41,
+                "value": 578.96
+              },
+              {
+                "id": "718635.0 284115.0",
+                "reference": 684.09,
+                "value": 670.59
+              },
+              {
+                "id": "719385.0 284115.0",
+                "reference": 586.21,
+                "value": 571.54
+              },
+              {
+                "id": "720135.0 284115.0",
+                "reference": 512.2,
+                "value": 510.72
+              },
+              {
+                "id": "720885.0 284115.0",
+                "reference": 436.61,
+                "value": 436.59
+              },
+              {
+                "id": "721635.0 284115.0",
+                "reference": 491.65,
+                "value": 488.37
+              },
+              {
+                "id": "716385.0 283365.0",
+                "reference": 749.24,
+                "value": 752.47
+              },
+              {
+                "id": "717135.0 283365.0",
+                "reference": 627.04,
+                "value": 605.98
+              },
+              {
+                "id": "717885.0 283365.0",
+                "reference": 550.19,
+                "value": 535.66
+              },
+              {
+                "id": "718635.0 283365.0",
+                "reference": 693.91,
+                "value": 681.45
+              },
+              {
+                "id": "719385.0 283365.0",
+                "reference": 622.72,
+                "value": 611.61
+              },
+              {
+                "id": "720135.0 283365.0",
+                "reference": 533.31,
+                "value": 509.42
+              },
+              {
+                "id": "720885.0 283365.0",
+                "reference": 548.79,
+                "value": 546.65
+              },
+              {
+                "id": "721635.0 283365.0",
+                "reference": 664.38,
+                "value": 664.07
+              },
+              {
+                "id": "716385.0 282615.0",
+                "reference": 652.83,
+                "value": 652.34
+              },
+              {
+                "id": "717135.0 282615.0",
+                "reference": 649.25,
+                "value": 635.0
+              },
+              {
+                "id": "717885.0 282615.0",
+                "reference": 579.05,
+                "value": 566.21
+              },
+              {
+                "id": "718635.0 282615.0",
+                "reference": 563.73,
+                "value": 547.18
+              },
+              {
+                "id": "719385.0 282615.0",
+                "reference": 625.43,
+                "value": 618.23
+              },
+              {
+                "id": "720135.0 282615.0",
+                "reference": 645.48,
+                "value": 628.67
+              },
+              {
+                "id": "720885.0 282615.0",
+                "reference": 692.55,
+                "value": 689.69
+              },
+              {
+                "id": "721635.0 282615.0",
+                "reference": 711.47,
+                "value": 700.55
+              },
+              {
+                "id": "716385.0 281865.0",
+                "reference": 533.94,
+                "value": 529.55
+              },
+              {
+                "id": "717135.0 281865.0",
+                "reference": 592.46,
+                "value": 573.74
+              },
+              {
+                "id": "717885.0 281865.0",
+                "reference": 535.42,
+                "value": 523.08
+              },
+              {
+                "id": "718635.0 281865.0",
+                "reference": 515.53,
+                "value": 494.29
+              },
+              {
+                "id": "719385.0 281865.0",
+                "reference": 611.4,
+                "value": 591.87
+              },
+              {
+                "id": "720135.0 281865.0",
+                "reference": 683.45,
+                "value": 663.93
+              },
+              {
+                "id": "720885.0 281865.0",
+                "reference": 811.15,
+                "value": 801.24
+              },
+              {
+                "id": "721635.0 281865.0",
+                "reference": 947.61,
+                "value": 927.69
+              },
+              {
+                "id": "716385.0 281115.0",
+                "reference": 404.46,
+                "value": 406.88
+              },
+              {
+                "id": "717135.0 281115.0",
+                "reference": 473.32,
+                "value": 459.58
+              },
+              {
+                "id": "717885.0 281115.0",
+                "reference": 455.3,
+                "value": 426.83
+              },
+              {
+                "id": "718635.0 281115.0",
+                "reference": 548.28,
+                "value": 531.69
+              },
+              {
+                "id": "719385.0 281115.0",
+                "reference": 690.15,
+                "value": 679.71
+              },
+              {
+                "id": "720135.0 281115.0",
+                "reference": 756.86,
+                "value": 757.66
+              },
+              {
+                "id": "720885.0 281115.0",
+                "reference": 859.82,
+                "value": 842.36
+              },
+              {
+                "id": "721635.0 281115.0",
+                "reference": 952.16,
+                "value": 944.1
+              },
+              {
+                "id": "716385.0 280365.0",
+                "reference": 402.79,
+                "value": 395.55
+              },
+              {
+                "id": "717135.0 280365.0",
+                "reference": 408.49,
+                "value": 382.92
+              },
+              {
+                "id": "717885.0 280365.0",
+                "reference": 613.13,
+                "value": 612.75
+              },
+              {
+                "id": "718635.0 280365.0",
+                "reference": 690.63,
+                "value": 682.45
+              },
+              {
+                "id": "719385.0 280365.0",
+                "reference": 667.22,
+                "value": 648.93
+              },
+              {
+                "id": "720135.0 280365.0",
+                "reference": 684.88,
+                "value": 673.22
+              },
+              {
+                "id": "720885.0 280365.0",
+                "reference": 825.05,
+                "value": 812.68
+              },
+              {
+                "id": "721635.0 280365.0",
+                "reference": 826.96,
+                "value": 810.38
+              }
+            ],
+            "sample": {
+              "area": [
+                715997.5,
+                280002.5,
+                721997.5,
+                286002.5
+              ],
+              "crs": "EPSG:23700"
+            }
+          }
+        }
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "en": "DEM25 terrain model 25 m (Hungary)",
+    "hu": "Digitális domborzatmodell, 25 m (DDM25)"
+  },
+  "provider": "Lechner Tudásközpont",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://inspire.lechnerkozpont.hu/geonetwork/srv/eng/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=ddm25md-8def1182-149f-49fd-b0b0-3ce27cc2601e",
+        "says": "Creative Commons Attribution 4.0 International"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://inspire.lechnerkozpont.hu/geonetwork/srv/eng/csw?service=CSW&request=GetRecordById&version=2.0.2&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full&id=ddm25md-8def1182-149f-49fd-b0b0-3ce27cc2601e",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://inspire.lechnerkozpont.hu/geoserver/ows"
+}

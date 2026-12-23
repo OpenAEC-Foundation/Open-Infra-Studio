@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue, TextStyle, VerticalAlign};
 use ocs_plugin_api::host::codec::objects::ObjectType;
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, EntityType};
-use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, TableOperation, XRecordEntry, XRecordValue};
-use ocs_plugin_api::ipc::protocol::PluginRequest;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType};
+use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, XRecordEntry, XRecordValue};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
@@ -21,6 +20,7 @@ use crate::civiel::api::{self, Args, Reply};
 use crate::gis::site::Site;
 use crate::identity::{self, DrawingId, Identities};
 use crate::lang::{tr, Lang};
+use crate::project;
 
 pub const PATH: &[&str] = &["OPENINFRA", "ISSUE"];
 const PEOPLE: &str = "PEOPLE";
@@ -128,16 +128,7 @@ fn language() -> &'static str {
 }
 
 fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mark = if crate::lang::current() == Lang::Nl { '.' } else { ',' };
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(mark);
-        }
-        out.push(c);
-    }
-    out
+    crate::lang::grouped(n as f64, 0)
 }
 
 fn shown(kind: &Kind) -> String {
@@ -186,7 +177,7 @@ pub fn contents(store: &dyn Store, doc: &CadDocument, drawing: Uuid) -> Result<C
         let at = parts(&path);
         let header = store.read(&at, &["HEADER"])?.first().and_then(|(_, e)| originals::read_header(e)).unwrap_or_default();
         let form = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form);
-        let name = form.and_then(|f| f.name.get(language()).or_else(|| f.name.get("en")).cloned()).unwrap_or_else(|| header.form.clone());
+        let name = form.map_or_else(|| header.form.clone(), |f| f.called(language()).to_owned());
         let allowed = match form {
             None => Err(tr("het formulier staat niet in de tekening", "the form is not in the drawing").to_string()),
             Some(_) => Ok(()),
@@ -444,30 +435,25 @@ fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|s| s.to_string()).collect()
 }
 
-fn read_dwg(path: &Path) -> Result<CadDocument, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e))
-}
-
-fn save(path: &Path) -> Result<(), String> {
-    bridge::request(PluginRequest::TableOperation { operation: TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() } }).map(|_| ())
-}
-
 fn sha256(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
-}
-
-fn drawing_file(target: &Target) -> Result<PathBuf, String> {
-    target
-        .doc_path
-        .clone()
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg")))
-        .ok_or_else(|| tr("Sla de tekening eerst op als DWG: de kopie wordt van het opgeslagen bestand gemaakt.", "Save the drawing as a DWG first: the copy is made from the saved file.").to_string())
 }
 
 fn default_file(drawing: &Path, n: u32) -> PathBuf {
     let stem = drawing.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")))
+}
+
+fn chosen_file(ch: &Choices, drawing: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(file) = ch.file.clone().filter(|f| !f.as_os_str().is_empty()) else { return Ok(None) };
+    let file = project::exchange_file(file)?;
+    if project::format(&file) != Some(project::Format::Dwg) {
+        return Err(format!("{}: {}", file.display(), tr("een uitgifte is een DWG", "an issue is a DWG")));
+    }
+    if project::same_file(&file, drawing) {
+        return Err(tr("De kopie kan niet over de tekening zelf heen.", "The copy cannot replace the drawing itself.").into());
+    }
+    Ok(Some(file))
 }
 
 fn now() -> String {
@@ -476,27 +462,26 @@ fn now() -> String {
 
 pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
-    let drawing = drawing_file(&target)?;
-    let revised = if ch.revision { Some(new_revision()?.0) } else { None };
-    save(&drawing)?;
-    let mut doc = read_dwg(&drawing)?;
+    let drawing = project::file()?;
+    let chosen = chosen_file(ch, &drawing)?;
+    project::save(&drawing)?;
+    let mut doc = project::read(&drawing)?;
+    if ch.revision {
+        revise_copy(&mut doc)?;
+    }
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
-    let file = ch.file.clone().filter(|f| !f.as_os_str().is_empty()).unwrap_or_else(|| default_file(&drawing, n));
-    let file = if file.extension().is_none() { file.with_extension("dwg") } else { file };
-    if file.canonicalize().ok().is_some_and(|f| drawing.canonicalize().ok() == Some(f)) {
-        return Err(tr("De kopie kan niet over de tekening zelf heen.", "The copy cannot replace the drawing itself.").into());
-    }
+    let file = chosen.unwrap_or_else(|| default_file(&drawing, n));
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let part = file.with_file_name(format!(".{name}.part"));
+    let part = file.with_file_name(format!(".part-{name}"));
     let written = (|| {
-        DwgWriter::write_to_file(&part, &doc).map_err(|e| format!("{}: {e}", file.display()))?;
+        project::write(&doc, &part)?;
         drop(doc);
         let bytes = std::fs::read(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        let mut back = read_dwg(&part)?;
+        let mut back = project::read(&part)?;
         back.source_path = None;
         let look = check::look(&back, &watch, &delivered_names(&c))?;
         let mut found = look.found;
@@ -533,15 +518,20 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     drop(back);
     let time = now();
     let frozen_views: Vec<Named> = c.views.iter().cloned().map(|v| with_frozen(v, true)).collect();
-    bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
+    let (revised, unrevised) = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
+        let revised = match ch.revision.then(new_revision) {
+            Some(Ok((revised, _))) => (Some(revised), None),
+            Some(Err(why)) => (None, Some(why)),
+            None => (None, None),
+        };
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
         if !frozen_views.is_empty() {
             bridge::xrecords_write(&owned(place::VIEW_PATH), frozen_views)?;
         }
-        Ok::<_, String>(())
+        Ok::<_, String>(revised)
     })?;
     super::follow::forget_here();
-    save(&drawing)?;
+    let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -565,6 +555,8 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
+        "unrevised": unrevised,
+        "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
     let says = format!(
@@ -579,7 +571,18 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
+    let says = [says].into_iter().chain(still_to_do(&report)).collect::<Vec<_>>().join(" ");
     Ok((report, says))
+}
+
+fn still_to_do(report: &Json) -> Vec<String> {
+    [
+        ("unrevised", tr("De labels in de tekening zelf zijn niet bijgewerkt, in de kopie wel. Kies later opnieuw een nieuwe revisie:", "The labels in the drawing itself were not brought up to date, those in the copy were. Choose a new revision again later:")),
+        ("unsaved", tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")),
+    ]
+    .into_iter()
+    .filter_map(|(what, says)| Some(format!("{says} {}", report[what].as_str()?)))
+    .collect()
 }
 
 fn frozen_says(n: usize) -> String {
@@ -645,6 +648,18 @@ fn labels(n: usize) -> String {
     }
 }
 
+fn revise_copy(doc: &mut CadDocument) -> Result<(), String> {
+    let updated = stale(doc)?.labels;
+    let layers: Vec<String> = updated.iter().map(|e| e.common().layer.clone()).collect();
+    bridge::refuse_locked(tr("Open Infra: nieuwe revisie", "Open Infra: new revision"), &layers)?;
+    for label in updated {
+        if let Some(e) = doc.get_entity_mut(label.common().handle) {
+            *e = label;
+        }
+    }
+    Ok(())
+}
+
 pub fn new_revision() -> Result<(Json, String), String> {
     let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
     let Stale { views, labels: updated, .. } = stale(&doc)?;
@@ -679,7 +694,7 @@ struct Now {
 fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
     let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
     let contents = contents(&Live, &doc, DrawingId::read().id)?;
-    let drawing = bridge::target().ok_or_else(|| tr("geen tekening actief", "no active drawing").to_string()).and_then(|t| drawing_file(&t));
+    let drawing = project::file();
     let w = watch(&doc, &contents, ch, drawing.as_deref().unwrap_or(Path::new("")));
     let mut look = check::look(&doc, &w, &delivered_names(&contents))?;
     for d in contents.deliveries.iter().filter(|d| contents.sends(d, ch)) {
@@ -724,7 +739,11 @@ fn issued(outcome: Result<(Json, String), String>) {
         Ok((v, _)) => {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
-            (TextStyle::Success, format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and")))))
+            let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
+            match still_to_do(v) {
+                left if left.is_empty() => (TextStyle::Success, done),
+                left => (TextStyle::Warning, format!("{done}. {}", left.join(" "))),
+            }
         }
         Err(e) => (TextStyle::Danger, e.clone()),
     };

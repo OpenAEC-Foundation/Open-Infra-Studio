@@ -2,12 +2,13 @@ use ocs_plugin_api::host::codec::{
     entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment},
     Circle, Color, EntityType, LwPolyline, Text, Vector2, Vector3,
 };
-use ocs_plugin_api::host::ExtendedDataRecord;
+use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
 use crate::gis::raster::PlacedImage;
 use crate::gis::site::Site;
 use crate::gis::crs::XY;
-use crate::gis::vector::Feature;
+use crate::gis::vector::{AreaId, Feature, Stroke};
+use crate::object_data::Part;
 
 fn on_layer(mut e: EntityType, layer: &str) -> EntityType {
     let c = e.common_mut();
@@ -63,6 +64,19 @@ pub(crate) fn value_layer_name(base: &str, value: &str) -> String {
     cut(format!("{base}-{}", clean_name(value)).to_uppercase())
 }
 
+pub(crate) fn overlong_value_layer(base: &str, value: &str) -> Option<String> {
+    const VALUE_ROOM: usize = 30;
+    let own = format!("{base}-{value}").to_uppercase();
+    let value = clean_name(value);
+    (format!("{base}-{value}").to_uppercase().len() > LAYER_NAME_LEN).then(|| {
+        let mut tail = format!("-{value}").to_uppercase();
+        tail.truncate(tail.floor_char_boundary(VALUE_ROOM));
+        let head = base.to_uppercase();
+        let head = &head[..head.floor_char_boundary(LAYER_NAME_LEN - crate::bridge::CODE_LEN - tail.len())];
+        crate::bridge::coded(&format!("{head}{tail}"), &own, LAYER_NAME_LEN)
+    })
+}
+
 pub(crate) fn spaced_layer_name(prefix: &str, name: &str) -> String {
     cut(format!("{prefix}-{}", clean(name, true, true)).to_uppercase())
 }
@@ -92,8 +106,10 @@ fn clean(name: &str, decimal_point: bool, keep_spaces: bool) -> String {
         .collect()
 }
 
+const LAYER_NAME_LEN: usize = 60;
+
 fn cut(mut s: String) -> String {
-    s.truncate(s.floor_char_boundary(60));
+    s.truncate(s.floor_char_boundary(LAYER_NAME_LEN));
     s
 }
 
@@ -108,27 +124,47 @@ fn styled(mut e: EntityType, layer: &str, ltscale: f64, data: Option<&ExtendedDa
     e
 }
 
-pub fn polylines(lines: &[(Vec<XY>, bool)], layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
+pub fn polylines<S: Copy + Into<Stroke>>(lines: &[(Vec<XY>, S)], layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
     lines
         .iter()
-        .map(|(pts, closed)| polyline(pts, *closed, !*closed, layer, ltscale, data))
+        .map(|(pts, stroke)| {
+            let stroke: Stroke = (*stroke).into();
+            polyline(pts, stroke, !stroke.is_closed(), layer, ltscale, data)
+        })
         .collect()
 }
 
-pub(crate) fn polyline(pts: &[XY], closed: bool, plinegen: bool, layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> EntityType {
+pub(crate) fn polyline(pts: &[XY], stroke: impl Into<Stroke>, plinegen: bool, layer: &str, ltscale: f64, data: Option<&ExtendedDataRecord>) -> EntityType {
     let mut lw = LwPolyline::new();
     for p in pts {
         lw.add_point_with_bulge(Vector2::new(p[0], p[1]), 0.0);
     }
-    lw.is_closed = closed;
+    let stroke = stroke.into();
+    lw.is_closed = stroke.is_closed();
     lw.plinegen = plinegen;
-    styled(EntityType::LwPolyline(lw), layer, ltscale, data)
+    let mut e = styled(EntityType::LwPolyline(lw), layer, ltscale, data);
+    let own = |area: AreaId| {
+        area.of_object(data.into_iter().flat_map(|d| &d.values).filter_map(|v| match v {
+            XDataValue::String(s) => Some(s.as_str()),
+            _ => None,
+        }))
+    };
+    match stroke {
+        Stroke::Outline(area) => Part::Outline(own(area)).mark(&mut e),
+        Stroke::Hole(area) => Part::Hole(own(area)).mark(&mut e),
+        Stroke::Open | Stroke::Closed => {}
+    }
+    e
 }
 
 pub fn markers(points: &[XY], layer: &str, radius: f64, data: Option<&ExtendedDataRecord>) -> Vec<EntityType> {
     points
         .iter()
-        .map(|&p| marker(p, layer, radius, data))
+        .map(|&p| {
+            let mut e = marker(p, layer, radius, data);
+            Part::Symbol.mark(&mut e);
+            e
+        })
         .collect()
 }
 
@@ -144,6 +180,14 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     t.vertical_alignment = TextVerticalAlignment::Middle;
     t.alignment_point = Some(p);
     styled(EntityType::Text(t), layer, 1.0, data)
+}
+
+pub fn text_anchor(text: &Text) -> Vector3 {
+    use TextHorizontalAlignment::{Aligned, Fit, Left};
+    match (text.horizontal_alignment, text.vertical_alignment) {
+        (Aligned | Fit, _) | (Left, TextVerticalAlignment::Baseline) => text.insertion_point,
+        _ => text.alignment_point.unwrap_or(text.insertion_point),
+    }
 }
 
 pub fn readable(angle: f64) -> f64 {

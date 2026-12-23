@@ -1,0 +1,98 @@
+{
+  "attribution": "© ČÚZK – on-line, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east18",
+    "checked": "2026-12-22T20:30:22.176734211+01:00",
+    "digest": "b1d4dc7fa8826853",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=0&STYLES=&CRS=EPSG:5514&BBOX=-598200,-1160800,-598072,-1160672&WIDTH=512&HEIGHT=512&FORMAT=image/jpeg",
+          "id": "-598200 -1160800 -598072 -1160672",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598200,
+        -1160800,
+        -598072,
+        -1160672
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-ortofoto",
+  "label": {
+    "nl": "Luchtfoto 12,5 cm (Tsjechië, Ortofoto ČR)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial photo 12.5 cm (Czechia, Ortofoto ČR)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=ortofoto&metadataID=CZ-CUZK-ORTOFOTO-R&mapid=83&menu=236",
+        "says": "Creative Commons CC BY 4.0 License"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=ortofoto&metadataID=CZ-CUZK-ORTOFOTO-R&mapid=83&menu=236",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/jpeg"
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer"
+}

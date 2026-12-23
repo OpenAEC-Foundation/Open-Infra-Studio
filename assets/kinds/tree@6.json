@@ -1,0 +1,19 @@
+{
+  "kind": "tree",
+  "revision": 6,
+  "name": {"en": "Tree", "nl": "Boom", "fr": "Arbre"},
+  "shape": "point",
+  "subject": "vegetation",
+  "properties": {
+    "height": {"quantity": "length", "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "vyska", "total", "totale", "totaal"]], "against": ["breast", "diameter", "circumference"], "possible": [0.3, 120.0]},
+    "crown_diameter": {"quantity": "length", "name": {"en": "Crown diameter", "nl": "Kroondiameter"}, "words": [["crown", "couronne", "kroon", "krone", "copa", "chioma", "korun", "canopy"], ["diameter", "diametre", "diam", "dia", "durchmesser", "diametro", "priemer", "sirka", "width", "spread", "breedte"]], "possible": [0.1, 80.0]},
+    "trunk_circumference": {"quantity": "length", "times": ["trunk_diameter", 3.141592653589793], "name": {"en": "Trunk circumference", "nl": "Stamomtrek"}, "words": [["trunk", "tronc", "stam", "stamm", "tronco", "kmen", "stem"], ["circumference", "circonference", "omtrek", "umfang", "circunferencia", "girth", "obvod", "circ"]], "possible": [0.01, 40.0]},
+    "trunk_diameter": {"quantity": "length", "name": {"en": "Trunk diameter", "nl": "Stamdiameter"}, "words": [["trunk", "tronc", "stam", "stamm", "tronco", "kmen", "stem", "breast", "dbh", "bhd", "dhp", "dap"], ["diameter", "diametre", "diam", "durchmesser", "diametro", "priemer", "dbh", "bhd", "dhp", "dap"]], "possible": [0.003, 13.0], "at_least": {"of": "height", "times": 0.000414, "power": 1.5, "ground": {"en": "No stem stands taller than it can carry its own weight. A stem clamped in the ground and tapering to its top like a cone buckles under its own weight at a height of 1.24 × (E/ρg)^(1/3) × D^(2/3), D the base diameter (Greenhill's problem; a cylinder buckles at 0.79 ×, McMahon 1973, Science 179:1201). With the specific stiffness of the stiffest wood, E/ρ = 30 MJ/kg, and no crown weight, a stem of height H has a diameter of at least 0.000414 × H^1.5 m: 1.3 cm at 10 m, 3.7 cm at 20 m, 19 cm at 60 m, below the stems of the tallest Quindío wax palms.", "nl": "Geen stam staat hoger dan hij zijn eigen gewicht kan dragen. Een stam die in de grond vastzit en als een kegel naar zijn top toe smaller wordt, knikt onder zijn eigen gewicht bij een hoogte van 1,24 × (E/ρg)^(1/3) × D^(2/3), D de diameter aan de voet (het probleem van Greenhill; een cilinder knikt bij 0,79 ×, McMahon 1973, Science 179:1201). Met de soortelijke stijfheid van het stijfste hout, E/ρ = 30 MJ/kg, en zonder gewicht van de kroon heeft een stam van hoogte H een diameter van minstens 0,000414 × H^1,5 m: 1,3 cm bij 10 m, 3,7 cm bij 20 m, 19 cm bij 60 m, onder de stammen van de hoogste Quindío-waspalmen."}}},
+    "species": {"type": "text", "name": {"en": "Species", "nl": "Boomsoort"}, "words": [["species", "essence", "soort", "art", "especie", "specie", "taxon", "botanical", "latin", "scientific", "scientifique", "cientifico", "wissenschaftlich", "wetenschappelijk"]]}
+  },
+  "bind": {"entity": "circle", "radius": {"half_of": "crown_diameter", "placeholder": 1.0}},
+  "plan": [{"recipe": "label", "text": "{species}"}],
+  "section": {"recipe": "point_vertical", "top": "height", "crown": "crown_diameter", "size": "trunk_diameter", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["status", "species"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "VEGETATION", "body": "point_vertical"}
+}

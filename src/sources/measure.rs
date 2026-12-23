@@ -10,6 +10,7 @@ use crate::things::kinds::{Kind, LineEnd, Quantity, Unit};
 
 const FITS: f64 = 0.8;
 const RULED_OUT: f64 = 0.5;
+const SAME_PLACE: f64 = 0.001;
 const JOINTS: usize = 10;
 const WINS: f64 = 0.75;
 const LENGTHS: [Unit; 5] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot];
@@ -33,6 +34,7 @@ struct Fit {
     share: f64,
     median: f64,
     resolution: f64,
+    alike: Option<&'static str>,
 }
 
 fn same_datum(m: &Measurement, claimed_datum: Option<&str>) -> Result<(), String> {
@@ -56,12 +58,20 @@ fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missin
     if levels < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]: {}", tr("maar", "only"), percent(levels), tr("van de andere waarden valt binnen", "of the other values fall within"), tr("de vergelijking zegt niets", "the comparison proves nothing")));
     }
-    if sentinels > levels * RULED_OUT {
-        return Err(format!("{} {} {}: {}", tr("de ontbrekende waarde past ook bij", "the missing value fits too, for"), percent(sentinels), tr("van haar rijen", "of its rows"), tr("ze kan een echte waarde zijn", "it may be a real value")));
+    let mut markers: BTreeMap<u64, Vec<&Row>> = BTreeMap::new();
+    for row in &absent {
+        markers.entry(row.value.to_bits()).or_default().push(row);
+    }
+    let enough_alone = markers.into_values().filter(|rows| rows.len() >= 20);
+    for rows in std::iter::once(absent.clone()).chain(enough_alone) {
+        if share(&rows) > levels * RULED_OUT {
+            let values = if rows.len() == absent.len() { String::new() } else { format!(" {}", rows[0].value) };
+            return Err(format!("{}{values} {} {} {}: {}", tr("de ontbrekende waarde", "the missing value"), tr("past ook bij", "fits too, for"), percent(share(&rows)), tr("van haar rijen", "of its rows"), tr("ze kan een echte waarde zijn", "it may be a real value")));
+        }
     }
     let mut off: Vec<f64> = absent.iter().map(|r| r.reference - r.value * factor).collect();
     off.sort_by(f64::total_cmp);
-    Ok(Fit { share: 1.0 - sentinels, median: off[off.len() / 2], resolution: 0.0 })
+    Ok(Fit { share: 1.0 - sentinels, median: off[off.len() / 2], resolution: 0.0, alike: None })
 }
 
 fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result<Fit, String> {
@@ -90,7 +100,7 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result
     let resolution = (1..=10_000).map(|i| i as f64 * 0.01).find(|d| share(factor, *d) <= claimed * RULED_OUT && share(factor, -d) <= claimed * RULED_OUT).unwrap_or(f64::INFINITY);
     let mut differences: Vec<f64> = m.rows.iter().map(|r| r.reference - r.value * factor).collect();
     differences.sort_by(f64::total_cmp);
-    Ok(Fit { share: claimed, median: differences[differences.len() / 2], resolution })
+    Ok(Fit { share: claimed, median: differences[differences.len() / 2], resolution, alike: None })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,11 +113,17 @@ struct Convention {
 impl Convention {
     fn azimuth(self, value: f64) -> f64 {
         let degrees = (value * self.unit.to_si()).to_degrees();
-        match (self.direction, self.zero) {
-            (Direction::Cw, Zero::North) => degrees,
-            (Direction::Cw, Zero::East) => degrees + 90.0,
-            (Direction::Ccw, Zero::North) => -degrees,
-            (Direction::Ccw, Zero::East) => 90.0 - degrees,
+        let north_of_zero = 90.0 - self.zero.from_east().to_degrees();
+        match self.direction {
+            Direction::Cw => north_of_zero + degrees,
+            Direction::Ccw => north_of_zero - degrees,
+        }
+    }
+
+    fn told_apart_from(self) -> (&'static [Zero], f64) {
+        match self.zero {
+            Zero::North | Zero::East => (&[Zero::North, Zero::East], SYMMETRY_DEG),
+            Zero::South | Zero::West => (&Zero::ALL, 360.0),
         }
     }
 
@@ -116,9 +132,9 @@ impl Convention {
     }
 }
 
-fn turned(reference: f64, azimuth: f64) -> f64 {
-    let d = (reference - azimuth).rem_euclid(SYMMETRY_DEG);
-    if d > SYMMETRY_DEG / 2.0 { d - SYMMETRY_DEG } else { d }
+fn turned(reference: f64, azimuth: f64, turn: f64) -> f64 {
+    let d = (reference - azimuth).rem_euclid(turn);
+    if d > turn / 2.0 { d - turn } else { d }
 }
 
 fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
@@ -126,14 +142,15 @@ fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
         return Err(format!("{} {}; {}", m.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
     }
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let share = |c: Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value)))).count() as f64 / m.rows.len() as f64;
+    let (zeros, turn) = claimed.told_apart_from();
+    let share = |c: Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value), turn))).count() as f64 / m.rows.len() as f64;
     let fits = share(claimed);
     if fits < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]°", tr("maar", "only"), percent(fits), tr("van de rijen valt binnen", "of the rows fall within")));
     }
     for unit in ANGLES {
         for direction in [Direction::Cw, Direction::Ccw] {
-            for zero in [Zero::North, Zero::East] {
+            for &zero in zeros {
                 let other = Convention { unit, direction, zero };
                 if other != claimed && share(other) > fits * RULED_OUT {
                     return Err(format!("{} {} ({} {})", other.name(), tr("past ook", "fits too"), percent(share(other)), tr("van de rijen", "of the rows")));
@@ -141,9 +158,9 @@ fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
             }
         }
     }
-    let mut differences: Vec<f64> = m.rows.iter().map(|r| turned(r.reference, claimed.azimuth(r.value))).collect();
+    let mut differences: Vec<f64> = m.rows.iter().map(|r| turned(r.reference, claimed.azimuth(r.value), turn)).collect();
     differences.sort_by(f64::total_cmp);
-    Ok(Fit { share: fits, median: differences[differences.len() / 2], resolution: (hi - lo) / 2.0 })
+    Ok(Fit { share: fits, median: differences[differences.len() / 2], resolution: (hi - lo) / 2.0, alike: None })
 }
 
 fn property_of(claim: &str) -> Option<(&str, &str)> {
@@ -162,23 +179,39 @@ fn fit_points(m: &Measurement, delivered: &str, position: &Position) -> Result<F
     let copied = placement.published(delivered, &position.kept_in, &crs::Publishing::Copied, &position.kept_in)?;
     let routed = placement.transformer(delivered, &position.kept_in)?;
     let across = |latitude: f64| if crs::is_geographic(&position.kept_in) { latitude.to_radians().cos() } else { 1.0 };
+    let apart = |a: [f64; 2], b: [f64; 2]| ((a[0] - b[0]) * across(b[1])).hypot(a[1] - b[1]) * metres;
     let distances = |t: &crs::Transformer| -> Vec<f64> {
-        m.points.iter().map(|p| t.probe(p.value).map_or(f64::INFINITY, |q| ((q[0] - p.reference[0]) * across(p.reference[1])).hypot(q[1] - p.reference[1]) * metres)).collect()
+        m.points.iter().map(|p| t.probe(p.value).map_or(f64::INFINITY, |q| apart(q, p.reference))).collect()
     };
+    let from_claim = |rival: &crs::Transformer| m.points.iter().map(|p| match (claimed.probe(p.value), rival.probe(p.value)) {
+        (Ok(a), Ok(b)) => apart(a, b),
+        _ => f64::INFINITY,
+    }).fold(0.0, f64::max);
     let share = |d: &[f64]| d.iter().filter(|d| (lo..=hi).contains(*d)).count() as f64 / d.len() as f64;
     let mut found = distances(&claimed);
     let fits = share(&found);
     if fits < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}] m", tr("maar", "only"), percent(fits), tr("van de punten valt binnen", "of the points fall within")));
     }
-    for (name, other) in [(tr("de getallen zonder verschuiving overgenomen", "the numbers copied without a shift"), &copied), (tr("de gewone omzetting", "the usual conversion"), &routed)] {
-        let other = share(&distances(other));
+    let rivals = [(tr("de getallen zonder verschuiving overgenomen", "the numbers copied without a shift"), &copied), (tr("de gewone omzetting", "the usual conversion"), &routed)];
+    let claims_a_rival = rivals.iter().any(|(_, rival)| from_claim(rival) < SAME_PLACE);
+    let mut alike = None;
+    for (name, rival) in rivals {
+        let between = from_claim(rival);
+        if between < SAME_PLACE {
+            continue;
+        }
+        if claims_a_rival && between <= hi {
+            alike = Some(name);
+            continue;
+        }
+        let other = share(&distances(rival));
         if other > fits * RULED_OUT {
             return Err(format!("{name} {} ({} {})", tr("past ook", "fits too"), percent(other), tr("van de punten", "of the points")));
         }
     }
     found.sort_by(f64::total_cmp);
-    Ok(Fit { share: fits, median: found[found.len() / 2], resolution: hi })
+    Ok(Fit { share: fits, median: found[found.len() / 2], resolution: hi, alike })
 }
 
 fn fit_places(m: &Measurement) -> Result<Fit, String> {
@@ -197,7 +230,7 @@ fn fit_places(m: &Measurement) -> Result<Fit, String> {
         return Err(format!("{} {} {} [{lo}, {hi}] m", tr("maar", "only"), percent(fits), tr("van de objecten staat in beide kopieën binnen", "of the objects stand in both copies within")));
     }
     found.sort_by(f64::total_cmp);
-    Ok(Fit { share: fits, median: found[found.len() / 2], resolution: hi })
+    Ok(Fit { share: fits, median: found[found.len() / 2], resolution: hi, alike: None })
 }
 
 pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<&Kind>, own: &[Own], delivered: &str) -> Repeated {
@@ -231,7 +264,11 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
             };
             match fit {
                 Ok(fit) => {
-                    said.push(format!("{part}: {} {}, {} {:.3} m", percent(fit.share), tr("past", "fits"), tr("mediaan", "median"), fit.median));
+                    if let Some(within) = measured.accuracy.filter(|within| claim == "position" && *within < fit.resolution) {
+                        return fail(format!("{part}: {} {within} m, {} {} m", tr("het formulier zegt", "the form says"), tr("de punten onderscheiden maar", "the points resolve only"), fit.resolution));
+                    }
+                    let alike = fit.alike.map(|other| format!("; {} {other}", tr("binnen deze meting niet te onderscheiden van:", "within this measurement not to be told apart from:"))).unwrap_or_default();
+                    said.push(format!("{part}: {} {}, {} {:.3} m{alike}", percent(fit.share), tr("past", "fits"), tr("mediaan", "median"), fit.median));
                     recomputed = true;
                 }
                 Err(why) => return fail(format!("{part}: {why}")),
@@ -243,7 +280,7 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
         let factor = source.and_then(|s| s.unit).map_or(1.0, Unit::to_si);
         let datum = source.and_then(|s| s.datum.as_deref());
         let elevation = kind.and_then(|k| k.property(property)).is_some_and(|p| p.quantity == Some(Quantity::Elevation));
-        let missing: Vec<f64> = source.into_iter().flat_map(|s| &s.missing).filter_map(|v| if let Missing::Value(v) = v { v.as_f64() } else { None }).collect();
+        let missing: Vec<f64> = source.into_iter().flat_map(|s| &s.missing).filter_map(|m| m.marker()?.as_f64()).collect();
         let mut fits = Vec::new();
         for (which, m) in [("first", &measured.first), ("repeated", repeated)] {
             if m.rows.is_empty() {
