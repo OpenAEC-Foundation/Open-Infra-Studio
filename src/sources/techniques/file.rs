@@ -11,15 +11,18 @@ use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
+use crate::sources::sheets::Index;
 use crate::sources::{gml, recognise};
 
 pub struct Reader;
 
 const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx"];
 const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
+const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
 const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
+const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
 const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
 
@@ -37,6 +40,7 @@ struct About {
     companions_refused: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Copy {
     folder: PathBuf,
     about: About,
@@ -86,6 +90,9 @@ fn file_name(url: &str) -> String {
 fn sniffed(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"PK\x03\x04") {
         return Some("zip");
+    }
+    if super::geotiff::is_tiff(head) {
+        return Some("tif");
     }
     if head.starts_with(b"SQLite format 3") {
         return Some("gpkg");
@@ -184,7 +191,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         let path = path_of(address);
         suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
     };
-    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || e == "json");
+    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json");
     let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
         (Some("zip"), Some(named), _) if named == "kmz" => named,
         (Some(found), _, _) => found.to_owned(),
@@ -313,14 +320,18 @@ fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
     Ok((found, said.join("\n")))
 }
 
-fn layer(copy: &Copy, name: &str) -> Result<(Layer, String), String> {
+fn layers_called(copy: &Copy, name: &str) -> Result<(Vec<Layer>, String), String> {
     let (found, said) = layers(copy)?;
     let names: Vec<String> = found.iter().map(|l| l.name.clone()).collect();
     let alone = !matches!(suffix(&copy.about.file).as_deref(), Some("zip" | "gpkg"));
-    match found.into_iter().find(|l| alone || l.name == name || pattern(&l.name) == name) {
-        Some(layer) => Ok((layer, said)),
-        None if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
-        None => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
+    let mut called: Vec<Layer> = found.into_iter().filter(|l| alone || (name.is_empty() && names.len() == 1) || l.name == name || pattern(&l.name) == name).collect();
+    if !name.contains('#') {
+        called.truncate(1);
+    }
+    match called.len() {
+        1.. => Ok((called, said)),
+        0 if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
+        0 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
     }
 }
 
@@ -372,8 +383,16 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
+pub(crate) fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
     e.is_some_and(|e| e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1])
+}
+
+pub(super) fn overlap(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+    meets(Some(a), b).then(|| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
+}
+
+pub(super) fn around_both(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
@@ -386,7 +405,7 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
-fn bounds(geometry: &Json) -> Option<[f64; 4]> {
+pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
     let mut e = None;
     extent(&geometry["coordinates"], &mut e);
     for g in geometry["geometries"].as_array().into_iter().flatten() {
@@ -720,12 +739,40 @@ struct Opening<'a> {
     form_crs: Option<&'a str>,
 }
 
-fn opening<'a>(server: &'a Server, url: &str) -> Result<Opening<'a>, Fault> {
+fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault> {
     let copy = copy(server, url)?;
-    let (layer, said) = layer(&copy, &server.layer.name)?;
+    let (layers, said) = layers_called(&copy, &server.layer.name)?;
     let form_crs = server.form.crs.as_deref();
-    let opened = open_layer(&layer, form_crs)?;
-    Ok(Opening { copy, layer, opened, said, form_crs })
+    layers.into_iter().map(|layer| {
+        let opened = open_layer(&layer, form_crs)?;
+        Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
+    }).collect()
+}
+
+pub(super) struct GridFile {
+    pub path: PathBuf,
+    pub ending: String,
+}
+
+fn grid_ending(name: &str) -> Option<String> {
+    suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
+}
+
+pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> {
+    let copy = copy(server, url)?;
+    let kind = suffix(&copy.about.file).unwrap_or_default();
+    if kind != "zip" {
+        let ending = grid_ending(&copy.about.file).or_else(|| [url, &copy.about.from].into_iter().find_map(|address| grid_ending(&path_of(address)))).unwrap_or(kind);
+        return Ok(vec![GridFile { path: copy.data(), ending }]);
+    }
+    let root = unpacked(&copy)?;
+    let mut members = Vec::new();
+    walk(&root, &root, &mut members);
+    let found: Vec<GridFile> = members.into_iter().filter_map(|m| suffix(&m.to_string_lossy()).filter(|e| GRIDS.contains(&e.as_str())).map(|ending| GridFile { path: root.join(m), ending })).collect();
+    if found.is_empty() {
+        return Err(format!("{} · {} {}", file_name(url), tr("bevat geen hoogteraster; lezen kunnen we", "holds no height grid; we can read"), GRIDS.join(", ")).into());
+    }
+    Ok(found)
 }
 
 impl Opening<'_> {
@@ -738,7 +785,7 @@ impl Opening<'_> {
     }
 }
 
-pub(super) struct Download<'a> {
+struct Download<'a> {
     opening: Opening<'a>,
     crs: String,
     nowhere: u64,
@@ -778,12 +825,22 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        described(server, &server.form.url)
+        let Some(first) = sheets_here(server)? else { return described(server, &server.form.url) };
+        let first = first.first().ok_or_else(|| tr("De index noemt hier geen bestand.", "The index names no file here."))?;
+        let described = described(server, first)?;
+        Ok(Offered { name: pattern(&described.name), title: pattern(&described.title), count: None, extent: None, ..described })
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
-        Ok(Box::new(downloaded(server, &server.form.url)?))
+        let urls = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+        if urls.is_empty() {
+            return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
+        }
+        if urls.len() > MOST_FILES {
+            return Err(format!("{} {} {MOST_FILES}.", urls.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
+        }
+        Ok(Box::new(several(server, &urls)?))
     }
 }
 
@@ -793,14 +850,74 @@ pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 
-pub(super) fn downloaded<'a>(server: &'a Server, url: &str) -> Result<Download<'a>, Fault> {
-    let opening = opening(server, url)?;
-    let crs = opening.crs()?;
-    Ok(Download { opening, crs, nowhere: 0 })
+fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
+    let Some(sheets) = &server.form.sheets else { return Ok(None) };
+    let sample = || server.form.check.as_ref().and_then(|c| c.sample.as_ref()).map(|s| Area { crs: s.crs.clone(), bbox: s.area });
+    let area = server.area.clone().or_else(sample).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
+    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
+}
+
+pub(super) struct Several<'a> {
+    parts: Vec<Download<'a>>,
+    crs: String,
+}
+
+pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several<'a>, Fault> {
+    let mut parts = Vec::new();
+    for url in urls {
+        for opening in openings(server, url)? {
+            let crs = opening.crs()?;
+            parts.push(Download { opening, crs, nowhere: 0 });
+        }
+    }
+    let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
+    if let Some(other) = parts.iter().map(|p| &p.crs).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
+        return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
+    }
+    if parts.iter().any(|p| p.north_first() != parts[0].north_first()) {
+        return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
+    }
+    Ok(Several { parts, crs })
+}
+
+impl Session for Several<'_> {
+    fn crs(&self) -> &str {
+        &self.crs
+    }
+
+    fn north_first(&self) -> bool {
+        self.parts.first().is_some_and(|p| p.north_first())
+    }
+
+    fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
+        for part in &mut self.parts {
+            let got = part.fetch(bbox, room.saturating_sub(whole.features.len() as u64));
+            whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
+            whole.features.extend(got.features);
+            if got.end != End::All {
+                whole.end = got.end;
+                if matches!(whole.end, End::Failed(_) | End::Cancelled) {
+                    break;
+                }
+            }
+        }
+        whole
+    }
+
+    fn notes(&self) -> Vec<Note> {
+        let mut notes: Vec<Note> = Vec::new();
+        for note in self.parts.iter().flat_map(Session::notes) {
+            if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        notes
+    }
 }
 
 pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
-    let opening = opening(server, url)?;
+    let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
     read(&opening.opened.source, None, &mut |feature| {

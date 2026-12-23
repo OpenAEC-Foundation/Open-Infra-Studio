@@ -1,0 +1,180 @@
+{
+  "attribution": "Copyright City of Edinburgh Council, contains Ordnance Survey data © Crown copyright and database right 2026",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-seven",
+    "checked": "2026-12-22T20:50:07.697993105+01:00",
+    "digest": "eca437ba41508513",
+    "expect": {
+      "values": [
+        {
+          "equals": "325380.5 673507.0999999996",
+          "id": "28833",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "tiles",
+          "id": "28833",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "325395.58999999985 673568.8800000008",
+          "id": "84885",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "concrete",
+          "id": "84885",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "325394.1900000004 673769.6199999992",
+          "id": "88702",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "natural_stone",
+          "id": "88702",
+          "property": "surface",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "57 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        325000,
+        673500,
+        325400,
+        673900
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -3.46,
+      55.81,
+      -3.07,
+      56.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "gb-edinburgh-footway",
+  "label": {
+    "nl": "Trottoirs in beheer bij de gemeente, met verharding (Edinburgh)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "type",
+          "op": "in",
+          "value": [
+            "Footway",
+            "Fway/Cycleway (Redetermined)"
+          ]
+        }
+      ],
+      "name": "23"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "field type",
+        "says": "type"
+      },
+      "properties.surface": {
+        "at": "field surface",
+        "says": "surface"
+      },
+      "status": {
+        "at": "page https://data.edinburghcouncilmaps.info/api/search/v1/collections/dataset/items/d0adba74ef7441f68324a604a8dada7b",
+        "says": "managed and maintained by the City of Edinburgh Council"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "footway",
+    "properties": {
+      "surface": {
+        "from": "surface",
+        "map": {
+          "Block Paving": "block_paving",
+          "Concrete": "concrete",
+          "Concrete Flags": "tiles",
+          "DBM": "asphalt",
+          "HRA": "asphalt",
+          "HRA - Red Chippings": "asphalt",
+          "Porous Block Paving": "block_paving",
+          "SMA": "asphalt",
+          "Setts": "natural_stone"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Adopted footways with their surface (Edinburgh, Scotland)"
+  },
+  "provider": "City of Edinburgh Council",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.edinburghcouncilmaps.info/api/search/v1/collections/dataset/items/d0adba74ef7441f68324a604a8dada7b",
+        "says": "This information is supplied under the Open Government License v3.0"
+      },
+      {
+        "at": "page https://data.edinburghcouncilmaps.info/api/search/v1/collections/dataset/items/d0adba74ef7441f68324a604a8dada7b",
+        "says": "Adopted roads are roads, streets, footpaths and verges that are managed and maintained by the City of Edinburgh Council."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.edinburghcouncilmaps.info/api/search/v1/collections/dataset/items/d0adba74ef7441f68324a604a8dada7b",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://edinburghcouncilmaps.info/arcgis/rest/services/Transport/Transport/MapServer"
+}

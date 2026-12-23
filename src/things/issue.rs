@@ -128,16 +128,7 @@ fn language() -> &'static str {
 }
 
 fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mark = if crate::lang::current() == Lang::Nl { '.' } else { ',' };
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(mark);
-        }
-        out.push(c);
-    }
-    out
+    crate::lang::grouped(n as f64, 0)
 }
 
 fn shown(kind: &Kind) -> String {

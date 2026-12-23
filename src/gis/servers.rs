@@ -21,7 +21,7 @@ impl ServerKind {
         match self {
             ServerKind::Wms => "WMS",
             ServerKind::Wfs => "WFS",
-            ServerKind::Xyz => "XYZ-tegels",
+            ServerKind::Xyz => crate::lang::tr("XYZ-tegels", "XYZ tiles"),
         }
     }
 }

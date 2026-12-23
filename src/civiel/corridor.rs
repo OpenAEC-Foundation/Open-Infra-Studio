@@ -1329,13 +1329,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let (datum_faces, formation_faces) = (datum_mesh.faces(), formation_mesh.faces());
     if asm.has_layers() {
         let dspec = ctx.layer("GW", "CUNET_BODEM", Element::G)?;
-        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)").into())]);
+        let ddata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", "onderkant verhardingsconstructie (subgrade)".into())]);
         let e = datum_mesh.finish(&dspec.name, None, Some(&ddata));
         other_meshes += e.len();
         out.put(&dspec, e);
         if formation_faces > 0 {
             let fspec = ctx.layer("VH", "FUNDERING", Element::G)?;
-            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", crate::lang::tr("bovenkant fundering (formatie)", "top of the foundation (formation)").into())]);
+            let fdata = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("oppervlak", "bovenkant fundering (formatie)".into())]);
             let e = formation_mesh.finish(&fspec.name, None, Some(&fdata));
             other_meshes += e.len();
             out.put(&fspec, e);
@@ -1467,7 +1467,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let ditch_faces = solids.ditches.faces();
     if ditch_faces > 0 {
         let spec = ctx.layer("GW", "WATERGANG_SLOOT", Element::G)?;
-        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: {}", crate::lang::tr("sloot", "ditch")))]);
+        let d = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("onderdeel", "sloot".into()), ("naam", format!("{name}: sloot"))]);
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     let whole = req.from.is_none() && req.to.is_none();

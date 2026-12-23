@@ -534,7 +534,7 @@ fn nice(v: f64) -> f64 {
 }
 
 pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (paper, pw, ph) = paper_for(site, opt.scale);
     let k = opt.scale / 1000.0 * f;
@@ -558,7 +558,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     let drawn = legend_layers(&[window], source);
     let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
 
-    let label = "NLCS-tekenblad";
+    let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
     let refreshed = bridge::with_import_undo(label, || {
         let mut entities = Vec::new();
@@ -570,9 +570,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown < total {
-        format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} layers (the rest does not fit the column).", opt.scale)
     } else {
-        format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
     msg = refreshed.tell(msg);
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
@@ -680,7 +680,7 @@ fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOpti
     let sources = if info.sources.is_empty() { bridge::sources().join(" · ") } else { info.sources.clone() };
     label(s, x0, y0 + rows[1], "bronnen");
     value(s, x0, y0 + 4.5, if sources.is_empty() { "—" } else { &sources }, 1.8);
-    let cells = [("tekeningnummer", info.number.clone()), ("tekenstatus", opt.status.label().to_string()), ("coördinatenstelsel", crs.to_string()), ("formaat", format!("{paper} liggend"))];
+    let cells = [("tekeningnummer", info.number.clone()), ("tekenstatus", opt.status.nlcs_label().to_string()), ("coördinatenstelsel", crs.to_string()), ("formaat", format!("{paper} liggend"))];
     for (i, (l, v)) in cells.iter().enumerate() {
         let x = x0 + w * 0.25 * i as f64;
         label(s, x, y0 + rows[2], l);
@@ -907,7 +907,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     }
     if shown < total {
         let rest = total - shown;
-        let more = crate::lang::tr_format!("… en {} lagen meer", "… and {} more layers", rest);
+        let more = format!("… en {rest} lagen meer");
         s.text("LEGENDA", x0 + col_w, y0 + row / 2.0, &more, 1.8, true);
     }
     (shown, total)

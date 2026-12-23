@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment;
@@ -5,7 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::identity::{Identities, State as IdState};
-use crate::lang::tr;
+use crate::lang::{shown_name, stored_name, tr};
 
 pub const TOLERANCE_M: f64 = 0.001;
 
@@ -175,8 +176,8 @@ impl Side {
             parts.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
             let mut fields = BTreeMap::new();
             for (_, e) in &parts {
-                for (k, v) in crate::object_data::fields(e) {
-                    fields.entry(k.to_string()).or_insert_with(|| v.to_string());
+                for (k, v) in named_fields(e, shown_name) {
+                    fields.entry(k).or_insert(v);
                 }
             }
             expand_library(&mut fields);
@@ -189,8 +190,7 @@ impl Side {
                 shapes.insert(part, shape_of(e, f));
             }
             let first = parts[0].1;
-            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| compared_field(k)).unwrap_or("").to_string();
-            let (kind, name, group) = describe(&fields, &key, &first.common().layer);
+            let (kind, name, group) = describe(&fields, first_field(first).unwrap_or(""), &first.common().layer);
             let mut s = State::new(id, kind, name, group, fields, shapes);
             s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
             s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
@@ -288,10 +288,18 @@ fn match_sheet_copies(before: &mut Side, after: &mut Side) {
     }
 }
 
+fn first_field(e: &EntityType) -> Option<&str> {
+    crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))
+}
+
+fn named_fields(e: &EntityType, name: for<'a> fn(&str, &str, &'a str) -> Cow<'a, str>) -> impl Iterator<Item = (String, String)> + '_ {
+    let object = first_field(e).unwrap_or("");
+    crate::object_data::fields(e).map(move |(k, v)| (k.to_string(), name(object, k, v).into_owned()))
+}
+
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
-    let fields: BTreeMap<String, String> = crate::object_data::fields(e).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let key = crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))?;
-    let (kind, name, group) = describe(&fields, key, &e.common().layer);
+    let fields = named_fields(e, stored_name).collect();
+    let (kind, name, group) = describe(&fields, first_field(e)?, &e.common().layer);
     Some(crate::identity::derive(namespace, &format!("described:{kind}|{group}|{name}")))
 }
 

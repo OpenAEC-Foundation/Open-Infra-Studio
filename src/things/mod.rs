@@ -4,6 +4,7 @@ pub mod check;
 mod border;
 pub mod copies;
 pub mod follow;
+pub mod geodata;
 pub mod ground;
 pub mod issue;
 pub mod journal;
@@ -98,7 +99,7 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     let a = Args::parse(text);
     let verb = verb.to_ascii_uppercase();
     let Some(target) = bridge::target() else {
-        bridge::error("geen tekening actief");
+        bridge::error(crate::lang::tr("geen tekening actief", "no active drawing"));
         return;
     };
     let site = bridge::site();
@@ -414,7 +415,7 @@ pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
 fn inspect(a: &Args) -> Result<Json, String> {
     let t0 = Instant::now();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    let doc = bridge::view().ok_or("de gedeelde weergave van de tekening is niet beschikbaar")?;
+    let doc = bridge::view().ok_or(crate::lang::tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared view of the drawing is not available"))?;
     let view_ms = t0.elapsed().as_millis() as u64;
     let j = read_journal()?;
     let kinds = copies::kinds()?;
@@ -492,7 +493,7 @@ fn listed(a: &Args, key: &str) -> Vec<String> {
 }
 
 fn section(a: &Args) -> Result<Json, String> {
-    let unit_factor = bridge::target().ok_or("geen tekening actief")?.unit_factor;
+    let unit_factor = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let line = a.points("LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in tekeningcoördinaten", "LINE missing: the cut line as x,y;x,y in drawing coordinates").to_string())?;
     let spec = views::section::Spec {
         name: a.str("NAME").unwrap_or("").to_string(),

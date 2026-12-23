@@ -13,6 +13,7 @@ use crate::bridge;
 use crate::gis::crs::XY;
 use crate::gis::gwsw;
 use crate::gis::site::Metric;
+use crate::gis::terrain::NoSource;
 use crate::gis::vector::Feature;
 use crate::hoogte::nap;
 use crate::lang::{tr, DecimalMark};
@@ -814,10 +815,14 @@ fn m(v: f64) -> String {
     format!("{v:.3}")
 }
 
+fn not_updated(sewer: &str, why: &str) -> String {
+    t!("{} is niet bijgewerkt: {}", "{} has not been updated: {}", sewer, why)
+}
+
 pub struct Grond {
     tins: super::levering::Ground,
-    bron: Option<Hoogtebron>,
-    bron_err: Option<String>,
+    bron: Result<Hoogtebron, NoSource>,
+    gaps: bool,
     referentie: Referentie,
     fill: Option<bool>,
     used: BTreeSet<String>,
@@ -863,23 +868,24 @@ impl Referentie {
 impl Grond {
     pub fn new(ctx: &Ctx, doc: &CadDocument, r: Referentie) -> Result<Grond, String> {
         let tins = super::levering::Ground::read(doc, r.statuses())?;
-        let (bron, bron_err) = match if r == Referentie::Ahn { super::hoogtebron_ahn_recorded(ctx) } else { super::hoogtebron_in_reserve(ctx) } {
-            Ok(b) => (Some(b), None),
-            Err(e) => (None, Some(e)),
+        let bron = match r {
+            Referentie::Ahn => super::hoogtebron_ahn_recorded(ctx).map_err(NoSource::NotRead),
+            Referentie::Auto | Referentie::Ontwerp => super::ground_source(ctx),
         };
-        Ok(Grond { tins, bron, bron_err, referentie: r, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        Ok(Grond { tins, bron, gaps: false, referentie: r, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     fn reset(&mut self) {
         self.references = HeightReferences::default();
         self.tins.reset();
         self.used.clear();
+        self.gaps = false;
     }
 
     fn decide(&mut self, given: &HeightReferences, stations: impl FnOnce(&mut dyn FnMut(Metric) -> Option<f64>)) {
         self.reset();
         self.fill = Some(false);
-        if let Some(reference) = self.bron.as_ref().map(|b| b.reference()) {
+        if let Some(reference) = self.bron.as_ref().ok().map(|b| b.reference()) {
             if !self.tins.is_empty() {
                 stations(&mut |p| self.height(p));
             }
@@ -897,6 +903,12 @@ impl Grond {
     }
 
     pub fn height(&mut self, p: Metric) -> Option<f64> {
+        let z = self.read(p);
+        self.gaps |= z.is_none();
+        z
+    }
+
+    fn read(&mut self, p: Metric) -> Option<f64> {
         let d = match &self.site {
             Some(s) => s.to_drawing(s.coordinates(p), self.f),
             None => [p[0] * self.f, p[1] * self.f],
@@ -909,10 +921,9 @@ impl Grond {
         if self.fill != Some(true) {
             return None;
         }
-        let b = self.bron.as_mut()?;
+        let b = self.bron.as_mut().ok()?;
         let z = b.height(d);
         if z.is_some() && self.used.insert(b.described()) {
-            b.source().say_stands_in();
             self.references.add(b.reference());
         }
         z
@@ -941,10 +952,15 @@ impl Grond {
     }
 
     fn unread(&self, sewer: &str) -> Option<String> {
+        let why = match &self.bron {
+            _ if !self.gaps => return None,
+            Ok(b) if self.fill == Some(true) => b.error()?,
+            Err(NoSource::NotRead(why)) => why.clone(),
+            _ => return None,
+        };
         if self.referentie != Referentie::Ahn {
-            return None;
+            return Some(t!("het maaiveld van {} is niet te lezen: {}", "the ground of {} cannot be read: {}", sewer, why.trim_end_matches('.')));
         }
-        let why = self.bron_err.clone().or_else(|| self.bron.as_ref()?.error())?;
         Some(t!(
             "het maaiveld van {} komt uit het AHN (REFERENTIE=AHN) en dat is niet te lezen: {}; een andere bron kies je met CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO of REFERENTIE=ONTWERP",
             "the ground of {} comes from AHN (REFERENTIE=AHN), which cannot be read: {}; choose another source with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO or REFERENTIE=ONTWERP",
@@ -969,7 +985,7 @@ impl Grond {
     }
 
     fn attribution(&self) -> Option<String> {
-        let b = self.bron.as_ref()?;
+        let b = self.bron.as_ref().ok()?;
         self.used.contains(&b.described()).then(|| b.attribution().to_owned())
     }
 
@@ -980,13 +996,17 @@ impl Grond {
     }
 
     pub fn error(&self) -> String {
-        if let (Some(false), Some(b)) = (self.fill, &self.bron) {
+        if let (Some(false), Ok(b)) = (self.fill, &self.bron) {
             return format!("{} {}.", b.label(), tr(
                 "kan dit terrein niet aanvullen met dezelfde hoogtereferentie",
                 "cannot fill gaps in this terrain with the same height reference",
             ));
         }
-        self.bron.as_ref().and_then(|b| b.error()).or(self.bron_err.clone()).unwrap_or_else(|| tr("geen TIN in de tekening en geen hoogtebron op deze plek", "no TIN in the drawing and no height source at this place").into())
+        match &self.bron {
+            Ok(b) => b.error(),
+            Err(e) => Some(e.clone().into()),
+        }
+        .unwrap_or_else(|| tr("geen TIN in de tekening en geen hoogtebron op deze plek", "no TIN in the drawing and no height source at this place").into())
     }
 }
 
@@ -2060,7 +2080,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         match ground.unread_for(&g.net) {
             Ok(note) => warnings.extend(note),
             Err(why) => {
-                skipped.push(t!("{} is niet bijgewerkt: {}", "{} has not been updated: {}", g.net.naam, why));
+                skipped.push(not_updated(&g.net.naam, &why));
                 continue;
             }
         }
@@ -2073,9 +2093,13 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         }
         let mut profile = Out::default();
         let old_profiles = if view.frames.is_empty() { Vec::new() } else { view.profiles };
-        for frame in view.frames {
+        let profiles = view.frames.into_iter().try_for_each(|frame| {
             let path = frame.path(&g.net, |name| g.net.putten.iter().position(|p| p.naam == name), &mut warnings)?;
-            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(frame.at), &mut profile)?;
+            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(frame.at), &mut profile).map(|_| ())
+        });
+        if let Err(why) = profiles {
+            skipped.push(not_updated(&g.net.naam, &why));
+            continue;
         }
         let originals = original_layers(&doc, g.handles.iter().copied().chain(view.checks).chain(old_profiles))?;
         let tags = plan.tags_in_order();
@@ -2149,6 +2173,9 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
     });
     let samples: Vec<(f64, Option<f64>)> = stations.iter().map(|&(s, p)| (s, ground.height(p))).collect();
     ground.validate(net.references.clone())?;
+    if let Some(why) = ground.unread(&net.naam) {
+        return Err(why);
+    }
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
     for &i in path {
@@ -2414,7 +2441,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
         dec(len, 1),
         ground.label(),
         hs.len()
-    ) + &ground.unread(&g.net.naam).map(|why| t!(" Let op: {}.", " Note: {}.", why)).unwrap_or_default())
+    ))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2612,7 +2639,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         }
         if let Some(why) = ground.unread(&net.naam) {
             let xy = net.putten.first().map(|p| p.xy).unwrap_or_default();
-            add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("AHN niet te lezen", "AHN cannot be read").into() });
+            add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("maaiveld niet te lezen", "ground cannot be read").into() });
         }
         if !g.changes.is_empty() {
             let xy = net.putten.first().map(|p| p.xy).unwrap_or_default();
@@ -2790,14 +2817,14 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut csv = String::from(tr("Riool;Soort;Ernst;Object;X;Y;Bevinding\n", "Sewer;Kind;Severity;Object;X;Y;Finding\n"));
     for (net, b) in &findings {
         let [x, y] = ctx.coordinates(b.xy);
-        csv.push_str(&format!("{net};{};{};{};{};{};{}\n", b.soort, b.ernst, b.object, dec(x, 3), dec(y, 3), b.tekst.replace(';', ",")));
+        csv.push_str(&format!("{net};{};{};{};{};{};{}\n", finding_word(b.soort), finding_word(b.ernst), b.object, dec(x, 3), dec(y, 3), b.tekst.replace(';', ",")));
     }
     let slug = checked.join("_").replace(' ', "_").to_lowercase();
     let csv_path = bridge::beside_drawing(&format!("riooltoets_{slug}.csv"));
     let csv_path = crate::output::write(&csv_path, csv).unwrap_or(csv_path);
     let errors = findings.iter().filter(|(_, b)| b.ernst == "fout").count();
     let warnings = findings.len() - errors;
-    let mut by_kind: Vec<(&str, usize)> = Vec::new();
+    let mut by_kind: Vec<(&'static str, usize)> = Vec::new();
     for (_, b) in &findings {
         match by_kind.iter_mut().find(|(k, _)| *k == b.soort) {
             Some(e) => e.1 += 1,
@@ -2817,7 +2844,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     api::note("debiet", flow.as_ref().map(|f| json!({"q": f.0, "uitleg": f.1})).unwrap_or(Value::Null));
     api::note("csv", csv_path.to_string_lossy().into_owned());
     api::note("markeringen", handles.len());
-    let kinds = by_kind.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ");
+    let kinds = by_kind.iter().map(|(k, n)| format!("{} {n}", finding_word(k))).collect::<Vec<_>>().join(", ");
     Ok(t!(
         "Riooltoets {}: {} fout(en), {} waarschuwing(en){}; {} kruising(en) ({} KLIC-objecten in de tekening){}. Rapport: {}",
         "Sewer check {}: {} error(s), {} warning(s){}; {} crossing(s) ({} KLIC objects in the drawing){}. Report: {}",
@@ -2961,6 +2988,24 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
         }
     }
     Ok(o)
+}
+
+fn finding_word(word: &'static str) -> &'static str {
+    let english = match word {
+        "fout" => "error",
+        "waarschuwing" => "warning",
+        "capaciteit" => "capacity",
+        "dekking" => "cover",
+        "gewijzigd" => "changed",
+        "klic" => "KLIC",
+        "kruising" => "crossing",
+        "maaiveld" => "ground",
+        "putafstand" => "manhole spacing",
+        "snelheid" => "velocity",
+        "verhang" => "slope",
+        other => other,
+    };
+    tr(word, english)
 }
 
 fn csv_field(s: &str) -> String {
@@ -3903,7 +3948,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             net.leidingen[i].bestaand = true;
         }
         let mut warnings = ground.recalculate(&mut net, opt.step.max(0.5))?;
-        warnings.extend(ground.unread_for(&net)?);
+        warnings.extend(if earlier.is_empty() { ground.unread(&net.naam) } else { ground.unread_for(&net)? });
         sources.extend(ground.attribution());
         warnings.extend(net.bereken()?);
         for &i in &given {

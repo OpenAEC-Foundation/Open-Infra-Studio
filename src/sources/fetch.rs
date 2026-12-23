@@ -20,6 +20,7 @@ const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
+const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
@@ -106,6 +107,7 @@ impl Short {
             Short::Capped { received } => fill(tr("De server stopte na {r} objecten zonder te zeggen hoeveel er zijn.", "The server stopped after {r} objects without saying how many there are."), &[("{r}", received.to_string())]),
             Short::Repeated { received } => fill(tr("De server stuurde na {r} objecten dezelfde pagina opnieuw; hij negeert waar een pagina begint.", "The server sent the same page again after {r} objects; it ignores where a page starts."), &[("{r}", received.to_string())]),
             Short::NeverSent => tr("De server telt meer objecten dan hij stuurt, ook voor kleine stukken van het gebied. Wat hij niet stuurt, ontbreekt.", "The server counts more objects than it sends, also for small parts of the area. What it does not send is missing.").to_owned(),
+            Short::Failed { error: Fault::Axes(says) } => says.clone(),
             Short::Failed { error } => format!("{} {error}", tr("Een verzoek mislukte:", "A request failed:")),
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
@@ -555,6 +557,15 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
+    pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
+        Server { caller: self.caller.clone(), ..Server::new(form, layer, None, self.cancelled).within(Some(area)) }
+    }
+
+    pub fn heard_from(&self, other: &Server) {
+        self.requests.set(self.requests.get() + other.requests.get());
+        self.urls.borrow_mut().extend(other.urls.borrow().iter().cloned());
+    }
+
     pub fn sharing(self, together: &'a Together) -> Self {
         Server { together: Some(together), ..self }
     }
@@ -631,6 +642,7 @@ impl<'a> Server<'a> {
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some()),
+            ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("cell", form.cell.is_some()),
             ("limits.max_pixels", form.limits.max_pixels.is_some()),
@@ -766,7 +778,25 @@ impl<'a> Server<'a> {
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
-        let fetched = self.get(url)?;
+        self.readable(url, self.get(url)?)
+    }
+
+    pub fn json_at_any_length(&self, url: &str) -> Result<Json, Fault> {
+        if url.len() <= LONGEST_ADDRESS {
+            return self.json(url);
+        }
+        let settled = |answer: &Result<Json, Fault>| match answer {
+            Ok(json) => json.get("error").is_none(),
+            Err(fault) => matches!(fault, Fault::Cancelled | Fault::Answered { status: 429, .. }),
+        };
+        let posted = self.asked(url, ATTEMPTS, broke_off, || self.caller.post_query(url, &[("Accept", "application/json")])).and_then(|fetched| self.readable(url, fetched));
+        if settled(&posted) {
+            return posted;
+        }
+        Some(self.json(url)).filter(settled).unwrap_or(posted)
+    }
+
+    fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 
