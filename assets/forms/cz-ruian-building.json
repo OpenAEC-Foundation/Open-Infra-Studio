@@ -1,0 +1,163 @@
+{
+  "attribution": "© ČÚZK, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east18",
+    "checked": "2026-12-22T20:32:11.695471230+01:00",
+    "digest": "9b1140ab7b47fc2e",
+    "expect": {
+      "values": [
+        {
+          "equals": "-598232.080 -1160793.650",
+          "id": "39444309",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "13 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        -598265,
+        -1160837,
+        -598153,
+        -1160735
+      ],
+      "crs": "EPSG:5514"
+    }
+  },
+  "countries": [
+    "CZ"
+  ],
+  "coverage": {
+    "box": [
+      12.09,
+      48.55,
+      18.87,
+      51.06
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "cz-ruian-building",
+  "label": {
+    "nl": "Gebouwen (Tsjechië, RÚIAN)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 22
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 23
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 24
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 25
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 26
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 27
+        },
+        {
+          "field": "zpusobvyuzitikod",
+          "op": "!=",
+          "value": 29
+        }
+      ],
+      "name": "3"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field kod",
+        "says": "kod"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "StavebniObjekt"
+      },
+      "status": {
+        "at": "layer",
+        "says": "StavebniObjekt"
+      }
+    },
+    "identifier": [
+      "kod"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Buildings (Czechia, RÚIAN)"
+  },
+  "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "data vedená v Registru územní identifikace, adres a nemovitostí (RÚIAN)"
+      },
+      {
+        "at": "page https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+        "says": "bezúplatně na základě licence Creative Commons CC-BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://ags.cuzk.gov.cz/arcgis/rest/services/RUIAN/MapServer"
+}

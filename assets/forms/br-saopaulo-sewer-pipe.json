@@ -1,0 +1,161 @@
+{
+  "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-brazil-b",
+    "checked": "2026-12-22T20:19:40.355418007+01:00",
+    "digest": "6701a662a82a57ce",
+    "expect": {
+      "count": [
+        100,
+        153
+      ],
+      "values": [
+        {
+          "equals": "foul",
+          "id": "209988",
+          "property": "system",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "209988",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "foul",
+          "id": "210163",
+          "property": "system",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "210163",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "121 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        334000.0,
+        7395700.0,
+        334800.0,
+        7396500.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -46.8269,
+      -24.0086,
+      -46.3626,
+      -23.3564
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-saopaulo-sewer-pipe",
+  "label": {
+    "en": "Foul sewers (São Paulo)",
+    "nl": "Riool (São Paulo)"
+  },
+  "layers": [
+    {
+      "name": "geoportal:esgotamento_rede"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cd_identificador_esgotamento_rede",
+        "says": "cd_identificador_esgotamento_rede"
+      },
+      "kind": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=1df4e1ea-1ee3-4dda-8441-4d8b86f515d2&elementSetName=full",
+        "says": "rede de esgoto existente, coletores tronco existentes e planejados, interceptores existentes e planejados."
+      },
+      "properties.system": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=1df4e1ea-1ee3-4dda-8441-4d8b86f515d2&elementSetName=full",
+        "says": "Ações Prioritárias no Sistema de Esgotamento Sanitário"
+      },
+      "status": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=1df4e1ea-1ee3-4dda-8441-4d8b86f515d2&elementSetName=full",
+        "says": "rede de esgoto existente, coletores tronco existentes e planejados, interceptores existentes e planejados."
+      }
+    },
+    "identifier": [
+      "cd_identificador_esgotamento_rede"
+    ],
+    "identity": "unknown",
+    "kind": "sewer_pipe",
+    "position": null,
+    "properties": {
+      "system": {
+        "value": "foul"
+      }
+    },
+    "status": {
+      "field": "tx_tipo_esgotamento",
+      "map": {
+        "Coletor Tronco Existente": "existing",
+        "Coletor Tronco Planejado (2015)": "planned",
+        "Coletor Tronco Planejado (2018)": "planned",
+        "Coletor Tronco Planejado (apos 2018)": "planned",
+        "Interceptor Existente": "existing",
+        "Interceptor Planejado (2015)": "planned",
+        "Interceptor Planejado (2018)": "planned",
+        "Rede de Esgoto Existente": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Foul sewers, São Paulo",
+    "pt": "Redes de esgotamento sanitário, São Paulo"
+  },
+  "provider": "Prefeitura do Município de São Paulo, GeoSampa",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by-sa/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      },
+      "public_sample": {
+        "at": "page https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+        "says": "(CC-BY-SA-4.0) permite a livre utilização e reprodução das informações, e também o reconhecimento da fonte e manutenção de licença semelhante ao resultado da utilização destas informações."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=1df4e1ea-1ee3-4dda-8441-4d8b86f515d2&elementSetName=full",
+      "https://prefeitura.sp.gov.br/web/licenciamento/w/licen%C3%A7a-para-uso-de-dados-do-geosampa",
+      "https://creativecommons.org/licenses/by-sa/4.0/"
+    ]
+  },
+  "url": "http://wms.geosampa.prefeitura.sp.gov.br/geoserver/geoportal/wfs?SERVICE=WFS"
+}

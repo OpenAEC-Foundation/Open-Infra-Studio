@@ -1,0 +1,131 @@
+{
+  "attribution": "Ajuntament de València (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west32",
+    "checked": "2026-12-22T20:27:05.393991101+01:00",
+    "digest": "40b835abc5a0df8f",
+    "expect": {
+      "values": [
+        {
+          "equals": "726327.342 4372555.887",
+          "id": "185303",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "726367.121 4372576.476",
+          "id": "185339",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "19 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        726100,
+        4372300,
+        726400,
+        4372600
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -0.44,
+      39.27,
+      -0.27,
+      39.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-valencia-kerb",
+  "label": {
+    "en": "Kerbs (Valencia)",
+    "nl": "Trottoirbanden (Valencia)"
+  },
+  "layers": [
+    {
+      "name": "307"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
+        "says": "Identificador único para cada entidad"
+      },
+      "kind": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
+        "says": "Información geoespacial sobre bordillos"
+      },
+      "status": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
+        "says": "Información geoespacial sobre bordillos"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "kerb",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "ca": "Vorades de València",
+    "en": "Kerbs of Valencia",
+    "es": "Bordillos de València"
+  },
+  "provider": "Ajuntament de València",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
+        "says": "CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://geoportal.valencia.es/server/rest/services/OPENDATA/UrbanismoEInfraestructuras/MapServer"
+}

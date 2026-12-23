@@ -1,0 +1,96 @@
+{
+  "attribution": "NJ Office of Information Technology, Office of GIS",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na5",
+    "checked": "2026-12-22T19:57:21.196909511+01:00",
+    "digest": "a215f63704fc168e",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://img.nj.gov/imagerywms/Natural2020?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Natural2020&STYLES=&SRS=EPSG%3A3424&BBOX=416640%2C505180%2C417040%2C505580&WIDTH=512&HEIGHT=512&FORMAT=image%2Fpng",
+          "id": "416640 505180 417040 505580",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        416640,
+        505180,
+        417040,
+        505580
+      ],
+      "crs": "EPSG:3424"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -75.6,
+      38.85,
+      -73.85,
+      41.4
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-nj-orthophoto",
+  "label": {
+    "en": "Aerial photo (New Jersey)",
+    "nl": "Luchtfoto (New Jersey)"
+  },
+  "layers": [
+    {
+      "name": "Natural2020"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial images 1 foot, spring 2020, New Jersey"
+  },
+  "provider": "New Jersey Office of Information Technology, Office of GIS",
+  "request_crs": "EPSG:3424",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer",
+        "says": "Digital orthophotography of New Jersey"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nj.gov/njgin/edata/imagery/index.shtml",
+        "says": "may be used, including commercially, without fee, license, agreement, or permission"
+      },
+      "copies": {
+        "at": "page https://www.nj.gov/njgin/edata/imagery/index.shtml",
+        "says": "You may redistribute the data, including in paid products and services"
+      },
+      "public_sample": {
+        "at": "page https://www.nj.gov/njgin/edata/imagery/index.shtml",
+        "says": "You may redistribute the data, including in paid products and services"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer",
+      "https://www.nj.gov/njgin/edata/imagery/index.shtml"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://img.nj.gov/imagerywms/Natural2020"
+}

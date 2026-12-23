@@ -1,0 +1,175 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east22",
+    "checked": "2026-12-22T21:00:03.550129621+01:00",
+    "digest": "c6af69b92d0323d0",
+    "expect": {
+      "values": [
+        {
+          "equals": "granite",
+          "id": "129533",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": "concrete",
+          "id": "199365",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": "385462.838 6672034.554",
+          "id": "129533",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "32 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        385431,
+        6671811,
+        386031,
+        6672411
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-retaining-wall",
+  "label": {
+    "nl": "Keermuren (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Tukimuuri"
+          ]
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_eiliikenne_alue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "field alatyyppi",
+        "says": "Tukimuuri"
+      },
+      "properties.material": {
+        "at": "field materiaali",
+        "says": "Betoni - valettu"
+      },
+      "properties.wall_type": {
+        "at": "field alatyyppi",
+        "says": "Tukimuuri"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "wall_area",
+    "position": null,
+    "properties": {
+      "material": {
+        "from": "materiaali",
+        "map": {
+          "Betoni - valettu": "concrete",
+          "Betonielementti": "concrete",
+          "Graniittikivi": "granite",
+          "Luonnonkivi": "natural_stone",
+          "Puu": "timber"
+        }
+      },
+      "wall_type": {
+        "value": "retaining"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Retaining walls (Helsinki)",
+    "fi": "Tukimuurit (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "structures",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

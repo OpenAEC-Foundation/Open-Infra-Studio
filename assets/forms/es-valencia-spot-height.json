@@ -1,0 +1,624 @@
+{
+  "attribution": "Ajuntament de València (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west31",
+    "checked": "2026-12-22T20:30:03.451164852+01:00",
+    "digest": "bc8814eb6c208775",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5782",
+          "equals": 12.105,
+          "id": "3261",
+          "property": "elevation",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5782",
+          "equals": 11.866,
+          "id": "3319",
+          "property": "elevation",
+          "tolerance": 0.0005
+        }
+      ]
+    },
+    "result": "1209 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        725600,
+        4371800,
+        726900,
+        4373100
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -0.44,
+      39.27,
+      -0.27,
+      39.57
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-valencia-spot-height",
+  "label": {
+    "en": "Spot heights (Valencia)",
+    "nl": "Hoogtepunten (Valencia)"
+  },
+  "layers": [
+    {
+      "name": "111"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+      },
+      "identifier": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Identificador único para cada entidad"
+      },
+      "kind": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+      },
+      "properties.elevation": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "z: Coordenada Z"
+      },
+      "properties.elevation.datum": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "las altitudes están referidas al nivel medio del Mar Mediterráneo en Alicante"
+      },
+      "properties.elevation.defined": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+      },
+      "properties.elevation.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://servicios.idee.es/wcs-inspire/mdt",
+              "said": {
+                "at": "page https://centrodedescargas.cnig.es/CentroDescargas/modelo-digital-terreno-mdt05-primera-cobertura",
+                "says": "Alturas ortométricas"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "Spain's 5 m ground model of IGN (MDT05, given in whole metres) read in the cell of the point, minus the level in the row. 36 places drawn at random, none left out for its value; 35 lie between -1.5 and 1.5 m, median 0.09 m",
+            "rows": [
+              {
+                "id": "27967",
+                "reference": 15.0,
+                "value": 14.74
+              },
+              {
+                "id": "27703",
+                "reference": 12.0,
+                "value": 12.51
+              },
+              {
+                "id": "27262",
+                "reference": 11.0,
+                "value": 10.94
+              },
+              {
+                "id": "27965",
+                "reference": 16.0,
+                "value": 15.25
+              },
+              {
+                "id": "27281",
+                "reference": 12.0,
+                "value": 11.58
+              },
+              {
+                "id": "28586",
+                "reference": 14.0,
+                "value": 13.88
+              },
+              {
+                "id": "18670",
+                "reference": 7.0,
+                "value": 6.877
+              },
+              {
+                "id": "18481",
+                "reference": 10.0,
+                "value": 10.571
+              },
+              {
+                "id": "28188",
+                "reference": 16.0,
+                "value": 15.96
+              },
+              {
+                "id": "29277",
+                "reference": 14.0,
+                "value": 13.79
+              },
+              {
+                "id": "18536",
+                "reference": 11.0,
+                "value": 11.053
+              },
+              {
+                "id": "28629",
+                "reference": 12.0,
+                "value": 12.13
+              },
+              {
+                "id": "29058",
+                "reference": 12.0,
+                "value": 12.16
+              },
+              {
+                "id": "28555",
+                "reference": 13.0,
+                "value": 12.71
+              },
+              {
+                "id": "27470",
+                "reference": 6.0,
+                "value": 10.63
+              },
+              {
+                "id": "27895",
+                "reference": 12.0,
+                "value": 11.46
+              },
+              {
+                "id": "27304",
+                "reference": 11.0,
+                "value": 10.99
+              },
+              {
+                "id": "28415",
+                "reference": 16.0,
+                "value": 15.74
+              },
+              {
+                "id": "28021",
+                "reference": 12.0,
+                "value": 11.91
+              },
+              {
+                "id": "28503",
+                "reference": 16.0,
+                "value": 16.29
+              },
+              {
+                "id": "27655",
+                "reference": 10.0,
+                "value": 10.4
+              },
+              {
+                "id": "27137",
+                "reference": 11.0,
+                "value": 11.08
+              },
+              {
+                "id": "17279",
+                "reference": 12.0,
+                "value": 13.102
+              },
+              {
+                "id": "28269",
+                "reference": 12.0,
+                "value": 12.43
+              },
+              {
+                "id": "27743",
+                "reference": 13.0,
+                "value": 13.28
+              },
+              {
+                "id": "29561",
+                "reference": 11.0,
+                "value": 10.85
+              },
+              {
+                "id": "18672",
+                "reference": 10.0,
+                "value": 10.55
+              },
+              {
+                "id": "29310",
+                "reference": 10.0,
+                "value": 9.84
+              },
+              {
+                "id": "28985",
+                "reference": 11.0,
+                "value": 10.66
+              },
+              {
+                "id": "27259",
+                "reference": 12.0,
+                "value": 11.8
+              },
+              {
+                "id": "24252",
+                "reference": 7.0,
+                "value": 6.868
+              },
+              {
+                "id": "29034",
+                "reference": 12.0,
+                "value": 12.18
+              },
+              {
+                "id": "18604",
+                "reference": 12.0,
+                "value": 11.725
+              },
+              {
+                "id": "28903",
+                "reference": 14.0,
+                "value": 14.32
+              },
+              {
+                "id": "29308",
+                "reference": 10.0,
+                "value": 9.83
+              },
+              {
+                "id": "29204",
+                "reference": 11.0,
+                "value": 10.8
+              }
+            ],
+            "sample": {
+              "area": [
+                725646.0,
+                4371890.6,
+                726861.7,
+                4373061.6
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://servicios.idee.es/wcs-inspire/mdt",
+              "said": {
+                "at": "page https://centrodedescargas.cnig.es/CentroDescargas/modelo-digital-terreno-mdt05-primera-cobertura",
+                "says": "Alturas ortométricas"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west31",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 44,
+            "on": "2026-12-22",
+            "result": "Spain's 5 m ground model of IGN (MDT05, given in whole metres) read in the cell of the point, minus the level in the row. 44 other points drawn at random over the whole municipality, none left out for its value; 42 lie between -1.5 and 1.5 m, median -0.09 m",
+            "rows": [
+              {
+                "id": "403",
+                "reference": 3.0,
+                "value": 2.82
+              },
+              {
+                "id": "15388",
+                "reference": 11.0,
+                "value": 12.646
+              },
+              {
+                "id": "3684",
+                "reference": 11.0,
+                "value": 10.784
+              },
+              {
+                "id": "25034",
+                "reference": 3.0,
+                "value": 2.537
+              },
+              {
+                "id": "12873",
+                "reference": 21.0,
+                "value": 20.87
+              },
+              {
+                "id": "4616",
+                "reference": 2.0,
+                "value": 2.16
+              },
+              {
+                "id": "22409",
+                "reference": 5.0,
+                "value": 4.845
+              },
+              {
+                "id": "1418",
+                "reference": 23.0,
+                "value": 24.349
+              },
+              {
+                "id": "4545",
+                "reference": 3.0,
+                "value": 2.929
+              },
+              {
+                "id": "3685",
+                "reference": 10.0,
+                "value": 10.305
+              },
+              {
+                "id": "17538",
+                "reference": 7.0,
+                "value": 8.783
+              },
+              {
+                "id": "7596",
+                "reference": 9.0,
+                "value": 9.222
+              },
+              {
+                "id": "23315",
+                "reference": 2.0,
+                "value": 1.757
+              },
+              {
+                "id": "24825",
+                "reference": 2.0,
+                "value": 2.413
+              },
+              {
+                "id": "4575",
+                "reference": 3.0,
+                "value": 3.266
+              },
+              {
+                "id": "4831",
+                "reference": 2.0,
+                "value": 1.711
+              },
+              {
+                "id": "24270",
+                "reference": 6.0,
+                "value": 6.368
+              },
+              {
+                "id": "1086",
+                "reference": 56.0,
+                "value": 56.401
+              },
+              {
+                "id": "21698",
+                "reference": 5.0,
+                "value": 5.625
+              },
+              {
+                "id": "1987",
+                "reference": 21.0,
+                "value": 21.045
+              },
+              {
+                "id": "4476",
+                "reference": 4.0,
+                "value": 3.6
+              },
+              {
+                "id": "7575",
+                "reference": 10.0,
+                "value": 10.387
+              },
+              {
+                "id": "17553",
+                "reference": 15.0,
+                "value": 14.984
+              },
+              {
+                "id": "23999",
+                "reference": 14.0,
+                "value": 14.617
+              },
+              {
+                "id": "14672",
+                "reference": 13.0,
+                "value": 12.771
+              },
+              {
+                "id": "17239",
+                "reference": 11.0,
+                "value": 11.012
+              },
+              {
+                "id": "13520",
+                "reference": 15.0,
+                "value": 14.752
+              },
+              {
+                "id": "6716",
+                "reference": 15.0,
+                "value": 15.54
+              },
+              {
+                "id": "19435",
+                "reference": 5.0,
+                "value": 5.485
+              },
+              {
+                "id": "3052",
+                "reference": 15.0,
+                "value": 15.304
+              },
+              {
+                "id": "3872",
+                "reference": 8.0,
+                "value": 8.006
+              },
+              {
+                "id": "668",
+                "reference": 13.0,
+                "value": 13.271
+              },
+              {
+                "id": "25240",
+                "reference": 2.0,
+                "value": 1.412
+              },
+              {
+                "id": "29088",
+                "reference": 16.0,
+                "value": 16.41
+              },
+              {
+                "id": "13204",
+                "reference": 18.0,
+                "value": 18.124
+              },
+              {
+                "id": "11192",
+                "reference": 21.0,
+                "value": 21.368
+              },
+              {
+                "id": "6505",
+                "reference": 21.0,
+                "value": 21.589
+              },
+              {
+                "id": "6748",
+                "reference": 16.0,
+                "value": 15.629
+              },
+              {
+                "id": "10824",
+                "reference": 25.0,
+                "value": 24.928
+              },
+              {
+                "id": "12844",
+                "reference": 22.0,
+                "value": 22.055
+              },
+              {
+                "id": "11957",
+                "reference": 27.0,
+                "value": 27.062
+              },
+              {
+                "id": "19558",
+                "reference": 10.0,
+                "value": 9.86
+              },
+              {
+                "id": "8080",
+                "reference": 7.0,
+                "value": 7.008
+              },
+              {
+                "id": "6893",
+                "reference": 8.0,
+                "value": 9.158
+              }
+            ],
+            "sample": {
+              "area": [
+                721118.0,
+                4354439.0,
+                731237.0,
+                4375553.0
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.point_type": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+      },
+      "status": {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "datum": "EPSG:5782",
+        "from": "z",
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "ca": "Punts de cota de València",
+    "en": "Spot heights of Valencia",
+    "es": "Puntos de cota de València"
+  },
+  "provider": "Ajuntament de València",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+        "says": "CC BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://geoportal.valencia.es/server/rest/services/OPENDATA/UrbanismoEInfraestructuras/MapServer"
+}

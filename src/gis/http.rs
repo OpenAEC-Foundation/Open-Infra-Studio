@@ -258,7 +258,7 @@ impl Caller {
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
         if self.credential.is_none() {
-            return heard(|| request(url).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
+            return heard(|| request(&sendable(url)).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
         }
         self.follow(url, |at, key| carrying(request(at), key).call())
     }
@@ -343,6 +343,15 @@ impl Caller {
             carrying(default_agent().post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
         })?;
         self.finish(url, response)
+    }
+
+    pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
+        let (address, query) = url.split_once('?').unwrap_or((url, ""));
+        let response = self.follow(address, |at, key| {
+            let request = default_agent().post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
+            carrying(headers.iter().fold(request, |r, (name, value)| r.header(*name, *value)), key).send(query)
+        })?;
+        self.finish(address, response)
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
@@ -486,6 +495,10 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
     let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
     to.set_fragment(None);
     Some(to.into())
+}
+
+fn sendable(url: &str) -> String {
+    joined(url, "").unwrap_or_else(|| url.to_owned())
 }
 
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {

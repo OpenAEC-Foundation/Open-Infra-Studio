@@ -115,6 +115,9 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
             tr("Let op, WMS-delen ontbreken na opnieuw proberen:", "Warning, WMS parts are missing after retrying:")
         ));
     }
+    if result.image.blank && result.missing.is_empty() {
+        message.push_str(&format!(" {}", raster::blank_says()));
+    }
     message
 }
 
@@ -138,7 +141,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let legend_images: Vec<raster::PlacedImage> = legends.iter().map(|(path, px)| {
         let bbox = [span[2] + gap, top - f64::from(px[1]) * pixel, span[2] + gap + f64::from(px[0]) * pixel, top];
         top = bbox[1] - gap;
-        raster::PlacedImage { path: path.clone(), bbox, px: *px }
+        raster::PlacedImage { path: path.clone(), bbox, px: *px, blank: false }
     }).collect();
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
     let label = format!("GIS {name}");
@@ -165,7 +168,10 @@ pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site
 }
 
 fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
-    let rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
+    let mut rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
+    if raster::all_blank(images) {
+        rest.push_str(&format!(" {}", raster::blank_says()));
+    }
     match images.first() {
         Some(image) => map_summary(site, false, image, &rest),
         None => rest,
@@ -620,7 +626,7 @@ mod import_layer_tests {
             let host = Arc::new(Host::new(CadDocument::new(), false));
             let target = Target { sender: host.clone(), tab_id: 143_101, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
-                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
                 let map = PreparedDataset::Map {
                     images: vec![image],
                     destination: MapDestination { layer: "GIS-WMS-LUCHTFOTO".into(), former: None, group: "Luchtfoto".into(), owner: None, delivery: Delivery::default() },
@@ -664,7 +670,7 @@ mod import_layer_tests {
             bridge::with_command_context(target, None, None, || {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
-                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
                 let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
                 let summary = bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
                 assert!(summary.contains("GIS-WMS-LUCHTFOTO 2025 "), "{summary}");
@@ -685,7 +691,7 @@ mod import_layer_tests {
             let summary = bridge::with_command_context(target, None, None, || {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
-                let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10] };
+                let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
                 let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
                 bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap()
             });
@@ -711,7 +717,7 @@ mod import_layer_tests {
         let server = servers::find("pdok-luchtfoto").unwrap();
         let layer = WmsLayer { name: server.default_layer.clone(), title: server.name.clone(), crs: vec![], bbox: None };
         let result = WmsImport {
-            image: raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 160.0, 120.0], px: [2000, 1500] },
+            image: raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 160.0, 120.0], px: [2000, 1500], blank: false },
             parts: 3,
             missing: vec![2],
         };
@@ -733,7 +739,7 @@ mod import_layer_tests {
     #[test]
     fn a_geographic_project_reports_ground_metres_per_axis() {
         let site = Site { crs: "EPSG:4326".into(), ..Site::default() };
-        let image = raster::PlacedImage { path: "map.png".into(), bbox: [4.659612, 51.813158, 4.661612, 51.815158], px: [745, 745] };
+        let image = raster::PlacedImage { path: "map.png".into(), bbox: [4.659612, 51.813158, 4.661612, 51.815158], px: [745, 745], blank: false };
         assert!(map_summary(&site, false, &image, "").contains("0.185 × 0.299 m/px."));
     }
 

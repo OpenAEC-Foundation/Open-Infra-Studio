@@ -1,0 +1,171 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east22",
+    "checked": "2026-12-22T21:00:24.090622326+01:00",
+    "digest": "edc81fba1e735d8f",
+    "expect": {
+      "values": [
+        {
+          "equals": "plastic",
+          "id": "361212",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": "concrete",
+          "id": "361216",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "equals": "391225.114 6681843.747",
+          "id": "361212",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "35 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        390730,
+        6681344,
+        391930,
+        6682544
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-culvert",
+  "label": {
+    "nl": "Duikers (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Rummut"
+          ]
+        },
+        {
+          "field": "materiaali",
+          "op": "!=",
+          "value": "Välppä, rummun lisäosa"
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_eiliikenne_viiva"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "field alatyyppi",
+        "says": "Rummut"
+      },
+      "properties.material": {
+        "at": "field materiaali",
+        "says": "Muovi"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "culvert",
+    "position": null,
+    "properties": {
+      "material": {
+        "from": "materiaali",
+        "map": {
+          "Betonielementti": "concrete",
+          "Muovi": "plastic",
+          "Teräs": "steel"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Culverts (Helsinki)",
+    "fi": "Rummut (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}
