@@ -83,7 +83,7 @@ fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>,
 }
 
 fn unit_of(name: &str) -> f64 {
-    super::landmeten::metres_per_unit(name).unwrap_or(1.0)
+    crate::gis::units::length_in_metres(name).unwrap_or(1.0)
 }
 
 fn file_dates(root: roxmltree::Node) -> super::levering::Dates {

@@ -1179,6 +1179,7 @@ fn normal(r: &[[f64; 3]]) -> [f64; 3] {
 
 pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagStyle, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::citygml::{self, Part, Theme};
+    use crate::gis::units::Stated;
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
     let f = ctx.f;
@@ -1199,8 +1200,27 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let crs = model.crs.clone().unwrap_or_else(|| site.crs.clone());
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
+    let height_unit = site.height_unit(None, &crs);
+    let unit_used = std::cell::Cell::new(false);
     let outside = model.seen - model.objects.len();
-    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
+    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| {
+        unit_used.set(unit_used.get() || p[2].is_finite());
+        [q[0], q[1], p[2] * height_unit.metres * f]
+    });
+    let measured = |o: &citygml::CityObject| {
+        let height = o.height?;
+        Some(height * match &o.height_unit {
+            Some(Stated::Metres(metres)) => *metres,
+            Some(Stated::Unknown(name)) => {
+                super::api::note_height_unit(&height_unit.for_measured_height_in(name));
+                height_unit.metres
+            }
+            None => {
+                unit_used.set(true);
+                height_unit.metres
+            }
+        })
+    };
     let roofs = spec(&ctx, "OG", "BEBOUWING")?;
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let natural = style != BagStyle::Nlcs;
@@ -1222,7 +1242,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             ("objecttype", o.class.clone()),
             ("identificatie", o.id.clone()),
             ("bouwjaar", o.year.map(|y| y.to_string()).unwrap_or_default()),
-            ("hoogte_m", o.height.map(|h| format!("{h:.2}")).unwrap_or_default()),
+            ("hoogte_m", measured(o).map(|h| format!("{h:.2}")).unwrap_or_default()),
         ]);
         let mut props = serde_json::Map::new();
         props.insert("fysiek_voorkomen".into(), o.look.clone().into());
@@ -1333,6 +1353,9 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             }
         }
         *per_theme.entry(o.theme.label()).or_default() += 1;
+    }
+    if unit_used.get() {
+        super::api::note_height_unit(&height_unit);
     }
     let done: usize = per_theme.values().sum();
     if done == 0 {

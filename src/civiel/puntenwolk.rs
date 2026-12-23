@@ -150,6 +150,7 @@ pub struct Bron {
     site: Option<Site>,
     f: f64,
     to_site: Option<crs::Transformer>,
+    height_unit: crs::HeightUnit,
     copc: bool,
 }
 
@@ -162,7 +163,7 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, copc: true })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
@@ -170,9 +171,10 @@ impl Bron {
                     Some(site) => {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, None)?;
                         let to = transformer(&crs, &site.crs)?;
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, copc })
+                        let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, copc }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc }),
                 }
             }
         }
@@ -207,6 +209,7 @@ impl Bron {
 
     pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
+        let mut read_any = false;
         let mut v = |s: &Sample| -> bool {
             let Some(d) = self.to_drawing(s.xyz) else { return true };
             if let Some(r) = rect {
@@ -214,12 +217,17 @@ impl Bron {
                     return true;
                 }
             }
+            read_any = true;
             visit(d, s.class)
         };
-        match &self.invoer {
+        let pass = match &self.invoer {
             Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut v),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), progress, &mut v),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut v),
+        }?;
+        if read_any {
+            api::note_height_unit(&self.height_unit);
         }
+        Ok(pass)
     }
 
     pub fn label(&self) -> String {
@@ -656,7 +664,7 @@ mod tests {
         let k = Klassen::Lijst(Klassen::DEFAULT.to_vec());
         let mut grid = CellGrid::new(0.5, 1_000_000, true);
         let mut class2 = 0;
-        pointcloud::stream_file(&path, None, 0.0, &|_| {}, &mut |s| {
+        pointcloud::stream_file(&path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             if s.class == Some(2) {
                 class2 += 1;
             }

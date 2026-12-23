@@ -207,7 +207,7 @@ impl Description {
         } else {
             HeightReference::new(&h.datum, &h.system)?
         };
-        let factor = landmeten::metres_per_unit(&h.unit).ok_or_else(||
+        let factor = crate::gis::units::length_in_metres(&h.unit).ok_or_else(||
             format!("{} '{}' · mm, cm, dm, m, km, foot, usSurveyFoot", tr("Onbekende hoogte-eenheid", "Unknown height unit"), h.unit))?;
         Ok((reference, factor))
     }

@@ -9,6 +9,7 @@ use proj4rs::proj::Proj;
 
 use super::http::DOWNLOAD_IDLE_LIMIT;
 use super::shiftgrid::ShiftGrid;
+use super::units::{self, Stated};
 
 use crate::lang::tr;
 
@@ -65,7 +66,7 @@ struct Crs {
     horizontal: &'static str,
     axes: &'static str,
     degrees_per_unit: f64,
-    metres_per_height_unit: f64,
+    metres_per_height_unit: Option<f64>,
     deprecated: bool,
     three: bool,
 }
@@ -235,12 +236,13 @@ impl Table {
                         _ => Kind::Projected,
                     };
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
-                    let metres_per_height_unit = if kind == Kind::Vertical { number(unit) } else { 1.0 };
                     let three = *letter == "g3";
+                    let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
                     table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
-                ["K", key, name, horizontal, _, areas, flag] => {
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit: 1.0, deprecated: *flag == "d", three: false });
+                ["K", key, name, horizontal, vertical, areas, flag] => {
+                    let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -685,8 +687,55 @@ pub fn plane_unit_in_metres(code: &str) -> f64 {
     })
 }
 
-pub fn height_unit_in_metres(vertical_system: &str) -> f64 {
-    find(vertical_system).map_or(1.0, |(_, crs)| crs.metres_per_height_unit)
+pub fn stated_height_unit(system: &str) -> Option<f64> {
+    find(system)?.1.metres_per_height_unit
+}
+
+#[derive(Clone)]
+pub struct HeightUnit {
+    pub metres: f64,
+    guess: Option<Guess>,
+}
+
+#[derive(Clone)]
+enum Guess {
+    NothingStated,
+    NotKnown(String),
+    MeasuredHeightNotKnown(String),
+}
+
+impl HeightUnit {
+    pub const METRE: HeightUnit = HeightUnit { metres: 1.0, guess: None };
+
+    pub fn in_file(stated: Option<Stated>, crs: &str) -> HeightUnit {
+        const AS_GOOD_AS_A_METRE: f64 = 1e-4;
+        let plane = plane_unit_in_metres(crs);
+        let plane = if (plane - 1.0).abs() < AS_GOOD_AS_A_METRE { 1.0 } else { plane };
+        match units::known_first(stated, || stated_height_unit(crs).map(Stated::Metres)) {
+            Some(Stated::Metres(metres)) => HeightUnit { metres, guess: None },
+            Some(Stated::Unknown(name)) => HeightUnit { metres: plane, guess: Some(Guess::NotKnown(name)) },
+            None => HeightUnit { metres: plane, guess: (plane != 1.0).then_some(Guess::NothingStated) },
+        }
+    }
+
+    pub fn for_measured_height_in(&self, unknown: &str) -> HeightUnit {
+        HeightUnit { metres: self.metres, guess: Some(Guess::MeasuredHeightNotKnown(unknown.to_owned())) }
+    }
+
+    pub fn assumption(&self) -> Option<String> {
+        let unit = if self.metres == 1.0 {
+            tr("meter", "metres").to_owned()
+        } else if (self.metres - 0.3048).abs() < 1e-4 {
+            tr("voet", "feet").to_owned()
+        } else {
+            format!("{} {} m", tr("eenheden van", "units of"), (self.metres * 1e4).round() / 1e4)
+        };
+        Some(match self.guess.as_ref()? {
+            Guess::NothingStated => format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")),
+            Guess::NotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende hoogte-eenheid in het bestand:", "Unknown height unit in the file:"), tr("; gelezen in", "; read in")),
+            Guess::MeasuredHeightNotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende eenheid van een gemeten hoogte in het bestand:", "Unknown unit of a measured height in the file:"), tr("; gelezen in", "; read in")),
+        })
+    }
 }
 
 pub fn metres_per_unit(code: &str) -> Option<f64> {
@@ -2316,6 +2365,31 @@ mod tests {
         ] {
             let ground = table().ground(ll);
             assert_eq!((ground.own, ground.across), (own, across), "{place}");
+        }
+    }
+
+    #[test]
+    fn a_hundred_in_a_file_is_a_hundred_of_the_unit_it_states_or_else_of_its_coordinates() {
+        for (stated, crs, metres, said) in [
+            ("", "EPSG:8767", 30.48006, false),
+            ("", "EPSG:2263", 30.48006, true),
+            ("", "EPSG:2223", 30.48, true),
+            ("", "EPSG:28992", 100.0, false),
+            ("", "EPSG:4326", 100.0, false),
+            ("meters", "EPSG:2263", 100.0, false),
+            ("urn:ogc:def:uom:EPSG::9001", "EPSG:2263", 100.0, false),
+            ("US survey foot", "EPSG:28992", 30.48006, false),
+            ("foot_survey_us", "EPSG:28992", 30.48006, false),
+            ("Feet (US)", "EPSG:28992", 30.48006, false),
+            ("feet", "EPSG:28992", 30.48, false),
+            ("furlong", "EPSG:2263", 30.48006, true),
+            ("furlong", "EPSG:28992", 100.0, true),
+            ("furlong", "EPSG:8767", 30.48006, false),
+        ] {
+            let unit = HeightUnit::in_file(super::super::units::stated(stated), crs);
+            assert!((100.0 * unit.metres - metres).abs() < 1e-5, "{stated} {crs}: {}", unit.metres);
+            assert_eq!(unit.assumption().is_some(), said, "{stated} {crs}");
+            assert_eq!(unit.assumption().is_some_and(|s| s.contains(stated)), said, "{stated} {crs}");
         }
     }
 }

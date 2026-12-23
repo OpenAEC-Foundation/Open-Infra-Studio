@@ -45,6 +45,7 @@ pub struct CityObject {
     pub class: String,
     pub year: Option<i64>,
     pub height: Option<f64>,
+    pub height_unit: Option<super::units::Stated>,
     pub surfaces: Vec<(Part, Rings)>,
     pub look: String,
     pub flat: bool,
@@ -223,6 +224,7 @@ fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
         theme: theme_of(&class),
         year: text_of(o, "yearOfConstruction").and_then(|y| y.get(..4).and_then(|s| s.parse().ok())),
         height: text_of(o, "measuredHeight").and_then(|h| h.parse().ok()),
+        height_unit: o.descendants().find(|d| local(d) == "measuredHeight").and_then(|h| super::units::stated(h.attribute("uom")?)),
         look: o
             .descendants()
             .filter(|d| matches!(local(d), "function" | "class" | "usage" | "bgt-fysiekVoorkomen" | "plus-fysiekVoorkomen" | "bgt-functie" | "plus-functie" | "bgt-type"))
