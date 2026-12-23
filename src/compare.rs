@@ -437,7 +437,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT)
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 

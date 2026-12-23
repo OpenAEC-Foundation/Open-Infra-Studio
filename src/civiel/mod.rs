@@ -460,7 +460,7 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 
 const SAME_GROUND_M: f64 = 0.0055;
 const TIN: &str = "tin";
-const GROUND_RECORD: &str = "maaiveld_bron";
+pub(crate) const GROUND_RECORD: &str = "maaiveld_bron";
 const LABELS_BEFORE_NAMES: [(&str, &str); 2] = [("AHN4 maaiveld (DTM)", "ahn4"), ("Terrain Tiles (SRTM/NASA, USGS 3DEP)", "terrain-tiles")];
 
 #[derive(Clone, Debug, Default)]
