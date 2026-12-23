@@ -6,6 +6,7 @@ use std::sync::Arc;
 use copc_rs::{BoundsSelection, CopcReader, LodSelection, Vector};
 
 use super::http;
+use super::units::Stated;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
@@ -57,9 +58,9 @@ impl Colouring {
     pub const ALL: [Colouring; 3] = [Colouring::Classification, Colouring::Height, Colouring::Rgb];
     pub fn label(self) -> &'static str {
         match self {
-            Colouring::Classification => "Klasse",
-            Colouring::Height => "Hoogte",
-            Colouring::Rgb => "RGB (luchtfoto)",
+            Colouring::Classification => crate::lang::tr("Klasse", "Class"),
+            Colouring::Height => crate::lang::tr("Hoogte", "Height"),
+            Colouring::Rgb => crate::lang::tr("RGB (luchtfoto)", "RGB (aerial photo)"),
         }
     }
 }
@@ -162,7 +163,7 @@ impl Seek for RangeReader {
             SeekFrom::Current(d) => self.pos as i64 + d,
         };
         if next < 0 {
-            return Err(std::io::Error::other("seek voor het begin"));
+            return Err(std::io::Error::other(crate::lang::tr("sprong voor het begin van het bestand", "seek before the start of the file")));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -208,7 +209,7 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} tegel {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
         let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
@@ -246,7 +247,7 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
     let n = tiles.len();
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
-        progress(format!("{} tegel {}/{}…", edition.short(), k + 1, n));
+        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", edition.short(), k + 1, n));
         stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
@@ -274,8 +275,8 @@ fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: 
                 break;
             }
             if pass.read.is_multiple_of(250_000) {
-                progress(format!(
-                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…",
+                progress(crate::lang::tr_format!(
+                    "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…", "{} tile {}/{}: {} points, {:.1} MB fetched…",
                     edition.short(),
                     at.0 + 1,
                     at.1,
@@ -457,7 +458,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) ->
         cloud.rgb = Some(rgb);
     }
     if cloud.xyz.is_empty() {
-        return Err(format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", opt.edition.short()));
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }
@@ -508,24 +509,27 @@ pub fn file_crs(path: &Path) -> Option<String> {
     }
 }
 
-fn height_unit_in_metres(header: &las::Header) -> f64 {
-    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
-    if let Some(wkt) = record(2112) {
-        let wkt = String::from_utf8_lossy(wkt);
-        let stated = wkt.split_once("VERT").and_then(|(_, vertical)| vertical.rsplit_once("UNIT[")).and_then(|(_, unit)| unit.split([',', ']']).nth(1)?.trim().parse::<f64>().ok());
-        return stated.filter(|m| m.is_finite() && *m > 0.0).unwrap_or(1.0);
-    }
-    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
-    super::rasterbestand::height_unit_in_metres(&keys)
+pub fn stated_height_unit(path: &Path) -> Option<Stated> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let own = matches!(ext.as_str(), "las" | "laz").then(|| las::Reader::from_path(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
+    super::units::known_first(own, || super::files::prj_height_unit(path))
 }
 
-pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+fn las_height_unit(header: &las::Header) -> Option<Stated> {
+    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
+    if let Some(wkt) = record(2112) {
+        return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
+    }
+    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
+    super::rasterbestand::stated_height_unit(&keys)
+}
+
+pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
     if ext == "las" || ext == "laz" {
         let mut reader = las::Reader::from_path(path).map_err(|e| format!("{name}: {e}"))?;
-        let height_unit = height_unit_in_metres(reader.header());
         if let Ok(mut copc) = CopcReader::from_path(path) {
             let lod = if spacing > 0.0 { LodSelection::Resolution(spacing) } else { LodSelection::All };
             let sel = match bbox {
@@ -576,7 +580,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, progress: 
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: p.xyz, class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
+        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -624,7 +628,7 @@ const HEADER: usize = 0x200;
 
 pub fn write_rcs(dir: &Path, stem: &str, xyz: &[[f64; 3]], colours: &[[u8; 3]], intensity: &[u16]) -> Result<std::path::PathBuf, String> {
     if xyz.is_empty() {
-        return Err("geen punten".into());
+        return Err(crate::lang::tr("geen punten", "no points").into());
     }
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
@@ -1062,7 +1066,7 @@ mod tests {
 
     fn collect(path: &Path) -> Vec<Sample> {
         let mut v = Vec::new();
-        stream_file(path, None, 0.0, &|_| {}, &mut |s| {
+        stream_file(path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             v.push(*s);
             true
         })
@@ -1095,7 +1099,7 @@ mod tests {
         assert!(is_point_file(&xyz) && is_point_file(&ply) && is_point_file(&txt) && !is_point_file(&csv));
         assert_eq!(collect(&txt).len(), 2);
         let mut n = 0;
-        let pass = stream_file(&ply, None, 0.0, &|_| {}, &mut |_| {
+        let pass = stream_file(&ply, None, 0.0, 1.0, &|_| {}, &mut |_| {
             n += 1;
             n < 2
         })

@@ -48,8 +48,8 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
         1
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
-    assert_eq!(*progress.borrow(), vec!["LandXML lezen…"]);
-    assert_eq!(result.unwrap(), "partial.xml: 1 punten — 3 elementen.");
+    assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
 }
 
 #[test]
@@ -65,7 +65,10 @@ fn a_landxml_in_another_system_lands_where_proj_puts_it() {
     let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
     std::fs::remove_file(path).unwrap();
     assert!(said.contains("EPSG:26918 → EPSG:2263"), "{said}");
-    let near = |at: [f64; 2], proj: [f64; 2]| assert!((at[0] - proj[0]).hypot(at[1] - proj[1]) < 0.003, "{at:?} is not {proj:?}");
+    let near = |drawn: [f64; 2], proj_feet: [f64; 2]| {
+        let proj = proj_feet.map(|feet| feet * 1200.0 / 3937.0);
+        assert!((drawn[0] - proj[0]).hypot(drawn[1] - proj[1]) < 0.001, "{drawn:?} is not {proj:?}");
+    };
     let entities = drawing.entities.lock().unwrap();
     let point = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some(p.location) } else { None }).unwrap();
     near([point.x, point.y], [985817.2914839016, 211564.68592815165]);

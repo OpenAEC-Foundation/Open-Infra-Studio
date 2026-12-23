@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::{EntityType, Handle, Line};
 
 use super::afgeleid;
 use super::as_profiel::Seg;
-use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, minus_triangle, Plane, Tin, P3};
+use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, m3, minus_triangle, Plane, Tin, P3};
 use super::{api, record, v3, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -29,12 +29,6 @@ pub fn dec(v: f64, d: usize) -> String {
 pub fn lvl(z: f64) -> String {
     let s = format!("{z:+.2}");
     if dutch_ui() { s.replace('.', ",") } else { s }
-}
-
-pub fn whole(v: f64) -> String {
-    let s = terrein::m3(v.abs());
-    let s = if dutch_ui() { s } else { s.replace('.', ",") };
-    if v < -0.5 { format!("-{s}") } else { s }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1654,10 +1648,6 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         gradings,
         unknown.unwrap_or_default()
     ))
-}
-
-fn m3(v: f64) -> String {
-    whole(v)
 }
 
 fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {

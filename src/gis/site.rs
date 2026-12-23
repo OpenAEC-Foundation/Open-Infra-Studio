@@ -297,6 +297,10 @@ impl Site {
         if self.legacy_scale() { 1.0 } else { self.crs_unit_in_metres() }
     }
 
+    pub fn height_unit(&self, stated: Option<super::units::Stated>, crs: &str) -> crs::HeightUnit {
+        if self.legacy_scale() { crs::HeightUnit::METRE } else { crs::HeightUnit::in_file(stated, crs) }
+    }
+
     pub fn drawing_size_in_metres(&self) -> [f64; 2] {
         let unit = self.drawing_metres_per_unit();
         [self.width * unit, self.height * unit]

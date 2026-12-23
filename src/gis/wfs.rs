@@ -125,7 +125,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         if start > 0 {
             params.push(("STARTINDEX", start.to_string()));
         }
-        progress(format!("Objecten ophalen… ({})", features.len()));
+        progress(crate::lang::tr_format!("Objecten ophalen… ({})", "Fetching objects… ({})", features.len()));
         let ask = |format: &Option<String>| -> Result<Page, (bool, String)> {
             let params: Vec<_> = params.iter().cloned().chain(format.clone().map(|f| ("OUTPUTFORMAT", f))).collect();
             let body = http::get_text(&http::with_params(&caps.get_feature_url, &params)).map_err(|e| (refuses_the_format(&e), e.into()))?;

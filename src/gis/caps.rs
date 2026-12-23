@@ -165,7 +165,7 @@ fn parse(xml: &str) -> Result<Document<'_>, String> {
     if let Some(e) = http::service_error(xml) {
         return Err(e);
     }
-    crate::xmldoc::parse(xml, true).map_err(|e| format!("ongeldig antwoord van de server: {e}"))
+    crate::xmldoc::parse(xml, true).map_err(|e| crate::lang::tr_format!("ongeldig antwoord van de server: {e}", "invalid answer from the server: {e}"))
 }
 
 fn href(n: Node) -> Option<String> {
@@ -229,7 +229,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
     let doc = parse(xml)?;
     let root = doc.root_element();
     let version = root.attribute("version").unwrap_or("1.3.0").to_string();
-    let capability = child(root, "Capability").ok_or("geen WMS-capabilities gevonden")?;
+    let capability = child(root, "Capability").ok_or(crate::lang::tr("geen WMS-capabilities gevonden", "no WMS capabilities found"))?;
     let formats = child(capability, "Request")
         .and_then(|r| child(r, "GetMap"))
         .map(|g| children(g, "Format").filter_map(|f| f.text()).map(|t| t.trim().to_string()).collect())
@@ -240,7 +240,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
     type Out<'a> = (&'a mut Vec<WmsLayer>, &'a mut Vec<(String, [f64; 2])>);
     fn walk(n: Node, inherited: &[String], parent_bbox: Option<[f64; 4]>, parent_scale: [f64; 2], depth: usize, out: &mut Out) -> Result<(), String> {
         if depth > 64 {
-            return Err("WMS-lagen te diep genest".into());
+            return Err(crate::lang::tr("WMS-lagen te diep genest", "WMS layers nested too deep").into());
         }
         let mut crs: Vec<String> = inherited.to_vec();
         let bbox = wgs84_bbox(n).or(parent_bbox);

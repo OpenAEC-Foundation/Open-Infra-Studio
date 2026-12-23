@@ -75,7 +75,7 @@ fn pdok_parts(weergave: &str, typ: &str) -> (String, String) {
             let bare = name.strip_prefix("Gemeente ").or_else(|| name.strip_prefix("Provincie ")).unwrap_or(name);
             (bare.to_string(), typ.to_string())
         }
-        "perceel" | "appartementsrecht" => (name.to_string(), "kadastraal perceel".into()),
+        "perceel" | "appartementsrecht" => (name.to_string(), crate::lang::tr("kadastraal perceel", "cadastral parcel").into()),
         _ => {
             let mut rest: Vec<String> = Vec::new();
             for p in &parts[1..] {
@@ -150,11 +150,11 @@ fn parse_coordinates(q: &str) -> Option<Hit> {
     let parts: Vec<f64> = q.split([',', ';', ' ']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
     let [a, b] = parts.as_slice() else { return None };
     if a.abs() <= 90.0 && b.abs() <= 180.0 {
-        return Some(Hit::new(format!("{a}, {b}"), "breedtegraad, lengtegraad (WGS 84)".into(), "coördinaat", *b, *a, "invoer", ""));
+        return Some(Hit::new(format!("{a}, {b}"), crate::lang::tr("breedtegraad, lengtegraad (WGS 84)", "latitude, longitude (WGS 84)").into(), "coördinaat", *b, *a, "invoer", ""));
     }
     if (0.0..300_000.0).contains(a) && (289_000.0..630_000.0).contains(b) {
         let ll = super::crs::transform("EPSG:28992", "EPSG:4326", [*a, *b]).ok()?;
-        return Some(Hit::new(format!("X {a:.2}  Y {b:.2}"), "RD-coördinaat (EPSG:28992)".into(), "coördinaat", ll[0], ll[1], "invoer", "nl"));
+        return Some(Hit::new(format!("X {a:.2}  Y {b:.2}"), crate::lang::tr("RD-coördinaat (EPSG:28992)", "RD coordinate (EPSG:28992)").into(), "coördinaat", ll[0], ll[1], "invoer", "nl"));
     }
     None
 }
@@ -178,7 +178,7 @@ pub fn search(q: &str) -> Result<Vec<Hit>, String> {
         (a.join().unwrap_or_else(|_| Err("PDOK".into())), b.join().unwrap_or_else(|_| Err("Nominatim".into())))
     });
     if let (Err(a), Err(b)) = (&nl, &world) {
-        return Err(format!("zoekdiensten niet bereikbaar ({a}; {b})"));
+        return Err(crate::lang::tr_format!("zoekdiensten niet bereikbaar ({a}; {b})", "search services cannot be reached ({a}; {b})"));
     }
     let nl = nl.unwrap_or_default();
     let world = world.unwrap_or_default();
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(pdok_parts("Lange Geldersekade, Dordrecht", "weg"), ("Lange Geldersekade".into(), "Dordrecht".into()));
         assert_eq!(pdok_parts("Dordrecht, Dordrecht, Zuid-Holland", "woonplaats"), ("Dordrecht".into(), "Zuid-Holland".into()));
         assert_eq!(pdok_parts("Gemeente Dordrecht", "gemeente"), ("Dordrecht".into(), "gemeente".into()));
-        assert_eq!(pdok_parts("Dordrecht E 233", "perceel").1, "kadastraal perceel");
+        assert_eq!(pdok_parts("Dordrecht E 233", "perceel").1, crate::lang::tr("kadastraal perceel", "cadastral parcel"));
     }
 
     #[test]

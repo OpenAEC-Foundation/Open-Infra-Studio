@@ -12,7 +12,7 @@ use crate::gis::vector::{self, Feature};
 use crate::gis::{caps, crs, osm, wfs};
 
 fn target() -> Result<Target, String> {
-    bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
+    bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
 fn combination(url: &str, layer: &WmsLayer) -> (String, String) {
@@ -97,7 +97,8 @@ fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &st
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
     let unit = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
     let east = if crate::gis::crs::is_geographic(&site.crs) { unit * site.lat.to_radians().cos() } else { unit };
-    format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]))
+    let placed = format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]));
+    [Some(placed), bridge::image_apart_from_drawing()].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -256,7 +257,7 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
     let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: !result.truncated, ..Delivery::default() };
     let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, delivery)?;
-    let message = refreshed.tell(format!("{} objecten van {} op laag {layer}.", refreshed.in_drawing(), ft.title));
+    let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
     Ok(with_note(message, &result.placement, site))
 }
 
@@ -275,7 +276,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let c = match wms_caps {
                 Some(c) => c,
                 None => {
-                    progress("Capabilities ophalen…".into());
+                    progress(crate::lang::tr("Capabilities ophalen…", "Fetching capabilities…").into());
                     fetched = caps::fetch_wms(&server.url)?;
                     &fetched
                 }
@@ -289,7 +290,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let c = match wfs_caps {
                 Some(c) => c,
                 None => {
-                    progress("Capabilities ophalen…".into());
+                    progress(crate::lang::tr("Capabilities ophalen…", "Fetching capabilities…").into());
                     fetched = caps::fetch_wfs(&server.url)?;
                     &fetched
                 }
@@ -317,7 +318,7 @@ pub(crate) fn service_wms_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLay
 pub fn osm_fetch(site: &Site, theme_ids: &[&str], clip: bool, progress: &dyn Fn(String)) -> Result<osm::Fetched, String> {
     let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| theme_ids.contains(&t.id)).collect();
     if themes.is_empty() {
-        return Err("kies minstens één thema".into());
+        return Err(crate::lang::tr("kies minstens één thema", "choose at least one theme").into());
     }
     osm::fetch(site, &themes, !clip, progress)
 }
@@ -368,12 +369,12 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
         e.common_mut().layer = layer.into();
         e.common_mut().color = Color::ByLayer;
     }
-    let label = "GIS basispunt";
+    let label = crate::lang::tr("GIS basispunt", "GIS base point");
     bridge::with_import_undo(label, || {
         bridge::ensure_layer(layer, Color::from_index(1));
         bridge::append_entities(label, None, ents, &[])
     })?;
-    Ok(format!("Basispunt geplaatst op laag {layer}."))
+    Ok(crate::lang::tr_format!("Basispunt geplaatst op laag {layer}.", "Base point placed on layer {layer}."))
 }
 
 pub enum Dataset {
@@ -434,7 +435,7 @@ impl PreparedDataset {
 pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     match data {
         Dataset::Raster { server } => {
-            let srv = servers::find(server).ok_or_else(|| format!("server {server} onbekend"))?;
+            let srv = servers::find(server).ok_or_else(|| crate::lang::tr_format!("server {server} onbekend", "server {server} unknown"))?;
             if *server == "pdok-luchtfoto" {
                 return prepare_aerial_wms(site, &srv, site.metres_to_crs(Photo::Pdok.finest()), progress);
             }
@@ -452,7 +453,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             prepare_wms(site, &srv, &caps, &layer, &opt, progress)
         }
         Dataset::Wfs { server, typename, label, aci } => {
-            let srv = servers::find(server).ok_or_else(|| format!("server {server} onbekend"))?;
+            let srv = servers::find(server).ok_or_else(|| crate::lang::tr_format!("server {server} onbekend", "server {server} unknown"))?;
             let caps = caps::fetch_wfs(&srv.url)?;
             let ft = caps.selected_type(Some(typename), &srv.default_layer)?;
             let res = wfs_fetch(site, &caps, ft, 20_000, progress)?;
@@ -505,7 +506,7 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
 }
 
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let srv = servers::find(id).ok_or_else(|| format!("server {id} onbekend (zie de serverlijst in het werkvenster)"))?;
+    let srv = servers::find(id).ok_or_else(|| crate::lang::tr_format!("server {id} onbekend (zie de serverlijst in het werkvenster)", "server {id} unknown (see the server list in the panel)"))?;
     let given = res.map(|r| site.metres_to_crs(r).max(site.width.max(site.height) / 4096.0));
     match srv.kind {
         ServerKind::Xyz => {
@@ -539,7 +540,7 @@ pub(crate) fn prepare_aerial(site: &Site, progress: &dyn Fn(String)) -> Result<P
     if in_nl {
         return prepare_dataset(site, &Dataset::Raster { server: "pdok-luchtfoto" }, progress);
     }
-    let srv = servers::find("eox-s2-wms").ok_or("server eox-s2-wms onbekend")?;
+    let srv = servers::find("eox-s2-wms").ok_or(crate::lang::tr("server eox-s2-wms onbekend", "server eox-s2-wms unknown"))?;
     let resolution = (site.width.max(site.height) / 2048.0).max(site.metres_to_crs(5.0));
     prepare_aerial_wms(site, &srv, resolution, progress)
 }
@@ -720,7 +721,8 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let PreparedDataset::Map { images, summary, destination, .. } = prepared_wms(&Site::default(), &server, &layer, result, true) else {
+        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true));
+        let PreparedDataset::Map { images, summary, destination, .. } = prepared else {
             panic!("an aerial import must prepare a map");
         };
         assert_eq!(destination.group, format!("WMS-{}", server.name));
