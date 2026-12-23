@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
-use super::kinds::{without_revision, Kind, Kinds, Quantity};
+use super::kinds::{with_unit, without_revision, Kind, Kinds};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
@@ -776,17 +776,14 @@ fn property_word(kind: Option<&Kind>, property: &str) -> String {
 }
 
 fn said(kind: Option<&Kind>, property: &str, v: Option<&Value>) -> String {
-    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
-        Some(Quantity::Length | Quantity::Elevation) => " m",
-        Some(Quantity::Area) => " m²",
-        _ => "",
-    };
+    let told = kind.and_then(|k| k.property(property));
+    let measured = |n: f64| told.map_or_else(|| exact(n), |p| with_unit(&exact(p.for_people(n)), p.unit_for_people()));
     match v {
         None | Some(Value::Unknown(_)) => tr("onbekend", "unknown").into(),
-        Some(Value::Number(n)) => format!("{}{unit}", exact(*n)),
-        Some(Value::Elevation(e)) => format!("{}{unit}", exact(e.metres())),
+        Some(Value::Number(n)) => measured(*n),
+        Some(Value::Elevation(e)) => measured(e.metres()),
         Some(Value::Text(t)) if property == change::STATUS => serde_json::from_value::<Status>(json!(t)).map(|s| views::Looks::new(crate::localisation::Region::International, 1.0, 1.0).status_word(s).to_string()).unwrap_or_else(|_| t.clone()),
-        Some(Value::Text(t)) => kind.and_then(|k| k.property(property)).map_or_else(|| t.clone(), |p| p.text_name(t, language())),
+        Some(Value::Text(t)) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Some(Value::Table(rows)) => format!("{} {}", rows.len(), tr("rijen", "rows")),
     }
 }

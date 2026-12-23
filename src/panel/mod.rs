@@ -14,6 +14,7 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 use crate::lang::tr;
 use crate::sources::store;
 use crate::things::change::Question;
+use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 
 pub const ID: &str = "openaec.open-infra.sources";
@@ -472,7 +473,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("rows", "select" | "activate") => {
             panel.row = index.map_or(0, |i| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
-                panel.typed = if row.raw.is_empty() { String::new() } else if row.unit.is_empty() { row.raw.clone() } else { format!("{} {}", row.raw, row.unit) };
+                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);
             }
             Next::Redraw

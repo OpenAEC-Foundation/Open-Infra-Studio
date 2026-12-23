@@ -6,7 +6,7 @@ use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Journal, Patch, ThingChange};
-use super::kinds::{Kind, Kinds, Quantity, ValueType};
+use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Record, Status, Target, Value};
 use super::views::{self, Looks};
@@ -213,18 +213,14 @@ fn language() -> &'static str {
 
 fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
     let Some(v) = v else { return tr("leeg", "empty").into() };
-    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
-        Some(Quantity::Length) => " m",
-        Some(Quantity::Area) => " m²",
-        _ => "",
-    };
+    let told = kind.and_then(|k| k.property(property));
     match v {
-        Value::Number(n) => format!("{}{unit}", views::number(*n, language())),
+        Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number(p.for_people(*n), language()), p.unit_for_people())),
         Value::Elevation(e) => e.to_string(),
         Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
         Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
-        Value::Text(t) => kind.and_then(|k| k.property(property)).map_or_else(|| t.clone(), |p| p.text_name(t, language())),
+        Value::Text(t) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(reason) => format!("{} ({})", tr("onbekend", "unknown"), serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()),
     }
@@ -251,7 +247,7 @@ pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<u32>) -> Resu
     let number = || raw.replace(',', ".").parse::<f64>().map_err(|_| format!("{property} = {raw} · {}", tr("geen getal", "not a number")));
     Ok(match p.value_type() {
         ValueType::Number if p.quantity == Some(Quantity::Elevation) => Value::Elevation(record::Elevation::new(number()?, datum)),
-        ValueType::Number => Value::Number(number()?),
+        ValueType::Number => Value::Number(p.from_people(number()?)),
         ValueType::Term if !p.terms.iter().any(|t| t == raw) => return Err(format!("{property} = {raw} · {} {}", tr("kies uit", "choose from"), p.terms.join(", "))),
         ValueType::Term | ValueType::Text => Value::Text(raw.to_string()),
         ValueType::Table => return Err(format!("{property} · {}", tr("een tabel wordt hier niet bewerkt", "a table is not edited here"))),

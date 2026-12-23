@@ -68,6 +68,12 @@ pub enum Unit {
     Percent,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum PlainUnit {
+    #[serde(rename = "W")]
+    Watt,
+}
+
 impl Unit {
     pub fn to_si(self) -> f64 {
         match self {
@@ -118,6 +124,8 @@ pub enum LineEnd {
 pub struct Property {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<PlainUnit>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub value_type: Option<ValueType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -163,7 +171,33 @@ impl AtLeast {
     }
 }
 
+pub fn with_unit(number: &str, unit: &str) -> String {
+    match unit {
+        "" => number.to_owned(),
+        "°" => format!("{number}°"),
+        _ => format!("{number} {unit}"),
+    }
+}
+
 impl Property {
+    pub fn unit_for_people(&self) -> &'static str {
+        match (self.quantity, self.unit) {
+            (Some(Quantity::Length | Quantity::Elevation), _) => "m",
+            (Some(Quantity::Area), _) => "m²",
+            (Some(Quantity::Angle), _) => "°",
+            (_, Some(PlainUnit::Watt)) => "W",
+            (Some(Quantity::Number) | None, None) => "",
+        }
+    }
+
+    pub fn for_people(&self, stored: f64) -> f64 {
+        if self.quantity == Some(Quantity::Angle) { stored.to_degrees() } else { stored }
+    }
+
+    pub fn from_people(&self, given: f64) -> f64 {
+        if self.quantity == Some(Quantity::Angle) { given.to_radians().rem_euclid(std::f64::consts::TAU) } else { given }
+    }
+
     pub fn value_type(&self) -> ValueType {
         self.value_type.unwrap_or(ValueType::Number)
     }
@@ -661,6 +695,9 @@ impl Kind {
         }
         if property.quantity.is_some() != (value_type == ValueType::Number) {
             return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
+        }
+        if property.unit.is_some() && property.quantity != Some(Quantity::Number) {
+            return Err(at(tr("unit hoort alleen bij quantity number; de andere hebben hun eigen eenheid.", "unit goes only with quantity number; the others have their own unit.")));
         }
         if (value_type == ValueType::Term) != !property.terms.is_empty() {
             return Err(at(tr("Een term heeft een lijst terms; andere eigenschappen niet.", "A term has a list of terms; other properties do not.")));
