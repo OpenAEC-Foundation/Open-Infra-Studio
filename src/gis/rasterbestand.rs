@@ -186,7 +186,7 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
             return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
         }
         let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
-        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit })
+        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z, beside: None }, crs: crs.clone(), height_unit })
     };
     match (color, data) {
         (ColorType::Gray(bits @ (1 | 2 | 4 | 8)), DecodingResult::U8(v)) => {
@@ -282,7 +282,7 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     if z.len() != count {
         return Err(crate::lang::tr_format!("ASC: {} waarden, {count} verwacht", "ASC: {} values, {count} expected", z.len()));
     }
-    Ok(Grid { x0, y1, cell, w, h, z })
+    Ok(Grid { x0, y1, cell, w, h, z, beside: None })
 }
 
 fn north_up([a, d, b, e]: [f64; 4], [x0, y1]: [f64; 2], w: u32, h: u32) -> Option<[f64; 4]> {
@@ -720,7 +720,7 @@ mod tests {
                 z.push((c + r) as f32);
             }
         }
-        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z }, 1.0);
+        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z, beside: None }, 1.0);
         assert_eq!(shade.get_pixel(2, 2)[3], 255);
     }
 
