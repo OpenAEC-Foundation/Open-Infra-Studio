@@ -23,6 +23,7 @@ const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
 const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
+const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
 
@@ -469,6 +470,7 @@ pub enum Fault {
     Locked,
     Refused(String),
     Withheld(String),
+    Page(String),
     Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
     Axes(String),
@@ -480,7 +482,7 @@ impl Fault {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked => tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.").to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
         }
     }
 
@@ -492,11 +494,16 @@ impl Fault {
         matches!(self, Fault::Refused(_) | Fault::Answered { status: 400 | 413 | 414 | 422 | 431, .. })
     }
 
+    fn ends_the_asking(&self) -> bool {
+        matches!(self, Fault::Locked | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
+    }
+
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
         match self {
             Fault::Cancelled | Fault::Locked | Fault::Keyless(_) => self,
             Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
+            Fault::Page(says) => Fault::Page(change(&says)),
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
             Fault::Axes(says) => Fault::Axes(change(&says)),
@@ -539,6 +546,7 @@ impl From<http::Error> for Fault {
     fn from(error: http::Error) -> Fault {
         match error.status {
             _ if error.withheld => Fault::Withheld(error.in_plain_words()),
+            _ if error.firewall => Fault::Page(error.in_plain_words()),
             Some(_) if error.is_locked() => Fault::Locked,
             Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.in_plain_words() },
             None if error.unanswered => Fault::Unreachable(error.in_plain_words()),
@@ -861,10 +869,11 @@ impl<'a> Server<'a> {
                 Err(error) => error,
             };
             attempt += 1;
-            if attempt == attempts || !worth_repeating(&error) {
+            let pause = error.retry_after.map_or(Duration::from_millis(250 << attempt), |seconds| Duration::from_secs(seconds.max(1)));
+            if attempt == attempts || !worth_repeating(&error) || pause > LONGEST_PAUSE {
                 return Err(error.into());
             }
-            self.wait(Duration::from_millis(250 << attempt))?;
+            self.wait(pause)?;
         }
     }
 
@@ -942,7 +951,15 @@ impl<'a> Server<'a> {
         Some(self.json(url)).filter(settled).unwrap_or(posted)
     }
 
+    pub fn data(&self, fetched: http::Fetched) -> Result<http::Fetched, Fault> {
+        match fetched.web_page() {
+            Some(said) => Err(Fault::Page(format!("{} · {}: «{said}»", origin(&self.clean(&fetched.url)), tr("de server stuurde een webpagina in plaats van gegevens", "the server sent a web page instead of data")))),
+            None => Ok(fetched),
+        }
+    }
+
     fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
+        let fetched = self.data(fetched)?;
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 
@@ -1605,7 +1622,7 @@ impl Run<'_> {
                 }
                 smaller
             }
-            End::Failed(error) if received == 0 || !divisible => {
+            End::Failed(error) if received == 0 || !divisible || error.ends_the_asking() => {
                 self.stop(Short::Failed { error });
                 false
             }

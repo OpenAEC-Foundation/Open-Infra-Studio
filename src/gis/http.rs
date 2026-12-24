@@ -1,4 +1,6 @@
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ureq::Agent;
@@ -40,6 +42,14 @@ pub struct Fetched {
     pub url: String,
 }
 
+impl Fetched {
+    pub fn web_page(&self) -> Option<String> {
+        const LONGEST: usize = 160;
+        let text = String::from_utf8_lossy(&self.body[..self.body.len().min(1 << 16)]);
+        is_web_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
+    }
+}
+
 pub struct Standing {
     pub size: Option<u64>,
     pub etag: Option<String>,
@@ -54,6 +64,7 @@ fn host_of(url: &str) -> &str {
 pub struct Error {
     pub status: Option<u16>,
     pub withheld: bool,
+    pub firewall: bool,
     pub unanswered: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
@@ -63,7 +74,7 @@ pub struct Error {
 
 impl Error {
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, unanswered: true, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -77,6 +88,7 @@ impl Error {
         Error {
             status: Some(status),
             withheld: false,
+            firewall: is_firewall_page(body),
             unanswered: false,
             retry_after: None,
             silence: Duration::ZERO,
@@ -94,19 +106,19 @@ impl Error {
     }
 
     pub fn is_locked(&self) -> bool {
-        matches!(self.status, Some(401 | 403))
+        !self.firewall && matches!(self.status, Some(401 | 403))
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.status == Some(403) && self.without_markup.is_some()
+        self.firewall || self.status == Some(403) && self.without_markup.is_some()
     }
 
     pub fn is_refused(&self) -> bool {
-        self.is_locked() || matches!(self.status, Some(407 | 429))
+        self.firewall || matches!(self.status, Some(401 | 403 | 407 | 429))
     }
 
     pub fn is_passing(&self) -> bool {
-        self.unanswered || self.status.is_some_and(|s| s >= 500 || s == 429)
+        !self.firewall && (self.unanswered || self.status.is_some_and(|s| s >= 500 || s == 429 && self.retry_after.is_some()))
     }
 
     pub fn is_missing(&self) -> bool {
@@ -124,7 +136,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, unanswered: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -182,6 +194,23 @@ impl Credential {
         if kept.is_empty() { path.to_owned() } else { format!("{path}?{}", kept.join("&")) }
     }
 }
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Asker {
+    Anybody,
+    WithoutKey,
+    WithKey(u64),
+}
+
+struct Refusal {
+    until: Instant,
+    error: Error,
+}
+
+static REFUSALS: Mutex<BTreeMap<(String, Asker), Refusal>> = Mutex::new(BTreeMap::new());
+
+const LEFT_ALONE: u64 = 120;
+const LONGEST_LEFT_ALONE: u64 = 3600;
 
 type Request = ureq::RequestBuilder<ureq::typestate::WithoutBody>;
 type Response = ureq::http::Response<ureq::Body>;
@@ -254,6 +283,37 @@ impl Caller {
         error.told(|said| self.clean(said))
     }
 
+    fn asker(&self, url: &str) -> Asker {
+        self.credential.as_ref().filter(|c| c.reaches(url)).map_or(Asker::WithoutKey, |c| {
+            let mut key = DefaultHasher::new();
+            c.secret.value.hash(&mut key);
+            Asker::WithKey(key.finish())
+        })
+    }
+
+    fn may_ask(&self, url: &str) -> Result<(), Error> {
+        let Some(server) = origin(url) else { return Ok(()) };
+        let refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let standing = [Asker::Anybody, self.asker(url)].into_iter().find_map(|asker| {
+            let refusal = refusals.get(&(server.clone(), asker))?;
+            let left = refusal.until.checked_duration_since(Instant::now())?;
+            Some(Error { retry_after: Some(left.as_secs() + 1), silence: Duration::ZERO, ..refusal.error.clone() })
+        });
+        standing.map_or(Ok(()), Err)
+    }
+
+    fn left_alone(&self, url: &str, error: Error) -> Error {
+        let asked_to_wait = error.status == Some(503) && error.retry_after.is_some();
+        let Some(server) = origin(url).filter(|_| error.is_refused() || asked_to_wait) else { return error };
+        let span = error.retry_after.unwrap_or(LEFT_ALONE).min(LONGEST_LEFT_ALONE);
+        let again = (chrono::Local::now() + Duration::from_secs(span)).format("%H:%M:%S");
+        let error = error.told(|said| format!("{said} · {} {again}", tr("aan deze server wordt niets meer gevraagd tot", "nothing more is asked of this server until")));
+        let asker = if error.is_locked() { self.asker(url) } else { Asker::Anybody };
+        let refusal = Refusal { until: Instant::now() + Duration::from_secs(span), error: error.clone() };
+        REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).insert((server, asker), refusal);
+        error
+    }
+
     fn refused(&self, status: u16, url: &str, body: &str) -> Error {
         let error = Error::answered(status, url, &self.clean(body));
         let withheld = error.is_locked() && self.credential.as_ref().is_some_and(|c| !c.reaches(url));
@@ -265,6 +325,7 @@ impl Caller {
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
         if self.credential.is_none() {
+            self.may_ask(url)?;
             return heard(|| request(&sendable(url)).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
         }
         self.follow(url, |at, key| carrying(request(at), key).call())
@@ -280,6 +341,7 @@ impl Caller {
                 let why = tr("dit adres bevat de sleutel, maar key.origins noemt deze host niet; niet opgevraagd", "this address holds the key, but key.origins does not name this host; not requested");
                 return Err(self.cleaned(Error::unanswered(&at, why)));
             }
+            self.may_ask(&at)?;
             let sent = heard(|| match credential {
                 Some(c) if c.in_query => send(&with_params(&at, &[(&c.name, c.secret.value.clone())]), None),
                 Some(c) => send(&at, Some((&c.name, &c.secret.value))),
@@ -315,7 +377,7 @@ impl Caller {
         let silence = response.extensions().get::<Silence>().map_or(Duration::ZERO, |s| s.0);
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) })
+        Err(self.left_alone(&at, Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) }))
     }
 
     fn finish(&self, url: &str, response: Response) -> Result<Fetched, Error> {
@@ -325,6 +387,7 @@ impl Caller {
     fn read(&self, url: &str, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
         use std::io::Read;
         let mut response = self.opened(url, response)?;
+        let status = response.status().as_u16();
         let content_type = said_in(&response, "content-type").unwrap_or_default().to_ascii_lowercase();
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
         let reached = self.reached(&response);
@@ -334,6 +397,9 @@ impl Caller {
         let mut body = Vec::new();
         let read = listening.by_ref().take(most.unwrap_or(u64::MAX)).read_to_end(&mut body);
         read.map_err(|e| self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(url, e) }))?;
+        if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
+            return Err(self.left_alone(&reached, self.refused(status, &reached, &decode_text(body))));
+        }
         Ok(Fetched { content_type, content_crs, body, url: reached })
     }
 
@@ -414,7 +480,7 @@ impl Caller {
         let once = || self.finish(url, self.call(url, |at| default_agent().get(at).header("Range", &range))?).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
-            if answer.is_ok() {
+            if answer.as_ref().map_or_else(Error::is_refused, |_| true) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500 * attempt));
@@ -623,8 +689,24 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
+    Caller::ANONYMOUS.may_ask(url)?;
     let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
     Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
+}
+
+const LARGEST_FIREWALL_PAGE: usize = 1 << 16;
+
+fn is_web_page(text: &str) -> bool {
+    let start: String = text.trim_start_matches('\u{feff}').trim_start().chars().take(14).collect::<String>().to_ascii_lowercase();
+    start.starts_with("<html") || start == "<!doctype html"
+}
+
+fn is_firewall_page(text: &str) -> bool {
+    const SAID: [&str; 6] = ["url was rejected", "request blocked", "too many requests", "web page blocked", "you have been blocked", "incapsula incident"];
+    is_web_page(text) && {
+        let text = text.to_ascii_lowercase();
+        SAID.iter().any(|said| text.contains(said))
+    }
 }
 
 fn without_tags(html: &str) -> String {

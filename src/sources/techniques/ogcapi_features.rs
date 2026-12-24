@@ -301,7 +301,7 @@ impl Session for Collection<'_> {
         let mut part = Part::default();
         let mut seen = BTreeSet::new();
         loop {
-            let fetched = match self.server.get(&url) {
+            let fetched = match self.server.get(&url).and_then(|fetched| self.server.data(fetched)) {
                 Ok(fetched) => fetched,
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
