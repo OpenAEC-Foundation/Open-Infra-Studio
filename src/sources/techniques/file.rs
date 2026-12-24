@@ -620,7 +620,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> R
             plain(Source::Package { path: layer.path.clone(), table: table.clone(), geometry }, files::gpkg_crs(&db, srs))
         }
         ("shp", _) => {
-            let crs = std::fs::read_to_string(layer.path.with_extension("prj")).ok().as_deref().and_then(files::crs_from_wkt);
+            let crs = files::prj_beside(&layer.path).ok().flatten();
             plain(Source::Shapes { path: layer.path.clone(), text: Text::of(&layer.path) }, crs)
         }
         ("geojson" | "json", _) => {

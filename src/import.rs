@@ -83,7 +83,7 @@ fn wms_destination_of(server: &MapServer, layer: &WmsLayer) -> MapDestination {
 pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placement = crs::Placement::start();
-    let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
+    let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress).map_err(|e| format!("{}. {e}", server.name))?;
     let destination = wms_destination(server, layer, result.missing.is_empty());
     let label = format!("GIS WMS {}", layer.title);
     let (layer_name, refreshed) = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
@@ -112,7 +112,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
         let missing = result.missing.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
         message.push_str(&format!(
             " {} {missing}.",
-            tr("Let op, WMS-delen ontbreken na opnieuw proberen:", "Warning, WMS parts are missing after retrying:")
+            tr("Let op, deze kaartdelen kwamen niet goed binnen, ook niet bij de tweede poging:", "Warning, these map parts did not arrive properly, not at the second try either:")
         ));
     }
     if result.image.blank && result.missing.is_empty() {
@@ -790,8 +790,8 @@ mod import_layer_tests {
         assert!(summary.contains("0.080 m/px."));
         assert!(summary.contains("2/3"));
         assert!(summary.ends_with(crate::lang::tr(
-            "WMS-delen ontbreken na opnieuw proberen: 2.",
-            "WMS parts are missing after retrying: 2.",
+            "ook niet bij de tweede poging: 2.",
+            "not at the second try either: 2.",
         )));
     }
 

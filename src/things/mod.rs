@@ -17,6 +17,7 @@ pub mod place;
 pub mod present;
 pub mod reconcile;
 pub mod record;
+pub mod schema;
 pub mod shape;
 pub mod store;
 pub mod update;
@@ -601,5 +602,5 @@ fn view(a: &Args) -> Result<Json, String> {
 
 pub fn marked_disused(e: &EntityType) -> bool {
     e.common().linetype.eq_ignore_ascii_case(views::DISUSED)
-        && e.common().extended_data.get_record(record::APP).is_some_and(|r| matches!(record::Record::decode(r), record::Read::Thing(t) if place::status_of(&t) == record::Status::Disused))
+        && matches!(record::of(e), Some(record::Read::Thing(t)) if place::status_of(&t) == record::Status::Disused)
 }

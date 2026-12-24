@@ -128,7 +128,7 @@ fn rising_pipes(shown: &[Shown], kinds: &Kinds) -> BTreeMap<Uuid, Marked> {
         let Some(kind) = kinds.get(&s.record.kind) else { continue };
         let Some(Section::LineCircle { invert: Some(invert), .. }) = &kind.section else { continue };
         let [at_start, at_end] = invert.as_slice() else { continue };
-        if status_of(&s.record) == Status::Removed || !matches!(s.record.value(kind, FLOW), Value::Term(t) if t == BY_GRAVITY) {
+        if status_of(&s.record) == Status::Removed || !matches!(s.record.value(kind, FLOW), Value::Text(t) if t == BY_GRAVITY) {
             continue;
         }
         let (Some((start, of)), Some((end, datum))) = (s.record.value(kind, at_start).number(), s.record.value(kind, at_end).number()) else { continue };

@@ -40,7 +40,7 @@ pub struct Georef {
     pub bands: u16,
 }
 
-fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
+pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
     let count = keys.get(3).copied().unwrap_or(0) as usize;
     (0..count).filter_map(|i| {
         let k = keys.get(4 + i * 4..8 + i * 4)?;
@@ -81,24 +81,34 @@ fn ascii(value: TiffValue) -> Option<String> {
     }
 }
 
+pub(crate) struct Placed {
+    pub steps: [f64; 4],
+    pub corner: [f64; 2],
+}
+
+pub(crate) fn own_place<R: Read + Seek>(dec: &mut Decoder<R>, keys: &BTreeMap<u64, u64>) -> Option<Placed> {
+    let mut numbers = |tag| dec.get_tag_f64_vec(tag).ok();
+    let (scale, tie, transform) = (numbers(Tag::ModelPixelScaleTag), numbers(Tag::ModelTiepointTag), numbers(Tag::Unknown(TRANSFORMATION)));
+    let (steps, [x, y]) = match (scale, tie, transform) {
+        (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => ([s[0], 0.0, 0.0, -s[1]], [t[3] - t[0] * s[0], t[4] + t[1] * s[1]]),
+        (_, _, Some(m)) if m.len() >= 8 => ([m[0], m[4], m[1], m[5]], [m[3], m[7]]),
+        _ => return None,
+    };
+    let [a, d, b, e] = steps;
+    let to_corner = if keys.get(&RASTER_TYPE) == Some(&PIXEL_IS_POINT) { 0.5 } else { 0.0 };
+    Some(Placed { steps, corner: [x - to_corner * (a + b), y - to_corner * (d + e)] })
+}
+
 fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Result<Georef, String> {
     let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let (w, h) = dec.dimensions().map_err(fault)?;
-    let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).ok();
-    let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).ok();
-    let transform = dec.get_tag_f64_vec(Tag::Unknown(TRANSFORMATION)).ok();
     let written = dec.get_tag_u64_vec(Tag::Unknown(GEO_KEYS)).unwrap_or_default();
     let keys = keys_of(&written);
-    let (mut x0, mut y1, dx, dy) = match (scale, tie, transform) {
-        _ if asked.is_some() => asked.map(|a| (a.x0, a.y1, a.dx, a.dy)).unwrap_or_default(),
-        (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
-        (_, _, Some(m)) if m.len() >= 8 && m[1] == 0.0 && m[4] == 0.0 => (m[3], m[7], m[0], -m[5]),
+    let (x0, y1, dx, dy) = match (asked, own_place(dec, &keys)) {
+        (Some(a), _) => (a.x0, a.y1, a.dx, a.dy),
+        (None, Some(Placed { steps: [dx, 0.0, 0.0, down], corner: [x0, y1] })) => (x0, y1, dx, -down),
         _ => return Err(tr("GeoTIFF zonder georeferentie: geen tiepoint en geen rechte transformatie", "GeoTIFF without georeference: no tiepoint and no straight transformation").into()),
     };
-    if asked.is_none() && keys.get(&RASTER_TYPE) == Some(&PIXEL_IS_POINT) {
-        x0 -= dx / 2.0;
-        y1 += dy / 2.0;
-    }
     let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| format!("EPSG:{c}")).or_else(|| {
         let texts = dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii)?;
         system_named(&written, &texts).filter(|_| keys.get(&PROJECTED) == Some(&UNNUMBERED))
@@ -118,7 +128,7 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
     })
 }
 
-fn values(result: DecodingResult) -> Result<Vec<f64>, String> {
+pub(crate) fn values(result: DecodingResult) -> Result<Vec<f64>, String> {
     Ok(match result {
         DecodingResult::F32(v) => v.into_iter().map(f64::from).collect(),
         DecodingResult::F64(v) => v,

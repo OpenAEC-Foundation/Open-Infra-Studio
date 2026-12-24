@@ -53,7 +53,7 @@ impl Placement<'_> {
         }
         let own = self.own();
         let Some(placed) = plan::placed_of(&own) else { return own.is_empty() };
-        let reshaped = || own.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+        let reshaped = || own.iter().find_map(|(_, _, e)| match record::of(e)? {
             Read::Thing(r) => Some(r.fp),
             _ => None,
         }).is_some_and(|written| written != shape::fingerprint(own.iter().map(|(_, _, e)| *e)));
@@ -68,7 +68,7 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
             if plan::followed(&tag) {
                 placements.entry(thing).or_default().views.push(e);
             }
-        } else if e.common().extended_data.get_record(record::APP).is_some() {
+        } else if record::carried_by(e) {
             if let Some((thing, part)) = identity::part_of(e) {
                 placements.entry(thing).or_default().parts.push((part, identity::ring_of(e), e));
             }
@@ -91,7 +91,7 @@ pub fn dotted<'a>(entities: impl IntoIterator<Item = &'a EntityType> + Clone, lo
     let mut records: HashMap<Uuid, Record> = HashMap::new();
     for e in entities {
         let Some((thing, _)) = identity::part_of(e) else { continue };
-        if let Some(Read::Thing(r)) = e.common().extended_data.get_record(record::APP).map(Record::decode) {
+        if let Some(Read::Thing(r)) = record::of(e) {
             records.entry(thing).or_insert(r);
         }
     }

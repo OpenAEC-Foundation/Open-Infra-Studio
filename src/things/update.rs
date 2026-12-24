@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
-use super::kinds::{without_revision, Kind, Kinds, Quantity};
+use super::kinds::{with_unit, without_revision, Kind, Kinds};
 use super::reconcile::{self, Finding, Thing};
-use super::record::{Layer, Origin, Record, Status, Value};
+use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
@@ -424,7 +424,7 @@ fn conflicts(t: &Thing, r: &Record, d: &Difference) -> Vec<Conflict> {
         }
     }
     if d.moved.is_some() && shape_is_mine(t, r) == Some(Layer::Corrected) {
-        out.push(Conflict { property: change::SHAPE.into(), now: None, mine: Value::Term("edited".into()), layer: Layer::Corrected, needed: true });
+        out.push(Conflict { property: change::SHAPE.into(), now: None, mine: Value::Text("edited".into()), layer: Layer::Corrected, needed: true });
     }
     if let Some((_, now)) = d.status {
         if let Some((layer, s)) = r.status.iter().filter(|(l, _)| *l == Layer::Corrected).last() {
@@ -439,7 +439,7 @@ fn designed(r: &Record, d: &Difference) -> Vec<(String, Value)> {
 }
 
 fn status_value(s: Status) -> Value {
-    Value::Term(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+    Value::Text(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
 }
 
 pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<(Json, String), String> {
@@ -877,18 +877,14 @@ fn property_word(kind: Option<&Kind>, property: &str) -> String {
 }
 
 fn said(kind: Option<&Kind>, property: &str, v: Option<&Value>) -> String {
-    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
-        Some(Quantity::Length | Quantity::Elevation) => " m",
-        Some(Quantity::Area) => " m²",
-        _ => "",
-    };
+    let told = kind.and_then(|k| k.property(property));
+    let measured = |n: f64| told.map_or_else(|| exact(n), |p| with_unit(&exact(p.for_people(n)), p.unit_for_people()));
     match v {
         None | Some(Value::Unknown(_)) => tr("onbekend", "unknown").into(),
-        Some(Value::Number(n)) => format!("{}{unit}", exact(*n)),
-        Some(Value::Elevation(e)) => format!("{}{unit}", exact(e.metres())),
-        Some(Value::Text(t)) => t.clone(),
-        Some(Value::Term(t)) if property == change::STATUS => serde_json::from_value::<Status>(json!(t)).map(|s| views::Looks::new(crate::localisation::Region::International, 1.0, 1.0).status_word(s).to_string()).unwrap_or_else(|_| t.clone()),
-        Some(Value::Term(t)) => kind.and_then(|k| k.property(property)).map_or_else(|| t.replace('_', " "), |p| p.term_name(t, language())),
+        Some(Value::Number(n)) => measured(*n),
+        Some(Value::Elevation(e)) => measured(e.metres()),
+        Some(Value::Text(t)) if property == change::STATUS => serde_json::from_value::<Status>(json!(t)).map(|s| views::Looks::new(crate::localisation::Region::International, 1.0, 1.0).status_word(s).to_string()).unwrap_or_else(|_| t.clone()),
+        Some(Value::Text(t)) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Some(Value::Table(rows)) => format!("{} {}", rows.len(), tr("rijen", "rows")),
     }
 }
@@ -1343,10 +1339,9 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if reshape || (whole && !it.shape_stays) {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id));
         r.origin = Some(origin_of(g, j, delivery, row));
-        r.datum = place::datum_of(&g.things[j]).0.or(r.datum);
     }
     if reshape {
-        patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Term("source".into())) });
+        patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
     if patch.is_empty() && !whole {
         return Ok(None);
@@ -1364,7 +1359,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
                 let fresh = e.common().extended_data.clone();
                 *e.common_mut() = old.common().clone();
                 place::wear_again(&mut e, &kind, t.record.as_ref(), &look, looks);
-                for record in fresh.records() {
+                for record in fresh.records().iter().filter(|r| !record::is_store(&r.application_name)) {
                     e.common_mut().extended_data.upsert_record(record.clone());
                 }
                 updates.push(e);
@@ -1394,17 +1389,17 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         if !edited_unanswered(t) {
             r.fp = shape::fingerprint(shapes.iter().map(|(_, _, e)| e));
         }
-        let data = r.encode()?;
+        let node = r.node(id, &kind)?;
         let placed = plan::placed_of(&shapes);
         for (_, _, mut e) in shapes {
-            e.common_mut().extended_data.upsert_record(data.clone());
+            node.onto(&mut e)?;
             updates.push(e);
         }
         placed.ok_or("placed")?
     };
-    let data = r.encode()?;
+    let node = r.node(id, &kind)?;
     for e in updates.iter_mut().chain(adds.iter_mut()) {
-        e.common_mut().extended_data.upsert_record(data.clone());
+        node.onto(e)?;
     }
     let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, view);
     updates.extend(vu);
@@ -1729,7 +1724,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         for p in &redo {
             if p.property == change::STATUS {
                 let status = match &p.new {
-                    Some(Value::Term(s)) => serde_json::from_value::<Status>(json!(s)).ok(),
+                    Some(Value::Text(s)) => serde_json::from_value::<Status>(json!(s)).ok(),
                     _ => None,
                 };
                 r.status.retain(|(l, _)| *l != p.layer);
@@ -1765,7 +1760,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             }
         }
         w.base_rev = r.rev - 1;
-        w.patch = vec![Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Term("source".into())) }];
+        w.patch = vec![Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) }];
         w.record = Some(r);
         writes.push((w, shape_lost));
     }

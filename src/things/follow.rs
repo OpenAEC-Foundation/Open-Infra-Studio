@@ -8,7 +8,7 @@ use ocs_plugin_api::host::{HostNotification, HostSettingValue};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::record::{self, Read, Record};
+use super::record::{self, Read};
 use super::shape::{self, Ring};
 use super::views;
 use super::kinds::Kinds;
@@ -448,7 +448,7 @@ fn thing_of(e: &EntityType) -> Option<(Uuid, bool)> {
     if crate::identity::view_record_of(e).is_some() {
         return None;
     }
-    e.common().extended_data.get_record(record::APP).and(crate::identity::part_of(e)).map(|(thing, _)| (thing, false))
+    crate::identity::part_of(e).filter(|_| record::carried_by(e)).map(|(thing, _)| (thing, false))
 }
 
 fn terrain_input(e: &EntityType) -> bool {
@@ -1687,7 +1687,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             }
             continue;
         }
-        let Some(r) = parts.values().find_map(|e| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+        let Some(r) = parts.values().find_map(|e| match record::of(e)? {
             Read::Thing(r) => Some(r),
             _ => None,
         }) else {
