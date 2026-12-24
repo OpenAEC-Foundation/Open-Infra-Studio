@@ -863,8 +863,12 @@ impl Meaning {
         self.identifier.iter().any(|field| field == OWN_ID)
     }
 
+    pub fn fields_told(&self) -> BTreeSet<String> {
+        self.properties.values().flat_map(PropertySource::fields_asked).collect()
+    }
+
     pub fn mere_numbers(&self) -> BTreeSet<&String> {
-        let told: BTreeSet<String> = self.properties.values().flat_map(PropertySource::fields_asked).collect();
+        let told = self.fields_told();
         self.identifier.iter().filter(|field| !told.contains(*field)).collect()
     }
 
