@@ -1,12 +1,22 @@
 use serde_json::{json, Value as Json};
 
 use crate::gis::http::{self, Caller};
-use crate::sources::fetch::OwnerSays;
+use crate::sources::fetch::{Fault, OwnerSays, Server};
 use crate::sources::form::Form;
 use crate::sources::forms::readable;
 
+const NOT_KEPT_ON_THE_WAY: &str = "pjson";
+
 fn json_at(caller: &Caller, url: &str) -> Option<Json> {
     caller.get(url, &[("Accept", "application/json")]).ok().and_then(|f| serde_json::from_slice(&f.body).ok())
+}
+
+pub(super) fn described(server: &Server, at: &str, answer: fn(&Server, &str) -> Result<Json, Fault>) -> Result<Json, Fault> {
+    let written = |format: &str| answer(server, &http::with_params(at, &[("f", format.to_owned())]));
+    match written("json") {
+        Err(Fault::Failed(_) | Fault::Refused(_)) => written(NOT_KEPT_ON_THE_WAY),
+        settled => settled,
+    }
 }
 
 fn same_address(a: &str, b: &str) -> bool {

@@ -2,21 +2,14 @@
   "attribution": "IGN BD TOPO, Licence Ouverte Etalab 2.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west21",
-    "checked": "2026-12-22T19:13:54.307548057+01:00",
-    "digest": "0e404d10202fc239",
+    "by": "checker-chain-2",
+    "checked": "2026-12-24T11:05:38.938305414+01:00",
+    "digest": "f10bf77c8be74713",
     "expect": {
       "values": [
         {
           "equals": "canal",
           "id": "TRON_EAU0000002492444856",
-          "layer": "BDTOPO_V3:troncon_hydrographique",
-          "property": "water_type",
-          "tolerance": 0
-        },
-        {
-          "equals": "canal",
-          "id": "TRON_EAU0000000050759893",
           "layer": "BDTOPO_V3:troncon_hydrographique",
           "property": "water_type",
           "tolerance": 0
@@ -42,14 +35,15 @@
           "tolerance": 0
         },
         {
-          "equals": "removed",
-          "id": "TRON_EAU0000000050759893",
-          "property": "status",
+          "equals": "canal",
+          "id": "TRON_EAU0000000050760649",
+          "layer": "BDTOPO_V3:troncon_hydrographique",
+          "property": "water_type",
           "tolerance": 0
         }
       ]
     },
-    "result": "78 objects, 7 pieces of evidence found",
+    "result": "76 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         411500,
@@ -91,6 +85,11 @@
           "field": "nature",
           "op": "!=",
           "value": "Conduit forcé"
+        },
+        {
+          "field": "etat_de_l_objet",
+          "op": "!=",
+          "value": "Disparu"
         }
       ],
       "name": "BDTOPO_V3:troncon_hydrographique"
@@ -125,8 +124,8 @@
         "says": "Voie d'eau artificielle essentiellement à l'air libre"
       },
       "status": {
-        "at": "page https://bdtopoexplorer.ign.fr/troncon_hydrographique",
-        "says": "bien que celui-ci n’existe plus sur le terrain"
+        "at": "field etat_de_l_objet",
+        "says": "En service"
       }
     },
     "identifier": [
@@ -149,7 +148,6 @@
     "status": {
       "field": "etat_de_l_objet",
       "map": {
-        "Disparu": "removed",
         "En construction": "under_construction",
         "En projet": "planned",
         "En service": "existing"
@@ -162,7 +160,7 @@
   },
   "provider": "Institut national de l'information géographique et forestière (IGN)",
   "request_crs": "EPSG:2154",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

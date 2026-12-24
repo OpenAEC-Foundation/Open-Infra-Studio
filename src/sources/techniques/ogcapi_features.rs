@@ -246,7 +246,9 @@ impl Technique for Reader {
             let classes: Vec<&str> = conformance["conformsTo"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
             let can = |class: &str| classes.iter().any(|k| k.ends_with(class));
             let filters_there = can("/conf/features-filter") && can("/conf/cql2-text");
-            askable(&filters).into_iter().filter(|f| filters_there && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
+            let queryables = if filters_there { server.json(&format!("{at}/queryables")).unwrap_or_default() } else { Json::Null };
+            let queryable = |field: &str| queryables["properties"].as_object().is_none_or(|listed| listed.contains_key(field));
+            askable(&filters).into_iter().filter(|f| filters_there && queryable(&f.field) && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
         };
         Ok(Box::new(Collection { server, items, answer, area, stored, filters, page: server.page(None) }))
     }

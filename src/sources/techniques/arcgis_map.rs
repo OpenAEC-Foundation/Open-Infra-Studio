@@ -36,7 +36,7 @@ fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
 
 pub(crate) fn service(server: &Server) -> Result<(String, Json), Fault> {
     let base = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een ArcGIS MapServer-adres", "an ArcGIS MapServer address"))))?;
-    let json = answer(server, &format!("{base}?f=json"))?;
+    let json = super::arcgis::described(server, &base, answer)?;
     Ok((base, json))
 }
 

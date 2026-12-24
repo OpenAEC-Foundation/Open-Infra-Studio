@@ -216,7 +216,7 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let root = answer(server, &http::with_params(&server.form.url, &[("f", "json".into())]))?;
+        let root = super::arcgis::described(server, &server.form.url, answer)?;
         let mut offered: Vec<Offered> = root["layers"].as_array().into_iter().flatten()
             .filter(|l| l["subLayerIds"].is_null() && l["type"].as_str().is_none_or(|t| t.contains("Feature")))
             .filter_map(|l| Some(Offered { name: l["id"].as_u64()?.to_string(), title: l["name"].as_str().unwrap_or_default().to_owned(), ..Offered::default() }))
@@ -230,7 +230,7 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
-        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())]))?;
+        let layer = super::arcgis::described(server, &at, answer)?;
         let storage = wkid_of(&layer).map(|w| format!("EPSG:{w}"));
         let domains = Domains::of(&layer);
         let mut fields: Vec<Field> = layer["fields"].as_array().into_iter().flatten()
@@ -270,7 +270,7 @@ impl Technique for Reader {
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
-        let layer = answer(server, &http::with_params(&at, &[("f", "json".into())]))?;
+        let layer = super::arcgis::described(server, &at, answer)?;
         let formats: Vec<&str> = layer["supportedQueryFormats"].as_str().unwrap_or_default().split(',').map(str::trim).collect();
         if !formats.iter().any(|f| f.eq_ignore_ascii_case("json")) {
             return Err(format!("{} · {} {}", server.layer.name, tr("geeft geen JSON; de laag geeft", "gives no JSON; the layer gives"), formats.join(", ")).into());

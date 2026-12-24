@@ -236,7 +236,6 @@ const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut
 const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Existing, &["actual", "existing", "exists", "current", "active", "operational", "built", "constructed", "service", "bestaand", "bestaande", "aanwezig", "existant", "existante", "vorhanden", "bestand", "betrieb", "existente", "esistente"]),
     (Status::Planned, &["planned", "proposed", "design", "future", "projected", "gepland", "ontwerp", "projet", "prevu", "geplant", "planung", "proyectado", "previsto", "progetto"]),
-    (Status::Removed, &["removed", "demolished", "demolition", "gesloopt", "verwijderd", "supprime", "demoli", "entfernt", "abgebrochen", "rueckgebaut", "eliminado", "rimosso"]),
     (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
 ];
 

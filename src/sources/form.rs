@@ -497,7 +497,7 @@ pub struct DeclaredEmpty {
 impl DeclaredEmpty {
     pub fn holds(&self, flag: &Value) -> bool {
         match &self.values {
-            Some(values) => values.iter().any(|v| crate::sources::meaning::same(v, flag)),
+            Some(values) => values.iter().any(|v| crate::sources::meaning::same_or_both_empty(v, flag)),
             None => !crate::sources::meaning::blank(flag),
         }
     }
@@ -529,15 +529,12 @@ pub enum Where {
 pub type Wheres = BTreeMap<String, Where>;
 
 pub fn all_hold(wheres: &Wheres, mut field: impl FnMut(&str) -> Value) -> bool {
-    use crate::sources::meaning::{blank, same, written};
+    use crate::sources::meaning::{same_or_both_empty, written};
     wheres.iter().all(|(name, holds)| {
         let found = field(name);
         match holds {
             Where::Between([from, to]) => written(&found, None).is_some_and(|(v, _)| (*from..=*to).contains(&v)),
-            Where::OneOf(words) => words.iter().any(|w| match w {
-                Some(word) => same(&Value::String(word.clone()), &found),
-                None => blank(&found),
-            }),
+            Where::OneOf(words) => words.iter().any(|w| same_or_both_empty(&Value::from(w.clone()), &found)),
         }
     })
 }
@@ -1684,7 +1681,7 @@ pub fn possible_kinds<'a>(meaning: &Meaning, kinds: &'a Kinds) -> Result<Vec<&'a
     references.into_iter().map(|r| kinds.get(r).ok_or_else(|| format!("{r} · {}", tr("onbekende soort", "unknown kind")))).collect()
 }
 
-const GONE: [&str; 15] = ["removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+const GONE: [&str; 30] = ["enlevé", "abattu", "disparu", "détruit", "détruite", "cancelado", "cancelada", "eliminado", "eliminada", "suprimido", "felled", "gekapt", "gerooid", "gefällt", "abgebrochen", "removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
 
 fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {

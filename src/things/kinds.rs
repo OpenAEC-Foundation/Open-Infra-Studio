@@ -170,6 +170,10 @@ impl AtLeast {
 }
 
 impl Property {
+    pub fn tells_a_date(&self) -> bool {
+        self.words.iter().flatten().any(|word| word == "date")
+    }
+
     pub fn value_type(&self) -> ValueType {
         self.value_type.unwrap_or(ValueType::Number)
     }

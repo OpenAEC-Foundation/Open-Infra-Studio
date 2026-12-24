@@ -153,14 +153,61 @@ pub(crate) fn written(raw: &Json, quantity: Option<Quantity>) -> Option<(f64, Op
         return Some((found, None));
     }
     let text = raw.as_str()?.trim();
-    let split = text.find(|c: char| c.is_alphabetic() || c == '%')?;
-    let found: f64 = text[..split].trim().replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())?;
+    let Some(split) = text.find(|c: char| c.is_alphabetic() || c == '%') else {
+        return Some((with_a_comma(text)?, None));
+    };
+    let figures = text[..split].trim();
+    let found = number(&Json::from(figures)).or_else(|| with_a_comma(figures))?;
     let unit = Unit::parse(&text[split..].trim().to_lowercase())?;
     quantity.is_some_and(|q| q.accepts(unit)).then_some((found, Some(unit)))
 }
 
+fn with_a_comma(figures: &str) -> Option<f64> {
+    let (whole, part) = figures.split_once(',')?;
+    let could_be_thousands = part.len() == 3 && whole.trim_start_matches('-') != "0";
+    let only_digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (only_digits && !could_be_thousands).then(|| number(&Json::from(format!("{whole}.{part}"))))?
+}
+
+fn is_no_date_at_all(text: &str) -> bool {
+    let day = text.split(['T', ' ']).next().unwrap_or_default();
+    let only_zeros = day.contains('0') && day.chars().all(|c| c == '0' || !c.is_alphanumeric());
+    let year = day.split(['-', '/']).next().unwrap_or_default();
+    let is_a_year = year.len() == 4 && year.len() < day.len() || day.len() == 8 && day.bytes().all(|b| b.is_ascii_digit());
+    only_zeros || is_a_year && ["0000", "0001"].contains(&&year[..4])
+}
+
+fn as_a_date(text: &str) -> String {
+    let only_digits = text.bytes().all(|b| b.is_ascii_digit());
+    let year_and_month = || text.len() == 6 && matches!(text[..4].parse(), Ok(1800..=2100)) && matches!(text[4..].parse(), Ok(1..=12));
+    if only_digits && year_and_month() {
+        return format!("{}-{}", &text[..4], &text[4..]);
+    }
+    let packed = only_digits && text.len() == 8;
+    let known = |form: &str, upto: usize| chrono::NaiveDate::parse_from_str(&format!("{}{}", &text[..upto], &"00000101"[upto..]), "%Y%m%d").ok().map(|day| day.format(form).to_string());
+    let date = match packed.then(|| (&text[4..6], &text[6..])) {
+        Some(("00", "00")) => known("%Y", 4),
+        Some((_, "00")) => known("%Y-%m", 6),
+        Some(_) => known("%Y-%m-%d", 8),
+        None => None,
+    };
+    date.unwrap_or_else(|| text.to_owned())
+}
+
 pub(crate) fn blank(raw: &Json) -> bool {
     raw.is_null() || raw.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+const UNKNOWN_IN_THEIR_WORDS: [&str; 45] = [
+    "unknown", "unk", "not known", "unspecified", "not specified", "undetermined", "<null>", "null", "n/a", "onbekend", "niet bekend", "unbekannt", "nicht bekannt", "keine angabe",
+    "inconnu", "inconnue", "indéterminé", "indéterminée", "non déterminé", "non renseigné", "non renseignée", "sin especificar", "desconocido", "desconocida", "sin información",
+    "desconhecido", "desconhecida", "não informado", "sem informação", "sconosciuto", "sconosciuta", "non definito", "ei tiedossa", "tuntematon", "okänd", "okänt", "ukendt", "ukjent",
+    "neznámý", "neznámé", "nieznany", "neznano", "ismeretlen", "teadmata", "necunoscut",
+];
+
+pub(crate) fn says_unknown(word: &str) -> bool {
+    let word = word.trim().rsplit(['/', '#']).next().filter(|_| word.trim().starts_with("http")).unwrap_or(word.trim()).to_lowercase();
+    UNKNOWN_IN_THEIR_WORDS.contains(&word.as_str())
 }
 
 fn whole(raw: &Json) -> Option<i128> {
@@ -183,6 +230,10 @@ pub(crate) fn same(marker: &Json, raw: &Json) -> bool {
         Json::Bool(_) => marker == raw,
         _ => false,
     }
+}
+
+pub(crate) fn same_or_both_empty(marker: &Json, raw: &Json) -> bool {
+    if marker.is_null() { blank(raw) } else { same(marker, raw) }
 }
 
 struct Reader<'a> {
@@ -266,6 +317,9 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         return Value::Unknown(Reason::Sentinel);
     }
     match property.value_type() {
+        ValueType::Text if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
+        ValueType::Text if property.tells_a_date() && text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
+        ValueType::Text if property.tells_a_date() => text(&raw).map(|said| Value::Text(as_a_date(&said))).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Text => text(&raw).map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Term => {
             let Some(mut word) = text(&raw) else { return Value::Unknown(Reason::Unreadable) };
@@ -273,9 +327,11 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 word = word.rsplit(['/', '#']).next().unwrap_or_default().to_owned();
             }
             let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { source.map.get(&word).cloned() };
-            term.map(Value::Term).unwrap_or(Value::Unknown(Reason::Unmapped))
+            let untranslated = if says_unknown(&word) { Reason::Sentinel } else { Reason::Unmapped };
+            term.map(Value::Term).unwrap_or(Value::Unknown(untranslated))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
+        ValueType::Number if raw.as_str().is_some_and(|said| !said.contains(|c: char| c.is_ascii_digit())) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
             let mut value = match written(&raw, property.quantity) {
                 Some((found, Some(unit))) if source.unit.is_none_or(|u| u == unit) => found * unit.to_si(),
@@ -684,7 +740,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
     let unproven = meaning.unproven();
     if form.delivery != form::Delivery::Objects {
-        return Err(tr("Dit formulier levert geen objecten.", "This form does not deliver objects.").into());
+        return Err(tr("Deze bron levert geen objecten.", "This source does not deliver objects.").into());
     }
     let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), ..Outcome::default() };
     let mut seen = BTreeSet::new();
