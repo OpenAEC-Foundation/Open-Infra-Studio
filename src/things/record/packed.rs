@@ -1,14 +1,16 @@
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use uuid::Uuid;
 
+use crate::datum::Datum;
+
 use super::{table_from, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 
 pub(super) const APP: &str = "OPENINFRA_THING";
-const MARK: &str = "OIT1";
+const MARKS: [&str; 2] = ["OIT1", "OIT2"];
 
 pub(super) fn read(r: &ExtendedDataRecord) -> Read {
     match r.values.first() {
-        Some(XDataValue::String(m)) if m == MARK => {}
+        Some(XDataValue::String(m)) if MARKS.contains(&m.as_str()) => {}
         Some(XDataValue::String(m)) if m.starts_with("OIT") => return Read::Newer(m.clone()),
         _ => return Read::Broken("no mark".into()),
     }
@@ -50,7 +52,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                 let code = int16(get(&mut i)?)?;
                 record.status.push((layer_from(code / 16)?, status_from(code % 16)?));
             }
-            "z" => standard = Some(int32(get(&mut i)?)? as u32),
+            "z" => standard = datum(get(&mut i)?)?,
             "o" => {
                 let form = string(get(&mut i)?)?;
                 let layer = string(get(&mut i)?)?;
@@ -104,8 +106,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                         4 => Value::Elevation(Elevation::new(real(get(&mut i)?)?, standard)),
                         5 => {
                             let metres = real(get(&mut i)?)?;
-                            let datum = int32(get(&mut i)?)?;
-                            Value::Elevation(Elevation::new(metres, (datum != 0).then_some(datum as u32)))
+                            Value::Elevation(Elevation::new(metres, datum(get(&mut i)?)?))
                         }
                         r => Value::Unknown(Reason::from_code((r - 6) as u8)?),
                     };
@@ -121,6 +122,13 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
 
 fn is_property(name: &str) -> bool {
     name.len() >= 2 && name.len() <= 64 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && name.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
+fn datum(v: &XDataValue) -> Result<Option<Datum>, String> {
+    match v {
+        XDataValue::String(name) => Datum::named(name).map(Some).ok_or_else(|| format!("datum {name:?}")),
+        other => int32(other).map(|code| (code != 0).then(|| Datum::known(code as u32))),
+    }
 }
 
 fn string(v: &XDataValue) -> Result<String, String> {

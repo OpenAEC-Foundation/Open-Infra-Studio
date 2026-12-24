@@ -8,6 +8,7 @@ KINDS = ROOT / "assets" / "kinds"
 SPACE = "openaec::infra::"
 SHAPE_CHANGED_IN_THE_DRAWING = {"dataType": "Enum", "enumRestrictions": {"options": ["edited"]}}
 QUANTITY_KINDS = {"length": "Length", "area": "Area", "angle": "Plane angle"}
+QUANTITIES_WITHOUT_AN_IFCX_NAME = ("number", "flow")
 UNIT_KINDS = {"W": "Power"}
 SAME_NUMBER_AS_WITHOUT_A_UNIT = ("Power",)
 
@@ -43,7 +44,7 @@ def definition_of(prop):
     quantity = prop["quantity"]
     if quantity == "elevation":
         return ELEVATION
-    if quantity == "number":
+    if quantity in QUANTITIES_WITHOUT_AN_IFCX_NAME:
         return {**REAL, "quantityKind": UNIT_KINDS[prop["unit"]]} if "unit" in prop else REAL
     return {**REAL, "quantityKind": QUANTITY_KINDS[quantity]}
 

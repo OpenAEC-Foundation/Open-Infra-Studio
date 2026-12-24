@@ -11,6 +11,8 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
+use crate::datum::Datum;
+use crate::things::datums::{self, Converted};
 use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
@@ -52,6 +54,7 @@ pub struct Report {
     pub things: BTreeMap<String, usize>,
     pub without_body: BTreeMap<String, usize>,
     pub things_skipped: BTreeMap<String, usize>,
+    pub datums: Vec<String>,
 }
 
 fn left_out(reason: &str) -> &str {
@@ -110,6 +113,9 @@ impl Report {
         }
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
+        }
+        for sentence in &self.datums {
+            s.push_str(&format!(". {sentence}"));
         }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
@@ -1566,6 +1572,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         let deliveries = things_ifc::deliveries_in(store, &kinds).map_err(io::Error::other)?;
         let ground = crate::things::ground::Ground::read(doc, self.src.f).map_err(io::Error::other)?;
         let datum = things_ifc::datum(&found, &kinds, self.src.site.and_then(crate::things::place::project_datum), ground.as_ref());
+        let mut converted = datum.map(|to| Converted::new(to, datums::place(self.src.site.cloned(), self.src.f)));
+        let middle = found.iter().find_map(things_ifc::spot);
+        let raised = middle.zip(ground.as_ref()).and_then(|(at, g)| converted.as_mut()?.ground(g, at));
+        let ground = raised.or(ground);
         let fr = self.fr;
         let to_map = |x: f64, y: f64| {
             let p = fr.p(x, y, 0.0);
@@ -1577,13 +1587,19 @@ impl<'a, W: Write> Exporter<'a, W> {
         let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, unit_factor: self.src.f, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
         let mut out = Vec::with_capacity(found.len());
         for t in &found {
-            match things_ifc::element(t, &cx) {
+            let own = kinds.get(&t.record.kind).zip(things_ifc::spot(t)).and_then(|(kind, at)| converted.as_mut()?.record(&t.record, kind, at));
+            match things_ifc::element(t, own.as_ref(), &cx) {
                 Ok(el) => out.push(el),
                 Err(why) => *report.things_skipped.entry(why.says()).or_insert(0) += 1,
             }
         }
+        report.datums = converted.map(|c| c.says(&crate::lang::tr)).unwrap_or_default();
         if let Some(d) = datum.filter(|_| out.iter().any(|el| el.in_datum)) {
-            heights.add(if d == 5709 { HeightReference::nap() } else { HeightReference::new(&crate::things::views::datum_name(d), &format!("EPSG:{d}")).map_err(io::Error::other)? });
+            heights.add(match d {
+                Datum::NAP => HeightReference::nap(),
+                Datum::Known(_) => HeightReference::new(&d.name(), &d.to_string()).map_err(io::Error::other)?,
+                Datum::Named(name) => HeightReference::declared(name).map_err(io::Error::other)?,
+            });
         }
         Ok(out)
     }
@@ -1633,9 +1649,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
                 ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
             }
-            Solid::Surface { points, triangles } => {
+            Solid::Surface { points, triangles } | Solid::Swept { points, triangles } => {
                 let list = self.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(points)))?;
-                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,.F.,{},$", index_list(triangles)))?)
+                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,{},{},$", if matches!(s, Solid::Swept { .. }) { ".T." } else { ".F." }, index_list(triangles)))?)
             }
         })
     }
@@ -2353,6 +2369,9 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     crate::civiel::api::note("assen", report.alignments);
     crate::civiel::api::note("instanties", report.instances);
     crate::civiel::api::note("crs", report.crs.clone().unwrap_or_default());
+    if !report.datums.is_empty() {
+        crate::civiel::api::note("hoogtestelsels", report.datums.clone());
+    }
     if let Some(warning) = &report.height_warning {
         crate::civiel::api::note("waarschuwing", warning.clone());
     }

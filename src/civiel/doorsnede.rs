@@ -2,10 +2,11 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{Outlines, SectionView};
 use super::{Ctx, Maaiveld};
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::{tr, tr_format};
 use crate::nlcs::{self, LayerSpec};
-use crate::things::ground::{epsg, Ground};
+use crate::things::ground::{datum_of, Ground};
 use crate::things::kinds::Kinds;
 use crate::things::shape::Geometry;
 use crate::things::views::section::{Nearby, Trace, Tracer, Untraced};
@@ -242,7 +243,7 @@ pub struct Things {
     kinds: Kinds,
     looks: Looks,
     ground: Option<Ground>,
-    datum: Option<u32>,
+    datum: Option<Datum>,
 }
 
 impl Things {
@@ -251,7 +252,7 @@ impl Things {
         let kinds = crate::things::copies::kinds_or_shipped();
         let region = ctx.site.as_ref().map_or(crate::localisation::Region::International, |s| s.region);
         let project = ctx.site.as_ref().and_then(crate::things::place::project_datum);
-        let datum = Tracer::common_datum(&shown, &kinds, epsg(&surface.reference()), project);
+        let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
         let ground = if shown.is_empty() { None } else { Ground::read(doc, ctx.f).ok().flatten() };
         Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, kinds, ground, datum }
     }
@@ -264,7 +265,7 @@ impl Things {
         let ground = surface.reference();
         match self.datum.filter(|_| !self.shown.is_empty()) {
             _ if ground.known() => tr_format!("hoogtes in {}", "heights in {}", ground.label()),
-            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", crate::things::views::datum_name(objects)),
+            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", objects.name()),
             None => tr("maaiveld zonder genoemd peil", "ground without a named height datum").to_string(),
         }
     }

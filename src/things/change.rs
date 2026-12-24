@@ -242,7 +242,7 @@ fn kind_word(kinds: &Kinds, kind: &str) -> String {
     kinds.get(kind).and_then(|k| k.name.get(language()).or_else(|| k.name.get("en")).cloned()).unwrap_or_else(|| kind.to_string())
 }
 
-pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<u32>) -> Result<Value, String> {
+pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<crate::datum::Datum>) -> Result<Value, String> {
     let p = kind.property(property).ok_or_else(|| format!("{property} · {} {}", tr("geen eigenschap van", "not a property of"), kind.id()))?;
     let number = || raw.replace(',', ".").parse::<f64>().map_err(|_| format!("{property} = {raw} · {}", tr("geen getal", "not a number")));
     Ok(match p.value_type() {

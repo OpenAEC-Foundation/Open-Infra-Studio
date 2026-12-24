@@ -11,6 +11,7 @@ use super::reconcile::{Finding, Report};
 use super::record::{Layer, Record, Status, Target, Value};
 use super::shape::Geometry;
 use super::views::{self, Shown};
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
@@ -77,7 +78,7 @@ pub struct Marked {
     pub conflicts: Vec<Conflict>,
 }
 
-type Stated = Option<(f64, Option<u32>)>;
+type Stated = Option<(f64, Option<Datum>)>;
 
 #[derive(Clone)]
 struct PipeEnds {

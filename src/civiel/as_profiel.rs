@@ -1242,13 +1242,13 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 }
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_length_profile(opt, doc, handle, at, progress)?.write()
+    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    prepare_length_profile(opt, drawing, handle, at, progress)?.write()
 }
 
 pub(super) struct PreparedProfile {
     out: Out,
-    doc: Arc<CadDocument>,
+    drawing: Arc<super::Drawing>,
     kind: &'static str,
     axis: Handle,
     at: XY,
@@ -1307,24 +1307,24 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
+            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
             done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
     })
 }
 
-fn read_around(doc: &CadDocument, area: [f64; 4]) -> Result<CadDocument, String> {
-    super::read_area(doc, area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
+fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, String> {
+    drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
-pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&doc, handle)?;
+    let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
@@ -1339,8 +1339,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (zmin, zmax) = known.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
     let v = opt.exaggeration.max(1.0);
     let (layout, _) = section_layout(&opt, f);
-    let around = read_around(&doc, layout.area(&al))?;
-    let things = super::doorsnede::Things::read(&ctx, &doc, &around, layout.area(&al), &ground);
+    let around = read_around(&drawing, layout.area(&al))?;
+    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
     let station_at = {
         let mut run = vec![0.0];
         for w in pts.windows(2) {
@@ -1506,7 +1506,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
+    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     super::api::note("objecten_getekend", traces.len());
@@ -1515,21 +1515,21 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, doc, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_cross_sections(opt, doc, handle, at, progress)?.write()
+    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    prepare_cross_sections(opt, drawing, handle, at, progress)?.write()
 }
 
-pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&doc, handle)?;
+    let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);
@@ -1537,7 +1537,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
         return Err(tr_format!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger spacing", sections.len()));
     }
     let (left, right) = (layout.links, layout.rechts);
-    let around = read_around(&doc, layout.area(&al))?;
+    let around = read_around(&drawing, layout.area(&al))?;
     progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
     ground.load(sections.iter().flat_map(|(_, points, p)| points.iter().chain([p])).copied());
     let mut views = Vec::new();
@@ -1553,10 +1553,10 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
         return Err(ground.error().unwrap_or_else(|| tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
     }
-    let mut things = super::doorsnede::cuttables_in(&doc, f);
+    let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
     let (mut outlines, mut texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
-    let placed = super::doorsnede::Things::read(&ctx, &doc, &around, layout.area(&al), &ground);
+    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
     let mut untraced = Vec::new();
     let mut traced = 0;
     for ((v, outlines), texts) in views.iter().zip(&mut outlines).zip(&mut texts) {
@@ -1603,7 +1603,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     };
     let cut = cut + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, doc, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
@@ -1758,11 +1758,12 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let t = ctx.text([at[0], at[1] + 6.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let sub = tr_format!(
-        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {vex}×)",
-        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {vex}×)",
+        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {}×)",
+        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {}×)",
         opt.section_every,
         opt.nlcs.scale,
         (opt.nlcs.scale / vex).round(),
+        super::exaggeration_said(vex),
     );
     let t = ctx.text([at[0], at[1] + 2.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);

@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Vector3};
 use uuid::Uuid;
 
+use open_infra::datum::Datum;
 use open_infra::localisation::Region;
 use open_infra::things::journal::Checkpoint;
 use open_infra::things::kinds::{without_revision, Kind, Kinds};
@@ -13,7 +14,7 @@ use open_infra::things::record::{Elevation, Layer, Origin, Record, Status, Targe
 use open_infra::things::shape::{self, Geometry};
 use open_infra::things::views::{self, quantity, Looks};
 
-const DATUM: u32 = 7839;
+const DATUM: Datum = Datum::Known(7839);
 
 fn ground(doc: &mut CadDocument, west: f64, east: f64, height: f64) {
     let mut mesh = Mesh::new();
@@ -21,7 +22,7 @@ fn ground(doc: &mut CadDocument, west: f64, east: f64, height: f64) {
     mesh.faces = [[0, 1, 2], [0, 2, 3]].iter().map(|t| MeshFace::new(t.to_vec())).collect();
     let mut e = EntityType::Mesh(mesh);
     e.common_mut().layer = "B-XX-OG-TRIANGULATIE-G".into();
-    e.common_mut().extended_data.add_record(open_infra::bridge::object_data([("oi.height.v1.datum", format!("EPSG:{DATUM}"))].into_iter()));
+    e.common_mut().extended_data.add_record(open_infra::bridge::object_data([("oi.height.v1.datum", DATUM.to_string())].into_iter()));
     doc.add_entity(e).unwrap();
 }
 

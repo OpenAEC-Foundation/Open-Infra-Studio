@@ -7,6 +7,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Map, Value as Json};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::lang::tr;
 use crate::things::kinds::Kind;
 
@@ -29,7 +30,7 @@ const CLASS: &str = "bsi::ifc::class";
 const PREDEFINED: &str = "bsi::ifc::prop::PredefinedType";
 const CLASSES: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/";
 const NOT_IN_FILE: &str = "not-in-file";
-const NO_DATUM: &str = "unknown";
+const NO_DATUM: &str = "";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -228,12 +229,8 @@ fn meant<T: serde::de::DeserializeOwned>(word: &str) -> Result<T, String> {
     serde_json::from_value(Json::String(word.into())).map_err(|e| e.to_string())
 }
 
-fn datum_text(datum: Option<u32>) -> Option<String> {
-    datum.map(|d| format!("EPSG:{d}"))
-}
-
-fn datum_from(text: Option<&str>) -> Option<u32> {
-    text?.strip_prefix("EPSG:")?.parse().ok()
+fn datum_from(text: &str) -> Result<Datum, String> {
+    Datum::named(text).ok_or_else(|| format!("datum {text:?}"))
 }
 
 fn fields(rows: &[Vec<Cell>]) -> Vec<Vec<Field>> {
@@ -273,7 +270,7 @@ impl Statement {
             Value::Number(n) => s.number = Some(*n),
             Value::Elevation(e) => {
                 s.number = Some(e.metres);
-                s.datum = datum_text(e.datum).or_else(|| Some(NO_DATUM.into()));
+                s.datum = Some(e.datum.map_or_else(|| NO_DATUM.into(), |d| d.to_string()));
             }
             Value::Text(t) => s.text = Some(t.clone()),
             Value::Table(rows) => s.rows = Some(fields(rows)),
@@ -285,7 +282,8 @@ impl Statement {
     fn value(self) -> Result<Option<Value>, String> {
         Ok(match self {
             Statement { none: Some(reason), .. } => Some(Value::Unknown(meant::<Reason>(&reason)?)),
-            Statement { number: Some(n), datum: Some(datum), .. } => Some(Value::Elevation(Elevation::new(n, datum_from(Some(&datum))))),
+            Statement { number: Some(n), datum: Some(datum), .. } if datum == NO_DATUM => Some(Value::Elevation(Elevation::new(n, None))),
+            Statement { number: Some(n), datum: Some(datum), .. } => Some(Value::Elevation(Elevation::new(n, Some(datum_from(&datum)?)))),
             Statement { number: Some(n), .. } => Some(Value::Number(n)),
             Statement { text: Some(t), .. } => Some(Value::Text(t)),
             Statement { rows: Some(rows), .. } => Some(Value::Table(cells(rows))),
@@ -298,8 +296,8 @@ fn attribute(value: &Value) -> Result<Option<Json>, String> {
     Ok(Some(match value {
         Value::Number(n) => number(*n)?,
         Value::Text(t) => Json::String(t.clone()),
-        Value::Elevation(e) => match datum_text(e.datum) {
-            Some(datum) => json!({"value": number(e.metres)?, "datum": datum}),
+        Value::Elevation(e) => match e.datum {
+            Some(datum) => json!({"value": number(e.metres)?, "datum": datum.to_string()}),
             None => json!({"value": number(e.metres)?}),
         },
         Value::Table(rows) => serde_json::to_value(fields(rows)).map_err(|e| e.to_string())?,
@@ -311,10 +309,13 @@ fn value_of(attribute: Json) -> Result<Value, Json> {
     match attribute {
         Json::Number(ref n) => n.as_f64().map(Value::Number).ok_or(attribute),
         Json::String(t) => Ok(Value::Text(t)),
-        Json::Object(ref level) => match level.get("value").and_then(Json::as_f64) {
-            Some(metres) => Ok(Value::Elevation(Elevation::new(metres, datum_from(level.get("datum").and_then(Json::as_str))))),
-            None => Err(attribute),
-        },
+        Json::Object(ref level) => {
+            let datum = level.get("datum").map(|d| d.as_str().and_then(Datum::named));
+            match (level.get("value").and_then(Json::as_f64), datum) {
+                (None, _) | (_, Some(None)) => Err(attribute),
+                (Some(metres), datum) => Ok(Value::Elevation(Elevation::new(metres, datum.flatten()))),
+            }
+        }
         Json::Array(_) => Vec::<Vec<Field>>::deserialize(&attribute).map(|rows| Value::Table(cells(rows))).map_err(|_| attribute),
         _ => Err(attribute),
     }

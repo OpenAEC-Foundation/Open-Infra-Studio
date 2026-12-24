@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::lang::tr;
 
 pub use node::{carried_by, is_store, of, take_from, Node, APP, STORES};
@@ -60,11 +61,11 @@ impl Reason {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Elevation {
     metres: f64,
-    datum: Option<u32>,
+    datum: Option<Datum>,
 }
 
 impl Elevation {
-    pub fn new(metres: f64, datum: Option<u32>) -> Elevation {
+    pub fn new(metres: f64, datum: Option<Datum>) -> Elevation {
         Elevation { metres, datum }
     }
 
@@ -72,12 +73,12 @@ impl Elevation {
         self.metres
     }
 
-    pub fn datum(&self) -> Option<u32> {
+    pub fn datum(&self) -> Option<Datum> {
         self.datum
     }
 
-    pub fn in_datum(&self, epsg: u32) -> Option<f64> {
-        (self.datum == Some(epsg)).then_some(self.metres)
+    pub fn in_datum(&self, datum: Datum) -> Option<f64> {
+        (self.datum == Some(datum)).then_some(self.metres)
     }
 
     pub fn without_reference(&self) -> Option<f64> {
@@ -88,7 +89,7 @@ impl Elevation {
 impl std::fmt::Display for Elevation {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self.datum {
-            Some(epsg) => write!(f, "{:.3} m EPSG:{epsg}", self.metres),
+            Some(datum) => write!(f, "{:.3} m {datum}", self.metres),
             None => write!(f, "{:.3} m {}", self.metres, tr("zonder peil", "without datum")),
         }
     }
@@ -112,7 +113,7 @@ pub enum Value {
 }
 
 impl Value {
-    pub fn number(&self) -> Option<(f64, Option<u32>)> {
+    pub fn number(&self) -> Option<(f64, Option<Datum>)> {
         match self {
             Value::Number(value) => Some((*value, None)),
             Value::Elevation(e) => Some((e.metres, e.datum)),
@@ -172,8 +173,8 @@ impl Record {
         Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new() }
     }
 
-    pub fn datum(&self) -> Option<u32> {
-        let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+    pub fn datum(&self) -> Option<Datum> {
+        let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
         for (_, value) in self.properties.values().flatten() {
             if let Value::Elevation(Elevation { datum: Some(datum), .. }) = value {
                 *count.entry(*datum).or_default() += 1;

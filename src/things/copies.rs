@@ -67,6 +67,10 @@ pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok()).collect()
 }
 
+pub fn newer_in_program(form: &Form) -> Option<Form> {
+    crate::sources::store::open(&form.id).ok().filter(|(own, finished)| *finished && own.revision > form.revision).map(|(own, _)| own)
+}
+
 pub fn form_here(id: &str, kinds: &Kinds) -> Result<Option<Form>, String> {
     let mut found: Vec<Form> = bridge::xrecords_list(&path(FORM_PATH))?
         .into_iter()

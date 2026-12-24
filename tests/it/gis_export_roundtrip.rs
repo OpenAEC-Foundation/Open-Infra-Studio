@@ -1280,11 +1280,17 @@ fn closed_square(corner: [f64; 2], side: f64, layer: &str, data: &[(&str, &str)]
     on(open_infra::emit::polylines(&[(ring, true)], layer, 1.0, None).remove(0), layer, data)
 }
 
+fn wound_the_other_way(mut ring: EntityType) -> EntityType {
+    let EntityType::LwPolyline(line) = &mut ring else { unreachable!() };
+    line.vertices.reverse();
+    ring
+}
+
 #[test]
 fn a_contour_within_a_contour_of_the_same_level_stays_its_own_line() {
     let contour = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-OG-HOOGTELIJN_MINOR-G", &[("bron", "TIN"), ("hoogte", "1.500"), ("interval", "0.5")]);
     let mut doc = CadDocument::new();
-    for e in [contour([-50.0, -50.0], 100.0), contour([-30.0, -30.0], 60.0), contour([-10.0, -10.0], 20.0)] {
+    for e in [contour([-50.0, -50.0], 100.0), wound_the_other_way(contour([-30.0, -30.0], 60.0)), contour([-10.0, -10.0], 20.0)] {
         doc.add_entity(e).unwrap();
     }
     assert_eq!(hoeveelheden::compute(&doc, 1.0, None).rows.iter().map(|r| r.count).sum::<usize>(), 3);
@@ -1308,4 +1314,12 @@ fn a_bgt_object_of_an_older_drawing_keeps_its_hole_and_a_later_copy_of_it_stays_
     let agree = |entities: &[EntityType], expected: f64| assert_eq!(listed_and_exported_area(entities), (expected, expected));
     agree(&as_drawn, 10000.0 - 400.0);
     agree(&[as_drawn, drawn_later].concat(), 10000.0 - 400.0 + 100.0 + 8100.0);
+}
+
+#[test]
+fn an_area_of_an_older_drawing_keeps_its_hole_whatever_its_source() {
+    let ring = |corner: [f64; 2], side: f64| closed_square(corner, side, "B-XX-OG-TERREIN-G", &[("name", "one hole")]);
+    let [outline, hole, island] = [ring([-50.0, -50.0], 100.0), wound_the_other_way(ring([-30.0, -30.0], 60.0)), ring([-10.0, -10.0], 20.0)];
+    let without_the_hole = 10000.0 - 3600.0 + 400.0;
+    assert_eq!(listed_and_exported_area(&[outline, hole, island]), (without_the_hole, without_the_hole));
 }

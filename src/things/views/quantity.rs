@@ -12,7 +12,7 @@ use crate::bridge;
 use crate::gis::crs::XY;
 use crate::sources::meaning::undotted;
 use crate::things::copies::FORM_PATH;
-use crate::things::kinds::{Count, Kind, Kinds, Plan, Quantity, Unit};
+use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
 use crate::things::place::status_of;
 use crate::things::record::{Layer, Value};
@@ -172,13 +172,13 @@ fn label(kind: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -
     } else {
         match shown.record.value(kind, property) {
             Value::Text(t) if !t.trim().is_empty() => kind.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
-            Value::Number(n) => {
-                let unit = label_unit(kind, property).filter(|_| kind.property(property).and_then(|p| p.quantity) != Some(Quantity::Number));
-                match unit {
-                    Some(u) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
-                    None => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            Value::Number(n) => match (label_unit(kind, property), kind.property(property)) {
+                (_, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) => {
+                    format!("{} {}", kind.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
                 }
-            }
+                (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
+                (None, _) => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            },
             Value::Elevation(e) => level(e.metres(), looks.language),
             _ => format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend", "unknown")),
         }

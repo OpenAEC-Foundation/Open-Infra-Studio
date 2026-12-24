@@ -38,10 +38,13 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         };
         let found = value(name);
         asked += 1;
-        known += usize::from(!matches!(found, Value::Table(_) | Value::Unknown(_)));
+        let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
+        let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
+        known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
         out.push_str(&match found {
-            Value::Number(n) => super::number(n / unit.map_or(1.0, Unit::to_si), language),
-            Value::Elevation(e) => super::number(e.metres() / unit.map_or(1.0, Unit::to_si), language),
+            _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
+            Value::Number(n) => across(n),
+            Value::Elevation(e) => across(e.metres()),
             Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });

@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWrit
 use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
+use open_infra::datum::Datum;
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
 use open_infra::things::kinds::{Kind, Kinds};
 use open_infra::things::originals;
@@ -120,6 +121,10 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     let mut pipe = plain("sewer_pipe@1", delivery, "P01011");
     pipe.set("diameter", Layer::Supplied, Value::Number(0.15));
     pipe.set("invert_start", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    let town = Datum::named("EPSG: none, town datum (Invented)");
+    pipe.set("invert_end", Layer::Supplied, Value::Elevation(Elevation::new(2.75, Datum::named("unknown"))));
+    pipe.set("invert_end", Layer::Corrected, Value::Elevation(Elevation::new(2.5, None)));
+    pipe.set("invert_end", Layer::Designed, Value::Elevation(Elevation::new(2.25, town)));
     things.push(put(doc, &Geometry::Lines(vec![vec![[391882.14, 6464250.41, 0.0], [391870.0, 6464252.0, 0.0]]]), pipe, None, None));
     let mut bent = plain("sewer_pipe@1", delivery, "P01012");
     bent.set("diameter", Layer::Supplied, Value::Number(0.15));
@@ -248,8 +253,8 @@ fn packed_things() -> Vec<(Uuid, Geometry, Record)> {
     pipe.rev = 3;
     pipe.set("diameter", Layer::Supplied, Value::Number(0.15));
     pipe.set("flow", Layer::Supplied, Value::Text("gravity".into()));
-    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.25, Some(5709))));
-    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(3.5, Some(7839))));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.25, Some(Datum::NAP))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))));
     pipe.set("invert_end", Layer::Supplied, Value::Elevation(Elevation::new(-1.5, None)));
     pipe.measured = BTreeMap::from([("diameter".to_string(), Some(0.01)), ("invert_start".to_string(), None)]);
     let mut building = plain("building@1", delivery, "700101");
@@ -268,7 +273,7 @@ fn packed_journal() -> Vec<Change> {
         Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
         Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), person: 1, cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
             patch("flow", Layer::Supplied, Some(Value::Text("pressure".into())), Some(Value::Text("gravity".into()))),
-            patch("invert_start", Layer::Corrected, None, Some(Value::Elevation(Elevation::new(3.5, Some(7839))))),
+            patch("invert_start", Layer::Corrected, None, Some(Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))))),
             patch("species", Layer::Supplied, Some(Value::Text("x".into())), Some(Value::Unknown(Reason::Absent))),
         ] }] },
     ]
@@ -309,8 +314,8 @@ fn things_leave_as_whole_objects_and_come_back_with_their_values() {
     let building = put(&mut doc, &Geometry::Areas(vec![courtyard, shed]), plain("building@1", delivery, "700101"), None, Some("B1"));
     let mut pipe = plain("sewer_pipe@2", delivery, "P7");
     pipe.set("diameter", Layer::Supplied, Value::Number(0.3));
-    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(5709))));
-    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(5709))));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(Datum::NAP))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(Datum::NAP))));
     pipe.set("invert_end", Layer::Supplied, Value::Unknown(Reason::Sentinel));
     let pipe = put(&mut doc, &Geometry::Lines(vec![vec![[60.0, 60.0, 0.0], [90.0, 60.0, 0.0]]]), pipe, None, Some("300"));
     let mut site = open_infra::gis::site::Site::default();
@@ -352,7 +357,7 @@ fn a_symbol_stands_at_its_level_in_ifc() {
     for (i, (kind, level, z)) in symbols.into_iter().enumerate() {
         let mut record = plain(kind, delivery, &format!("S{i}"));
         if !level.is_empty() {
-            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(5709))));
+            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(Datum::NAP))));
         }
         put(&mut doc, &Geometry::Point([10.0 * i as f64, 5.0, 0.0]), record, Some(0.5), None);
     }
