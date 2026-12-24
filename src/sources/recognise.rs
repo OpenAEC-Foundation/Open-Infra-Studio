@@ -97,7 +97,11 @@ fn addresses(text: &str) -> Vec<String> {
     let mut rest = text;
     while let Some(start) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
         let tail = &rest[start..];
-        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']')).unwrap_or(tail.len());
+        let mut open = 0;
+        let end = tail.find(|c: char| {
+            open += i32::from(c == '(') - i32::from(c == ')');
+            c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ']') || open < 0
+        }).unwrap_or(tail.len());
         let address = tail[..end].trim_end_matches(['.', ',', ';']).to_owned();
         if !found.contains(&address) {
             found.push(address);
@@ -119,6 +123,9 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
     for address in &mut found {
         if let Some(cut) = address.find('#') {
             address.truncate(cut);
+        }
+        if techniques::takes_the_whole_address(address) {
+            continue;
         }
         let (path, query) = address.split_once('?').unwrap_or((address.as_str(), ""));
         let kept: Vec<&str> = query.split('&').filter(|kv| !kv.is_empty() && !kv.to_ascii_lowercase().starts_with("f=")).collect();

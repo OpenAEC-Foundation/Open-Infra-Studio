@@ -1158,7 +1158,7 @@ impl Wkt<'_> {
     }
 }
 
-fn wkt(text: &str, f: &mut Feature) -> bool {
+pub(crate) fn wkt(text: &str, f: &mut Feature) -> bool {
     let text = text.trim();
     let text = text.split_once(';').filter(|(srid, _)| srid.to_ascii_uppercase().starts_with("SRID=")).map_or(text, |(_, rest)| rest);
     let mut reader = Wkt { text: text.as_bytes(), at: 0 };
