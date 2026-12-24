@@ -489,7 +489,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     let here = Here::read()?;
     let mut timings: BTreeMap<&str, u64> = BTreeMap::from([("read_ms", started.elapsed().as_millis() as u64)]);
     let wanted = a.str("FORM");
-    let also = a.str(TO_THE_SITE).map(|_| Area { crs: site.crs.clone(), bbox: site.bbox() });
+    let also = super::yes(a, TO_THE_SITE).then(|| Area { crs: site.crs.clone(), bbox: site.bbox() });
     let mut members: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     let mut gone_here: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, t) in here.things.iter().enumerate() {
