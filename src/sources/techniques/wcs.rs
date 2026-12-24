@@ -33,7 +33,7 @@ fn may_know_another_version(fault: &Fault) -> bool {
 
 fn may_be_about_the_question(fault: &Fault) -> bool {
     match fault {
-        Fault::Answered { status, .. } => (400..500).contains(status) && !matches!(status, 408 | 425 | 429),
+        Fault::Answered { status, .. } => matches!(status, 400..=501 | 505) && !matches!(status, 408 | 425 | 429),
         fault => matches!(fault, Fault::Failed(_) | Fault::Refused(_)),
     }
 }

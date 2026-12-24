@@ -442,6 +442,10 @@ impl Grid {
         Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h], beside: None }
     }
 
+    pub fn bbox(&self) -> [f64; 4] {
+        [self.x0, self.y1 - self.h as f64 * self.cell, self.x0 + self.w as f64 * self.cell, self.y1]
+    }
+
     pub fn beside_said(&self) -> String {
         self.beside.map(|metres| format!(" {}", Note::Beside { metres }.says())).unwrap_or_default()
     }

@@ -511,7 +511,7 @@ fn photo_ground(GroundToFetch { bron, foto, bbox, cell }: GroundToFetch, progres
     let mut grid = bron.src.fetch(bbox, cell, progress)?;
     let gaps = bron.src.gaps_said(&grid);
     fill_gaps(&mut grid.z, grid.w, grid.h);
-    let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
+    let gb = grid.bbox();
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
     Ok(PhotoGround { bron, foto, grid, gaps, photo, px })
 }
@@ -568,7 +568,14 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some(site.drawing_rect(f)), drawn_as_a_whole: true, ..Delivery::default() };
+    let [west, south, east, north] = site.drawing_rect(f);
+    let edge = grid.cell * f;
+    let [x0, y0, x1, y1] = grid.bbox();
+    let drawn = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].into_iter()
+        .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::default() };
     let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
     let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
