@@ -695,8 +695,10 @@ fn as_drawn(line: &EntityType) -> Option<(Alignment, Handle, String)> {
 }
 
 pub fn axis_among(selection: &[Handle]) -> Option<Result<(Alignment, Handle), String>> {
-    let doc = crate::bridge::partial_document(selection, 500).ok()?;
-    only_axis(&doc, selection).map(|found| found.map(|(al, h, _)| (al, h)))
+    match crate::bridge::partial_document(selection, 500) {
+        Ok(doc) => only_axis(&doc, selection).map(|found| found.map(|(al, h, _)| (al, h))),
+        Err(why) => Some(Err(why)),
+    }
 }
 
 pub(super) fn axes(doc: &CadDocument, handles: &[Handle]) -> Result<Vec<Handle>, String> {
