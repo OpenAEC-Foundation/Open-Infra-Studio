@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWrit
 use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
+use open_infra::datum::Datum;
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
@@ -60,7 +61,7 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.datum = Some(5709);
+    r.datum = Some(Datum::NAP);
     r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
     r.owner = Some((Uuid::new_v4(), 7));
     r.set("height", Layer::Supplied, Value::Number(6.0));
@@ -244,8 +245,8 @@ fn things_leave_as_whole_objects_and_come_back_with_their_values() {
     let building = put(&mut doc, &Geometry::Areas(vec![courtyard, shed]), plain("building@1", delivery, "700101"), None, Some("B1"));
     let mut pipe = plain("sewer_pipe@2", delivery, "P7");
     pipe.set("diameter", Layer::Supplied, Value::Number(0.3));
-    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(5709))));
-    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(5709))));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(Datum::NAP))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(Datum::NAP))));
     pipe.set("invert_end", Layer::Supplied, Value::Unknown(Reason::Sentinel));
     let pipe = put(&mut doc, &Geometry::Lines(vec![vec![[60.0, 60.0, 0.0], [90.0, 60.0, 0.0]]]), pipe, None, Some("300"));
     let mut site = open_infra::gis::site::Site::default();
@@ -287,7 +288,7 @@ fn a_symbol_stands_at_its_level_in_ifc() {
     for (i, (kind, level, z)) in symbols.into_iter().enumerate() {
         let mut record = plain(kind, delivery, &format!("S{i}"));
         if !level.is_empty() {
-            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(5709))));
+            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(Datum::NAP))));
         }
         put(&mut doc, &Geometry::Point([10.0 * i as f64, 5.0, 0.0]), record, Some(0.5), None);
     }

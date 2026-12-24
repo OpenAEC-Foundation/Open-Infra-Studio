@@ -1,0 +1,612 @@
+D	3855	EGM2008		EGM2008 Geoid|WGS 84 EGM2008 - OHt
+D	3886	Fao 1979		
+D	3900	N2000		
+D	4440	NZVD2009		New Zealand Vertical Datum 2009|NZVD2009 - NOHt
+D	4458	Dunedin-Bluff 1960		Dunedin-Bluff
+D	5193	KVD1964		Incheon|Incheon Height|Korean Vertical Datum 1964|KVD1964 Height|KVD1964 - NOHt
+D	5195	Trieste		
+D	5214	Genoa 1942		Genoa
+D	5237	SLVD		Sri Lanka Vertical Datum
+D	5317	FVR09		Faroe Islands Vertical Reference 2009
+D	5597	FCSVR10		FCSVR10 Height|Fehmarnbelt Vertical Reference 2010
+D	5600	NGPF		Nivellement General de Polynesie Francaise
+D	5601	IGN 1966		
+D	5602	Moorea SAU 1981		
+D	5603	Raiatea SAU 2001		
+D	5604	Maupiti SAU 2001		
+D	5605	Huahine SAU 2001		
+D	5606	Tahaa SAU 2001		
+D	5607	Bora Bora SAU 2001		Bora Bora 2001
+D	5608	IGLD 1955		IGLD (1955) - DHt|International Great Lakes Datum 1955
+D	5609	IGLD 1985		IGLD (1985) - DHt|International Great Lakes Datum 1985
+D	5610	HVRS71		Croatian Vertical Reference Datum 1971|Croatian Vertical Reference System 1971|HVRD71|HVRS 1971
+D	5611	Caspian		Caspian Sea
+D	5613	RH2000		Rikets Hojdsystem 2000
+D	5615	RH00		RH1900|Rikets Hojdsystem 1900
+D	5616	IGN 1988 LS		
+D	5617	IGN 1988 MG		
+D	5618	IGN 1992 LD		
+D	5619	IGN 1988 SB		
+D	5620	IGN 1988 SM		
+D	5621	EVRF2007		European Vertical Reference Frame 2007|EVRF2007 - NHt
+D	5701	ODN		Newlyn|Ordnance Datum Newlyn
+D	5703	NAVD88	6360 8228	NAVD 1988|NAVD88 height (ftIntl)|NAVD88 - OHt|North American Vertical Datum 1988|North American Vertical Datum of 1988
+D	5705	Baltic 1977		BHS77|Kronstadt 1977|QazVRF
+D	5709	NAP		Hoogte boven Normaal Amsterdams Peil|Normaal Amsterdams Peil
+D	5710	TAW		Oostende|Ostend
+D	5711	AHD		AHD71|AHD - NOHt|AHD-TAS83|Australian Height Datum
+D	5712	AHD (Tasmania)		Australian Height Datum Tasmania
+D	5713	CGVD28		Canadian Geodetic Vertical Datum of 1928|Canadian Vertical Datum of 1928|CGVD 1928|CGVD28 - NOHt|CVD28
+D	5714	MSL	8050 8052	
+D	5716	Piraeus		Piraeus86|Piraeus Harbour 1986
+D	5717	N60		Helsinki 1960
+D	5718	RH70		Rikets Hojdsystem 1970
+D	5719	NGF Lallemand		Nivellement General de la France Lallemand
+D	5720	NGF-IGN69		Nivellement General de la France IGN69
+D	5721	NGF-IGN78		IGN78|IGN78C|Nivellement General de la France IGN78
+D	5722	Maputo		
+D	5723	JSLD69		Japanese Standard Levelling Datum 1949|Japanese Standard Levelling Datum 1969
+D	5724	PHD93		PDO Height Datum 1993
+D	5725	Fahud HD		Fahud Height Datum|Fahud Height Datum 1993
+D	5726	Ha Tien 1960		
+D	5727	Hon Dau 1992		
+D	5728	LN02		Landesnivellement 1902|LN 1902
+D	5729	LHN95		Landeshohennetz 1995
+D	5730	EVRF2000		European Vertical Reference Frame 2000|EVRF2000 - NHt|EVRS 2000
+D	5731	Malin Head		
+D	5732	Belfast		Belfast Lough
+D	5733	DNN		Dansk Normal Nul
+D	5735	Black Sea		
+D	5736	Yellow Sea 1956		Huang Hai 1956|YS56
+D	5737	Yellow Sea 1985		Huang Hai 1985|National Height Datum 1985 - NHt|YS85
+D	5738	HKPD		Hong Kong Principal Datum
+D	5740	ODN Orkney		Newlyn Orkney Isles|Ordnance Datum Newlyn Orkney Isles
+D	5741	Fair Isle		
+D	5742	Lerwick		
+D	5743	Foula		
+D	5744	Sule Skerry		
+D	5745	North Rona		
+D	5746	Stornoway		
+D	5747	St. Kilda		
+D	5748	Flannan Isles		
+D	5749	St. Marys		
+D	5750	Douglas		
+D	5751	Fao		
+D	5752	Bandar Abbas		
+D	5753	NGNC69		Nivellement General de Nouvelle Caledonie
+D	5755	NGG1977		Nivellement General Guyanais 1977
+D	5756	Martinique 1987		IGN 1987|IGN87
+D	5757	Guadeloupe 1988		
+D	5758	Reunion 1989		IGN 1989
+D	5759	Auckland 1946		Auckland
+D	5760	Bluff 1955		Bluff
+D	5761	Dunedin 1958		Dunedin
+D	5762	Gisborne 1926		Gisborne
+D	5763	Lyttelton 1937		Lyttelton|Lyttleton
+D	5764	Moturiki 1953		Moturiki
+D	5765	Napier 1962		Napier
+D	5766	Nelson 1955		Nelson
+D	5767	One Tree Point 1964		One Tree Point
+D	5768	Tararu 1952		Tararu
+D	5769	Taranaki 1970		Taranaki
+D	5770	Wellington 1953		Wellington
+D	5771	Chatham Island 1959		Chatham Island|Waitangi (Chatham Island) 1959
+D	5772	Stewart Island 1977		Stewart Island
+D	5773	EGM96		EGM96 Geoid|WGS 84 EGM96 - OHt
+D	5774	NG95		NG L|Nivellement General du Luxembourg|Nivellement General du Luxembourg 1995
+D	5775	Antalya		TNVCN99
+D	5776	NN54		NN1954|Norway Normal Null 1954
+D	5777	Durres		
+D	5778	GHA		Gebrauchshohen Adria
+D	5779	SVS2000		National Vertical Network 1999|NVN99|Slovenian Vertical System 2000
+D	5780	Cascais		RNGAP
+D	5781	Constanta		
+D	5782	Alicante		
+D	5783	DHHN92		Deutches Haupthoehennetz 1992|Deutsches Haupthoehennetz 1992|Deutsches Haupthöhennetz 1992
+D	5784	DHHN85		Deutches Haupthoehennetz 1985|Deutsches Haupthoehennetz 1985|Deutsches Haupthöhennetz 1985
+D	5785	SNN76		Staatlichen Nivellementnetzes 1976
+D	5786	Baltic 1982		
+D	5787	EOMA 1980		Baltic 1980
+D	5788	Kuwait PWD		
+D	5790	KOC CD		KOC Construction Datum
+D	5791	NGC 1948		NGC|Nivellement General de la Corse 1948
+D	5792	Danger 1950		
+D	5793	Mayotte 1950		IGN 1950|SHOM 1953
+D	5794	Martinique 1955		IGN 1955
+D	5795	Guadeloupe 1951		IGN 1951
+D	5796	Lagos 1955		
+D	5797	AIOC95		AIOC 1995|AIOC95 Height
+D	5798	EGM84		EGM84 Geoid|WGS 84 EGM84 - OHt
+D	5799	DVR90		Dansk Vertikal Reference 1990 ensemble|DVR90 ensemble
+D	5829	Instantaneous Water Level		
+D	5843	Ras Ghumays		Abu Dhabi|Abu Dhabi Vertical Datum
+D	5868	MHW		
+D	5869	MHHW		
+D	5870	MHWS		
+D	5871	HHWLT		
+D	5872	HAT		
+D	5874	High Water		
+D	5941	NN2000		Norway Normal Null 2000
+D	6130	GCVD54		Grand Cayman Vertical Datum 1954
+D	6131	LCVD61		Little Cayman Vertical Datum 1961
+D	6132	CBVD61		Cayman Brac Vertical Datum 1961
+D	6178	Cais da Pontinha		Cais da Pontinha-Funchal
+D	6179	Cais da Vila		Cais da Vila-Porto Santo
+D	6180	Cais das Velas		
+D	6181	Horta		
+D	6182	Cais da Madalena		
+D	6183	Santa Cruz da Graciosa		
+D	6184	Cais da Figueirinha		Cais da Figueirinha-Angra do Heroismo|Cais da Figueirinha - Angra do Heroísmo
+D	6185	Santa Cruz das Flores		
+D	6186	Cais da Vila do Porto		
+D	6187	Ponta Delgada		
+D	6638	Tutuila 1962		Tutuila62|Tutuila Vertical Datum of 1962
+D	6639	Guam 1963		Guam Vertical Datum of 1963|GUVD63
+D	6640	NMVD03		NMVD03 - NOHt|Northern Marianas Vertical Datum of 2003
+D	6641	PRVD02		PRVD02 - NOHt|Puerto Rico Vertical Datum of 2002
+D	6642	VIVD09		Virgin Islands Vertical Datum of 2009|Virgin Island Vertical Datum of 2009|VIVD09 - NOHt
+D	6643	ASVD02		American Samoa Vertical Datum of 2002|ASVD02 - NOHt
+D	6644	GUVD04		Guam Vertical Datum of 2004|GUVD04 - NOHt
+D	6647	CGVD2013		Canadian Geodetic Vertical Datum of 2013 (CGG2013)|CGVD2013(CGG2013)|CGVD2013(CGG2013a) - OHt|CGVD2013(CGG2013) - OHt
+D	6693	JSLD72		Japanese Standard Levelling Datum 1972
+D	6694	JGD2000 (vertical)		Japanese Geodetic Datum 2000 vertical|JGD2000 (vertical) - OHt
+D	6695	JGD2011		Japanese Geodetic Datum 2011 vertical|JGD2011 vertical|JGD2011 (vertical) - OHt
+D	6916	SHD		Singapore Height Datum
+D	7446	Famagusta 1960		Cyprus vertical system|Famagusta 1960 (height)
+D	7447	PNG08		Papua New Guinea 2008|PNG08 (height)
+D	7651	Kumul 34		Kumul 34 (height)
+D	7652	Kiunga		Kiunga (height)
+D	7699	DHHN12		Deutsches Haupthoehennetz 1912|Deutsches Haupthöhennetz 1912|DHHN12 (height)
+D	7700	Latvia 2000		LAS-2000|Latvia 2000 (height)|Latvian Height System 2000
+D	7707	ODN (Offshore)		Newlyn (Offshore)|ODN (Offshore) (height)|Ordnance Datum Newlyn (Offshore)
+D	7832	POM96		Port Moresby 1996
+D	7837	DHHN2016		Deutsches Haupthoehennetz 2016|Deutsches Haupthöhennetz 2016|DHHN2016 (height)
+D	7839	NZVD2016		New Zealand Vertical Datum 2016|NZVD2016 - NOHt
+D	7841	POM08		Port Moresby 2008
+D	7888	Jamestown 1971		MSL 1971
+D	7889	St. Helena Tritan 2011		MSL Tritan|St Helena Tritan Vertical Datum 2011
+D	7890	SHVD2015		St Helena Vertical Datum 2015
+D	7962	Poolbeg	5754	Poolbeg height (ft(Br36))
+D	7968	NGVD29	5702	National Geodetic Vertical Datum 1929|National Geodetic Vertical Datum of 1929|NGVD 1929|NGVD29 - NOHt
+D	7979	KOC WD		KOC Well Datum
+D	8089	ISH2004		Landshaedarkerfi Islands 2004|Landshæðarkerfi Islands 2004
+D	8266	GVR2000		Greenland Vertical Reference 2000
+D	8267	GVR2016		Greenland Vertical Reference 2016
+D	8357	Baltic 1957		Bpv
+D	8434	Macao		Macao Height Datum
+D	8675	N43		Helsinki 1943
+D	8690	SVS2010		Slovenian Vertical System 2010
+D	8691	SRB_VRS12		Serbian Vertical Reference System 2012
+D	8841	MVGC		MOMRA Vertical Geodetic Control
+D	8881	Vienna		Wiener Null
+D	8904	TWVD 2001		Taiwan Vertical Datum 2001
+D	8911	DACR52		Datum Altimetrico de Costa Rica 1952
+D	9130	IGN 2008 LD		
+D	9245	CGVD2013a(2010)		Canadian Geodetic Vertical Datum of 2013 CGG2013a|Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 2010|CGVD2013a|CGVD2013 CGG2013a|CGVD2013(CGG2013a) epoch 2010|CGVD2013(CGG2013a) Epoch 2010 - OHt
+D	9255	SRVN16		Sistema de Referencia Vertical Nacional 2016
+D	9274	EVRF2000 Austria		European Vertical Reference Frame 2000 Austria
+D	9279	SA LLD		South Africa Land Levelling Datum
+D	9303	HS2-VRF		HS2 Vertical Reference Frame
+D	9335	KSA-VRF14		Kingdom of Saudi Arabia Vertical Reference Frame Jeddah 2014|KSA-VRF14 - OHt
+D	9351	NGNC08		Nivellement General de Nouvelle Caledonie 2008
+D	9389	EVRF2019		European Vertical Reference Frame 2019|EVRF2019-NHt
+D	9390	EVRF2019 mean-tide		European Vertical Reference Frame 2019 mean tide|EVRF2019mean|EVRF2019mean-NHt
+D	9392	Mallorca		
+D	9393	Menorca		
+D	9394	Ibiza		
+D	9395	Lanzarote		
+D	9396	Fuerteventura		
+D	9397	Gran Canaria		
+D	9398	Tenerife		
+D	9399	La Gomera		
+D	9400	La Palma		
+D	9401	El Hierro		
+D	9402	Ceuta 2		
+D	9451	BI		British Isles height ensemble
+D	9458	AVWS		Australian Vertical Working Surface|AVWS - NHt
+D	9471	INAGeoid2020 v1		INAGeoid2020|Indonesian Geoid 2020|Indonesian Geoid 2020 version 1
+D	9650	Baltic 1986		Kronstadt 1986|Kronzstad 86
+D	9651	EVRF2007-PL		European Vertical Reference Frame 2007 Poland|PL-EVRF2007-NH
+D	9663	EH2000		Estonian Height System 2000
+D	9666	LAS07		Lithuanian Height System 2007
+D	9669	BGS2005		Bulgarian Height System 2005
+D	9675	Pago Pago 2020		Local Tidal Datum at Pago Pago 2020|LT at Pago Pago - NOHt
+D	9681	NVD 1992		National Vertical Datum 1992
+D	9721	Catania 1965		
+D	9722	Cagliari 1956		
+D	9923	GNTRANS		GNTRANS2003
+D	9927	GNTRANS2016		
+D	10190	NGA 2022		Nivellement General de l Algerie 2022
+D	10352	Formentera		
+D	10353	Alboran		
+D	10354	Melilla		
+D	10482	DVR90(2000)		Dansk Vertikal Reference 1990|Dansk Vertikal Reference 1990 (2000)
+D	10483	DVR90(2002)		Dansk Vertikal Reference 1990 (2002)
+D	10484	DVR90(2013)		Dansk Vertikal Reference 1990 (2013)
+D	10485	DVR90(2023)		Dansk Vertikal Reference 1990 (2023)
+D	10565	GLLMSL(2022)		Greenland Local Mean Sea Level (2022)
+D	10588	CGVD28(HTv2.0)		Canadian Geodetic Vertical Datum of 1928 (Height Transformation version 2 0)|CGVD28(HT2)|CGVD28(HTv2.0) - OHt
+D	10642	Saba		Saba Vertical Datum
+D	10740	Sint Eustatius		Sint Eustatius Vertical Datum
+D	10763	Bonaire		Bonaire KADpeil|Bonaire Vertical Datum
+D	10900	Asse 2025		Asse vertical datum 2025
+D	10918	COH88 2025 (NAVD88)	10919	Derived California Orthometric Heights of 1988 epoch 2025
+D	10999	SVD2024		Svalbard vertical datum 2024
+D	11157	IGN 2023 Mayotte		
+D	20000	SVD2006		Svalbard vertical datum 2006|SVD2006Height
+D	20034	CGVD2013a(2002)		Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 2002|CGVD2013(CGG2013a) epoch 2002|CGVD2013(CGG2013a) epoch 2002 - OHt
+D	20035	CGVD2013a(1997)		Canadian Geodetic Vertical Datum of 2013 (CGG2013a) epoch 1997|CGVD2013(CGG2013a) epoch 1997|CGVD2013(CGG2013a) epoch 1997 - OHt
+D	20036	INAGeoid2020 v2		Indonesian Geoid 2020 version 2
+V	3855	5773	1.113	-180 -90 180 90	+grid us_nga_egm08_25.tif;-grid us_nga_egm96_15.tif
+V	3855	7652	0	140.85 -9.35 144.01 -5	+offset -3
+V	3855	7841	0	144.4 -10.42 149.67 -6.67	+offset -0.93
+V	4440	4458	0.04	166.37 -46.73 169.95 -44.52	+offset 0.38
+V	4440	5759	0.05	174 -37.67 176.17 -36.12	+offset 0.34
+V	4440	5760	0.05	168.01 -46.71 168.86 -46.26	+offset 0.36
+V	4440	5761	0.07	167.73 -46.4 171.28 -43.82	+offset 0.49
+V	4440	5762	0.02	176.41 -39.04 178.63 -37.49	+offset 0.34
+V	4440	5763	0.09	168.95 -44.92 173.77 -41.6	+offset 0.47
+V	4440	5764	0.06	174.57 -40.59 177.26 -37.52	+offset 0.24
+V	4440	5765	0.05	175.8 -40.57 178.07 -38.87	+offset 0.2
+V	4440	5766	0.07	171.82 -42.44 174.46 -40.44	+offset 0.29
+V	4440	5767	0.03	172.61 -36.41 174.83 -34.36	+offset 0.06
+V	4440	5769	0.05	173.68 -39.92 174.95 -38.41	+offset 0.32
+V	4440	5770	0.04	174.52 -41.67 176.55 -40.12	+offset 0.44
+V	4440	5772	0.15	167.29 -47.33 168.34 -46.63	+offset 0.39
+V	4440	7839	0.04	172.61 -36.41 174.83 -34.36	+offset 0.06;-grid nz_linz_ontpht1964-nzvd2016.tif
+V	4440	7839	0.04	176.41 -39.04 178.63 -37.49	+offset 0.34;-grid nz_linz_gisbht1926-nzvd2016.tif
+V	4440	7839	0.06	166.37 -46.73 169.95 -44.52	+offset 0.38;-grid nz_linz_dublht1960-nzvd2016.tif
+V	4440	7839	0.06	174.52 -41.67 176.55 -40.12	+offset 0.44;-grid nz_linz_wellht1953-nzvd2016.tif
+V	4440	7839	0.07	168.01 -46.71 168.86 -46.26	+offset 0.36;-grid nz_linz_blufht1955-nzvd2016.tif
+V	4440	7839	0.07	173.68 -39.92 174.95 -38.41	+offset 0.32;-grid nz_linz_taraht1970-nzvd2016.tif
+V	4440	7839	0.07	174 -37.67 176.17 -36.12	+offset 0.34;-grid nz_linz_auckht1946-nzvd2016.tif
+V	4440	7839	0.07	175.8 -40.57 178.07 -38.87	+offset 0.2;-grid nz_linz_napiht1962-nzvd2016.tif
+V	4440	7839	0.08	174.57 -40.59 177.26 -37.52	+offset 0.24;-grid nz_linz_motuht1953-nzvd2016.tif
+V	4440	7839	0.09	167.73 -46.4 171.28 -43.82	+offset 0.49;-grid nz_linz_duneht1958-nzvd2016.tif
+V	4440	7839	0.09	171.82 -42.44 174.46 -40.44	+offset 0.29;-grid nz_linz_nelsht1955-nzvd2016.tif
+V	4440	7839	0.1	168.95 -44.92 173.77 -41.6	+offset 0.47;-grid nz_linz_lyttht1937-nzvd2016.tif
+V	4440	7839	0.2	160.6 -55.95 -171.2 -25.88	+grid nz_linz_nzgeoid2009.tif;-grid nz_linz_nzgeoid2016.tif
+V	4440	7839	0.33	167.29 -47.33 168.34 -46.63	+offset 0.39;-grid nz_linz_stisht1977-nzvd2016.tif
+V	4458	5760	0.04	168.01 -46.71 168.86 -46.26	-grid nz_linz_dublht1960-nzvd2016.tif;+grid nz_linz_blufht1955-nzvd2016.tif
+V	4458	5760	0.09	168.01 -46.71 168.86 -46.26	+offset -0.38;+offset 0.36
+V	4458	5761	0.04	167.73 -46.4 169.95 -44.52	-grid nz_linz_dublht1960-nzvd2016.tif;+grid nz_linz_duneht1958-nzvd2016.tif
+V	4458	5761	0.11	167.73 -46.4 169.95 -44.52	+offset -0.38;+offset 0.49
+V	4458	5763	0.03	168.95 -44.92 169.95 -44.52	-grid nz_linz_dublht1960-nzvd2016.tif;+grid nz_linz_lyttht1937-nzvd2016.tif
+V	4458	5763	0.13	168.95 -44.92 169.95 -44.52	+offset -0.38;+offset 0.47
+V	4458	5772	0.19	167.29 -46.73 168.34 -46.63	+offset -0.38;+offset 0.39
+V	4458	5772	0.2	167.29 -46.73 168.34 -46.63	-grid nz_linz_dublht1960-nzvd2016.tif;+grid nz_linz_stisht1977-nzvd2016.tif
+V	4458	7839	0.02	166.37 -46.73 169.95 -44.52	-grid nz_linz_dublht1960-nzvd2016.tif
+V	5214	5610	0.2	13.43 42.34 18.58 46.54	+slope 42.58333333 12.96666667 -0.259 -0.036 0;-slope 45.35 16.36666667 -0.313 -0.016 -0.018
+V	5214	5610	0.2	13.43 42.34 18.58 46.54	+slope 42.58333333 12.96666667 -0.309 -0.03 0;-slope 45.35 16.36666667 -0.343 -0.007 -0.016
+V	5214	5621	0.1	12.36 36.59 15.71 38.35	+slope 37.5 14.3 -0.333 -0.051 0
+V	5214	5621	0.1	6.62 37.86 18.58 47.1	+slope 42.58333333 12.96666667 -0.259 -0.036 0
+V	5214	5720	0.2	6.62 42.33 8.23 47.1	+slope 42.58333333 12.96666667 -0.309 -0.03 0;+offset 0.486
+V	5214	5728	0.2	6.62 45.81 10.5 47.1	+slope 42.58333333 12.96666667 -0.259 -0.036 0;-slope 46.91666667 8.183333333 -0.225 -0.221 -0.033
+V	5214	5728	0.2	6.62 45.81 10.5 47.1	+slope 42.58333333 12.96666667 -0.309 -0.03 0;-slope 46.91666667 8.183333333 -0.245 -0.21 -0.032
+V	5214	5730	0.1	12.36 36.59 15.71 38.35	+slope 37.5 14.3 -0.402 -0.079 0
+V	5214	5730	0.1	6.62 37.86 18.58 47.1	+slope 42.58333333 12.96666667 -0.309 -0.03 0
+V	5214	5778	0.2	9.53 46.4 17.17 47.1	+slope 42.58333333 12.96666667 -0.259 -0.036 0;-slope 47.53333333 14.45 -0.335 -0.065 -0.06
+V	5214	5778	0.2	9.53 46.4 17.17 47.1	+slope 42.58333333 12.96666667 -0.309 -0.03 0;-slope 47.53333333 14.45 -0.356 -0.057 -0.058
+V	5214	5779	0.2	13.38 45.42 16.61 46.88	+slope 42.58333333 12.96666667 -0.309 -0.03 0;-slope 46 15 -0.411 -0.033 0.008
+V	5214	5787	0.2	16.11 45.74 18.58 47.1	+slope 42.58333333 12.96666667 -0.309 -0.03 0;-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5214	9721	0.01	12.36 36.59 15.71 38.35	+offset 0.141
+V	5610	5621	0.1	13.43 42.34 19.43 46.54	+slope 45.35 16.36666667 -0.313 -0.016 -0.018
+V	5610	5730	0.1	13.43 42.34 19.43 46.54	+slope 45.35 16.36666667 -0.343 -0.007 -0.016
+V	5610	5778	0.2	13.43 46.4 17.17 46.54	+slope 45.35 16.36666667 -0.313 -0.016 -0.018;-slope 47.53333333 14.45 -0.335 -0.065 -0.06
+V	5610	5778	0.2	13.43 46.4 17.17 46.54	+slope 45.35 16.36666667 -0.343 -0.007 -0.016;-slope 47.53333333 14.45 -0.356 -0.057 -0.058
+V	5610	5779	0.2	13.43 45.42 16.61 46.54	+slope 45.35 16.36666667 -0.343 -0.007 -0.016;-slope 46 15 -0.411 -0.033 0.008
+V	5610	5787	0.2	16.11 45.74 19.43 46.54	+slope 45.35 16.36666667 -0.343 -0.007 -0.016;-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5611	5705	0	46.95 37.35 53.93 46.97	+offset -28
+V	5611	5797	0	48.66 37.89 51.73 42.59	+offset -28;+offset 26.3
+V	5613	5621	0.1	10.93 55.28 24.17 69.07	+slope 61.9 15.8 -0.008 -0.0006 -0.0003
+V	5613	5705	0.2	20.86 55.28 24.17 56.45	+slope 61.9 15.8 -0.008 -0.0006 -0.0003;-slope 55.3 24.01666667 0.121 0.053 0
+V	5613	5705	0.2	20.87 55.67 24.17 58.09	+slope 61.9 15.8 -0.008 -0.0006 -0.0003;-slope 56.96666667 24.88333333 0.154 0.016 -0.012
+V	5613	5705	0.2	21.74 57.52 24.17 59.75	+slope 61.9 15.8 -0.008 -0.0006 -0.0003;-slope 58.7 25.86666667 0.195 0.009 -0.013
+V	5613	7700	0.2	20.87 55.67 24.17 58.09	+slope 61.9 15.8 -0.008 -0.0006 -0.0003;-slope 56.96666667 24.88333333 0.003 0 0.0074
+V	5616	5757	0.15	-61.68 15.88 -61.52 15.94	+grid fr_ign_RALS2016.tif;-grid fr_ign_RAGTBT2016.tif
+V	5616	5757	0.4	-61.68 15.88 -61.52 15.94	+grid fr_ign_ggg00_lsv2.tif;-grid fr_ign_ggg00v2.tif
+V	5617	5757	0.15	-61.39 15.88 -61.15 16.05	+grid fr_ign_RAMG2016.tif;-grid fr_ign_RAGTBT2016.tif
+V	5617	5757	0.4	-61.39 15.88 -61.15 16.05	+grid fr_ign_ggg00_mgv2.tif;-grid fr_ign_ggg00v2.tif
+V	5618	9130	0.7	-61.13 16.26 -60.97 16.38	
+V	5621	5705	0.1	20.86 53.89 26.82 56.45	-slope 55.3 24.01666667 0.121 0.053 0
+V	5621	5705	0.1	20.87 55.67 28.24 58.09	-slope 56.96666667 24.88333333 0.154 0.016 -0.012
+V	5621	5705	0.1	21.74 57.52 28.2 59.75	-slope 58.7 25.86666667 0.195 0.009 -0.013
+V	5621	5710	0.1	2.5 49.5 6.4 51.51	-slope 50.71666667 4.766666667 -2.317 -0.031 0
+V	5621	5728	0.1	5.95 45.81 10.5 47.81	-slope 46.91666667 8.183333333 -0.225 -0.221 -0.033
+V	5621	5730	0.2	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.13 0.026 0;+slope 49.91666667 15.25 0.116 0.036 0
+V	5621	5730	0.2	12.36 36.59 15.71 38.35	-slope 37.5 14.3 -0.333 -0.051 0;+slope 37.5 14.3 -0.402 -0.079 0
+V	5621	5730	0.2	12.36 37.86 15.71 38.35	-slope 37.5 14.3 -0.333 -0.051 0;+slope 42.58333333 12.96666667 -0.309 -0.03 0
+V	5621	5730	0.2	12.36 37.86 15.71 38.35	-slope 42.58333333 12.96666667 -0.259 -0.036 0;+slope 37.5 14.3 -0.402 -0.079 0
+V	5621	5730	0.2	13.43 42.34 19.43 46.54	-slope 45.35 16.36666667 -0.313 -0.016 -0.018;+slope 45.35 16.36666667 -0.343 -0.007 -0.016
+V	5621	5730	0.2	16.84 48.58 18.86 49.61	-slope 49.91666667 15.25 0.13 0.026 0;+slope 48.63333333 19.25 0.122 0.02 0
+V	5621	5730	0.2	2.5 49.5 6.4 51.51	-slope 50.71666667 4.766666667 -2.317 -0.031 0;+slope 50.71666667 4.766666667 -2.311 -0.016 0
+V	5621	5730	0.2	20.26 43.62 29.74 48.27	-slope 46.01666667 24.81666667 0.062 -0.005 0.008;+slope 46.01666667 24.81666667 0.028 0.002 0.002
+V	5621	5730	0.2	20.86 53.89 26.82 56.45	-slope 55.3 24.01666667 0.121 0.053 0;+slope 55.3 24.01666667 0.102 0 0.002
+V	5621	5730	0.2	20.87 55.67 26.82 56.45	-slope 55.3 24.01666667 0.121 0.053 0;+slope 56.96666667 24.88333333 0.105 0 0.004
+V	5621	5730	0.2	20.87 55.67 26.82 56.45	-slope 56.96666667 24.88333333 0.154 0.016 -0.012;+slope 55.3 24.01666667 0.102 0 0.002
+V	5621	5730	0.2	20.87 55.67 28.24 58.09	-slope 56.96666667 24.88333333 0.154 0.016 -0.012;+slope 56.96666667 24.88333333 0.105 0 0.004
+V	5621	5730	0.2	21.74 57.52 28.2 58.09	-slope 56.96666667 24.88333333 0.154 0.016 -0.012;+slope 58.7 25.86666667 0.133 -0.014 0.005
+V	5621	5730	0.2	21.74 57.52 28.2 58.09	-slope 58.7 25.86666667 0.195 0.009 -0.013;+slope 56.96666667 24.88333333 0.105 0 0.004
+V	5621	5730	0.2	21.74 57.52 28.2 59.75	-slope 58.7 25.86666667 0.195 0.009 -0.013;+slope 58.7 25.86666667 0.133 -0.014 0.005
+V	5621	5730	0.2	22.36 41.24 28.68 44.23	-slope 42.625 25.37666667 0.228 -0.009 -0.003;+slope 42.625 25.37666667 0.182 0.001 -0.004
+V	5621	5730	0.2	5.86 47.27 13.84 55.09	-slope 51.05 8.666666667 0.017 -0.011 0.005;+slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5621	5730	0.2	5.86 47.27 15.04 55.09	-slope 51.05 10.21666667 0.015 -0.01 0.002;+slope 51.05 10.21666667 0.014 -0.001 0
+V	5621	5730	0.2	5.95 45.81 10.5 47.81	-slope 46.91666667 8.183333333 -0.225 -0.221 -0.033;+slope 46.91666667 8.183333333 -0.245 -0.21 -0.032
+V	5621	5730	0.2	6.62 37.86 18.58 47.1	-slope 42.58333333 12.96666667 -0.259 -0.036 0;+slope 42.58333333 12.96666667 -0.309 -0.03 0
+V	5621	5730	0.2	9.53 46.4 17.17 49.02	-slope 47.53333333 14.45 -0.335 -0.065 -0.06;+slope 47.53333333 14.45 -0.356 -0.057 -0.058
+V	5621	5778	0.1	9.53 46.4 17.17 49.02	-slope 47.53333333 14.45 -0.335 -0.065 -0.06
+V	5621	5781	0.1	20.26 43.62 29.74 48.27	-slope 46.01666667 24.81666667 0.062 -0.005 0.008
+V	5621	5783	0.1	5.86 47.27 15.04 55.09	-slope 51.05 10.21666667 0.015 -0.01 0.002
+V	5621	5784	0.1	5.86 47.27 13.84 55.09	-slope 51.05 8.666666667 0.017 -0.011 0.005
+V	5621	5786	0.1	22.36 41.24 28.68 44.23	-slope 42.625 25.37666667 0.228 -0.009 -0.003
+V	5621	7700	0.1	20.87 55.67 28.24 58.09	-slope 56.96666667 24.88333333 0.003 0 0.0074
+V	5621	7837	0.1	5.86 47.27 15.04 55.09	-slope 51.05 10.21666667 0.014 -0.01 0
+V	5621	8357	0.1	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.13 0.026 0
+V	5621	8881	0.1	16.18 48.12 16.59 48.34	-slope 47.53333333 14.45 -0.335 -0.065 -0.06;+offset -156.68
+V	5621	9274	0.08	16.84 47.73 17.17 49.02	+grid sk_gku_Slovakia_ETRS89h_to_EVRF2007.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	5621	9274	0.15	9.53 46.4 17.17 49.02	-slope 47.53333333 14.45 -0.335 -0.065 -0.06;+grid at_bev_GV_Hoehengrid_V1.tif
+V	5621	9389	0.11	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.13 0.026 0;+slope 49.91666667 15.25 0.142 0.026 0.006
+V	5621	9390	0.11	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.13 0.026 0;+slope 49.91666667 15.25 0.13 0.036 0.006
+V	5621	9721	0.11	12.36 36.59 15.71 38.35	-slope 37.5 14.3 -0.333 -0.051 0;+offset 0.141
+V	5621	9721	0.11	12.36 37.86 15.71 38.35	-slope 42.58333333 12.96666667 -0.259 -0.036 0;+offset 0.141
+V	5701	5720	0.2	-4.87 49.93 1.8 51.14	+slope 54.58333333 -2.25 0.07 0.044 0;+offset 0.486
+V	5701	5720	0.508	-4.87 49.93 1.8 51.14	+grid uk_os_OSGM15_GB.tif;-grid fr_ign_RAF18.tif
+V	5701	5730	0.1	-7.06 49.93 1.8 58.71	+slope 54.58333333 -2.25 0.07 0.044 0
+V	5701	5731	0.031	-7.06 51.39 -5.34 55.43	+grid uk_os_OSGM15_GB.tif;-grid uk_os_OSGM15_Malin.tif
+V	5701	5731	0.8	-7.06 51.39 -5.34 55.43	
+V	5701	5732	0.022	-7.06 53.96 -5.34 55.36	+grid uk_os_OSGM15_GB.tif;-grid uk_os_OSGM15_Belfast.tif
+V	5701	5732	0.8	-7.06 53.96 -5.34 55.36	
+V	5701	5746	0.019	-7.06 56.76 -6.1 58.54	
+V	5701	5749	0.018	-6.41 49.93 -6.23 49.99	
+V	5701	5750	0.038	-4.87 54.02 -4.27 54.44	
+V	5701	7707	0.028	-7.06 49.93 1.8 58.71	
+V	5701	9390	0.02	-7.06 49.93 1.8 58.71	+offset -0.17
+V	5701	9451	0.4	-7.06 49.93 1.8 58.71	
+V	5703	7968	0.02	-107 25.83 -89 49.38	-grid us_noaa_vertconc.tif
+V	5703	7968	0.02	-124.79 31.33 -107 49.05	-grid us_noaa_vertconw.tif
+V	5703	7968	0.02	-89 24.41 -66.91 48.32	-grid us_noaa_vertcone.tif
+V	5705	5717	0.2	21.74 59.75 28.2 59.75	+slope 58.7 25.86666667 0.133 -0.014 0.005;+offset -0.213
+V	5705	5718	0.2	20.86 55.28 24.17 56.45	+slope 55.3 24.01666667 0.102 0 0.002;-slope 64 16.23333333 0.005 -0.012 0
+V	5705	5718	0.2	20.87 55.67 24.17 58.09	+slope 56.96666667 24.88333333 0.105 0 0.004;-slope 64 16.23333333 0.005 -0.012 0
+V	5705	5718	0.2	21.74 57.52 24.17 59.75	+slope 58.7 25.86666667 0.133 -0.014 0.005;-slope 64 16.23333333 0.005 -0.012 0
+V	5705	5730	0.1	20.86 53.89 26.82 56.45	+slope 55.3 24.01666667 0.102 0 0.002
+V	5705	5730	0.1	20.87 55.67 28.24 58.09	+slope 56.96666667 24.88333333 0.105 0 0.004
+V	5705	5730	0.1	21.74 57.52 28.2 59.75	+slope 58.7 25.86666667 0.133 -0.014 0.005
+V	5705	5735	0	39.99 41.04 46.72 43.59	+offset 0.4
+V	5705	5776	0.2	20.87 57.9 28.24 58.09	+slope 56.96666667 24.88333333 0.105 0 0.004;-slope 62.93333333 11.16666667 -0.001 -0.01 0.034
+V	5705	5776	0.2	21.74 57.9 28.2 59.75	+slope 58.7 25.86666667 0.133 -0.014 0.005;-slope 62.93333333 11.16666667 -0.001 -0.01 0.034
+V	5705	5797	0	48.66 37.89 51.73 42.59	+offset 26.3
+V	5705	7700	0.2	20.87 55.67 26.82 56.45	+slope 55.3 24.01666667 0.121 0.053 0;-slope 56.96666667 24.88333333 0.003 0 0.0074
+V	5705	7700	0.2	20.87 55.67 28.24 58.09	+slope 56.96666667 24.88333333 0.154 0.016 -0.012;-slope 56.96666667 24.88333333 0.003 0 0.0074
+V	5705	7700	0.2	21.74 57.52 28.2 58.09	+slope 58.7 25.86666667 0.195 0.009 -0.013;-slope 56.96666667 24.88333333 0.003 0 0.0074
+V	5709	5710	0.021	3.2 50.75 6.4 51.51	+grid nl_nsgi_nlgeo2018.tif;-grid be_ign_hBG18.tif
+V	5709	5710	0.2	3.2 50.75 6.4 51.51	+offset -0.005;-slope 50.71666667 4.766666667 -2.311 -0.016 0
+V	5709	5720	0.2	3.2 50.75 7.22 51.14	+offset -0.005;+offset 0.486
+V	5709	5720	0.501	3.2 50.75 7.22 51.14	+grid nl_nsgi_nlgeo2018.tif;-grid fr_ign_RAF18.tif
+V	5709	5730	0.1	3.2 50.75 7.22 53.7	+offset -0.005
+V	5709	5783	0.2	5.86 50.75 7.22 53.7	+offset -0.005;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5709	5784	0.2	5.86 50.75 7.22 53.7	+offset -0.005;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5709	7837	0.101	5.86 50.75 7.22 53.7	+grid nl_nsgi_nlgeo2018.tif;-grid de_bkg_gcg2016.tif
+V	5710	5720	0.2	2.5 49.5 6.4 51.14	+slope 50.71666667 4.766666667 -2.311 -0.016 0;+offset 0.486
+V	5710	5720	0.52	2.5 49.5 6.4 51.14	+grid be_ign_hBG18.tif;-grid fr_ign_RAF18.tif
+V	5710	5730	0.1	2.5 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.311 -0.016 0
+V	5710	5783	0.2	5.86 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.311 -0.016 0;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5710	5783	0.2	5.86 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.317 -0.031 0;-slope 51.05 10.21666667 0.015 -0.01 0.002
+V	5710	5784	0.2	5.86 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.311 -0.016 0;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5710	5784	0.2	5.86 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.317 -0.031 0;-slope 51.05 8.666666667 0.017 -0.011 0.005
+V	5710	7837	0.12	5.86 49.5 6.4 51.51	+grid be_ign_hBG18.tif;-grid de_bkg_gcg2016.tif
+V	5710	7837	0.2	5.86 49.5 6.4 51.51	+slope 50.71666667 4.766666667 -2.317 -0.031 0;-slope 51.05 10.21666667 0.014 -0.01 0
+V	5711	9458	0.25	96.76 -43.7 153.69 -9.86	+grid au_ga_AUSGeoid2020_20180201.tif;-grid au_ga_AGQG_20201120.tif
+V	5713	6647	0.08	-141.01 41.67 -52.54 69.81	+grid ca_nrc_HT2_2010v70.tif;-grid ca_nrc_CGG2013n83.tif
+V	5713	10588	0.05	-141.01 41.67 -52.54 69.81	
+V	5717	5718	0.2	19.24 59.75 24.17 69.07	+offset 0.213;-slope 64 16.23333333 0.005 -0.012 0
+V	5717	5730	0.1	19.24 59.75 31.59 70.09	+offset 0.213
+V	5717	5776	0.2	19.24 59.75 31.32 70.09	+offset 0.213;-slope 62.93333333 11.16666667 -0.001 -0.01 0.034
+V	5718	5730	0.1	10.93 55.28 24.17 69.07	+slope 64 16.23333333 0.005 -0.012 0
+V	5718	5733	0.2	10.93 55.28 15.28 57.81	+slope 64 16.23333333 0.005 -0.012 0;-slope 56.03333333 9.233333333 0.011 0.003 0.011
+V	5718	5776	0.2	10.93 57.9 24.17 69.07	+slope 64 16.23333333 0.005 -0.012 0;-slope 62.93333333 11.16666667 -0.001 -0.01 0.034
+V	5720	5728	0.2	5.95 45.81 8.23 47.81	+offset -0.486;-slope 46.91666667 8.183333333 -0.245 -0.21 -0.032
+V	5720	5728		5.95 45.81 8.23 47.81	+grid fr_ign_RAF18.tif;-grid ch_swisstopo_chgeo2004_ETRS89_LN02.tif
+V	5720	5729		5.95 45.81 8.23 47.81	+grid fr_ign_RAF18.tif;-grid ch_swisstopo_chgeo2004_ETRS89_LHN95.tif
+V	5720	5730	0.1	-4.87 42.33 8.23 51.14	+offset -0.486
+V	5720	5782	0.2	-4.87 42.33 3.39 43.82	+offset -0.486;-slope 40.77222222 -3.659722222 -0.486 -0.003 0.006
+V	5720	5782	0.55	-4.87 42.33 3.39 43.82	+grid fr_ign_RAF18.tif;-grid es_ign_egm08-rednap.tif
+V	5720	5783	0.2	5.86 47.27 8.23 51.14	+offset -0.486;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5720	5784	0.2	5.86 47.27 8.23 51.14	+offset -0.486;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5720	7707	0.52	-4.87 49.75 2.01 51.14	+grid fr_ign_RAF18.tif;-grid uk_os_OSGM15_GB.tif
+V	5720	7837	0.6	5.86 47.27 8.23 51.14	+grid fr_ign_RAF18.tif;-grid de_bkg_gcg2016.tif
+V	5720	9451	0.52	-4.87 49.75 2.01 51.14	+grid fr_ign_RAF18.tif;-grid uk_os_OSGM15_GB.tif
+V	5728	5729		5.95 45.81 10.5 47.81	+grid ch_swisstopo_chgeo2004_ETRS89_LN02.tif;-grid ch_swisstopo_chgeo2004_ETRS89_LHN95.tif
+V	5728	5730	0.1	5.95 45.81 10.5 47.81	+slope 46.91666667 8.183333333 -0.245 -0.21 -0.032
+V	5728	5778	0.2	9.53 46.4 10.5 47.81	+slope 46.91666667 8.183333333 -0.225 -0.221 -0.033;-slope 47.53333333 14.45 -0.335 -0.065 -0.06
+V	5728	5778	0.2	9.53 46.4 10.5 47.81	+slope 46.91666667 8.183333333 -0.245 -0.21 -0.032;-slope 47.53333333 14.45 -0.356 -0.057 -0.058
+V	5728	5783	0.2	5.95 47.27 10.5 47.81	+slope 46.91666667 8.183333333 -0.225 -0.221 -0.033;-slope 51.05 10.21666667 0.015 -0.01 0.002
+V	5728	5783	0.2	5.95 47.27 10.5 47.81	+slope 46.91666667 8.183333333 -0.245 -0.21 -0.032;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5728	5784	0.2	5.95 47.27 10.5 47.81	+slope 46.91666667 8.183333333 -0.225 -0.221 -0.033;-slope 51.05 8.666666667 0.017 -0.011 0.005
+V	5728	5784	0.2	5.95 47.27 10.5 47.81	+slope 46.91666667 8.183333333 -0.245 -0.21 -0.032;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5728	7837	0.2	5.95 47.27 10.5 47.81	+slope 46.91666667 8.183333333 -0.225 -0.221 -0.033;-slope 51.05 10.21666667 0.014 -0.01 0
+V	5728	7837		5.95 47.27 10.5 47.81	+grid ch_swisstopo_chgeo2004_ETRS89_LN02.tif;-grid de_bkg_gcg2016.tif
+V	5728	9274		9.53 46.4 10.5 47.81	+grid ch_swisstopo_chgeo2004_ETRS89_LN02.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	5729	7837		5.95 47.27 10.5 47.81	+grid ch_swisstopo_chgeo2004_ETRS89_LHN95.tif;-grid de_bkg_gcg2016.tif
+V	5729	9274		9.53 46.4 10.5 47.81	+grid ch_swisstopo_chgeo2004_ETRS89_LHN95.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	5730	5733	0.1	7.98 54.5 15.28 57.81	-slope 56.03333333 9.233333333 0.011 0.003 0.011
+V	5730	5776	0.1	4.39 57.9 31.32 71.24	-slope 62.93333333 11.16666667 -0.001 -0.01 0.034
+V	5730	5778	0.1	9.53 46.4 17.17 49.02	-slope 47.53333333 14.45 -0.356 -0.057 -0.058
+V	5730	5779	0.1	13.38 45.42 16.61 46.88	-slope 46 15 -0.411 -0.033 0.008
+V	5730	5780	0.1	-9.56 36.95 -6.19 42.16	+offset 0.315
+V	5730	5781	0.1	20.26 43.62 29.74 48.27	-slope 46.01666667 24.81666667 0.028 0.002 0.002
+V	5730	5782	0.1	-9.37 35.95 3.39 43.82	-slope 40.77222222 -3.659722222 -0.486 -0.003 0.006
+V	5730	5783	0.1	5.86 47.27 15.04 55.09	-slope 51.05 10.21666667 0.014 -0.001 0
+V	5730	5784	0.1	5.86 47.27 13.84 55.09	-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5730	5785	0.1	9.92 50.2 15.04 54.74	-slope 52.53333333 13.16666667 0.157 0.007 0.005
+V	5730	5786	0.1	22.36 41.24 28.68 44.23	-slope 42.625 25.37666667 0.182 0.001 -0.004
+V	5730	5787	0.1	16.11 45.74 22.9 48.58	-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5730	8357	0.1	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.116 0.036 0
+V	5730	8357	0.1	16.84 47.73 22.56 49.61	-slope 48.63333333 19.25 0.122 0.02 0
+V	5730	8690	0.12	13.38 45.42 16.61 46.88	-slope 46 15 -0.411 -0.033 0.008;+grid si_gurs_SLO-VTP2024.tif
+V	5730	8881	0.1	16.18 48.12 16.59 48.34	-slope 47.53333333 14.45 -0.356 -0.057 -0.058;+offset -156.68
+V	5730	9274	0.15	9.53 46.4 17.17 49.02	-slope 47.53333333 14.45 -0.356 -0.057 -0.058;+grid at_bev_GV_Hoehengrid_V1.tif
+V	5730	9389	0.11	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.116 0.036 0;+slope 49.91666667 15.25 0.142 0.026 0.006
+V	5730	9389	0.11	16.84 48.58 18.86 49.61	-slope 48.63333333 19.25 0.122 0.02 0;+slope 49.91666667 15.25 0.142 0.026 0.006
+V	5730	9390	0.11	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.116 0.036 0;+slope 49.91666667 15.25 0.13 0.036 0.006
+V	5730	9390	0.11	16.84 48.58 18.86 49.61	-slope 48.63333333 19.25 0.122 0.02 0;+slope 49.91666667 15.25 0.13 0.036 0.006
+V	5730	9390	0.12	-7.06 49.93 1.8 58.71	-slope 54.58333333 -2.25 0.07 0.044 0;+offset -0.17
+V	5730	9451	0.5	-7.06 49.93 1.8 58.71	-slope 54.58333333 -2.25 0.07 0.044 0
+V	5730	9721	0.11	12.36 36.59 15.71 38.35	-slope 37.5 14.3 -0.402 -0.079 0;+offset 0.141
+V	5730	9721	0.11	12.36 37.86 15.71 38.35	-slope 42.58333333 12.96666667 -0.309 -0.03 0;+offset 0.141
+V	5731	5732	0.01	-8.18 53.96 -5.34 55.36	+offset 0.037
+V	5731	7707	0.043	-9.01 51.39 -5.34 55.43	+grid uk_os_OSGM15_Malin.tif;-grid uk_os_OSGM15_GB.tif
+V	5731	7707	0.8	-9.01 51.39 -5.34 55.43	
+V	5731	7962	0.1	-10.56 51.39 -5.34 55.43	+offset 2.7
+V	5731	9451	0.4	-10.56 51.39 -5.34 55.43	
+V	5732	7707	0.034	-8.18 53.96 -5.34 55.36	+grid uk_os_OSGM15_Belfast.tif;-grid uk_os_OSGM15_GB.tif
+V	5732	7707	0.8	-8.18 53.96 -5.34 55.36	
+V	5732	7962	0.1	-8.18 53.96 -5.34 55.36	+offset 2.7
+V	5732	9451	0.4	-8.18 53.96 -5.34 55.36	
+V	5733	5783	0.2	7.98 54.5 15.04 55.09	+slope 56.03333333 9.233333333 0.011 0.003 0.011;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5733	5784	0.2	7.98 54.5 13.84 55.09	+slope 56.03333333 9.233333333 0.011 0.003 0.011;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5733	5785	0.2	9.92 54.5 15.04 54.74	+slope 56.03333333 9.233333333 0.011 0.003 0.011;-slope 52.53333333 13.16666667 0.157 0.007 0.005
+V	5733	7837		7.98 54.5 15.04 55.09	+grid dk_sdfe_dnn.tif;-grid de_bkg_gcg2016.tif
+V	5733	10483		7.98 54.5 15.28 57.81	+grid dk_sdfe_dnn.tif;-grid dk_sdfi_dvr90_2002.tif
+V	5733	10484		7.98 54.5 15.28 57.81	+grid dk_sdfe_dnn.tif;-grid dk_sdfi_dvr90_2013.tif
+V	5733	10485		7.98 54.5 15.28 57.81	+grid dk_sdfe_dnn.tif;-grid dk_sdfi_dvr90_2023.tif
+V	5740	7707	0.037	-3.48 58.72 -2.34 59.41	
+V	5740	9451	0.4	-3.48 58.72 -2.34 59.41	
+V	5742	7707	0.038	-1.78 59.83 -0.67 60.87	
+V	5742	9451	0.4	-1.78 59.83 -0.67 60.87	
+V	5746	7707	0.031	-7.72 56.76 -6.1 58.54	
+V	5746	9451	0.4	-7.72 56.76 -6.1 58.54	
+V	5749	7707	0.03	-6.41 49.86 -6.23 49.99	
+V	5749	9451	0.4	-6.41 49.86 -6.23 49.99	
+V	5750	7707	0.05	-4.87 54.02 -4.27 54.44	
+V	5750	9451	0.4	-4.87 54.02 -4.27 54.44	
+V	5759	5764	0.04	174.57 -37.67 176.17 -37.52	-grid nz_linz_auckht1946-nzvd2016.tif;+grid nz_linz_motuht1953-nzvd2016.tif
+V	5759	5764	0.11	174.57 -37.67 176.17 -37.52	+offset -0.34;+offset 0.24
+V	5759	5767	0.03	174 -36.41 174.83 -36.12	-grid nz_linz_auckht1946-nzvd2016.tif;+grid nz_linz_ontpht1964-nzvd2016.tif
+V	5759	5767	0.08	174 -36.41 174.83 -36.12	+offset -0.34;+offset 0.06
+V	5759	7839	0.02	174 -37.67 176.17 -36.12	-grid nz_linz_auckht1946-nzvd2016.tif
+V	5760	5761	0.04	168.01 -46.4 168.86 -46.26	-grid nz_linz_blufht1955-nzvd2016.tif;+grid nz_linz_duneht1958-nzvd2016.tif
+V	5760	5761	0.12	168.01 -46.4 168.86 -46.26	+offset -0.36;+offset 0.49
+V	5760	5772	0.2	168.01 -46.71 168.34 -46.63	+offset -0.36;+offset 0.39
+V	5760	5772	0.2	168.01 -46.71 168.34 -46.63	-grid nz_linz_blufht1955-nzvd2016.tif;+grid nz_linz_stisht1977-nzvd2016.tif
+V	5760	7839	0.02	168.01 -46.71 168.86 -46.26	-grid nz_linz_blufht1955-nzvd2016.tif
+V	5761	5763	0.03	168.95 -44.92 171.28 -43.82	-grid nz_linz_duneht1958-nzvd2016.tif;+grid nz_linz_lyttht1937-nzvd2016.tif
+V	5761	5763	0.16	168.95 -44.92 171.28 -43.82	+offset -0.49;+offset 0.47
+V	5761	7839	0.02	167.73 -46.4 171.28 -43.82	-grid nz_linz_duneht1958-nzvd2016.tif
+V	5762	5764	0.04	176.41 -39.04 177.26 -37.52	-grid nz_linz_gisbht1926-nzvd2016.tif;+grid nz_linz_motuht1953-nzvd2016.tif
+V	5762	5764	0.08	176.41 -39.04 177.26 -37.52	+offset -0.34;+offset 0.24
+V	5762	5765	0.04	176.41 -39.04 178.07 -38.87	-grid nz_linz_gisbht1926-nzvd2016.tif;+grid nz_linz_napiht1962-nzvd2016.tif
+V	5762	5765	0.07	176.41 -39.04 178.07 -38.87	+offset -0.34;+offset 0.2
+V	5762	7839	0.02	176.41 -39.04 178.63 -37.49	-grid nz_linz_gisbht1926-nzvd2016.tif
+V	5763	5766	0.03	171.82 -42.44 173.77 -41.6	-grid nz_linz_lyttht1937-nzvd2016.tif;+grid nz_linz_nelsht1955-nzvd2016.tif
+V	5763	5766	0.16	171.82 -42.44 173.77 -41.6	+offset -0.47;+offset 0.29
+V	5763	7839	0.01	168.95 -44.92 173.77 -41.6	-grid nz_linz_lyttht1937-nzvd2016.tif
+V	5764	5765	0.04	175.8 -40.57 177.26 -38.87	-grid nz_linz_motuht1953-nzvd2016.tif;+grid nz_linz_napiht1962-nzvd2016.tif
+V	5764	5765	0.11	175.8 -40.57 177.26 -38.87	+offset -0.24;+offset 0.2
+V	5764	5769	0.04	174.57 -39.92 174.95 -38.41	-grid nz_linz_motuht1953-nzvd2016.tif;+grid nz_linz_taraht1970-nzvd2016.tif
+V	5764	5769	0.11	174.57 -39.92 174.95 -38.41	+offset -0.24;+offset 0.32
+V	5764	5770	0.04	174.57 -40.59 176.55 -40.12	-grid nz_linz_motuht1953-nzvd2016.tif;+grid nz_linz_wellht1953-nzvd2016.tif
+V	5764	5770	0.1	174.57 -40.59 176.55 -40.12	+offset -0.24;+offset 0.44
+V	5764	7839	0.02	174.57 -40.59 177.26 -37.52	-grid nz_linz_motuht1953-nzvd2016.tif
+V	5765	5770	0.04	175.8 -40.57 176.55 -40.12	-grid nz_linz_napiht1962-nzvd2016.tif;+grid nz_linz_wellht1953-nzvd2016.tif
+V	5765	5770	0.09	175.8 -40.57 176.55 -40.12	+offset -0.2;+offset 0.44
+V	5765	7839	0.02	175.8 -40.57 178.07 -38.87	-grid nz_linz_napiht1962-nzvd2016.tif
+V	5766	7839	0.02	171.82 -42.44 174.46 -40.44	-grid nz_linz_nelsht1955-nzvd2016.tif
+V	5767	7839	0.01	172.61 -36.41 174.83 -34.36	-grid nz_linz_ontpht1964-nzvd2016.tif
+V	5769	7839	0.02	173.68 -39.92 174.95 -38.41	-grid nz_linz_taraht1970-nzvd2016.tif
+V	5770	7839	0.02	174.52 -41.67 176.55 -40.12	-grid nz_linz_wellht1953-nzvd2016.tif
+V	5772	7839	0.18	167.29 -47.33 168.34 -46.63	-grid nz_linz_stisht1977-nzvd2016.tif
+V	5773	7651	0	142.24 -8.28 144.75 -5.59	+offset -0.87
+V	5773	7832	0	144.4 -10.42 149.67 -6.67	+offset -1.58
+V	5775	9389	0.02	25.62 35.81 44.83 42.15	+offset -0.394
+V	5775	9390	0.02	25.62 35.81 44.83 42.15	+offset -0.448
+V	5778	5779	0.2	13.38 46.4 16.61 46.88	+slope 47.53333333 14.45 -0.356 -0.057 -0.058;-slope 46 15 -0.411 -0.033 0.008
+V	5778	5783	0.2	9.53 47.27 15.04 49.02	+slope 47.53333333 14.45 -0.335 -0.065 -0.06;-slope 51.05 10.21666667 0.015 -0.01 0.002
+V	5778	5783	0.2	9.53 47.27 15.04 49.02	+slope 47.53333333 14.45 -0.356 -0.057 -0.058;-slope 51.05 10.21666667 0.014 -0.001 0
+V	5778	5784	0.2	9.53 47.27 13.84 49.02	+slope 47.53333333 14.45 -0.335 -0.065 -0.06;-slope 51.05 8.666666667 0.017 -0.011 0.005
+V	5778	5784	0.2	9.53 47.27 13.84 49.02	+slope 47.53333333 14.45 -0.356 -0.057 -0.058;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5778	5787	0.2	16.11 46.4 17.17 48.58	+slope 47.53333333 14.45 -0.356 -0.057 -0.058;-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5778	7837	0.2	9.53 47.27 15.04 49.02	+slope 47.53333333 14.45 -0.335 -0.065 -0.06;-slope 51.05 10.21666667 0.014 -0.01 0
+V	5778	8881	0	16.18 48.12 16.59 48.34	+offset -156.68
+V	5778	9274	0.05	9.53 46.4 17.17 49.02	+grid at_bev_GV_Hoehengrid_V1.tif
+V	5779	5787	0.2	16.11 45.74 16.61 46.88	+slope 46 15 -0.411 -0.033 0.008;-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5779	8690	0.02	13.38 45.42 16.61 46.88	+grid si_gurs_SLO-VTP2024.tif
+V	5780	5782	0.09	-9.37 36.95 -6.19 42.16	+grid pt_dgt_GeodPT08.tif;-grid es_ign_egm08-rednap.tif
+V	5780	5782	0.2	-9.37 36.95 -6.19 42.16	+offset -0.315;-slope 40.77222222 -3.659722222 -0.486 -0.003 0.006
+V	5781	5786	0.2	22.36 43.62 28.68 44.23	+slope 46.01666667 24.81666667 0.028 0.002 0.002;-slope 42.625 25.37666667 0.182 0.001 -0.004
+V	5781	5786	0.2	22.36 43.62 28.68 44.23	+slope 46.01666667 24.81666667 0.062 -0.005 0.008;-slope 42.625 25.37666667 0.228 -0.009 -0.003
+V	5781	5787	0.2	20.26 45.74 22.9 48.27	+slope 46.01666667 24.81666667 0.028 0.002 0.002;-slope 46.98333333 19.58333333 0.14 0.008 -0.002
+V	5781	8357	0.2	20.26 47.73 22.56 48.27	+slope 46.01666667 24.81666667 0.028 0.002 0.002;-slope 48.63333333 19.25 0.122 0.02 0
+V	5782	9392	0.1	2.23 39.07 3.39 40.02	
+V	5782	9394	0.1	1.12 38.77 1.68 39.17	
+V	5782	9402	0.1	-5.4 35.95 -5.24 35.97	
+V	5782	10352	0.1	1.31 38.59 1.65 38.86	
+V	5782	10353	0.1	-3.1 35.95 -2.96 36	
+V	5783	5784	0.2	5.86 47.27 13.84 55.09	+slope 51.05 10.21666667 0.014 -0.001 0;-slope 51.05 8.666666667 0.017 -0.002 0.003
+V	5783	5784	0.2	5.86 47.27 13.84 55.09	+slope 51.05 10.21666667 0.015 -0.01 0.002;-slope 51.05 8.666666667 0.017 -0.011 0.005
+V	5783	5785	0.2	9.92 50.2 15.04 54.74	+slope 51.05 10.21666667 0.014 -0.001 0;-slope 52.53333333 13.16666667 0.157 0.007 0.005
+V	5783	7837	0.2	5.86 47.27 15.04 55.09	+slope 51.05 10.21666667 0.015 -0.01 0.002;-slope 51.05 10.21666667 0.014 -0.01 0
+V	5783	8357	0.2	12.09 48.58 15.04 51.06	+slope 51.05 10.21666667 0.014 -0.001 0;-slope 49.91666667 15.25 0.116 0.036 0
+V	5783	8357	0.2	12.09 48.58 15.04 51.06	+slope 51.05 10.21666667 0.015 -0.01 0.002;-slope 49.91666667 15.25 0.13 0.026 0
+V	5784	5785	0.2	9.92 50.2 13.84 54.74	+slope 51.05 8.666666667 0.017 -0.002 0.003;-slope 52.53333333 13.16666667 0.157 0.007 0.005
+V	5784	7837	0.2	5.86 47.27 13.84 55.09	+slope 51.05 8.666666667 0.017 -0.011 0.005;-slope 51.05 10.21666667 0.014 -0.01 0
+V	5784	8357	0.2	12.09 48.58 13.84 51.06	+slope 51.05 8.666666667 0.017 -0.002 0.003;-slope 49.91666667 15.25 0.116 0.036 0
+V	5784	8357	0.2	12.09 48.58 13.84 51.06	+slope 51.05 8.666666667 0.017 -0.011 0.005;-slope 49.91666667 15.25 0.13 0.026 0
+V	5785	8357	0.2	12.09 50.2 15.04 51.06	+slope 52.53333333 13.16666667 0.157 0.007 0.005;-slope 49.91666667 15.25 0.116 0.036 0
+V	5787	8357	0.2	16.11 48.58 18.86 48.58	+slope 46.98333333 19.58333333 0.14 0.008 -0.002;-slope 49.91666667 15.25 0.116 0.036 0
+V	5787	8357	0.2	16.84 47.73 22.56 48.58	+slope 46.98333333 19.58333333 0.14 0.008 -0.002;-slope 48.63333333 19.25 0.122 0.02 0
+V	5788	5790	0.1	46.54 28.53 48.48 30.09	+offset 0.49
+V	5788	7979	0.1	46.54 28.53 48.48 30.09	+offset -4.25
+V	5790	7979	0.1	46.54 28.53 48.48 30.09	+offset -4.74
+V	5799	9389	0.012	8 54.51 12.87 57.8	+grid dk_kds_dvr90_evrf2019.tif
+V	5799	9390	0.018	8 54.51 12.87 57.8	+grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	5799	10482	0.05	7.98 54.5 15.28 57.81	
+V	5799	10483	0.05	7.98 54.5 15.28 57.81	
+V	5799	10484	0.05	7.98 54.5 15.28 57.81	
+V	5799	10485	0.05	7.98 54.5 15.28 57.81	
+V	6180	6182	0	-28.39 38.48 -27.96 38.62	+offset -1;+offset 1
+V	6181	6182	0	-28.61 38.46 -28.53 38.62	+offset -1;+offset 1
+V	6647	9245	0.06	-141.01 38.21 -40.73 86.46	+grid ca_nrc_CGG2013i08.tif;-grid ca_nrc_CGG2013ai08.tif
+V	6647	9245	0.06	-141.01 38.21 -40.73 86.46	+grid ca_nrc_CGG2013n83.tif;-grid ca_nrc_CGG2013an83.tif
+V	6647	10588	0.06	-141.01 41 -48 84	+grid ca_nrc_CGG2013n83.tif;-grid ca_nrc_HT2_2010v70.tif
+V	6694	6695	0.01	129.3 30.94 145.87 45.54	
+V	7651	7832	0	144.4 -8.28 144.75 -6.67	+offset 0.87;+offset -1.58
+V	7707	9451	0.4	-9.01 49.75 2.01 61.01	
+V	7837	8357	0.13	12.09 48.58 15.04 51.06	+grid de_bkg_gcg2016.tif;-grid cz_cuzk_CR-2005.tif
+V	7837	8357	0.2	12.09 48.58 15.04 51.06	+slope 51.05 10.21666667 0.014 -0.01 0;-slope 49.91666667 15.25 0.13 0.026 0
+V	7837	9274	0.15	9.53 47.27 15.04 49.02	+grid de_bkg_gcg2016.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	7837	9927	0.04	5.86 47.27 15.04 55.09	
+V	7837	10483	0.16	7.98 54.5 15.04 55.09	+grid de_bkg_gcg2016.tif;-grid dk_sdfi_dvr90_2002.tif
+V	7837	10484	0.13	7.98 54.5 15.04 55.09	+grid de_bkg_gcg2016.tif;-grid dk_sdfi_dvr90_2013.tif
+V	7837	10485	0.11	7.98 54.5 15.04 55.09	+grid de_bkg_gcg2016.tif;-grid dk_sdfi_dvr90_2023.tif
+V	8266	8267	0.2	-75 59 -10 84.01	+grid dk_sdfe_gvr2000.tif;-grid dk_sdfe_gvr2016.tif
+V	8267	10565	0.02	-73.29 59.74 -11.81 83.67	-grid dk_sdfi_gllmsl_2022.tif
+V	8357	9274	0.08	12.09 48.58 17.17 49.02	+grid cz_cuzk_CR-2005.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	8357	9274	0.08	16.84 47.73 17.17 49.02	+grid sk_gku_Slovakia_ETRS89h_to_Baltic1957.tif;-grid at_bev_GEOID_GRS80_Oesterreich.tif
+V	8357	9389	0.01	12.09 48.58 18.86 51.06	+slope 49.91666667 15.25 0.142 0.026 0.006
+V	8357	9390	0.01	12.09 48.58 18.86 51.06	+slope 49.91666667 15.25 0.13 0.036 0.006
+V	8881	9274	0.05	16.18 48.12 16.59 48.34	+offset 156.68;+grid at_bev_GV_Hoehengrid_V1.tif
+V	9389	9390	0.02	12.09 48.58 18.86 51.06	-slope 49.91666667 15.25 0.142 0.026 0.006;+slope 49.91666667 15.25 0.13 0.036 0.006
+V	9389	9390	0.03	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019.tif;+grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	9389	9390	0.04	25.62 35.81 44.83 42.15	+offset 0.394;+offset -0.448
+V	9389	10482	0.062	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019.tif
+V	9389	10483	0.062	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019.tif
+V	9389	10484	0.062	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019.tif
+V	9389	10485	0.062	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019.tif
+V	9390	9451	0.42	-7.06 49.93 1.8 58.71	+offset 0.17
+V	9390	10482	0.068	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	9390	10483	0.068	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	9390	10484	0.068	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	9390	10485	0.068	8 54.51 12.87 57.8	-grid dk_kds_dvr90_evrf2019_mean_tide.tif
+V	9394	10352	0.1	1.31 38.77 1.65 38.86	
+V	9395	9396	0.1	-13.95 28.78 -13.75 28.81	
+V	10482	10483	0.1	7.98 54.5 15.28 57.81	
+V	10482	10484	0.1	7.98 54.5 15.28 57.81	
+V	10482	10485	0.1	7.98 54.5 15.28 57.81	
+V	10483	10484	0.09	7.98 54.5 15.28 57.81	+grid dk_sdfi_dvr90_2002.tif;-grid dk_sdfi_dvr90_2013.tif
+V	10483	10484	0.1	7.98 54.5 15.28 57.81	
+V	10483	10485	0.07	7.98 54.5 15.28 57.81	+grid dk_sdfi_dvr90_2002.tif;-grid dk_sdfi_dvr90_2023.tif
+V	10483	10485	0.1	7.98 54.5 15.28 57.81	
+V	10484	10485	0.04	7.98 54.5 15.28 57.81	+grid dk_sdfi_dvr90_2013.tif;-grid dk_sdfi_dvr90_2023.tif
+V	10484	10485	0.1	7.98 54.5 15.28 57.81	
+V	10999	20000	1.4	6.49005 74.3208 33.50985 81.8504	+grid no_kv_Svalbard_EUREF89_SVD2024.tif;-grid no_kv_arcgp-2006-sk.tif

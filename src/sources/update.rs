@@ -262,7 +262,7 @@ fn content_key(s: &Supplied) -> String {
         }
         let said = match v {
             Value::Number(n) => format!("{n:.9e}"),
-            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum()),
+            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum().map(|d| d.to_string())),
             Value::Text(t) | Value::Term(t) => undotted(t).to_string(),
             other => format!("{other:?}"),
         };
