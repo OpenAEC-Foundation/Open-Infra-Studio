@@ -379,11 +379,8 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     for &i in &order {
         let (p, opt) = (&products[i], &options[i]);
         progress(format!("{} {} {}…", tr("Bijwerken:", "Updating:"), p.soort, p.as_handle));
-        if state[i].as_deref() == Some("") {
-            continue;
-        }
-        let axis = handle(&p.as_handle);
-        if let Some(why) = axis.and_then(|h| fingerprints(doc, h, &p.soort, opt, &mut ground)).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
+        let Some(line) = handle(&p.as_handle).and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::as_drawn) else { continue };
+        if let Some(why) = fingerprints(doc, line.1, &p.soort, opt, &mut ground).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
             return Err(format!(
                 "{} {} {}: {why}. {}",
                 tr("Niet bijgewerkt:", "Not updated:"),
@@ -393,8 +390,8 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             ));
         }
         let prepared = match p.soort.as_str() {
-            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, drawing.clone(), axis, p.plaats, progress),
-            _ => super::as_profiel::prepare_cross_sections(opt, drawing.clone(), axis, p.plaats, progress),
+            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, drawing.clone(), line, p.plaats, progress),
+            _ => super::as_profiel::prepare_cross_sections(opt, drawing.clone(), line, p.plaats, progress),
         }?;
         replacements.push((i, prepared));
     }

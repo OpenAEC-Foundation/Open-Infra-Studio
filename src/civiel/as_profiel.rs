@@ -698,7 +698,9 @@ pub fn axis_or_section_line(doc: &CadDocument, handle: Option<Handle>) -> Result
     section_line.map_or_else(|| axis(doc, handle), Ok)
 }
 
-fn as_drawn(line: &EntityType) -> Option<(Alignment, Handle, String)> {
+type Line = (Alignment, Handle, String);
+
+pub(super) fn as_drawn(line: &EntityType) -> Option<Line> {
     Alignment::from_entity(line).map(|al| (al, line.common().handle, line.common().layer.clone()))
 }
 
@@ -740,9 +742,8 @@ pub(super) fn axis_meant(doc: &CadDocument, line: &EntityType) -> Result<Option<
         return axis_behind(doc, line).as_ref().and_then(as_drawn).map(Some).ok_or_else(|| {
             let what = ["corridor", "ontwerpprofiel"].iter().find_map(|k| super::data_value(line, k)).unwrap_or_default();
             tr_format!(
-                "de gekozen lijn hoort bij {what}, en de as {} daarvan is niet te vinden in de tekening: kies de as zelf",
-                "the selected line belongs to {what}, and its alignment {} cannot be found in the drawing: select the alignment itself",
-                itself.0.name
+                "de gekozen lijn hoort bij {what}, en de as daarvan is niet te vinden in de tekening: kies de as zelf",
+                "the selected line belongs to {what}, and its alignment cannot be found in the drawing: select the alignment itself"
             )
         });
     }
@@ -756,14 +757,18 @@ pub(super) fn axis_meant(doc: &CadDocument, line: &EntityType) -> Result<Option<
     Ok(Some(itself))
 }
 
-fn stands_for_axis(line: &EntityType) -> bool {
-    super::data_value(line, "ontwerpprofiel").is_some() || super::data_value(line, "corridor").is_some() && super::data_value(line, "as").is_some()
+fn has_any(line: &EntityType, keys: &[&str]) -> bool {
+    keys.iter().any(|key| super::data_value(line, key).is_some())
 }
 
+fn stands_for_axis(line: &EntityType) -> bool {
+    has_any(line, &["ontwerpprofiel"]) || has_any(line, &["corridor"]) && has_any(line, &["as_handle", "as"])
+}
+
+const VIEWS: [&str; 7] = ["lengteprofiel", "dwarsprofiel", "grondbalans", "verkantingsdiagram", "grondprofiel", "zichtafstand", "bladen"];
+
 fn belongs_to_a_view(line: &EntityType) -> bool {
-    let has = |key: &str| super::data_value(line, key).is_some();
-    let drawn_for_an_axis = has("as") && !is_axis(line) && !has("verschuiving_m") && (has("lengteprofiel") || !has("beginstation"));
-    drawn_for_an_axis || has("bladen") || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
+    has_any(line, &VIEWS) || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
 }
 
 fn is_axis(e: &EntityType) -> bool {
@@ -786,7 +791,7 @@ pub(super) fn axis_behind(doc: &CadDocument, line: &EntityType) -> Option<Entity
     let read = |h: Handle| doc.get_entity(h).cloned().or_else(|| crate::bridge::entities(&[h]).ok()?.into_iter().flatten().next());
     let name = super::data_value(line, "as").unwrap_or_default();
     let recorded = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).and_then(read);
-    recorded.filter(|e| is_axis(e) || super::data_value(e, "as").unwrap_or_default() == name && !belongs_to_a_view(e)).or_else(|| match axes_named(doc, &name).as_slice() {
+    recorded.filter(|e| as_drawn(e).is_some() && !stands_for_axis(e) && !belongs_to_a_view(e)).or_else(|| match axes_named(doc, &name).as_slice() {
         [(h, _, _)] => read(*h),
         _ => None,
     })
@@ -1340,7 +1345,8 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_length_profile(opt, drawing, handle, at, progress)?.write()
+    let line = axis(&drawing.doc, handle)?;
+    prepare_length_profile(opt, drawing, line, at, progress)?.write()
 }
 
 pub(super) struct PreparedProfile {
@@ -1415,10 +1421,9 @@ fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, 
     drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
-pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
     let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
@@ -1617,13 +1622,13 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_cross_sections(opt, drawing, handle, at, progress)?.write()
+    let line = axis(&drawing.doc, handle)?;
+    prepare_cross_sections(opt, drawing, line, at, progress)?.write()
 }
 
-pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&drawing.doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
     let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
