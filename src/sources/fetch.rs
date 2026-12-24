@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
 use std::time::{Duration, Instant};
@@ -178,45 +178,47 @@ pub enum Note {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LeftOut {
     pub filter: Filter,
-    pub values: Vec<(Json, usize)>,
+    pub objects: usize,
+    pub empty: usize,
+    pub values: Vec<(String, usize)>,
+}
+
+pub(crate) fn most_frequent(counts: impl IntoIterator<Item = (String, usize)>, most: usize) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = counts.into_iter().collect();
+    counts.sort_by(|(a, m), (b, n)| n.cmp(m).then_with(|| a.cmp(b)));
+    counts.truncate(most);
+    counts
 }
 
 impl LeftOut {
     const NAMED: usize = 3;
 
     fn by(filter: &Filter, features: &mut Vec<Json>) -> Self {
-        let mut values: Vec<(Json, usize)> = Vec::new();
+        let (mut objects, mut empty) = (0, 0);
+        let mut values: HashMap<String, usize> = HashMap::new();
         features.retain(|feature| {
             let Some(raw) = feature["properties"].get(&filter.field).filter(|raw| !passes(filter, raw)) else { return true };
-            match values.iter_mut().find(|(value, _)| value == raw) {
-                Some((_, objects)) => *objects += 1,
-                None => values.push((raw.clone(), 1)),
+            objects += 1;
+            if raw.is_null() {
+                empty += 1;
+            } else if filter.op != Op::Null {
+                *values.entry(meaning::text(raw).unwrap_or_else(|| raw.to_string())).or_default() += 1;
             }
             false
         });
-        values.sort_by_key(|(_, objects)| std::cmp::Reverse(*objects));
-        LeftOut { filter: filter.clone(), values }
-    }
-
-    fn objects(&self) -> usize {
-        self.values.iter().map(|(_, objects)| objects).sum()
-    }
-
-    fn empty(&self) -> usize {
-        self.values.iter().filter(|(value, _)| value.is_null()).map(|(_, objects)| objects).sum()
+        LeftOut { filter: filter.clone(), objects, empty, values: most_frequent(values, Self::NAMED) }
     }
 
     fn says(&self) -> String {
         let field = &self.filter.field;
         if self.filter.op == Op::Null {
-            return format!("{} {} «{field}»", self.objects(), tr("met een waarde in", "with a value in"));
+            return format!("{} {} «{field}»", self.objects, tr("met een waarde in", "with a value in"));
         }
-        let named = self.values.iter().filter(|(value, _)| !value.is_null()).take(Self::NAMED).map(|(value, objects)| format!("{objects} {} {field} = {}", tr("met", "with"), meaning::text(value).unwrap_or_else(|| value.to_string())));
-        let empty = Some(self.empty()).filter(|n| *n > 0).map(|n| format!("{n} {} «{field}»", tr("zonder waarde in", "without a value in")));
-        let said: Vec<String> = named.chain(empty).collect();
-        let others: usize = self.values.iter().filter(|(value, _)| !value.is_null()).skip(Self::NAMED).map(|(_, objects)| objects).sum();
+        let named = self.values.iter().map(|(value, objects)| format!("{objects} {} {field} = {value}", tr("met", "with")));
+        let empty = (self.empty > 0).then(|| format!("{} {} «{field}»", self.empty, tr("zonder waarde in", "without a value in")));
+        let others = self.objects - self.empty - self.values.iter().map(|(_, objects)| objects).sum::<usize>();
         let others = (others > 0).then(|| format!("{others} {} «{field}»", tr("met iets anders in", "with something else in")));
-        said.into_iter().chain(others).collect::<Vec<_>>().join(", ")
+        named.chain(empty).chain(others).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -227,7 +229,7 @@ fn left_out_at_the_supplier(request: &Request) -> Option<(Vec<LeftOut>, bool)> {
     form.layers.iter_mut().filter(|layer| layer.name == request.layer).for_each(|layer| layer.filter.clear());
     let mut there = fetch(Request { form: &form, area: request.area.clone(), most: Some(LOOKED_AT), ..*request }).ok()?;
     let filters = request.form.filter.iter().chain(request.form.layer(request.layer).into_iter().flat_map(|layer| &layer.filter));
-    let left_out: Vec<LeftOut> = filters.map(|filter| LeftOut::by(filter, &mut there.features)).filter(|out| !out.values.is_empty()).collect();
+    let left_out: Vec<LeftOut> = filters.map(|filter| LeftOut::by(filter, &mut there.features)).filter(|out| out.objects > 0).collect();
     there.features.is_empty().then_some((left_out, !there.complete))
 }
 
@@ -239,7 +241,7 @@ impl Delivery {
         })?;
         let outside = covers.map(|[w, s, e, n]| format!("{} {w:.4}, {s:.4}, {e:.4}, {n:.4} ({}).",
             tr("Het gebied ligt buiten de bron. Die beslaat", "The area lies outside the source, which covers"), tr("west, zuid, oost, noord in graden", "west, south, east, north in degrees")));
-        let filtered: usize = left_out.iter().map(LeftOut::objects).sum();
+        let filtered: usize = left_out.iter().map(|out| out.objects).sum();
         let dropped = (filtered > 0).then(|| format!("{} {}{}{}: {}.",
             tr("Na het filter van het formulier blijft niets over. De leverancier heeft in dit gebied", "Nothing is left after the form's filter. In this area the supplier has"),
             if more { tr("minstens ", "at least ") } else { "" }, filtered,
@@ -1988,23 +1990,23 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     for filter in server.filters() {
         let unchecked = features.iter().any(|f| f["properties"].get(&filter.field).is_none());
         let out = LeftOut::by(filter, &mut features);
-        if filter.drops_empty() && out.empty() > 0 {
-            notes.push(Note::EmptyFiltered { field: filter.field.clone(), count: Some(out.empty() as u64) });
+        if filter.drops_empty() && out.empty > 0 {
+            notes.push(Note::EmptyFiltered { field: filter.field.clone(), count: Some(out.empty as u64) });
         }
-        if !out.values.is_empty() {
-            notes.push(Note::FilteredHere { field: filter.field.clone(), dropped: out.objects() });
+        if out.objects > 0 {
+            notes.push(Note::FilteredHere { field: filter.field.clone(), dropped: out.objects });
             left_out.push(out);
         }
         if unchecked {
             notes.push(Note::Unchecked { field: filter.field.clone() });
         }
     }
-    let filtered: usize = left_out.iter().map(LeftOut::objects).sum();
+    let filtered: usize = left_out.iter().map(|out| out.objects).sum();
     cut += filtered;
     let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
     let asks_on = !struggled && !run.stopped && session.empty_is_an_omission();
-    let (mut more, mut known) = (false, false);
-    if asks_on && features.is_empty() && !there.is_empty() && beside + filtered == 0 && run.short.is_empty() && request.most.is_none() {
+    let (mut more, mut known) = (!there.is_empty() || !run.short.is_empty(), false);
+    if asks_on && features.is_empty() && !there.is_empty() && run.short.is_empty() && request.most.is_none() {
         if let Some((out, unfinished)) = left_out_at_the_supplier(&request) {
             (left_out, more, known) = (out, unfinished, true);
         }

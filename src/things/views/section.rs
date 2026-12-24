@@ -756,7 +756,7 @@ fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a K
                 }
             }
             (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => crossing(lines).into_iter().for_each(|c| hit(Reached::Crossing(c))),
-            (Geometry::Point(p), Section::Mark { .. }) => {
+            (Geometry::Point(p), Section::Mark { .. }) if !kind.is_a_boundary() => {
                 if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| *off <= band + 1e-9) {
                     hit(Reached::Mark(Reach::Point(d, [p[0], p[1]])));
                 }

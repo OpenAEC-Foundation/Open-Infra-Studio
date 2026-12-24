@@ -52,6 +52,7 @@ struct Ready {
     shapes: Vec<EntityType>,
     views: Vec<EntityType>,
     original: String,
+    reach: Reach,
 }
 
 struct Delivered {
@@ -305,7 +306,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
-fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<(Ready, Reach), String> {
+fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<Ready, String> {
     let to = |x: f64, y: f64| -> Result<[f64; 2], String> { Ok(setting.site.to_drawing(transform.apply([x, y])?, setting.unit_factor)) };
     let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind)?;
     let id = Uuid::new_v4();
@@ -323,7 +324,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
-    Ok((Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new() }, reach))
+    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), reach })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -415,7 +416,6 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
-        let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
         let passing_ids = request.form.has_passing_ids(layer);
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
@@ -432,11 +432,13 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         let id = Uuid::new_v4();
         let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "reason": r.reason})).collect();
-        let mut causes: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
+        let mut causes: BTreeMap<String, (usize, HashMap<String, usize>)> = BTreeMap::new();
         for r in &outcome.refused {
             let (objects, words) = causes.entry(r.cause.clone()).or_default();
             *objects += 1;
-            words.extend(r.word.clone());
+            if let Some(word) = &r.word {
+                *words.entry(word.clone()).or_default() += 1;
+            }
         }
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
@@ -457,13 +459,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
-                Ok((mut r, reach)) => {
-                    match reach {
-                        Reach::Cut => *reached.entry("cut_at_area").or_default() += 1,
-                        Reach::Around => *reached.entry("around_area").or_default() += 1,
-                        Reach::Outside => *reached.entry("reach_outside_area").or_default() += 1,
-                        Reach::Inside => {}
-                    }
+                Ok(mut r) => {
                     let (datum, without) = datum_of(thing);
                     if let Some(d) = datum {
                         *datums.entry(format!("EPSG:{d}")).or_default() += 1;
@@ -502,14 +498,15 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             routes_without_grid.extend(placement.routes());
         }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
-        for (what, n) in reached {
-            report[what] = json!(n);
-        }
         for (why, n) in no_start {
             report[why.field()] = json!(n);
         }
         report["refused"] = json!(refused.len());
-        report["refused_because"] = causes.into_iter().map(|(cause, (objects, words))| json!({"cause": cause, "count": objects, "words": words})).collect();
+        report["refused_because"] = causes.into_iter().map(|(cause, (objects, words))| {
+            let others = words.len().saturating_sub(WORDS_NAMED);
+            let words: Vec<Json> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, objects)| json!({"word": word, "count": objects})).collect();
+            json!({"cause": cause, "count": objects, "words": words, "other_words": others})
+        }).collect();
         refused.truncate(50);
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
@@ -700,6 +697,12 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         });
         d.report["already"] = json!(there);
         d.report["placed"] = json!(d.things.len());
+        for (what, reach) in [("cut_at_area", Reach::Cut), ("around_area", Reach::Around), ("reach_outside_area", Reach::Outside)] {
+            let reached = d.things.iter().filter(|t| t.reach == reach).count();
+            if reached > 0 {
+                d.report[what] = json!(reached);
+            }
+        }
         let anonymous = d.things.iter().filter(|t| t.record.origin.as_ref().is_some_and(|o| o.source.is_none())).count();
         if anonymous > 0 {
             d.report["without_identifier"] = json!(anonymous);
@@ -937,27 +940,34 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
     distinct(["earlier_companion", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
+const WORDS_NAMED: usize = 3;
+
 pub fn refused(report: &Json) -> Option<String> {
-    const NAMED: usize = 3;
-    let mut causes: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
+    const CAUSES_NAMED: usize = 3;
+    let mut causes: BTreeMap<&str, (u64, HashMap<String, usize>, bool)> = BTreeMap::new();
     for because in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["refused_because"].as_array().into_iter().flatten()) {
-        let (objects, words) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
+        let (objects, words, others) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
         *objects += because["count"].as_u64().unwrap_or(0);
-        words.extend(because["words"].as_array().into_iter().flatten().filter_map(Json::as_str));
+        *others |= because["other_words"].as_u64().is_some_and(|n| n > 0);
+        for named in because["words"].as_array().into_iter().flatten() {
+            *words.entry(named["word"].as_str().unwrap_or_default().to_owned()).or_default() += named["count"].as_u64().unwrap_or(0) as usize;
+        }
     }
     let mut causes: Vec<_> = causes.into_iter().collect();
-    causes.sort_by_key(|(_, (objects, _))| std::cmp::Reverse(*objects));
+    causes.sort_by_key(|(_, (objects, ..))| std::cmp::Reverse(*objects));
     let several = causes.len() > 1;
-    let mut said: Vec<String> = causes.iter().take(NAMED).map(|(cause, (objects, words))| {
-        let some: Vec<&str> = words.iter().take(NAMED).map(|word| if word.is_empty() { tr("leeg", "empty") } else { *word }).collect();
+    let further = causes.len() > CAUSES_NAMED;
+    let mut said: Vec<String> = causes.into_iter().take(CAUSES_NAMED).map(|(cause, (objects, words, others))| {
+        let more = others || words.len() > WORDS_NAMED;
+        let some: Vec<String> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, _)| if word.is_empty() { tr("leeg", "empty").to_owned() } else { word }).collect();
         let words = match some.len() {
             0 => String::new(),
-            _ => format!(" = {}{}", some.join(", "), if words.len() > NAMED { ", …" } else { "" }),
+            _ => format!(" = {}{}", some.join(", "), if more { ", …" } else { "" }),
         };
         let times = if several { format!(" ({objects})") } else { String::new() };
         format!("{cause}{words}{times}")
     }).collect();
-    said.extend((causes.len() > NAMED).then(|| "…".to_owned()));
+    said.extend(further.then(|| "…".to_owned()));
     report["refused"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} {}: {}", tr("niet geplaatst", "not placed"), said.join("; ")))
 }
 
