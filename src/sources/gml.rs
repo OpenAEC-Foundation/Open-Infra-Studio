@@ -10,6 +10,7 @@ pub struct Page {
     pub features: Vec<Json>,
     pub matched: Option<u64>,
     pub counted: Option<u64>,
+    pub more: bool,
 }
 
 type P = Vec<f64>;
@@ -333,5 +334,6 @@ pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Optio
         }).collect(),
         matched: count(root, "numberMatched"),
         counted: count(root, "numberReturned").or_else(|| count(root, "numberOfFeatures")),
+        more: root.attribute("next").is_some_and(|next| !next.trim().is_empty()),
     })
 }

@@ -2262,7 +2262,7 @@ impl App {
                     self.wfs.label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).map(|h| h.to_string()).unwrap_or_default();
                     let color = aci_color(self.wfs.aci);
                     self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect();
-                    self.message = Some((true, tr_format!("{} objecten opgehaald{} — zie de kaart.", "{} features fetched{} — see the map.", res.features.len(), if res.truncated { tr(" (limiet bereikt)", " (limit reached)") } else { "" })));
+                    self.message = Some((true, res.with_gaps(tr_format!("{} objecten opgehaald{} — zie de kaart.", "{} features fetched{} — see the map.", res.features.len(), if res.truncated { tr(" (limiet bereikt)", " (limit reached)") } else { "" }))));
                     self.wfs.result = Some(res);
                 }
                 Err(e) => self.err(e),
@@ -2546,7 +2546,7 @@ impl App {
             if placed {
                 site.use_crs(&site.crs.clone())?;
             }
-            bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+            let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
             out.extend(site.outside_caution());
@@ -2885,7 +2885,7 @@ impl App {
                                 s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
                                 match bridge::save_site(&s) {
-                                    Ok(()) => {
+                                    Ok(s) => {
                                         self.draft = s;
                                         self.fit_pending = true;
                                         self.nlcs.fetched = None;
@@ -3941,6 +3941,14 @@ fn hit_kind_label(kind: &str) -> &str {
         "appartement" => tr("appartement", "apartment"),
         "coördinaat" => tr("coördinaat", "coordinate"),
         "hectometer" => tr("hectometer", "hectometre"),
+        "kerk" => tr("kerk", "church"),
+        "station" => tr("station", "station"),
+        "brug" => tr("brug", "bridge"),
+        "plein" => tr("plein", "square"),
+        "park" => tr("park", "park"),
+        "bezienswaardigheid" => tr("bezienswaardigheid", "sight"),
+        "water" => tr("water", "water"),
+        "plek" => tr("plek", "place"),
         _ => kind,
     }
 }
