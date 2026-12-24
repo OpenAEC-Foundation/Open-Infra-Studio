@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{self, AtomicBool};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -9,7 +10,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
-use crate::gis::{http, vector};
+use crate::gis::{downloads, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
 use crate::sources::{heights, image, meaning, store, techniques};
@@ -698,6 +699,10 @@ impl<'a> Server<'a> {
         coverage.read(self, bbox, cell).map_err(|f| self.told(f))
     }
 
+    pub fn heights_on(&self, tiles: &BTreeSet<heights::Tile>, coverage: &mut dyn heights::Coverage, bbox: [f64; 4], cell: f64) -> Result<Vec<heights::Raw>, Fault> {
+        coverage.read_tiles(self, bbox, cell, tiles).map_err(|f| self.told(f))
+    }
+
     pub fn pictures(&self, asked: &image::Asked) -> Result<image::Pictured, Fault> {
         let pictures = self.technique()?.pictures().ok_or_else(|| format!("{} · {}", self.form.technique, tr("levert geen beelden", "delivers no images")))?;
         pictures.pictures(self, asked).map_err(|f| self.told(f))
@@ -762,6 +767,29 @@ impl<'a> Server<'a> {
         answer.map_err(|fault| match fault {
             Fault::Answered { status, says, wait } if status < 500 && status != 429 => Fault::Answered { status, says: format!("{says} · {}", self.clean(url)), wait },
             fault => fault,
+        })
+    }
+
+    pub fn get_each<Job: Send>(&self, jobs: Vec<Job>, url: impl Fn(&Job) -> String + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+        if !self.gap.is_zero() || jobs.len() < 2 {
+            return jobs.into_iter().try_for_each(|job| {
+                let answer = self.get(&url(&job));
+                settle(job, answer)
+            });
+        }
+        let (form, layer, caller, stopped) = (self.form, self.layer, &self.caller, AtomicBool::new(false));
+        let ask = |job: &Job| {
+            let stopping = || stopped.load(atomic::Ordering::Relaxed);
+            let server = Server { caller: caller.clone(), ..Server::new(form, layer, None, &stopping) };
+            let answer = server.get(&url(job));
+            (answer, server.requests.get(), server.urls.take())
+        };
+        downloads::side_by_side(downloads::CONNECTIONS.min(jobs.len()), jobs, ask, |job, (answer, requests, urls)| {
+            self.requests.set(self.requests.get() + requests);
+            self.urls.borrow_mut().extend(urls);
+            let settled = if self.cancelled() { Err(Fault::Cancelled) } else { settle(job, answer) };
+            stopped.store(settled.is_err(), atomic::Ordering::Relaxed);
+            settled.map(|()| Vec::new())
         })
     }
 
