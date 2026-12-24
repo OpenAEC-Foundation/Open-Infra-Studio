@@ -723,7 +723,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
-    for field in meaning.keep.iter().flatten().cloned().chain(meaning.series.values().flat_map(form::Series::fields)) {
+    for field in meaning.keep.iter().flatten().cloned() {
         reader.get(&field);
     }
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
@@ -785,6 +785,10 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     }
     let present: BTreeSet<&String> = features.iter().filter_map(|f| f["properties"].as_object()).flat_map(|p| p.keys()).collect();
     outcome.absent_fields.retain(|f| !present.contains(f));
+    if !outcome.things.is_empty() {
+        let never_filled_in = meaning.series.values().filter(|series| !series.addresses.iter().any(|address| form::fields_in(address).iter().all(|field| present.contains(field))));
+        outcome.absent_fields.extend(never_filled_in.flat_map(form::Series::fields).filter(|field| !present.contains(field)));
+    }
     outcome.own_ids = crate::sources::fetch::numbered(features);
     Ok(outcome)
 }

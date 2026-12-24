@@ -749,9 +749,13 @@ pub struct Series {
     pub most_megabytes: Option<u64>,
 }
 
+pub fn fields_in(address: &str) -> BTreeSet<String> {
+    kinds::placeholders(address).unwrap_or_default().into_iter().map(|(field, _)| field).collect()
+}
+
 impl Series {
     pub fn fields(&self) -> BTreeSet<String> {
-        self.addresses.iter().flat_map(|address| kinds::placeholders(address).unwrap_or_default()).map(|(field, _)| field).collect()
+        self.addresses.iter().flat_map(|address| fields_in(address)).collect()
     }
 
     pub fn columns_read(&self) -> BTreeSet<&String> {

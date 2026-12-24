@@ -9,7 +9,7 @@ use serde_json::{Map, Value as Json};
 use crate::gis::{files, http};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Fault, Request, Server};
-use crate::sources::form::{Decimal, Form, Meaning, RowFormat, Rows, Series};
+use crate::sources::form::{Decimal, Form, Meaning, Op, RowFormat, Rows, Series};
 use crate::sources::meaning;
 
 pub const RESULTS: [&str; 11] = ["last", "last_time", "last_status", "highest", "highest_time", "lowest", "lowest_time", "count", "first_time", "below", "above"];
@@ -26,14 +26,36 @@ enum Moment {
     Day(NaiveDate),
 }
 
+enum Stated {
+    Moment(Moment),
+    Since1970(i64),
+}
+
+impl Stated {
+    fn read(raw: &Json) -> Option<Stated> {
+        const LONGEST_DATE_IN_DIGITS: usize = 8;
+        let digits = raw.as_str().map(str::trim).filter(|text| text.len() > LONGEST_DATE_IN_DIGITS).and_then(|text| text.parse().ok());
+        raw.as_i64().or(digits).map(Stated::Since1970).or_else(|| Moment::read(raw).map(Stated::Moment))
+    }
+
+    fn moment(&self, milliseconds_in_one: i64) -> Option<Moment> {
+        match self {
+            Stated::Moment(moment) => Some(*moment),
+            Stated::Since1970(time) => time.checked_mul(milliseconds_in_one).and_then(DateTime::from_timestamp_millis).map(|at| Moment::Zoned(at.fixed_offset())),
+        }
+    }
+}
+
+fn milliseconds_in_one<'a>(times: impl Iterator<Item = &'a Stated>) -> i64 {
+    const YEAR_2286_IN_SECONDS: u64 = 10_000_000_000;
+    let mut sizes: Vec<u64> = times.filter_map(|time| if let Stated::Since1970(time) = time { Some(time.unsigned_abs()) } else { None }).collect();
+    sizes.sort_unstable();
+    let middle = sizes.get(sizes.len().saturating_sub(1) / 2);
+    if middle.is_some_and(|size| *size >= YEAR_2286_IN_SECONDS) { 1 } else { 1000 }
+}
+
 impl Moment {
     fn read(raw: &Json) -> Option<Moment> {
-        const SHORTEST_EPOCH: usize = 10;
-        let digits = raw.as_str().map(str::trim).filter(|text| text.len() >= SHORTEST_EPOCH).and_then(|text| text.parse().ok());
-        if let Some(epoch) = raw.as_i64().or(digits) {
-            let milliseconds = if epoch.abs() > 100_000_000_000 { epoch } else { epoch * 1000 };
-            return DateTime::from_timestamp_millis(milliseconds).map(|at| Moment::Zoned(at.fixed_offset()));
-        }
         let text = raw.as_str()?.trim();
         if let Ok(at) = DateTime::parse_from_rfc3339(text) {
             return Some(Moment::Zoned(at));
@@ -63,6 +85,13 @@ impl Moment {
         }
     }
 
+    fn is_after(self, now: DateTime<Utc>) -> bool {
+        const CLOCK_DIFFERENCE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+        const FURTHEST_TIME_ZONE: chrono::TimeDelta = chrono::TimeDelta::hours(14);
+        let margin = if matches!(self, Moment::Zoned(_)) { CLOCK_DIFFERENCE } else { FURTHEST_TIME_ZONE };
+        self.at() > (now + margin).timestamp_millis()
+    }
+
     fn written(self) -> String {
         match self {
             Moment::Zoned(at) => at.format("%Y-%m-%d %H:%M %:z").to_string(),
@@ -79,11 +108,36 @@ enum Measured {
     Above(Option<f64>),
 }
 
+impl Measured {
+    fn order(self) -> (u8, f64) {
+        match self {
+            Measured::Value(value) => (0, value),
+            Measured::Below(limit) => (1, limit.unwrap_or(f64::NEG_INFINITY)),
+            Measured::Above(limit) => (2, limit.unwrap_or(f64::INFINITY)),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Reading {
     moment: Moment,
     measured: Option<Measured>,
     word: Option<String>,
+    preference: usize,
+}
+
+impl Reading {
+    fn goes_before(&self, other: &Reading) -> bool {
+        let (Some(own), Some(others)) = (self.measured, other.measured) else { return self.measured.is_some() };
+        let ((kind, value), (other_kind, other_value)) = (own.order(), others.order());
+        self.preference.cmp(&other.preference).then(kind.cmp(&other_kind)).then(value.total_cmp(&other_value)).then_with(|| self.word.cmp(&other.word)).is_lt()
+    }
+}
+
+enum Row {
+    Unread,
+    Refused(String),
+    Counts(Option<Measured>, Option<String>, usize),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -152,57 +206,68 @@ fn number(raw: &Json, decimal: Option<Decimal>) -> Option<f64> {
 }
 
 impl Series {
+    fn preference(&self, status: &Json) -> usize {
+        let listed = self.use_only.iter().find(|filter| filter.op == Op::In && Some(&filter.field) == self.status.as_ref());
+        listed.and_then(|filter| filter.accepted().position(|word| meaning::same(word, status))).unwrap_or_default()
+    }
+
+    fn row(&self, row: &dyn Fn(&str) -> Json) -> Row {
+        if let Some(filter) = self.use_only.iter().find(|filter| !fetch::passes(filter, &row(&filter.field))) {
+            let word = meaning::text(&row(&filter.field)).unwrap_or_else(|| tr("leeg", "empty").to_owned());
+            return Row::Refused(format!("{} = {word}", filter.field));
+        }
+        let status = self.status.as_deref().map(row).unwrap_or_default();
+        let raw = row(&self.value);
+        let value = number(&raw, self.decimal);
+        let beyond = self.limits.as_ref().and_then(|limits| {
+            let reason = meaning::text(&row(&limits.reason))?;
+            let limit = || limits.value.as_deref().and_then(|column| number(&row(column), self.decimal)).or(value);
+            let measured = if limits.below.contains(&reason) { Measured::Below(limit()) } else if limits.above.contains(&reason) { Measured::Above(limit()) } else { return None };
+            Some((measured, reason))
+        });
+        let (measured, word) = match beyond {
+            Some((measured, reason)) => (Some(measured), Some(reason)),
+            None => (value.map(Measured::Value), meaning::text(&status)),
+        };
+        if measured.is_none() && !meaning::blank(&raw) {
+            return Row::Unread;
+        }
+        Row::Counts(measured, word, self.preference(&status))
+    }
+
     fn read(&self, body: &str, now: DateTime<Utc>, until: Option<NaiveDate>) -> Result<Read, String> {
         let body = body.trim_start_matches('\u{feff}');
         let mut read = Read::default();
         if body.trim().is_empty() {
             return Ok(read);
         }
-        let too_late = (now + chrono::TimeDelta::days(1)).timestamp_millis();
-        let mut take = |row: Option<&dyn Fn(&str) -> Json>| {
-            let Some(row) = row else {
-                read.unread += 1;
-                return;
-            };
-            let Some(moment) = Moment::read(&row(&self.time)) else {
-                read.unread += 1;
-                return;
-            };
-            if until.is_some_and(|last| moment.day() > last) {
-                return;
-            }
-            if moment.at() > too_late {
-                read.ahead += 1;
-                return;
-            }
-            let status = self.status.as_deref().and_then(|column| meaning::text(&row(column)));
-            if let Some(filter) = self.use_only.iter().find(|filter| !fetch::passes(filter, &row(&filter.field))) {
-                let word = meaning::text(&row(&filter.field)).unwrap_or_else(|| tr("leeg", "empty").to_owned());
-                *read.refused.entry(format!("{} = {word}", filter.field)).or_default() += 1;
-                read.readings.push(Reading { moment, measured: None, word: None });
-                return;
-            }
-            let raw = row(&self.value);
-            let value = number(&raw, self.decimal);
-            let beyond = self.limits.as_ref().and_then(|limits| {
-                let reason = meaning::text(&row(&limits.reason))?;
-                let limit = || limits.value.as_deref().and_then(|column| number(&row(column), self.decimal)).or(value);
-                let measured = if limits.below.contains(&reason) { Measured::Below(limit()) } else if limits.above.contains(&reason) { Measured::Above(limit()) } else { return None };
-                Some((measured, reason))
-            });
-            let (measured, word) = match beyond {
-                Some((measured, reason)) => (Some(measured), Some(reason)),
-                None => (value.map(Measured::Value), status),
-            };
-            if measured.is_none() && !meaning::blank(&raw) {
-                read.unread += 1;
-                return;
-            }
-            read.readings.push(Reading { moment, measured, word });
-        };
+        let mut rows: Vec<(Option<Stated>, Row)> = Vec::new();
+        let mut take = |row: Option<&dyn Fn(&str) -> Json>| rows.push(row.map_or((None, Row::Unread), |row| (Stated::read(&row(&self.time)), self.row(row))));
         match self.rows.format {
             RowFormat::Csv => each_csv_row(&self.rows, body, &self.columns_read(), &mut take)?,
             RowFormat::Json => each_json_row(&self.rows, body, &mut take)?,
+        }
+        let milliseconds_in_one = milliseconds_in_one(rows.iter().filter_map(|(time, _)| time.as_ref()));
+        for (time, row) in rows {
+            let Some(moment) = time.and_then(|time| time.moment(milliseconds_in_one)) else {
+                read.unread += 1;
+                continue;
+            };
+            if until.is_some_and(|last| moment.day() > last) {
+                continue;
+            }
+            if moment.is_after(now) {
+                read.ahead += 1;
+                continue;
+            }
+            match row {
+                Row::Unread => read.unread += 1,
+                Row::Refused(word) => {
+                    *read.refused.entry(word).or_default() += 1;
+                    read.readings.push(Reading { moment, measured: None, word: None, preference: 0 });
+                }
+                Row::Counts(measured, word, preference) => read.readings.push(Reading { moment, measured, word, preference }),
+            }
         }
         if read.unread > 0 && read.readings.is_empty() && read.ahead == 0 {
             return Err(unusable(&format!("{} {}", read.unread, tr("rijen, geen enkele met een leesbare tijd en waarde", "rows, not one with a readable time and value"))));
@@ -211,8 +276,14 @@ impl Series {
     }
 }
 
-fn settled(in_order_of_preference: Vec<Vec<Reading>>) -> Map<String, Json> {
+struct Settled {
+    found: Map<String, Json>,
+    in_doubt: usize,
+}
+
+fn settled(in_order_of_preference: Vec<Vec<Reading>>) -> Settled {
     let mut known: HashMap<i64, Reading> = HashMap::new();
+    let mut in_doubt = BTreeSet::new();
     for readings in in_order_of_preference {
         let mut own: HashMap<i64, Reading> = HashMap::new();
         for reading in readings.into_iter().filter(|reading| !known.contains_key(&reading.moment.at())) {
@@ -220,10 +291,14 @@ fn settled(in_order_of_preference: Vec<Vec<Reading>>) -> Map<String, Json> {
                 Entry::Vacant(place) => {
                     place.insert(reading);
                 }
-                Entry::Occupied(mut place) if place.get().measured.is_none() && reading.measured.is_some() => {
-                    place.insert(reading);
+                Entry::Occupied(mut place) => {
+                    if place.get().measured.is_some() && reading.measured.is_some() && place.get().measured != reading.measured {
+                        in_doubt.insert(reading.moment.at());
+                    }
+                    if reading.goes_before(place.get()) {
+                        place.insert(reading);
+                    }
                 }
-                Entry::Occupied(_) => {}
             }
         }
         known.extend(own);
@@ -232,7 +307,8 @@ fn settled(in_order_of_preference: Vec<Vec<Reading>>) -> Map<String, Json> {
     used.sort_by_key(|(_, reading)| reading.moment.at());
     let mut found: Map<String, Json> = RESULTS.iter().map(|name| ((*name).to_owned(), Json::Null)).collect();
     found["count"] = Json::from(used.len());
-    let (Some((_, first)), Some((last, newest))) = (used.first(), used.last()) else { return found };
+    let in_doubt = in_doubt.len();
+    let (Some((_, first)), Some((last, newest))) = (used.first(), used.last()) else { return Settled { found, in_doubt } };
     found["first_time"] = Json::from(first.moment.written());
     found["last_time"] = Json::from(newest.moment.written());
     found["last_status"] = Json::from(newest.word.clone());
@@ -260,7 +336,7 @@ fn settled(in_order_of_preference: Vec<Vec<Reading>>) -> Map<String, Json> {
     }
     found["below"] = Json::from(below.and_then(|limits| limits.into_iter().reduce(f64::min)));
     found["above"] = Json::from(above.and_then(|limits| limits.into_iter().reduce(f64::max)));
-    found
+    Settled { found, in_doubt }
 }
 
 fn field(name: &str, result: &str) -> String {
@@ -318,6 +394,7 @@ struct Tally {
     refused: BTreeMap<String, usize>,
     ahead: usize,
     unread: usize,
+    in_doubt: usize,
 }
 
 fn objects(count: usize) -> String {
@@ -355,6 +432,9 @@ impl Tally {
         }
         if self.unread > 0 {
             said.push(format!("{} {}", self.unread, tr("rijen van de meetreeksen zijn niet te lezen en tellen niet mee.", "rows of the series of measurements cannot be read and do not count.")));
+        }
+        if self.in_doubt > 0 {
+            said.push(format!("{} {}", self.in_doubt, tr("tijdstippen hebben in één reeks twee verschillende waarden; de status die het formulier het eerst noemt telt, en bij gelijke status de laagste waarde.", "moments have two different values in one series; the status the form names first counts, and with equal status the lowest value.")));
         }
         said
     }
@@ -425,7 +505,7 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
             Ok(addresses) => {
                 let waiting = addresses.len();
                 if waiting == 0 {
-                    write(&mut features[row], name, settled(Vec::new()));
+                    write(&mut features[row], name, settled(Vec::new()).found);
                     continue;
                 }
                 pending.insert(row, Pending { row, parts: vec![None; waiting], waiting });
@@ -438,7 +518,7 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     let now = Utc::now();
     let (allowance, in_a_row) = (AtomicU64::new(budget), Cell::new(0));
     let fetched_so_far = || budget - allowance.load(Ordering::Relaxed);
-    let (mut refused, mut ahead, mut unread) = (BTreeMap::<String, usize>::new(), 0, 0);
+    let (mut refused, mut ahead, mut unread, mut in_doubt) = (BTreeMap::<String, usize>::new(), 0, 0, 0);
     let mut stopped = None;
     let mut settle = |(row, part, _): (usize, usize, String), answer: Result<http::Fetched, Fault>| {
         let read = match answer.and_then(|fetched| server.data(fetched)) {
@@ -473,7 +553,9 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
                 of.waiting -= 1;
                 if of.waiting == 0 {
                     let whole = held.remove();
-                    write(&mut features[whole.row], name, settled(whole.parts.into_iter().flatten().collect()));
+                    let settled = settled(whole.parts.into_iter().flatten().collect());
+                    in_doubt += settled.in_doubt;
+                    write(&mut features[whole.row], name, settled.found);
                 }
             }
         }
@@ -499,7 +581,7 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     for row in left {
         fail(features, row, stopped.clone().unwrap_or_default());
     }
-    (tally.refused, tally.ahead, tally.unread) = (refused, ahead, unread);
+    (tally.refused, tally.ahead, tally.unread, tally.in_doubt) = (refused, ahead, unread, in_doubt);
     let came = asked - tally.failures.len();
     let missing = tally.missing(asked).into_iter().collect();
     let mut says = tally.says();
