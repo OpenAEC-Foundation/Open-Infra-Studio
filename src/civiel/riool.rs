@@ -3540,12 +3540,17 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
     if let Some(site) = abroad.as_ref().filter(|_| formaat != Formaat::Csv) {
         if let Some(put) = nets.iter().flat_map(|net| &net.putten).next().filter(|_| !project_abroad) {
             let [x, y] = site.coordinates(put.xy);
+            let (drawn, setting) = if site.absolute {
+                (tr("vanaf 0,0", "from 0,0"), tr("Relatief — basispunt = 0,0", "Relative — origin = 0,0"))
+            } else {
+                (tr("op zijn eigen coördinaten", "at its own coordinates"), tr("Absoluut — CRS-coördinaten (bijv. RD) direct in de tekening", "Absolute — use CRS coordinates (e.g. RD) directly in the drawing"))
+            };
             return Err(t!(
-                "De projectlocatie ({}) ligt in Nederland, maar put {} ligt op X {x:.2}, Y {y:.2} in {}, en dat is erbuiten. GWSW en HydX hebben de echte plaats in RD nodig. Is het riool vanaf 0,0 getekend, kies dan bij Projectlocatie \"Relatief — basispunt = 0,0\", of verplaats het riool naar zijn coördinaten.",
-                "The project location ({}) is in the Netherlands, but manhole {} is at X {x:.2}, Y {y:.2} in {}, which is outside it. GWSW and HydX need the real place in RD. If the sewer was drawn from 0,0, choose \"Relative — origin = 0,0\" under Project location, or move the sewer to its coordinates.",
+                "De projectlocatie ({}) ligt in Nederland, maar put {} ligt op X {x:.2}, Y {y:.2} in {crs}, en dat is erbuiten. GWSW en HydX zijn Nederlandse formaten in RD. Ligt het riool daar echt, gebruik dan CIV_SEWER_EXPORT FORMAAT=CSV: dat geeft de coördinaten in {crs}. Is het riool {drawn} getekend, kies dan bij Projectlocatie \"{setting}\" en voer CIV_SEWER_UPDATE uit.",
+                "The project location ({}) is in the Netherlands, but manhole {} is at X {x:.2}, Y {y:.2} in {crs}, which is outside it. GWSW and HydX are Dutch formats in RD. If the sewer really lies there, use CIV_SEWER_EXPORT FORMAAT=CSV: that gives the coordinates in {crs}. If the sewer was drawn {drawn}, choose \"{setting}\" under Project location and run CIV_SEWER_UPDATE.",
                 site.label,
                 put.naam,
-                site.crs
+                crs = site.crs
             ));
         }
         return Err(t!(

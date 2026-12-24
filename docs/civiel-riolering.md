@@ -16,7 +16,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_UPDATE` | Bijwerken (Update) | Reads the network back from the drawing, applies edits and recomputes it. |
 | `CIV_SEWER_PROFILE` | Lengteprofiel (Length profile) | The length profile of a run. |
 | `CIV_SEWER_CHECK` | Toetsen (Check) | Cover, slope, manhole spacing, capacity and velocity, crossings with KLIC and with other sewers. |
-| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default in the Netherlands), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`, the default elsewhere). |
+| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default for a project in the Netherlands), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`, the default for a sewer and a project elsewhere). |
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
 | `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. |
 
@@ -123,7 +123,7 @@ Results:
 
 `RIOOL=` (default: all networks), `FORMAAT=GWSW|HYDX|CSV`, `PAD=` (default beside the drawing).
 
-The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference stops the export before any files are written. A drawing with undeclared heights remains usable with a warning to check those levels. These exports transform horizontal coordinates to RD (EPSG:28992) when a project CRS is available. A sewer that lies outside the Netherlands is refused: RD has no meaning there.
+The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference stops the export before any files are written. A drawing with undeclared heights remains usable with a warning to check those levels. These exports transform horizontal coordinates to RD (EPSG:28992) when a project CRS is available. A sewer that lies outside the Netherlands is refused, as RD has no meaning there; `FORMAAT=CSV` gives its coordinates in the CRS of the project.
 
 - **GWSW-OroX** (`<name>.orox.ttl`): RDF Turtle on the GWSW ontology of Stichting RIONED, version **1.7** (namespace `http://data.gwsw.nl/1.7/totaal/`), after the official example dataset `GwswDataset__Voorbeeldstelsel_v1.7.orox.ttl` and the handbook *GWSW.orox Opbouw dataset* (apps.gwsw.nl/doc). It holds:
   - one `Vuilwaterstelsel` / `Hemelwaterstelsel` / `GemengdStelsel` / `Infiltratiestelsel` per network and system, with its `rdfs:label`;
