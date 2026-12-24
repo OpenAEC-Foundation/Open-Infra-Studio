@@ -462,8 +462,8 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let current = super::follow::up_to_date().map_err(not_issued)?;
     let revised = ch.revision.then(|| revise(&current)).transpose().map_err(not_issued)?;
     project::save(&drawing)?;
-    let mut doc = project::read(&drawing)?;
     drop(current);
+    let mut doc = project::read(&drawing)?;
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
@@ -609,7 +609,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
         let Some(r) = records.get(&id) else { continue };
         let Some(kind) = kinds.get(&r.kind) else { continue };
         let Some(template) = label_template(kind) else { continue };
-        let words = views::plan::text(kind, &template, &|n| r.value(kind, n), language);
+        let words = views::plan::label_words(kind, &template, &|n| r.value(kind, n), place::status_of(r), language);
         if t.value != words {
             let mut t = t.clone();
             t.value = words;

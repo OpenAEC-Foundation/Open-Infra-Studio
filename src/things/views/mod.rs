@@ -301,16 +301,7 @@ impl Looks {
     }
 
     pub fn status_word(&self, status: Status) -> &'static str {
-        let (nl, en) = match status {
-            Status::Existing => ("bestaand", "existing"),
-            Status::Planned => ("nieuw", "planned"),
-            Status::UnderConstruction => ("in aanbouw", "under construction"),
-            Status::Removed => ("te verwijderen", "to be removed"),
-            Status::Disused => ("buiten gebruik", "out of use"),
-            Status::Temporary => ("tijdelijk", "temporary"),
-            Status::Unknown => ("status onbekend", "status unknown"),
-        };
-        if self.language == "nl" { nl } else { en }
+        status_word(status, self.language)
     }
 
     pub fn words(&self, nl: &'static str, en: &'static str) -> &'static str {
@@ -320,6 +311,19 @@ impl Looks {
     pub fn kind_name(&self, kind: &crate::things::kinds::Kind) -> String {
         kind.name.get(self.language).or_else(|| kind.name.get("en")).cloned().unwrap_or_else(|| kind.kind.clone())
     }
+}
+
+fn status_word(status: Status, language: &str) -> &'static str {
+    let (nl, en) = match status {
+        Status::Existing => ("bestaand", "existing"),
+        Status::Planned => ("nieuw", "planned"),
+        Status::UnderConstruction => ("in aanbouw", "under construction"),
+        Status::Removed => ("te verwijderen", "to be removed"),
+        Status::Disused => ("buiten gebruik", "out of use"),
+        Status::Temporary => ("tijdelijk", "temporary"),
+        Status::Unknown => ("status onbekend", "status unknown"),
+    };
+    if language == "nl" { nl } else { en }
 }
 
 pub fn datum_name(epsg: u32) -> String {
