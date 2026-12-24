@@ -467,7 +467,7 @@ pub fn may_be_cut_off(returned: u64, asked: u64) -> bool {
 pub enum Fault {
     Cancelled,
     Keyless(String),
-    Locked,
+    Locked(String),
     Refused(String),
     Withheld(String),
     Page(String),
@@ -481,7 +481,7 @@ impl Fault {
     pub fn message(self) -> String {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
-            Fault::Locked => tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.").to_owned(),
+            Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
             Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
         }
     }
@@ -495,12 +495,13 @@ impl Fault {
     }
 
     fn ends_the_asking(&self) -> bool {
-        matches!(self, Fault::Locked | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
+        matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
     }
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
         match self {
-            Fault::Cancelled | Fault::Locked | Fault::Keyless(_) => self,
+            Fault::Cancelled | Fault::Keyless(_) => self,
+            Fault::Locked(says) => Fault::Locked(change(&says)),
             Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
             Fault::Page(says) => Fault::Page(change(&says)),
@@ -547,7 +548,7 @@ impl From<http::Error> for Fault {
         match error.status {
             _ if error.withheld => Fault::Withheld(error.in_plain_words()),
             _ if error.firewall => Fault::Page(error.in_plain_words()),
-            Some(_) if error.is_locked() => Fault::Locked,
+            Some(_) if error.is_locked() => Fault::Locked(error.in_plain_words()),
             Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.in_plain_words() },
             None if error.unanswered => Fault::Unreachable(error.in_plain_words()),
             None => Fault::Failed(error.in_plain_words()),
