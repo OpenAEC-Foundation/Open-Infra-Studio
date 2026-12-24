@@ -59,7 +59,7 @@ impl Remote<'_> {
         };
         let part = |address: &str| self.server.part_at(address, &self.url, from, to - 1);
         self.held = match part(&self.address) {
-            Err(Fault::Locked | Fault::Answered { .. }) if self.address != self.url => part(&self.url)?,
+            Err(Fault::Locked(_) | Fault::Answered { .. }) if self.address != self.url => part(&self.url)?,
             other => other?,
         };
         self.from = from;

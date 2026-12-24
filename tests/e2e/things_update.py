@@ -3,6 +3,7 @@ import json
 import math
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -380,7 +381,7 @@ def overlapping_deliveries_updated_once(root):
 
 class Locked(Ogc):
     def answer(self, replay, base, path, query):
-        return 401, {}, {}
+        return 401, {}, {"Retry-After": "1"}
 
 
 def refused_when_the_source_can_no_longer_answer(root):
@@ -416,6 +417,8 @@ def refused_when_the_source_can_no_longer_answer(root):
                 command("GIS_UPDATE", name.replace(" ", "_"), success=False, part=None, wait=120)
                 message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / (name.replace(" ", "_") + ".json")).read_text())["message"]
                 assert message.count(localized("Nothing was updated.", "Er is niets bijgewerkt.")) == 1 and snapshot(send, command) == before, (name, message)
+                if isinstance(source, Locked):
+                    time.sleep(1.5)
             moved = copy.deepcopy(served)
             pick = sorted(originals_by_source(inspect_things(command, "trees")))[0]
             first = next(f for f in moved["features"] if str(f["properties"]["identifiant"]) == pick)
