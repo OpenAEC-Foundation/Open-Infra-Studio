@@ -12,6 +12,7 @@ use crate::bridge;
 use crate::emit;
 use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{self, Element};
+use crate::sources::techniques::geotiff;
 
 pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "las", "laz", "e57", "ply", "pts", "xyz"];
 
@@ -57,8 +58,8 @@ fn turned_or_mirrored() -> String {
     tr("het raster is gedraaid of gespiegeld en kan zo niet geplaatst worden; zet het in een GIS-programma eerst recht (noord boven)", "the raster is rotated or mirrored and cannot be placed like that; straighten it in a GIS program first (north up)").into()
 }
 
-fn unsupported_colours(kind: impl std::fmt::Display) -> String {
-    crate::lang::tr_format!("deze TIFF heeft een kleurindeling die nog niet gelezen wordt ({kind}); sla hem op als RGB- of grijs-TIFF met 8 bits per kleur", "this TIFF has a colour layout that cannot be read yet ({kind}); save it as an RGB or grey TIFF with 8 bits per colour")
+fn unsupported_layout(kind: impl std::fmt::Display) -> String {
+    crate::lang::tr_format!("deze TIFF heeft een indeling die nog niet gelezen wordt ({kind}); sla een foto of kaart op als RGB- of grijs-TIFF met 8 bits per kleur, en hoogten als Float32-TIFF met één band", "this TIFF has a layout that cannot be read yet ({kind}); save a photo or map as an RGB or grey TIFF with 8 bits per colour, and heights as a Float32 TIFF with one band")
 }
 
 fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>) -> Result<Raster, String> {
@@ -68,38 +69,28 @@ fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Opt
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
-    let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).ok();
-    let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).ok();
-    let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
     let height_unit = units::known_first(keys.as_deref().and_then(stated_height_unit), || gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
-    let bbox = match (scale, tie, transform) {
-        (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => {
-            let (x0, y1) = (t[3] - t[0] * s[0], t[4] + t[1] * s[1]);
-            [x0, y1 - h as f64 * s[1], x0 + w as f64 * s[0], y1]
-        }
-        (_, _, Some(m)) if m.len() >= 8 => north_up([m[0], m[4], m[1], m[5]], [m[3], m[7]], w, h).ok_or_else(turned_or_mirrored)?,
-        _ => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
+    let bbox = match geotiff::own_place(&mut dec, &geotiff::keys_of(keys.as_deref().unwrap_or_default())) {
+        Some(own) => north_up(own.steps, own.corner, w, h).ok_or_else(turned_or_mirrored)?,
+        None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
-    let color = dec.colortype().map_err(unsupported_colours)?;
+    let color = dec.colortype().map_err(unsupported_layout)?;
     let data = dec.read_image().map_err(err)?;
+    let kept_as_half = matches!(data, DecodingResult::F16(_));
+    let is_nodata = |v: f64| nodata.is_some_and(|n| v == n || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
     let heights = |v: Vec<f64>| -> Result<Raster, String> {
         let [x0, y0, x1, y1] = bbox;
         let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
         if (cell - tall).abs() * h as f64 > cell / 2.0 {
             return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
         }
-        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
+        let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
         Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit })
     };
     match (color, data) {
-        (ColorType::Gray(_), DecodingResult::F32(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::F64(v)) => heights(v),
-        (ColorType::Gray(_), DecodingResult::I16(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::U16(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::I32(v)) => heights(v.into_iter().map(f64::from).collect()),
         (ColorType::Gray(8) | ColorType::GrayA(8) | ColorType::RGB(8) | ColorType::RGBA(8), DecodingResult::U8(v)) => {
             let n = usize::from(color.num_samples());
             let mut img = RgbaImage::new(w, h);
@@ -114,7 +105,8 @@ fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Opt
             }
             Ok(Raster::Image { img, bbox, crs })
         }
-        (c, _) => Err(unsupported_colours(format!("{c:?}"))),
+        (ColorType::Gray(8 | 16 | 32 | 64), numbers) => heights(geotiff::values(numbers)?),
+        (c, _) => Err(unsupported_layout(format!("{c:?}"))),
     }
 }
 
@@ -179,7 +171,7 @@ fn north_up([a, d, b, e]: [f64; 4], [x0, y1]: [f64; 2], w: u32, h: u32) -> Optio
 fn world_file(path: &Path, w: u32, h: u32) -> Result<Option<[f64; 4]>, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let short: String = ext.chars().take(1).chain(ext.chars().last()).chain(['w']).collect();
-    let beside = [short, "wld".into(), format!("{ext}w")].into_iter().flat_map(|e| [path.with_extension(&e), path.with_extension(e.to_ascii_uppercase())]).find(|p| p.is_file());
+    let beside = [&short, "wld", &format!("{ext}w")].into_iter().map(|ending| super::files::beside(path, ending)).find(|p| p.is_file());
     let Some(beside) = beside else { return Ok(None) };
     let name = beside.file_name().unwrap_or_default().to_string_lossy();
     let text = std::fs::read_to_string(&beside).map_err(|e| format!("{name}: {e}"))?;
