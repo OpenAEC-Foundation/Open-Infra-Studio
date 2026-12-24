@@ -966,8 +966,11 @@ fn drawn_height(ctx: &Ctx, tins: &mut super::levering::Ground, p: Metric) -> Opt
     tins.sample(drawn_at(ctx.site.as_ref(), ctx.f, p)).map(|(_, z)| z / ctx.f)
 }
 
+const DESIGN_ELSEWHERE_M: f64 = 0.10;
+
 pub struct Grond {
     tins: super::levering::Ground,
+    design: Option<super::levering::Ground>,
     bron: Result<Hoogtebron, NoSource>,
     gaps: bool,
     referentie: Referentie,
@@ -1022,7 +1025,8 @@ impl Grond {
             Referentie::Auto | Referentie::Ontwerp => Self::source_again(ctx, g, &mut tins),
         };
         tins.reset();
-        Ok(Grond { tins, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
+        let design = (g.referentie == Referentie::Auto).then(|| super::levering::Ground::read(doc, &['N'])).transpose()?;
+        Ok(Grond { tins, design, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
     fn source_again(ctx: &Ctx, g: &Gelezen, tins: &mut super::levering::Ground) -> Result<Hoogtebron, NoSource> {
@@ -1087,6 +1091,41 @@ impl Grond {
         let z = self.read(p);
         self.gaps |= z.is_none();
         z
+    }
+
+    fn design_elsewhere(&mut self, net: &Net) -> Option<(Metric, String)> {
+        let design = self.design.as_mut()?;
+        let mut furthest: Option<(f64, f64, usize, Metric)> = None;
+        for (i, l) in net.leidingen.iter().enumerate() {
+            let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
+            for &(x, ground) in &l.grond {
+                let at = a.towards(b, x / net.lengte(i).max(1e-9));
+                let Some((_, z)) = design.sample(drawn_at(self.site.as_ref(), self.f, at)) else { continue };
+                let above = z / self.f - ground;
+                if above.abs() >= DESIGN_ELSEWHERE_M && furthest.is_none_or(|(most, ..)| above.abs() > most.abs()) {
+                    furthest = Some((above, x, i, at));
+                }
+            }
+        }
+        let mut both = self.references.clone();
+        both.extend(design.references());
+        both.for_calculation().ok()?;
+        let (above, x, i, at) = furthest?;
+        Some((
+            at,
+            t!(
+                "{} ligt op {}, maar het ontwerp ligt daar tot {} m {} (leiding {}, {} m van {}): leg het riool op het ontwerp met CIV_SEWER_UPDATE RIOOL={} REFERENTIE=ONTWERP",
+                "{} is laid on {}, but the design there is up to {} m {} (pipe {}, {} m from {}): lay the sewer on the design with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=ONTWERP",
+                net.naam,
+                self.label(),
+                dec(above.abs(), 2),
+                if above > 0.0 { tr("hoger", "higher") } else { tr("lager", "lower") },
+                net.naam_leiding(i),
+                dec(x, 0),
+                net.putten[net.leidingen[i].van].naam,
+                super::api::quoted(&net.naam)
+            ),
+        ))
     }
 
     fn read(&mut self, p: Metric) -> Option<f64> {
@@ -1180,7 +1219,7 @@ impl Grond {
             "the ground of {} is set to AHN (REFERENTIE=AHN), which cannot be used: {}; choose another source with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO or REFERENTIE=ONTWERP",
             sewer,
             why.trim_end_matches('.'),
-            sewer
+            super::api::quoted(sewer)
         )
     }
 
@@ -1278,6 +1317,7 @@ impl Grond {
         warnings.extend(self.unread_for(&g.net)?);
         warnings.extend(self.other_ground(g));
         warnings.extend(g.net.bereken()?);
+        warnings.extend(self.design_elsewhere(&g.net).map(|(_, why)| why));
         Ok(warnings)
     }
 
@@ -1378,6 +1418,12 @@ impl Gelezen {
             .collect();
         super::LaidOn { names: self.laid.ground_names(), areas: self.laid.putten.iter().filter_map(|p| p.ground_area).collect(), reference: self.laid.references.resolve().unwrap_or_default(), levels, ..super::LaidOn::default() }
     }
+}
+
+pub(super) fn all_laid_on(ctx: &Ctx) -> Vec<super::LaidOn> {
+    let read = super::document(&["riool", "tin"], &[]).and_then(|doc| Ok((lees(&doc, ctx), super::levering::Ground::read(&doc, &['B'])?)));
+    let Ok((nets, mut tins)) = read else { return Vec::new() };
+    nets.iter().filter(|g| g.referentie != Referentie::Ontwerp).map(|g| g.laid_on(ctx, &mut tins)).collect()
 }
 
 pub fn lees(doc: &CadDocument, ctx: &Ctx) -> Vec<Gelezen> {
@@ -2238,6 +2284,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     }
     warnings.extend(ground.other_ground(&g));
     warnings.extend(g.net.bereken()?);
+    warnings.extend(ground.design_elsewhere(&g.net).map(|(_, why)| why));
     let label = g.net.naam.clone();
     let originals = original_layers(&doc, old)?;
     let (handles, puts, pipes) = write_net(&ctx, &g, opt.point_labels, joined.map(|_| originals.as_slice()), &label)?;
@@ -3080,6 +3127,9 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let unread = ground.unread(&net.naam).filter(|why| !next.iter().any(|n| n.contains(why)));
         for (why, kort) in unread.map(|why| (why, tr("maaiveld niet te lezen", "ground cannot be read"))).into_iter().chain(next.into_iter().map(|why| (why, tr("bijwerken verandert dit", "an update changes this")))) {
             add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: kort.into() });
+        }
+        if let Some((xy, why)) = ground.design_elsewhere(&net) {
+            add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("ontwerp ligt elders", "design lies elsewhere").into() });
         }
         if !g.changes.is_empty() {
             add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE", g.changes.join(", ")), kort: tr("gewijzigd: bijwerken", "changed: update").into() });

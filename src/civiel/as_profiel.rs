@@ -750,9 +750,18 @@ fn nl() -> bool {
 }
 
 pub fn mark_label(code: &'static str) -> &'static str {
-    if nl() {
-        return code;
+    if nl() { code } else { english_mark(code) }
+}
+
+fn label_in_english(text: &str) -> String {
+    let text = text.replace(',', ".");
+    match text.split_once(' ') {
+        Some((mark, rest)) => format!("{} {rest}", english_mark(mark)),
+        None => text,
     }
+}
+
+fn english_mark(code: &str) -> &str {
     match code {
         "BA" => "BOA",
         "EA" => "EOA",
@@ -1112,7 +1121,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
         }
         (EntityType::Text(a), EntityType::Text(b)) => {
             let at = |t: &ocs_plugin_api::host::codec::entities::Text| t.alignment_point.map(|p| [p.x, p.y]).unwrap_or([t.insertion_point.x, t.insertion_point.y]);
-            a.value == b.value && near(at(a), at(b))
+            label_in_english(&a.value) == label_in_english(&b.value) && near(at(a), at(b))
         }
         _ => false,
     };
@@ -1526,7 +1535,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1614,7 +1623,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     };
     let cut = cut + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
