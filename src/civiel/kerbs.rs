@@ -14,7 +14,6 @@ use crate::object_data::value;
 const RECORD: &str = "NAAST_BAND";
 const AGAINST_M: f64 = 0.5;
 const SEARCH_M: f64 = 10.0;
-const ROAD_M: f64 = 30.0;
 const SAME_M: f64 = 0.02;
 const NAMED: usize = 10;
 
@@ -140,19 +139,15 @@ fn around(points: impl Iterator<Item = XY>, margin: f64) -> [f64; 4] {
     [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
 }
 
-pub fn corners(b: [f64; 4]) -> [XY; 2] {
+fn corners(b: [f64; 4]) -> [XY; 2] {
     [[b[0], b[1]], [b[2], b[3]]]
 }
 
-fn within(area: [f64; 4], p: XY) -> bool {
-    p[0] >= area[0] && p[0] <= area[2] && p[1] >= area[1] && p[1] <= area[3]
-}
-
-fn kerbs_in(area: [f64; 4]) -> Result<Vec<Alignment>, String> {
+fn kerbs_in(area: [f64; 4]) -> Result<Vec<(Handle, Alignment)>, String> {
     let mut found = Vec::new();
     for kind in ["LWPOLYLINE", "POLYLINE2D", "POLYLINE3D"] {
         let there = bridge::query(serde_json::json!({"type": kind, "layer": "N-*-VH-KANTOPSLUITING*", "bounds": area}))?;
-        found.extend(there.iter().filter(|e| is_design_kerb(e)).filter_map(Alignment::from_entity));
+        found.extend(there.iter().filter(|e| is_design_kerb(e)).filter_map(|e| Some((e.common().handle, Alignment::from_entity(e)?))));
     }
     Ok(found)
 }
@@ -182,65 +177,66 @@ fn unit() -> f64 {
     bridge::target().map_or(1.0, |t| t.unit_factor)
 }
 
-pub fn replaced(gone: &[&EntityType]) -> Result<(), String> {
+pub fn left_by_this_run(gone: &[&EntityType], drawn: &[Handle]) -> String {
+    said_or_why(replaced(gone, drawn))
+}
+
+pub fn left_in_the_drawing() -> String {
+    said_or_why(left_behind())
+}
+
+fn said_or_why(said: Result<String, String>) -> String {
+    said.unwrap_or_else(|why| trf!(" Wat tegen de band stond, is niet na te gaan ({}).", " What stood against the kerb could not be checked ({}).", why))
+}
+
+fn replaced(gone: &[&EntityType], drawn: &[Handle]) -> Result<String, String> {
     let gone: Vec<Alignment> = gone.iter().filter(|e| is_design_kerb(e)).filter_map(|e| Alignment::from_entity(e)).collect();
     if gone.is_empty() {
-        return Ok(());
+        return Ok(String::new());
     }
     let f = unit();
     let known = read();
-    let mut beside: Vec<Beside> = unmoved(known.clone(), f)?.into_iter().map(|(b, _)| b).collect();
-    for b in objects_in(around(gone.iter().map(Alignment::bbox).flat_map(corners), AGAINST_M * f))?.iter().filter_map(|e| Beside::standing(e, &gone, f)) {
-        if beside.iter().all(|k| k.handle != b.handle) {
-            beside.push(b);
+    let mut beside = unmoved(known.clone(), f)?;
+    for e in objects_in(around(gone.iter().map(Alignment::bbox).flat_map(corners), AGAINST_M * f))? {
+        if let Some(b) = Beside::standing(&e, &gone, f).filter(|b| beside.iter().all(|(k, _)| k.handle != b.handle)) {
+            beside.push((b, e));
         }
     }
     if beside.is_empty() && known.is_empty() {
-        return Ok(());
+        return Ok(String::new());
     }
-    let kerbs = kerbs_in(around(beside.iter().map(|b| b.plek), SEARCH_M * f))?;
-    beside.retain(|b| b.left_behind(&kerbs, f));
-    if beside == known {
-        return Ok(());
+    let (ours, others): (Vec<_>, Vec<_>) = kerbs_in(around(beside.iter().map(|(b, _)| b.plek), SEARCH_M * f))?.into_iter().partition(|(h, _)| drawn.contains(h));
+    let [ours, others] = [ours, others].map(|kerbs| kerbs.into_iter().map(|(_, line)| line).collect::<Vec<_>>());
+    let standing = [ours.as_slice(), &others].concat();
+    beside.retain(|(b, _)| b.left_behind(&standing, f));
+    let left: Vec<&Beside> = beside.iter().map(|(b, _)| b).collect();
+    if left != known.iter().collect::<Vec<_>>() {
+        bridge::json_record_write(RECORD, &serde_json::to_string(&left).map_err(|e| e.to_string())?)?;
     }
-    bridge::json_record_write(RECORD, &serde_json::to_string(&beside).map_err(|e| e.to_string())?)
+    let of_this_run = [gone, ours].concat();
+    let away = |kerbs: &[Alignment], b: &Beside| nearest(kerbs, b.plek).map_or(f64::MAX, |(_, d)| d);
+    beside.retain(|(b, _)| away(&of_this_run, b) <= away(&others, b).min(SEARCH_M * f));
+    Ok(said(&beside, &standing, f))
 }
 
-fn left_behind(area: Option<[f64; 4]>) -> Result<Option<String>, String> {
+fn left_behind() -> Result<String, String> {
     let f = unit();
-    let beside = unmoved(read().into_iter().filter(|b| area.is_none_or(|a| within(a, b.plek))).collect(), f)?;
+    let mut beside = unmoved(read(), f)?;
     if beside.is_empty() {
-        return Ok(None);
+        return Ok(String::new());
     }
-    let kerbs = kerbs_in(around(beside.iter().map(|(b, _)| b.plek), SEARCH_M * f))?;
-    let off: Vec<(Beside, Option<f64>)> = beside
-        .into_iter()
-        .filter(|(b, _)| b.left_behind(&kerbs, f))
-        .map(|(b, e)| {
-            let gap = Shape::of(&e).and_then(|s| kerbs.iter().map(|k| s.gap(k) / f).min_by(f64::total_cmp)).filter(|m| *m <= SEARCH_M);
-            (b, gap)
-        })
-        .collect();
-    if off.is_empty() {
-        return Ok(None);
+    let kerbs: Vec<Alignment> = kerbs_in(around(beside.iter().map(|(b, _)| b.plek), SEARCH_M * f))?.into_iter().map(|(_, line)| line).collect();
+    beside.retain(|(b, _)| b.left_behind(&kerbs, f));
+    Ok(said(&beside, &kerbs, f))
+}
+
+fn said(left: &[(Beside, EntityType)], kerbs: &[Alignment], f: f64) -> String {
+    if left.is_empty() {
+        return String::new();
     }
+    let gap = |e: &EntityType| Shape::of(e).and_then(|s| kerbs.iter().map(|k| s.gap(k) / f).min_by(f64::total_cmp)).filter(|m| *m <= SEARCH_M);
+    let off: Vec<(&Beside, Option<f64>)> = left.iter().map(|(b, e)| (b, gap(e))).collect();
     api::note("naast_band", off.iter().map(|(b, gap)| serde_json::json!({"handle": b.handle, "soort": b.soort, "afstand_m": gap})).collect::<Vec<_>>());
-    Ok(Some(said(&off)))
-}
-
-pub fn said_around(place: &[XY], f: f64) -> String {
-    said_in(Some(around(place.iter().copied(), ROAD_M * f)))
-}
-
-pub fn said_in(area: Option<[f64; 4]>) -> String {
-    left_behind(area).unwrap_or_else(|why| Some(format!(" {}", not_checked(&why)))).unwrap_or_default()
-}
-
-pub fn not_checked(why: &str) -> String {
-    trf!("Wat tegen de band stond, is niet na te gaan ({}).", "What stood against the kerb could not be checked ({}).", why)
-}
-
-fn said(off: &[(Beside, Option<f64>)]) -> String {
     let mut kinds: BTreeMap<Kind, usize> = BTreeMap::new();
     off.iter().for_each(|(b, _)| *kinds.entry(b.soort).or_default() += 1);
     let counted: Vec<String> = kinds.into_iter().map(|(kind, n)| kind.counted(n)).collect();

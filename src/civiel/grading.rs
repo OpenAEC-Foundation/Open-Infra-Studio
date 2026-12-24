@@ -1667,7 +1667,7 @@ fn on_ground(ground: &Maaiveld) -> String {
     tf!(" Maaiveld: {}.", " Ground: {}.", ground.label())
 }
 
-fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, super::rerun::Left), String> {
     let run = super::rerun::key("grading", &format!("{}:{name}", status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {

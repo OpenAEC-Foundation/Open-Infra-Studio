@@ -27,12 +27,17 @@ pub fn runs(tool: &str) -> Vec<(String, Vec<Handle>)> {
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n.starts_with(&prefix)).map(|(_, n, hs)| (n, hs)).collect()
 }
 
+pub struct Left {
+    pub handles: Vec<Handle>,
+    pub beside_the_kerb: String,
+}
+
 pub fn replace<R>(
     label: &str,
     key: Option<&str>,
     earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>,
     draw: impl FnOnce() -> Result<R, String>,
-) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+) -> Result<(R, Vec<Handle>, Left), String> {
     bridge::with_import_undo(label, || {
         let earlier = earlier(key.map(drawn).unwrap_or_default())?;
         let leaving = crate::identity::Retiring::of(&standing(&earlier)?);
@@ -53,7 +58,7 @@ fn standing(handles: &[Handle]) -> Result<Vec<EntityType>, String> {
     Ok(found)
 }
 
-fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Left), String> {
     let (r, drawn) = bridge::collect_drawn(draw);
     let undo = |e: String| -> String {
         match bridge::take_back_drawn(label, &drawn) {
@@ -79,11 +84,10 @@ fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw
     if let Some(key) = key {
         keep(key, &[drawn.as_slice(), left.as_slice()].concat());
     }
-    if let Err(why) = super::kerbs::replaced(&old.iter().filter(|e| removed_set.contains(&e.common().handle)).collect::<Vec<_>>()) {
-        bridge::push_error(&super::kerbs::not_checked(&why));
-    }
+    let gone: Vec<&EntityType> = old.iter().filter(|e| removed_set.contains(&e.common().handle)).collect();
+    let beside_the_kerb = super::kerbs::left_by_this_run(&gone, &drawn);
     super::api::note("vervangen", removed.len());
-    Ok((r, drawn, left))
+    Ok((r, drawn, Left { handles: left, beside_the_kerb }))
 }
 
 pub fn place_of(key: &str, layer: &str, head: f64) -> Result<Option<XY>, String> {
@@ -131,7 +135,7 @@ pub fn replace_each(label: &str, runs: Vec<(String, Out)>) -> Result<Vec<Handle>
             drawn.entry(&keys[run]).or_default().push(*handle);
         }
         if let Some(mut first) = drawn.first_entry() {
-            first.get_mut().extend(left);
+            first.get_mut().extend(left.handles);
         }
         bridge::index_set_many(KIND, &drawn.into_iter().map(|(key, handles)| (key.to_owned(), handles)).collect::<Vec<_>>());
         Ok(handles)
