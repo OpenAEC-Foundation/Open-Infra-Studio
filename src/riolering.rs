@@ -268,7 +268,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
         Ok((bridge::add_imported_entities(label, "GWSW", entities)?, completed))
     })?;
-    bridge::zoom_extents();
+    bridge::show_project_area();
     crate::civiel::api::note("aangevuld", completed);
     let parts: Vec<String> = counts.iter().filter(|(_, n)| *n > 0).map(|(t, n)| format!("{t}: {n}")).collect();
     let mut msg = format!("GWSW — {} — {} {} {} {}.", parts.join(", "), handles.len(), tr("elementen op", "entities on"), layers_used, tr("NLCS-lagen", "NLCS layers"));

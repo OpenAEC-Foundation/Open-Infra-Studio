@@ -4639,6 +4639,29 @@ pub fn zoom_extents() {
     let _ = zoom_keeping_selection("ZOOMEXTENTS");
 }
 
+const A_SPECK_OF_THE_VIEW: f64 = 0.02;
+
+fn project_area() -> Option<[f64; 4]> {
+    site().zip(target()).map(|(site, target)| site.drawing_rect(target.unit_factor))
+}
+
+fn project_area_is_in_view() -> bool {
+    project_area().zip(view_rect()).is_some_and(|(area, view)| {
+        let overlaps = area[2] >= view[0] && area[0] <= view[2] && area[3] >= view[1] && area[1] <= view[3];
+        overlaps && (area[2] - area[0]).max(area[3] - area[1]) > A_SPECK_OF_THE_VIEW * (view[2] - view[0])
+    })
+}
+
+pub(crate) fn show_project_area() {
+    if project_area_is_in_view() {
+        return;
+    }
+    match project_area() {
+        Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
+        None => zoom_extents(),
+    }
+}
+
 pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
     zoom_keeping_selection(&format!("ZOOM W {},{} {},{}", min[0], min[1], max[0], max[1]))
 }
@@ -5429,6 +5452,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 }
                 Q::GetSystemVariable { name } if name == "CTAB" => A::SystemVariable(Some(HostSettingValue::Text(self.layout.lock().unwrap().clone()))),
                 Q::GetSystemVariable { name } if name == "CVPORT" => A::SystemVariable(Some(HostSettingValue::Number(if *self.layout.lock().unwrap() == "Model" { 2.0 } else { 1.0 }))),
+                Q::GetSystemVariable { name } if matches!(name.as_str(), "VIEWCTR" | "VIEWSIZE" | "SCREENSIZE") => A::SystemVariable(None),
                 Q::GetSystemVariable { name } if name == "CLAYER" => {
                     A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Text(self.clayer.lock().unwrap().clone())))
                 }

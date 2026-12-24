@@ -3028,7 +3028,7 @@ impl App {
                         }
                         Ok(done)
                     })?;
-                    bridge::zoom_extents();
+                    bridge::show_project_area();
                     Ok(done.join(" "))
                 }));
             }
