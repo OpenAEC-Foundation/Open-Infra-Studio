@@ -2,9 +2,9 @@
   "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-second",
-    "checked": "2026-12-22T19:20:58.122567300+01:00",
-    "digest": "8758486d2614ef32",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:27:01.115139942+01:00",
+    "digest": "b62e9f6e01958b50",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lu-act-building",
   "label": {
@@ -69,7 +69,7 @@
       },
       "status": {
         "at": "page https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
-        "says": "contient les bâtiments en 3D et 2D sur le territoire national du Grand-Duché de Luxembourg en 2023"
+        "says": "Les bâtiments 3D ont été réalisés sur la base des prises de vue aériennes de l’été 2023"
       }
     },
     "identifier": [
@@ -87,7 +87,7 @@
     "fr": "Bâtiments 2D 2023, emprises des toitures (Luxembourg)"
   },
   "provider": "Administration du cadastre et de la topographie, Luxembourg",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "file",
   "terms": {

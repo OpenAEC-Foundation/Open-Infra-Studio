@@ -2,9 +2,9 @@
   "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord5",
-    "checked": "2026-12-22T18:58:58.298619233+01:00",
-    "digest": "0180cb237e1e429a",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:17:41.272631066+01:00",
+    "digest": "0d74e7c0a18473e6",
     "expect": {
       "count": [
         40,
@@ -31,7 +31,7 @@
         }
       ]
     },
-    "result": "43 objects, 3 pieces of evidence found",
+    "result": "43 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         582500,
@@ -54,7 +54,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-nordics",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lt-grpk-building",
   "label": {
@@ -88,10 +88,6 @@
       "kind": {
         "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
         "says": "Pastatai – apdengti stogu statiniai, kurių"
-      },
-      "status": {
-        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
-        "says": "Tvarkomi duomenys apie aiškiai atpažįstamų pastatų ir statinių"
       }
     },
     "identifier": [
@@ -99,17 +95,14 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "position": null,
-    "status": {
-      "all": "existing"
-    }
+    "position": null
   },
   "name": {
     "en": "Buildings of Lithuania (reference base cadastre GRPK)",
     "lt": "Pastatai (GRPK)"
   },
   "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "arcgis_layer",
   "terms": {

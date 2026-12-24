@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:35:13.449402229+01:00",
-    "digest": "90768c7e81b65de6",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:03:19.883301258+01:00",
+    "digest": "7df80232e24cf1a4",
     "expect": {
       "values": [
         {
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-tree",
   "label": {
@@ -69,8 +69,8 @@
         "says": "50 – single tree"
       },
       "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "50 – single tree"
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -89,7 +89,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

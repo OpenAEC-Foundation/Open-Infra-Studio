@@ -2,9 +2,9 @@
   "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east22",
-    "checked": "2026-12-22T21:00:03.550129621+01:00",
-    "digest": "c6af69b92d0323d0",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:47.144837080+01:00",
+    "digest": "aa49a011fea04931",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "32 objects, 6 pieces of evidence found",
+    "result": "32 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         385431,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fi-helsinki-retaining-wall",
   "label": {
@@ -89,10 +89,6 @@
       "properties.wall_type": {
         "at": "field alatyyppi",
         "says": "Tukimuuri"
-      },
-      "status": {
-        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
-        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
       }
     },
     "identifier": [
@@ -123,9 +119,6 @@
           "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
         }
       ]
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -134,7 +127,7 @@
   },
   "provider": "Helsingin kaupunki",
   "request_crs": "EPSG:3067",
-  "revision": 1,
+  "revision": 2,
   "subject": "structures",
   "technique": "wfs",
   "terms": {

@@ -491,7 +491,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_THINGS_INSPECT",
-        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities. Lengths in metres, areas in m², angles in radians, flows in m³/s. GIS_THING takes an angle in degrees and a flow in m³/h.",
+        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities. A property that is a number comes with its unit, and GIS_THING takes it in that same unit. A number without a unit is as the drawing stores it, in SI: metres, m², radians, m³/s.",
         args: &[k("detail", "DETAIL", Ty::Choice(&["all", "counts"]), "counts: only how many of each, without the objects")],
     },
     Cmd {

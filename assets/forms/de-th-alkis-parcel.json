@@ -2,9 +2,9 @@
   "attribution": "© GDI-Th, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east5",
-    "checked": "2026-12-22T19:36:56.668378197+01:00",
-    "digest": "9b8f96c1a923ae88",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:18:28.376852984+01:00",
+    "digest": "17478cb17c299e26",
     "expect": {
       "values": [
         {
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-th-alkis-parcel",
   "label": {
@@ -110,8 +110,8 @@
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
       },
       "status": {
-        "at": "page https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "at": "page https://verwaltung.bund.de/leistungsverzeichnis/DE/leistung/99123028023001/herausgeber/TH-729511/region/160000000000",
+        "says": "Im Liegenschaftskataster werden als amtliches Verzeichnis Liegenschaften (Flurstücke und Gebäude) für das gesamte Landesgebiet flächendeckend und vollständig nachgewiesen."
       }
     },
     "identifier": [
@@ -142,7 +142,7 @@
   },
   "provider": "Thüringer Landesamt für Bodenmanagement und Geoinformation (TLBG)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

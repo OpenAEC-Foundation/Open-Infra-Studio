@@ -2,9 +2,9 @@
   "attribution": "Município de Lisboa",
   "axis_order": "auto",
   "check": {
-    "by": "checker-datum",
-    "checked": "2026-12-22T15:26:17.697870012+01:00",
-    "digest": "fcfa90da9f403823",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:14:13.982517391+01:00",
+    "digest": "467cc0e18739222f",
     "expect": {
       "count": [
         2,
@@ -34,7 +34,7 @@
         }
       ]
     },
-    "result": "2 objects, 7 pieces of evidence found",
+    "result": "2 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         -87367.958,
@@ -57,7 +57,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-lyon",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lisbon-parish",
   "label": {
@@ -805,10 +805,6 @@
       "properties.name": {
         "at": "field NOME",
         "says": "Nome"
-      },
-      "status": {
-        "at": "page https://dados.gov.pt/datasets/freguesias-2012",
-        "says": "Conjunto de dados referentes ao \"Limite das Freguesias\" de Lisboa."
       }
     },
     "identifier": [
@@ -830,15 +826,12 @@
       "name": {
         "from": "NOME"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Freguesias-2012"
   },
-  "revision": 2,
+  "revision": 3,
   "subject": "admin",
   "technique": "arcgis_layer",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "UrbIS, Paradigm, Brussels-Capital Region (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west27",
-    "checked": "2026-12-22T20:20:15.146984149+01:00",
-    "digest": "c7e82581934b2c01",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:14:39.555648679+01:00",
+    "digest": "8c14460933ebf18b",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-brussels-road-surface",
   "label": {
@@ -103,7 +103,7 @@
       },
       "status": {
         "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
-        "says": "Surface de voie aménagée pour la circulation des véhicules motorisés"
+        "says": "Ce jeu de données est produit par Paradigm à partir de relevés topographiques et de photographies aériennes."
       }
     },
     "identifier": [
@@ -138,7 +138,7 @@
   },
   "provider": "Paradigm (UrbIS)",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "wfs",
   "terms": {
