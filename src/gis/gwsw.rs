@@ -36,6 +36,38 @@ pub fn system(kind: &str, stelseltype: &str) -> &'static str {
     }
 }
 
+pub fn size(f: &Feature) -> Option<String> {
+    let [width, height] = ["breedte_leiding", "hoogte_leiding"].map(|key| millimetres(f, key));
+    match (width?, height) {
+        (width, Some(height)) if !is_round(f) => Some(format!("{width}×{height}")),
+        (width, _) => Some(width.to_string()),
+    }
+}
+
+pub fn is_round(f: &Feature) -> bool {
+    match term(f.props.get("vorm_leiding")).to_ascii_lowercase().as_str() {
+        "" => millimetres(f, "hoogte_leiding").is_none_or(|height| millimetres(f, "breedte_leiding") == Some(height)),
+        shape => shape == "rond",
+    }
+}
+
+fn millimetres(f: &Feature, key: &str) -> Option<i64> {
+    f.props.get(key).and_then(|v| v.as_f64()).filter(|mm| *mm > 0.0).map(|mm| mm.round() as i64)
+}
+
+pub fn material_word(f: &Feature) -> Option<&'static str> {
+    use crate::lang::tr;
+    Some(match material(&term(f.props.get("materiaal_leiding")))? {
+        "BETON" => tr("beton", "concrete"),
+        "GRES" => tr("gres", "VC"),
+        "GIETIJZER" => tr("gietijzer", "CI"),
+        "STAAL" => tr("staal", "steel"),
+        "METSELWERK" => tr("metselwerk", "masonry"),
+        "ASBESTCEMENT" => tr("asbestcement", "AC"),
+        plastic => plastic,
+    })
+}
+
 fn material(m: &str) -> Option<&'static str> {
     let m = m.to_ascii_lowercase();
     Some(match () {
@@ -57,7 +89,7 @@ pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     let stelsel = term(f.props.get("stelseltype"));
     let sys = system(&kind, &stelsel);
     let mat = material(&term(f.props.get("materiaal_leiding")));
-    let width = f.props.get("breedte_leiding").and_then(|v| v.as_f64()).filter(|w| *w > 0.0).map(|w| w.round() as i64);
+    let diameter = millimetres(f, "breedte_leiding").filter(|_| is_round(f));
     let mut out = Vec::new();
     match collection {
         "beheerleiding" => {
@@ -67,8 +99,8 @@ pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
                 s => format!("{s}_RIOOLLEIDING"),
             };
             if let Some(m) = mat {
-                if let Some(w) = width {
-                    out.push(format!("{base}_{m}_{w}"));
+                if let Some(d) = diameter {
+                    out.push(format!("{base}_{m}_{d}"));
                 }
                 out.push(format!("{base}_{m}"));
             }

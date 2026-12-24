@@ -2300,7 +2300,7 @@ impl App {
             match r {
                 Ok((res, lines)) => {
                     let names = vector::property_names(&res.features);
-                    const HINTS: &[&str] = &["perceelnummer", "huisnummer", "hectomtrng", "kmGeocodeT", "stt_naam", "naam", "name"];
+                    const HINTS: &[&str] = &["perceelnummer", "huisnummer", "hectomtrng", "kmGeocodeT", "sttNaam", "stt_naam", "naam", "name"];
                     self.wfs.label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).map(|h| h.to_string()).unwrap_or_default();
                     let color = aci_color(self.wfs.aci);
                     self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect();

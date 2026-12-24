@@ -206,6 +206,18 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                     }
                 }
             }
+            let longest = lines.iter().map(|(line, _)| line).max_by(|a, b| length(a).total_cmp(&length(b)));
+            if let (true, false, Some(line), Some(size)) = (opt.labels && collection == "beheerleiding", labelled, longest, gwsw::size(feat)) {
+                let readable = length(line) > 12.0 * k || !gwsw::is_round(feat);
+                if let (true, Some((at, angle)), Some(ts)) = (readable, emit::label_spot(line), spec(&name, status, opt, Element::T)) {
+                    let height = 1.8 * k;
+                    let turn = emit::readable(angle);
+                    let above = [at[0] - turn.sin() * 0.9 * height, at[1] + turn.cos() * 0.9 * height];
+                    let words = [Some(size), gwsw::material_word(feat).map(str::to_owned)].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                    ensure(&ts, &mut layers);
+                    entities.push(emit::text(above, &words, height, turn, &ts.name, d.as_ref()));
+                }
+            }
             for (part, e) in entities[first..].iter_mut().enumerate() {
                 e.common_mut().extended_data.add_record(identity::imported(id, part as u32, source.as_deref()));
             }
