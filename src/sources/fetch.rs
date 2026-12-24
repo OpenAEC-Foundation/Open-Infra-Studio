@@ -1001,7 +1001,7 @@ pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
     }
 }
 
-fn swap(coordinates: &mut Json) {
+pub(crate) fn swap(coordinates: &mut Json) {
     if let Some(items) = coordinates.as_array_mut() {
         if items.first().is_some_and(Json::is_number) {
             if items.len() >= 2 {

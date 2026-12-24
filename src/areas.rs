@@ -36,6 +36,7 @@ struct Shape {
     inside: [f64; 2],
     extent: [f64; 4],
     area: f64,
+    clockwise: bool,
     key: Vec<i64>,
 }
 
@@ -50,10 +51,10 @@ impl Shape {
         let inside = label_point(&corners)?;
         let [x, y] = corners[0];
         let side = |i: usize| (corners[i], corners[(i + 1) % corners.len()]);
-        let area = (0..corners.len()).map(side).map(|(a, b)| (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)).sum::<f64>().abs() / 2.0;
+        let area = (0..corners.len()).map(side).map(|(a, b)| (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)).sum::<f64>() / 2.0;
         let extent = corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
         let key = ring_key(&corners.iter().map(|p| (*p, 0.0)).collect::<Vec<_>>(), f);
-        Some(Shape { corners, inside, extent, area, key })
+        Some(Shape { corners, inside, extent, area: area.abs(), clockwise: area < 0.0, key })
     }
 
     fn holds(&self, hole: &Shape, f: f64) -> bool {
@@ -160,12 +161,16 @@ fn is_numbered_bgt_object(data: &BTreeMap<String, String>) -> bool {
     data.get("bron").is_some_and(|source| source == "BGT") && data.get("lokaal_id").is_some_and(|id| !id.is_empty())
 }
 
+fn is_contour(data: &BTreeMap<String, String>) -> bool {
+    data.contains_key("interval")
+}
+
 fn came_from_an_area(e: &EntityType, data: &BTreeMap<String, String>) -> bool {
     match Part::of(e) {
         Some(Part::Outline(_)) => identity::ring_of(e) == Some(Ring::Outer),
         Some(Part::Hole(_)) => true,
         Some(Part::Symbol) => false,
-        None => is_closed_polyline(e) && is_numbered_bgt_object(data),
+        None => is_closed_polyline(e) && !is_contour(data),
     }
 }
 
@@ -183,7 +188,8 @@ fn join_by_object_data(entities: &[&EntityType], f: f64, joined: &mut Joined) {
             objects.entry((&e.common().layer, data)).or_default().push(e);
         }
     }
-    for mut rings in objects.into_values().filter(|rings| rings.len() > 1) {
+    for ((_, data), mut rings) in objects.into_iter().filter(|(_, rings)| rings.len() > 1) {
+        let either_winding = is_numbered_bgt_object(&data);
         rings.sort_by_key(|e| e.common().handle.value());
         let mut rings: Vec<AreaRing> = rings
             .into_iter()
@@ -197,7 +203,8 @@ fn join_by_object_data(entities: &[&EntityType], f: f64, joined: &mut Joined) {
             if joined.outline_of.contains_key(&hole) || matches!(mark, Some(Part::Outline(_))) {
                 continue;
             }
-            let fits = |o: &&AreaRing| (mark.is_some() || o.drawn_in_one_go == ring.drawn_in_one_go) && o.shape.surrounds(&ring.shape, f);
+            let drawn_as_its_hole = |o: &AreaRing| o.drawn_in_one_go == ring.drawn_in_one_go && (either_winding || o.shape.clockwise != ring.shape.clockwise);
+            let fits = |o: &&AreaRing| (mark.is_some() || drawn_as_its_hole(o)) && o.shape.surrounds(&ring.shape, f);
             let around: Vec<&AreaRing> = rings[..i].iter().filter(fits).collect();
             let Some(nearest) = around.last() else { continue };
             let nearest: Vec<&EntityType> = around.iter().filter(|o| o.shape.key == nearest.shape.key).map(|o| o.entity).collect();
