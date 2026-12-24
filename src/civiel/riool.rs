@@ -1122,7 +1122,7 @@ impl Grond {
                 net.naam_leiding(i),
                 dec(x, 0),
                 net.putten[net.leidingen[i].van].naam,
-                net.naam
+                super::api::quoted(&net.naam)
             ),
         ))
     }
@@ -1218,7 +1218,7 @@ impl Grond {
             "the ground of {} is set to AHN (REFERENTIE=AHN), which cannot be used: {}; choose another source with CIV_SEWER_UPDATE RIOOL={} REFERENTIE=AUTO or REFERENTIE=ONTWERP",
             sewer,
             why.trim_end_matches('.'),
-            sewer
+            super::api::quoted(sewer)
         )
     }
 

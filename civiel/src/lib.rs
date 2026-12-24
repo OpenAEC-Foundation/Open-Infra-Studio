@@ -1622,7 +1622,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 let earlier = corridor::as_drawn(&o, &given)?;
                 let o = earlier.args.apply(&o, &own)?;
                 let drawn = corridor_request(&o, &earlier.args).and_then(|request| corridor::corridor(&o, request, p));
-                drawn.map(|m| m + &earlier.said).map_err(|e| e + &earlier.said)
+                drawn.map(|m| earlier.drawn(m)).map_err(|e| earlier.failed(e))
             });
         }
         "CIV_ASSEMBLIES" => {

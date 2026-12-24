@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
+use ocs_plugin_api::ops::{OpItemOutcome, OpRequest, OpUndo, OpUndoMode, OP_CREATE};
 
 const DRAWING_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 const ASK_AGAIN_AFTER: Duration = Duration::from_millis(10);
@@ -53,8 +54,41 @@ impl Drop for OpenCommand {
     }
 }
 
-fn is_message(req: &PluginRequest) -> bool {
-    matches!(req, PluginRequest::PushInfo(_) | PluginRequest::PushOutput(_) | PluginRequest::PushError(_))
+#[derive(Clone, Copy, PartialEq)]
+enum SentTwice {
+    PassedOnTheFirstTime,
+    Reads,
+    LeavesTheSame,
+    AnswerTellsItWasDone,
+    MovesTheUndoGroup { open: bool },
+    MayDoubleWork,
+}
+
+fn when_sent_twice(req: &PluginRequest) -> SentTwice {
+    use PluginRequest as Q;
+    match req {
+        Q::PushInfo { .. } | Q::PushOutput { .. } | Q::PushError { .. } => SentTwice::PassedOnTheFirstTime,
+        Q::DocumentSnapshot | Q::OpenDocumentView | Q::OpenDocumentViewV4 { .. } | Q::GetTabId | Q::DocumentPath { .. } | Q::GetSystemVariable { .. }
+        | Q::ReadRecord { .. } | Q::ReadXRecord { .. } | Q::ReadXRecords { .. } | Q::ListXRecords { .. } | Q::ListXRecordsWithEntries { .. }
+        | Q::GetEntitiesBatch { .. } | Q::QueryEntities { .. } | Q::GetSelection | Q::EntityGrips { .. } | Q::SampleParametric { .. }
+        | Q::PluginClassInstanceProperties { .. } | Q::ValidateParametricChain { .. } | Q::PanelSnapshot { .. } | Q::Xrefs | Q::PlotMediaNames { .. } => SentTwice::Reads,
+        Q::CloseDocumentViewV4 { .. } | Q::BumpGeometry | Q::SetDirty | Q::SetSelection { .. } | Q::SetSystemVariable { .. }
+        | Q::RegisterPanel { .. } | Q::UpdatePanel { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
+        | Q::SetStatusText { .. } | Q::SetRibbonEnabled { .. } => SentTwice::LeavesTheSame,
+        Q::AddEntity { .. } | Q::AddEntities { .. } | Q::UpdateEntity { .. } | Q::UpdateEntities { .. } | Q::UpdateEntitiesTransaction { .. }
+        | Q::RemoveEntity { .. } | Q::RemoveEntities { .. } | Q::SetDrawOrder { .. } | Q::WriteRecord { .. } | Q::RemoveRecord { .. }
+        | Q::CreateXRecord { .. } | Q::UpdateXRecord { .. } | Q::UpdateXRecords { .. } | Q::DeleteXRecord { .. }
+        | Q::SetGeoLocation { .. } | Q::RemoveGeoLocation | Q::AddLayer { .. } | Q::ModifyLayer { .. }
+        | Q::TableOperation { .. } | Q::RunCommand { .. } => SentTwice::AnswerTellsItWasDone,
+        Q::BeginUndoGroup { .. } => SentTwice::MovesTheUndoGroup { open: true },
+        Q::EndUndoGroup => SentTwice::MovesTheUndoGroup { open: false },
+        Q::ExecuteCommand { .. } | Q::PushUndo { .. } | Q::StartInteractive { .. } | Q::ShowDialog { .. } | Q::TogglePanel { .. } | Q::OpInvoke { .. }
+        | Q::SolidOperation { .. } | Q::SetReferenceOnly { .. } | Q::GripDrag { .. } | Q::SetPluginGrips { .. } | Q::SetPluginGripsRef { .. }
+        | Q::SetPluginGripsBased { .. } | Q::CreateConstraint { .. } | Q::StageParametricChain { .. } | Q::RegisterPluginClass { .. }
+        | Q::StagePluginClassInstance { .. } | Q::RegisterQuadPanels { .. } | Q::UnregisterQuadPanels { .. } | Q::PanelSurfacePublish { .. }
+        | Q::PanelSurfacePatch { .. } | Q::PanelSurfacePage { .. } | Q::PanelSurfaceTablePatch { .. }
+        | Q::RegisterCommandName { .. } | Q::UnregisterCommandName { .. } => SentTwice::MayDoubleWork,
+    }
 }
 
 fn asks_to_send_again(answer: &PluginResponse) -> bool {
@@ -97,6 +131,13 @@ fn not_done() -> PluginRequestError {
     ).into())
 }
 
+fn perhaps_done() -> PluginRequestError {
+    PluginRequestError(crate::lang::tr(
+        "de tekening was bezet met een ander commando, dus het is niet zeker of dit gedaan is. Rond dat commando af en kijk in de tekening voor je het opnieuw doet",
+        "the drawing was busy with another command, so it is not certain that this was done. Finish that command and look at the drawing before you do it again",
+    ).into())
+}
+
 #[derive(Default)]
 pub(super) struct Asking {
     reached_after: AtomicU64,
@@ -107,24 +148,35 @@ impl Asking {
         if host_waits_for_this_thread() {
             return sender.request(req).and_then(|answer| if asks_to_send_again(&answer) { Err(not_done()) } else { Ok(answer) });
         }
-        let is_message = is_message(&req);
+        let sent_twice = when_sent_twice(&req);
+        let passed_on = sent_twice == SentTwice::PassedOnTheFirstTime;
         let once_more = bincode::serialize(&req).map_err(|e| PluginRequestError(e.to_string()))?;
         let mut first = Some(req);
+        let mut out_of_time: fn() -> PluginRequestError = not_done;
         let started = Instant::now();
         loop {
             let steps = STEPS.load(SeqCst);
-            if is_message || self.reaches_the_drawing(sender)? {
+            if passed_on || self.reaches_the_drawing(sender)? {
                 let req = match first.take() {
                     Some(req) => req,
                     None => bincode::deserialize(&once_more).map_err(|e| PluginRequestError(e.to_string()))?,
                 };
                 let answer = sender.request(req)?;
-                if !asks_to_send_again(&answer) && (is_message || !may_come_from_a_stand_in(&answer) || undisturbed_since(steps, sender)?) {
-                    return Ok(answer);
+                if !asks_to_send_again(&answer) {
+                    if passed_on || !may_come_from_a_stand_in(&answer) || undisturbed_since(steps, sender)? {
+                        return Ok(answer);
+                    }
+                    match sent_twice {
+                        _ if comes_from_a_stand_in(&answer) => {}
+                        SentTwice::MovesTheUndoGroup { open } if undo_group_is(open, sender, started)? => return Ok(answer),
+                        SentTwice::MayDoubleWork => return Err(perhaps_done()),
+                        SentTwice::LeavesTheSame => out_of_time = perhaps_done,
+                        SentTwice::MovesTheUndoGroup { .. } | SentTwice::PassedOnTheFirstTime | SentTwice::Reads | SentTwice::AnswerTellsItWasDone => {}
+                    }
                 }
             }
             if started.elapsed() >= DRAWING_ANSWERS_WITHIN {
-                return Err(not_done());
+                return Err(out_of_time());
             }
             std::thread::sleep(ASK_AGAIN_AFTER);
         }
@@ -153,4 +205,21 @@ fn drawing_answers(sender: &dyn PluginRequestSender) -> Result<bool, PluginReque
 
 fn undisturbed_since(steps: u64, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
     Ok((COMMANDS_OPEN.load(SeqCst) == 0 || drawing_answers(sender)?) && STEPS.load(SeqCst) == steps)
+}
+
+fn undo_group_is(open: bool, sender: &dyn PluginRequestSender, started: Instant) -> Result<bool, PluginRequestError> {
+    while started.elapsed() < DRAWING_ANSWERS_WITHIN {
+        let mut join_and_make_nothing = OpRequest::new(1, OP_CREATE, 1, "{}".into());
+        join_and_make_nothing.undo = Some(OpUndo { label: "Open Infra".into(), mode: OpUndoMode::JoinExisting });
+        if let PluginResponse::OpResult(answer) = sender.request(PluginRequest::OpInvoke { request: Box::new(join_and_make_nothing) })? {
+            match answer.results.first().map(|result| &result.outcome) {
+                Some(OpItemOutcome::Rejected { code, .. }) if code == "OpFailed" => {}
+                Some(OpItemOutcome::Rejected { code, .. }) if code == "NoOpenGroup" => return Ok(!open),
+                Some(OpItemOutcome::Rejected { code, .. }) if code == "InactiveTab" => return Ok(true),
+                _ => return Ok(open),
+            }
+        }
+        std::thread::sleep(ASK_AGAIN_AFTER);
+    }
+    Err(perhaps_done())
 }

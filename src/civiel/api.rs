@@ -38,6 +38,18 @@ pub fn split(s: &str) -> Vec<String> {
     out
 }
 
+pub fn quoted(value: &str) -> String {
+    if value.is_empty() || value.contains(|c: char| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn spelled(args: &BTreeMap<String, String>) -> String {
+    args.iter().map(|(k, v)| format!("{k}={}", quoted(v))).collect::<Vec<_>>().join(" ")
+}
+
 fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
@@ -317,5 +329,13 @@ mod tests {
         assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");
+    }
+
+    #[test]
+    fn a_name_written_in_a_command_is_read_back_as_it_was() {
+        for name in ["Weg", "Sewer 1", "Riool \"Oost\" 2", "\"Oost\"", "a\"b", "", " ", "x=1 y=2", "C:\\Mijn map\\punten.csv", "\""] {
+            let back = Args::parse(&format!("A=1 RIOOL={} REFERENTIE=ONTWERP", quoted(name)));
+            assert_eq!((back.str("RIOOL"), back.str("REFERENTIE"), back.words.len()), (Some(name), Some("ONTWERP"), 0), "{name}");
+        }
     }
 }

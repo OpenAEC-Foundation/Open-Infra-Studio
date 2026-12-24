@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::entities::Polyline3D;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::afgeleid::{self, Source};
-use super::api::Args;
+use super::api::{spelled, Args};
 use super::as_profiel::{self, Alignment, Pvi, Seg, SectionView};
 use super::model3d::MeshBuilder;
 use super::terrein::{Tin, P3};
@@ -518,18 +518,16 @@ fn stretch(al: &Alignment, (lo, hi): (f64, f64)) -> String {
 }
 
 const GRADE_ARGS: &[&str] = &["NIVEAU", "BOVEN"];
+const RANGE_ARGS: &[&str] = &["VAN", "TOT"];
 
 pub fn drawn_with(args: &Args, assembly: &str) -> BTreeMap<String, String> {
-    let mut kept = args.only(&[&["DOELEN", "KLEUR", "FREQUENTIE", "DWARSPROFIELEN"], GRADE_ARGS, &Assembly::ARGS].concat());
+    let mut kept = args.only(&[&["DOELEN", "KLEUR", "FREQUENTIE", "DWARSPROFIELEN"], GRADE_ARGS, RANGE_ARGS, &Assembly::ARGS].concat());
+    kept.retain(|_, v| !v.trim().is_empty());
     kept.insert("PROFIELTYPE".into(), assembly.into());
     if let Some(views) = kept.get_mut("DWARSPROFIELEN").filter(|v| v.contains(',')) {
         *views = "ja".into();
     }
     kept
-}
-
-fn spelled(args: &BTreeMap<String, String>) -> String {
-    args.iter().map(|(k, v)| if v.contains(char::is_whitespace) { format!("{k}=\"{v}\"") } else { format!("{k}={v}") }).collect::<Vec<_>>().join(" ")
 }
 
 fn asked_stretch(al: &Alignment, length: f64, from: Option<f64>, to: Option<f64>) -> (f64, f64) {
@@ -538,46 +536,123 @@ fn asked_stretch(al: &Alignment, length: f64, from: Option<f64>, to: Option<f64>
 
 pub struct AsDrawn {
     pub args: Args,
-    pub said: String,
+    kept: BTreeMap<String, String>,
+    freed: BTreeMap<String, String>,
+    incomplete: bool,
+}
+
+impl AsDrawn {
+    fn as_given(given: &Args) -> AsDrawn {
+        AsDrawn { args: given.clone(), kept: BTreeMap::new(), freed: BTreeMap::new(), incomplete: false }
+    }
+
+    fn missing_arguments(&self) -> &'static str {
+        if !self.incomplete {
+            return "";
+        }
+        crate::lang::tr(
+            " Andere argumenten van toen staan niet in deze tekening; geef ze opnieuw als je ze gebruikt had.",
+            " Other arguments of that time are not in this drawing; give them again if you had used any.",
+        )
+    }
+
+    pub fn drawn(&self, message: String) -> String {
+        if self.kept.is_empty() {
+            return message;
+        }
+        super::api::note("zoals_getekend", serde_json::json!(self.kept));
+        let mut said = message + &trf!(" Getekend zoals hij er lag: {}. Een ander profieltype kies je met PROFIELTYPE=.", " Drawn as it was: {}. Choose another assembly with PROFIELTYPE=.", spelled(&self.kept));
+        if RANGE_ARGS.iter().any(|k| self.kept.contains_key(*k)) {
+            said.push_str(crate::lang::tr(" Een ander stuk van de as kies je met VAN= en TOT=.", " Choose another stretch of the alignment with VAN= and TOT=."));
+        }
+        said.push_str(self.missing_arguments());
+        if !self.freed.is_empty() {
+            said.push_str(&trf!(" De hoogte komt nu uit het ontwerpprofiel, niet meer uit {}.", " The level now comes from the design profile, no longer from {}.", spelled(&self.freed)));
+        }
+        said
+    }
+
+    pub fn failed(&self, error: String) -> String {
+        if self.kept.is_empty() {
+            return error;
+        }
+        let mut said = trf!(
+            "{}. Dit staat niet in je opdracht maar komt van de corridor die er ligt: {}. Geef het argument dat niet meer klopt zelf op; dat gaat voor.",
+            "{}. This is not in your command but comes from the corridor that lies there: {}. Give the argument that is no longer right yourself; yours goes first.",
+            error.trim_end_matches('.'),
+            spelled(&self.kept)
+        );
+        if self.kept.contains_key("DOELEN") {
+            said.push_str(crate::lang::tr(" Met DOELEN= zonder waarde teken je hem zonder doellijnen.", " DOELEN= without a value draws it without target lines."));
+        }
+        said + self.missing_arguments()
+    }
+}
+
+impl RunSections {
+    fn range(&self, al: &Alignment) -> BTreeMap<String, String> {
+        let kept: BTreeMap<String, String> = self.drawn_with.iter().filter(|(k, _)| RANGE_ARGS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if self.whole || !kept.is_empty() {
+            return kept;
+        }
+        let (from, to) = self.span();
+        [("VAN", from), ("TOT", to)].map(|(k, s)| (k.to_string(), rounded(al.start + s).to_string())).into()
+    }
+}
+
+const SAME_STATION_M: f64 = 0.01;
+
+fn drawn_again(on_axis: &[RunSections], asked: Option<(f64, f64)>) -> Vec<&RunSections> {
+    let same = |r: &&RunSections| match asked {
+        Some((lo, hi)) => (r.span().0 - lo).abs() < SAME_STATION_M && (r.span().1 - hi).abs() < SAME_STATION_M,
+        None => r.whole,
+    };
+    let overlapping = |r: &&RunSections| asked.is_none_or(|(lo, hi)| {
+        let (a, b) = r.span();
+        hi.min(b) - lo.max(a) >= 0.5 * (hi - lo).min(b - a)
+    });
+    match on_axis.iter().rfind(same) {
+        Some(r) => vec![r],
+        None => on_axis.iter().filter(overlapping).collect(),
+    }
 }
 
 pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, String> {
-    let as_given = || AsDrawn { args: given.clone(), said: String::new() };
     if given.str("PROFIELTYPE").or(given.str("SJABLOON")).is_some() {
-        return Ok(as_given());
+        return Ok(AsDrawn::as_given(given));
     }
-    let asked = given.handle("AS")?;
-    let doc = super::document(&["corridor", "ontwerpprofiel"], &asked.into_iter().collect::<Vec<_>>())?;
-    let (al, axis, _) = as_profiel::axis(&doc, asked)?;
-    let (lo, hi) = asked_stretch(&al, al.length() / Ctx::new(opt)?.f, given.f64("VAN")?, given.f64("TOT")?);
-    let assembly_only = |name: String| BTreeMap::from([("PROFIELTYPE".to_string(), name)]);
-    let mut earlier: Vec<(String, BTreeMap<String, String>)> = Vec::new();
-    let mut incomplete = false;
+    let axis = given.handle("AS")?;
+    let doc = super::document(&["corridor", "ontwerpprofiel"], &axis.into_iter().collect::<Vec<_>>())?;
+    let (al, axis, _) = as_profiel::axis(&doc, axis)?;
+    let (from, to) = (given.f64("VAN")?, given.f64("TOT")?);
+    let asked = match (from, to) {
+        (None, None) => None,
+        _ => Some(asked_stretch(&al, al.length() / Ctx::new(opt)?.f, from, to)),
+    };
     let on_axis: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis)).collect();
-    for r in &on_axis {
-        let (a, b) = r.span();
-        if hi.min(b) - lo.max(a) < 0.5 * (hi - lo).min(b - a) {
-            continue;
-        }
+    let earlier = drawn_again(&on_axis, asked);
+    let mut incomplete = false;
+    let mut kept: Vec<BTreeMap<String, String>> = Vec::new();
+    for r in &earlier {
         let mut with = r.drawn_with.clone();
         if with.is_empty() {
             let first = super::api::parse_handle(&r.first)?;
-            let Some(name) = crate::bridge::entities(&[first])?.into_iter().flatten().next().and_then(|e| super::data_value(&e, "sjabloon")) else { continue };
-            with = assembly_only(name);
+            with.extend(crate::bridge::entities(&[first])?.into_iter().flatten().next().and_then(|e| super::data_value(&e, "sjabloon")).map(|name| ("PROFIELTYPE".to_string(), name)));
             incomplete = true;
         }
-        earlier.push((stretch(&al, (a, b)), with));
+        with.retain(|k, _| !RANGE_ARGS.contains(&k.as_str()));
+        kept.push(with);
     }
     if on_axis.is_empty() {
         if let Some(name) = assembly_of(&doc, axis, &al.name) {
-            earlier.push((String::new(), assembly_only(name)));
+            kept.push([("PROFIELTYPE".to_string(), name)].into());
             incomplete = true;
         }
     }
     let new_grade = GRADE_ARGS.iter().any(|k| given.str(k).is_some());
     let profile = profile_of(&doc, axis, &al.name).is_some();
     let mut freed = BTreeMap::new();
-    for (_, with) in &mut earlier {
+    for with in &mut kept {
         with.retain(|k, v| {
             let grade = GRADE_ARGS.contains(&k.as_str());
             if grade && profile && !new_grade {
@@ -586,27 +661,27 @@ pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, Str
             given.str(k).is_none() && !(grade && (new_grade || profile))
         });
     }
-    let Some((_, with)) = earlier.first() else { return Ok(as_given()) };
-    if earlier.iter().any(|(_, other)| other != with) {
-        let each: Vec<String> = earlier.iter().map(|(stretch, with)| format!("{stretch}: {}", spelled(with))).collect();
+    let Some(mut with) = kept.first().cloned() else { return Ok(AsDrawn::as_given(given)) };
+    if kept.iter().any(|other| *other != with) || (asked.is_none() && kept.len() > 1) {
+        let hex = super::api::handle_text(axis);
+        let each: Vec<String> = earlier
+            .iter()
+            .zip(&kept)
+            .map(|(r, with)| {
+                let own = r.range(&al).into_iter().map(|(k, v)| format!(" {k}={v}")).rev().collect::<String>();
+                format!("{} {}: CIV_CORRIDOR AS={hex}{own}", stretch(&al, r.span()), spelled(with))
+            })
+            .collect();
         return Err(trf!(
-            "op dit stuk liggen corridors die verschillend getekend zijn ({}); geef PROFIELTYPE= voor het hele stuk, of teken ze een voor een opnieuw met VAN= en TOT=",
-            "the corridors on this stretch were drawn differently ({}); give PROFIELTYPE= for the whole stretch, or draw them again one by one with VAN= and TOT=",
+            "op dit stuk liggen corridors die apart getekend zijn; teken ze een voor een opnieuw, of geef PROFIELTYPE= voor één corridor over het hele stuk. {}",
+            "the corridors on this stretch were drawn separately; draw them again one by one, or give PROFIELTYPE= for one corridor over the whole stretch. {}",
             each.join("; ")
         ));
     }
-    let mut said = trf!(" Getekend zoals hij er lag: {}. Een ander profieltype kies je met PROFIELTYPE=.", " Drawn as it was: {}. Choose another assembly with PROFIELTYPE=.", spelled(with));
-    if incomplete {
-        said.push_str(crate::lang::tr(
-            " Andere argumenten van toen staan niet in deze tekening; geef ze opnieuw als je ze gebruikt had.",
-            " Other arguments of that time are not in this drawing; give them again if you had used any.",
-        ));
+    if let (None, Some(r)) = (asked, earlier.first()) {
+        with.extend(r.range(&al));
     }
-    if !freed.is_empty() {
-        said.push_str(&trf!(" De hoogte komt nu uit het ontwerpprofiel, niet meer uit {}.", " The level now comes from the design profile, no longer from {}.", spelled(&freed)));
-    }
-    super::api::note("zoals_getekend", serde_json::json!(with));
-    Ok(AsDrawn { args: given.clone().or(with), said })
+    Ok(AsDrawn { args: given.clone().or(&with), kept: with, freed, incomplete })
 }
 
 pub(super) struct Standing {
