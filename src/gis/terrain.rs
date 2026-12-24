@@ -116,7 +116,7 @@ impl Source {
                 None => ground.native * scale_at(&ground.crs, site.lon, site.lat).map_or(1.0, |k| 1.0 / k),
             }
         };
-        let short = ground.attribution().split(" (").next().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| ground.name());
+        let short = Some(form.credit_of_any_year()).map(|credit| credit.split(" (").next().unwrap_or_default().to_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| ground.name());
         let label = if form.layers.len() > 1 { format!("{short} {layer}") } else { short.clone() };
         let (short, label) = match (heights::any_form(), form.id.as_str()) {
             (false, "ahn4") => ("AHN".to_owned(), label),

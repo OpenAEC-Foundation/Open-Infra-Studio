@@ -1343,6 +1343,14 @@ impl Form {
         self.attribution.replace("{year}", fetched.get(..4).unwrap_or_default())
     }
 
+    pub fn credit_of_any_year(&self) -> String {
+        if !self.attribution.contains("{year}") {
+            return self.attribution.clone();
+        }
+        let words = self.attribution.replace("{year}", " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        words.replace(" ,", ",").trim_matches([' ', ',', '-', '·']).to_owned()
+    }
+
     pub fn licence_said(&self) -> String {
         let mut said: Vec<String> = Vec::new();
         for words in self.terms.iter().flat_map(|t| &t.applies).map(|step| step.says.trim().to_owned()).chain(self.answered_for()) {
