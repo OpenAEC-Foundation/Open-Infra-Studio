@@ -501,13 +501,8 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
     Ok(())
 }
 
-fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
-    let sel = host.selection();
-    if sel.len() != 1 {
-        return None;
-    }
-    let e = bridge::entities(&sel).ok()?.into_iter().next()??;
-    as_profiel::Alignment::from_entity(&e)
+fn selected_axis(host: &mut dyn HostApi) -> Option<Result<(as_profiel::Alignment, ocs_plugin_api::host::codec::Handle), String>> {
+    as_profiel::axis_among(&host.selection())
 }
 
 struct ReferenceDialog {
@@ -1574,6 +1569,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let Some(axis) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één as (polylijn, lijn of boog) en kies dan de opdracht, of geef AS=<handle>", "first select one axis (polyline, line or arc) and then choose the command, or give AS=<handle>").into());
             };
+            let (axis, _) = axis?;
             match verb {
                 "CIV_STATION" => bridge::start_interactive(host, Box::new(StationCmd { axis, f: unit })),
                 "CIV_LONG_PROFILE" => {
@@ -1947,14 +1943,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_SHEETS_PDF" => {
             opt(&["AS", "NAAM", "MAP"])?;
             let (h, name, dir) = (args.handle("AS")?, args.str("NAAM").map(str::to_string), args.str("MAP").map(std::path::PathBuf::from));
-            job(host, "PDF", id, move |p| {
-                let name = match (name, h) {
-                    (Some(n), _) => Some(n),
-                    (None, Some(h)) => bridge::entities(&[h])?.into_iter().flatten().next().and_then(|e| civiel::data_value(&e, "as")),
-                    (None, None) => None,
-                };
-                civiel::bladen::pdf(name, dir, p)
-            });
+            job(host, "PDF", id, move |p| civiel::bladen::pdf(name, h, dir, p));
         }
         "CIV_LABELS" => {
             use open_infra::lang::tr;
@@ -2152,11 +2141,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Wissel", "Turnout"), id, move |_| civiel::spoor::turnout(&o, h, st, &kind, left, forward, extra, name));
         }
         "CIV_TURNOUT" => {
-            let sel = host.selection();
             let Some(axis) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één spooras en kies dan Wissel, of geef AS= STATION= TYPE= ZIJDE=", "select one track first, then Turnout, or give AS= STATION= TYPE= ZIJDE=").into());
             };
-            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle: sel[0], f: unit }));
+            let (axis, handle) = axis?;
+            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle, f: unit }));
         }
         "CIV_INFO" => {
             opt(&[])?;

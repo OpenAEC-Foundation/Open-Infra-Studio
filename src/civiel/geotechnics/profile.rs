@@ -44,7 +44,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = crate::civiel::document(&["tin", "as"], &req.line.into_iter().collect::<Vec<_>>())?;
-    let (al, axis, _) = as_profiel::axis(&doc, req.line)?;
+    let (al, axis, _) = as_profiel::axis_or_section_line(&doc, req.line)?;
     let line = line_of(&ctx, &al);
     let len = al.length() / f;
     let (columns, skipped) = super::collect_near(&ctx, &line, &req.kinds, req.radius, req.max, req.min_layer, progress)?;

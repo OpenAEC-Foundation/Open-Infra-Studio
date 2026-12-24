@@ -1,7 +1,7 @@
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
-use ocs_plugin_api::host::codec::{tables::Layer, EntityType, Handle, Vector3};
+use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
@@ -398,7 +398,46 @@ impl Drop for BackToModel {
 
 const SHEETS_RECORD: &str = "BLADEN";
 
-fn sheets_read() -> Vec<(String, String, String)> {
+#[derive(Clone, Debug, PartialEq)]
+struct Listed {
+    name: String,
+    layout: String,
+    paper: String,
+    axis: Option<Handle>,
+}
+
+impl Listed {
+    fn read(line: &str) -> Option<Listed> {
+        let mut p = line.split('\t');
+        let listed = Listed { name: p.next()?.into(), layout: p.next()?.into(), paper: p.next().unwrap_or("A1").into(), axis: p.next().and_then(|h| api::parse_handle(h).ok()) };
+        (listed.name != "-" && listed.layout != "-").then_some(listed)
+    }
+
+    fn line(&self) -> String {
+        let axis = self.axis.map(|h| format!("\t{}", api::handle_text(h))).unwrap_or_default();
+        format!("{}\t{}\t{}{axis}", self.name, self.layout, self.paper)
+    }
+
+    fn is_set_of(&self, name: &str, paper: &str) -> bool {
+        let first = |name: &str| layout_name(name, paper, 1).to_lowercase();
+        self.paper == paper && first(&self.name) == first(name)
+    }
+}
+
+fn own_name(base: &str, paper: &str, axis: Handle, listed: &[Listed], stands_for: impl Fn(Handle) -> Option<Handle>) -> String {
+    let named = |n: usize| if n == 1 { base.to_string() } else { format!("{base} {n}") };
+    let drawn_for = |name: &str| listed.iter().filter(|l| l.is_set_of(name, paper)).find_map(|l| l.axis).and_then(&stands_for);
+    let names = || (1..=listed.len() + 1).map(named);
+    names().find(|name| drawn_for(name) == Some(axis)).or_else(|| names().find(|name| drawn_for(name).is_none())).unwrap_or_else(|| base.to_string())
+}
+
+fn line_drawn_for(h: Handle) -> Option<Handle> {
+    let e = bridge::entities(&[h]).ok()?.into_iter().flatten().next()?;
+    let axis = as_profiel::axis_behind(&CadDocument::new(), &e).unwrap_or(e);
+    Alignment::from_entity(&axis).map(|_| axis.common().handle)
+}
+
+fn sheets_read() -> Vec<Listed> {
     let path = vec!["OPENINFRA".to_string()];
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() }) else {
         return Vec::new();
@@ -406,18 +445,16 @@ fn sheets_read() -> Vec<(String, String, String)> {
     entries
         .into_iter()
         .filter_map(|e| match e.value {
-            XRecordValue::String(s) => {
-                let mut p = s.split('\t');
-                Some((p.next()?.to_string(), p.next()?.to_string(), p.next().unwrap_or("A1").to_string()))
-            }
+            XRecordValue::String(s) => Listed::read(&s),
             _ => None,
         })
+        .map(|l| Listed { axis: l.axis.or_else(|| afgeleid::axis_of(afgeleid::SHEETS, &indexed(&format!("{} {}", l.name, l.paper)))), ..l })
         .collect()
 }
 
-fn sheets_write(all: &[(String, String, String)]) {
+fn sheets_write(all: &[Listed]) {
     let path = vec!["OPENINFRA".to_string()];
-    let mut entries: Vec<XRecordEntry> = all.iter().map(|(a, l, p)| XRecordEntry::string(1, format!("{a}\t{l}\t{p}"))).collect();
+    let mut entries: Vec<XRecordEntry> = all.iter().map(|l| XRecordEntry::string(1, l.line())).collect();
     if entries.is_empty() {
         entries.push(XRecordEntry::string(1, "-\t-\t-".to_string()));
     }
@@ -540,7 +577,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
-    let name = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
+    let mut listed = sheets_read();
+    let name = own_name(if al.name.is_empty() { "As" } else { &al.name }, req.paper.name, axis, &listed, line_drawn_for);
     let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
@@ -648,12 +686,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
 
     progress(format!("{name}: {n} layouts …"));
-    let mut record_all = sheets_read();
-    let same = |a: &str, p: &str| a == name && p == req.paper.name;
-    for (_, l, _) in record_all.iter().filter(|(a, _, p)| same(a, p)) {
-        let _ = table(TableOperation::LayoutDelete { name: l.clone() });
+    for l in listed.iter().filter(|l| l.is_set_of(&name, req.paper.name)) {
+        let _ = table(TableOperation::LayoutDelete { name: l.layout.clone() });
     }
-    record_all.retain(|(a, _, p)| !same(a, p) && a != "-");
+    listed.retain(|l| !l.is_set_of(&name, req.paper.name));
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
@@ -665,7 +701,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
             let lname = layout_name(&name, req.paper.name, i + 1);
             let _ = table(TableOperation::LayoutDelete { name: lname.clone() });
             table(TableOperation::LayoutCreate { name: lname.clone() }).map_err(|e| format!("layout {lname}: {e}"))?;
-            record_all.push((name.clone(), lname.clone(), req.paper.name.to_string()));
+            listed.push(Listed { name: name.clone(), layout: lname.clone(), paper: req.paper.name.to_string(), axis: Some(axis) });
             layouts.push(lname.clone());
             table(TableOperation::LayoutSetPage { name: lname.clone(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
                 .map_err(|e| format!("layout {lname}: {e}"))?;
@@ -684,7 +720,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         }
         Ok(())
     })();
-    sheets_write(&record_all);
+    sheets_write(&listed);
     made?;
 
     api::note("bladen", n);
@@ -1076,10 +1112,20 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     Ok(counts)
 }
 
-pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
+pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let mut sheets = sheets_read();
+    let mut wanted = name;
+    if let (None, Some(h)) = (&wanted, axis) {
+        let (al, h, _) = as_profiel::axis(&super::document_without_selection(&[], &[h])?, Some(h))?;
+        let base = if al.name.is_empty() { "As" } else { &al.name };
+        let own = sheets.iter().filter(|l| l.axis.and_then(line_drawn_for) == Some(h)).cloned().collect::<Vec<_>>();
+        sheets = if own.is_empty() { sheets.into_iter().filter(|l| l.axis.is_none() && l.name == base).collect() } else { own };
+        wanted = Some(base.to_string());
+    } else if let Some(name) = &wanted {
+        sheets.retain(|l| l.name == *name);
+    }
     if sheets.is_empty() {
-        return Err(match axis {
+        return Err(match wanted {
             Some(a) => crate::lang::tr_format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS", "no sheets of {a}: make them with CIV_SHEETS first"),
             None => tr("geen bladen in deze tekening: maak ze eerst met CIV_SHEETS", "no sheets in this drawing: make them first with CIV_SHEETS").into(),
         });
@@ -1095,7 +1141,7 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut done = Vec::new();
-    for (i, (_, layout, paper)) in sheets.iter().enumerate() {
+    for (i, Listed { layout, paper, .. }) in sheets.iter().enumerate() {
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
         let path = dir.join(format!("{layout}.pdf"));
         let _ = std::fs::remove_file(&path);

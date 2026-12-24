@@ -197,6 +197,7 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     if selection {
         small.extend(bridge::selection().unwrap_or_default());
     }
+    let given = small.clone();
     let mut meshes = Vec::new();
     for (kind, _, hs) in bridge::index_read() {
         if needs.contains(&kind.as_str()) {
@@ -207,6 +208,12 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     small.retain(|h| seen.insert(*h));
     meshes.retain(|h| seen.insert(*h));
     let mut doc = bridge::partial_document(&small, 500)?;
+    let behind: Vec<EntityType> = given.iter().filter_map(|h| as_profiel::axis_behind(&doc, doc.get_entity(*h)?)).collect();
+    for axis in behind {
+        if seen.insert(axis.common().handle) {
+            bridge::adopt(&mut doc, axis);
+        }
+    }
     if needs.contains(&"tin") {
         if let Ok(found) = terrain_objects() {
             for e in found {

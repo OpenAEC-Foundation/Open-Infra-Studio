@@ -300,7 +300,7 @@ impl Alignment {
         if segs.is_empty() {
             return None;
         }
-        let name = super::data_value(e, "as").unwrap_or_default();
+        let name = line_name(e);
         let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
         Some(Alignment { name, start, segs })
     }
@@ -673,22 +673,113 @@ fn pieces(v: &[(XY, f64)], closed: bool) -> Vec<Seg> {
 }
 
 pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
-    if let Some(h) = handle {
-        let e = doc.get_entity(h).ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
-        let al = Alignment::from_entity(e).ok_or_else(|| tr_format!("{} is geen polylijn, lijn of boog", "{} is not a polyline, line or arc", super::api::handle_text(h)))?;
-        return Ok((al, h, e.common().layer.clone()));
+    let Some(h) = handle else {
+        let nothing = || tr("selecteer eerst één as: een polylijn, lijn of boog", "select one alignment first: a polyline, line or arc").to_string();
+        return only_axis(doc, &crate::bridge::selection()?).ok_or_else(nothing)?;
+    };
+    let e = doc.get_entity(h).ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
+    axis_meant(doc, e)?.ok_or_else(|| tr_format!("{} is geen polylijn, lijn of boog", "{} is not a polyline, line or arc", super::api::handle_text(h)))
+}
+
+pub fn axis_or_section_line(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
+    let given = handle.map_or_else(crate::bridge::selection, |h| Ok(vec![h]))?;
+    let section_line = match given.as_slice() {
+        [h] => doc.get_entity(*h).filter(|e| super::data_value(e, "dwarsprofiel").is_some()).and_then(as_drawn),
+        _ => None,
+    };
+    section_line.map_or_else(|| axis(doc, handle), Ok)
+}
+
+fn as_drawn(line: &EntityType) -> Option<(Alignment, Handle, String)> {
+    Alignment::from_entity(line).map(|al| (al, line.common().handle, line.common().layer.clone()))
+}
+
+pub fn axis_among(selection: &[Handle]) -> Option<Result<(Alignment, Handle), String>> {
+    let doc = crate::bridge::partial_document(selection, 500).ok()?;
+    only_axis(&doc, selection).map(|found| found.map(|(al, h, _)| (al, h)))
+}
+
+pub(super) fn axes(doc: &CadDocument, handles: &[Handle]) -> Result<Vec<Handle>, String> {
+    let mut found = Vec::new();
+    for h in handles {
+        let (_, h, _) = axis(doc, Some(*h))?;
+        if !found.contains(&h) {
+            found.push(h);
+        }
     }
-    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
-    let found: Vec<(&EntityType, Alignment)> = doc
-        .model_space_entities()
-        .filter(|e| sel.contains(&e.common().handle))
-        .filter_map(|e| Alignment::from_entity(e).map(|a| (e, a)))
-        .collect();
-    match found.len() {
-        0 => Err(tr("selecteer eerst één as: een polylijn, lijn of boog", "select one alignment first: a polyline, line or arc").into()),
-        1 => Ok((found[0].1.clone(), found[0].0.common().handle, found[0].0.common().layer.clone())),
-        n => Err(tr_format!("{n} lijnen geselecteerd: selecteer er één als as", "{n} lines selected: select one of them as the alignment")),
+    Ok(found)
+}
+
+fn only_axis(doc: &CadDocument, selection: &[Handle]) -> Option<Result<(Alignment, Handle, String), String>> {
+    let mut found: Vec<(Alignment, Handle, String)> = Vec::new();
+    for e in selection.iter().filter_map(|h| doc.get_entity(*h)) {
+        match axis_meant(doc, e) {
+            Ok(Some(one)) if found.iter().all(|(_, h, _)| *h != one.1) => found.push(one),
+            Ok(_) => {}
+            Err(why) => return Some(Err(why)),
+        }
     }
+    let n = found.len();
+    let one = found.pop()?;
+    Some(if n == 1 { Ok(one) } else { Err(tr_format!("{n} lijnen geselecteerd: selecteer er één als as", "{n} lines selected: select one of them as the alignment")) })
+}
+
+pub(super) fn axis_meant(doc: &CadDocument, line: &EntityType) -> Result<Option<(Alignment, Handle, String)>, String> {
+    let Some(itself) = as_drawn(line) else { return Ok(None) };
+    if stands_for_axis(line) {
+        return axis_behind(doc, line).as_ref().and_then(as_drawn).map(Some).ok_or_else(|| {
+            let what = ["corridor", "ontwerpprofiel"].iter().find_map(|k| super::data_value(line, k)).unwrap_or_default();
+            tr_format!(
+                "de gekozen lijn hoort bij {what}, en de as {} daarvan is niet te vinden in de tekening: kies de as zelf",
+                "the selected line belongs to {what}, and its alignment {} cannot be found in the drawing: select the alignment itself",
+                itself.0.name
+            )
+        });
+    }
+    if belongs_to_a_view(line) {
+        return Err(tr(
+            "de gekozen lijn is van een lengteprofiel, dwarsprofiel, diagram of blad en is geen as: kies de as zelf",
+            "the selected line belongs to a long profile, cross section, diagram or sheet and is not an alignment: select the alignment itself",
+        )
+        .into());
+    }
+    Ok(Some(itself))
+}
+
+fn stands_for_axis(line: &EntityType) -> bool {
+    super::data_value(line, "ontwerpprofiel").is_some() || super::data_value(line, "corridor").is_some() && super::data_value(line, "as").is_some()
+}
+
+fn belongs_to_a_view(line: &EntityType) -> bool {
+    let has = |key: &str| super::data_value(line, key).is_some();
+    let drawn_for_an_axis = has("as") && !is_axis(line) && !has("verschuiving_m") && (has("lengteprofiel") || !has("beginstation"));
+    drawn_for_an_axis || has("bladen") || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
+}
+
+fn is_axis(e: &EntityType) -> bool {
+    let first = e.common().extended_data.get_record(crate::bridge::XDATA_APP).and_then(|r| r.values.first());
+    matches!(first, Some(ocs_plugin_api::host::XDataValue::String(s)) if s.starts_with("as=")) && super::data_value(e, "verschuiving_m").is_none()
+}
+
+fn line_name(e: &EntityType) -> String {
+    let axis = super::data_value(e, "as").unwrap_or_default();
+    match data_f64(e, "verschuiving_m") {
+        Some(shift) => super::data_value(e, "spoor").unwrap_or_else(|| format!("{axis} {shift:+}")),
+        None => axis,
+    }
+}
+
+pub(super) fn axis_behind(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    if !stands_for_axis(line) {
+        return None;
+    }
+    let read = |h: Handle| doc.get_entity(h).cloned().or_else(|| crate::bridge::entities(&[h]).ok()?.into_iter().flatten().next());
+    let name = super::data_value(line, "as").unwrap_or_default();
+    let recorded = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).and_then(read);
+    recorded.filter(|e| is_axis(e) || super::data_value(e, "as").unwrap_or_default() == name && !belongs_to_a_view(e)).or_else(|| match axes_named(doc, &name).as_slice() {
+        [(h, _, _)] => read(*h),
+        _ => None,
+    })
 }
 
 pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
@@ -1063,23 +1154,16 @@ fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
 }
 
 pub(super) fn axes_named(doc: &CadDocument, name: &str) -> Vec<(Handle, String, Alignment)> {
-    let is_axis = |e: &EntityType| -> bool {
-        let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return false };
-        let first = r.values.first().and_then(|v| match v {
-            ocs_plugin_api::host::XDataValue::String(s) => Some(s.as_str()),
-            _ => None,
-        });
-        first == Some(format!("as={name}").as_str()) && super::data_value(e, "verschuiving_m").is_none() && axis_status(&e.common().layer).is_some()
-    };
+    let named = |e: &EntityType| is_axis(e) && super::data_value(e, "as").as_deref() == Some(name) && axis_status(&e.common().layer).is_some();
     let mut found: Vec<EntityType> = Vec::new();
     let queried = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
-        if is_axis(&e) {
+        if named(&e) {
             found.push(e);
         }
         Ok(())
     });
     if queried.is_err() {
-        found = doc.model_space_entities().filter(|e| is_axis(e)).cloned().collect();
+        found = doc.model_space_entities().filter(|e| named(e)).cloned().collect();
     }
     let mut axes: Vec<(Handle, String, Alignment)> = found.iter().filter_map(|e| Alignment::from_entity(e).map(|a| (e.common().handle, e.common().layer.clone(), a))).collect();
     axes.sort_by_key(|a| u64::from(a.0));

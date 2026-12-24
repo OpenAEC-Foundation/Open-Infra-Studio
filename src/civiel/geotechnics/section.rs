@@ -50,7 +50,7 @@ fn plan_points(ctx: &Ctx, doc: &CadDocument, place: &Place, step: f64) -> Result
     let f = ctx.f;
     match place {
         Place::Line(h) => {
-            let (al, _, _) = as_profiel::axis(doc, *h)?;
+            let (al, _, _) = as_profiel::axis_or_section_line(doc, *h)?;
             let len = al.length();
             let n = ((len / f / step).ceil() as usize).clamp(8, 2000);
             Ok(((0..=n).map(|i| (len / f * i as f64 / n as f64, al.at(len * i as f64 / n as f64).0)).collect(), if al.name.is_empty() { tr("lijn", "line").into() } else { al.name.clone() }))
@@ -86,7 +86,8 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
     }
     let line = match &req.place {
-        Place::Line(h) | Place::Axis { axis: h, .. } => as_profiel::axis(&doc, *h)?.1,
+        Place::Line(h) => as_profiel::axis_or_section_line(&doc, *h)?.1,
+        Place::Axis { axis: h, .. } => as_profiel::axis(&doc, *h)?.1,
     };
     let mut ground = Maaiveld::find_again(&ctx, &doc, &crate::civiel::graaf::laid_along(line)?)?;
     let allow_fill = match (&design, &ground) {
