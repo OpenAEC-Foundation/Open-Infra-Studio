@@ -37,6 +37,19 @@ struct Type {
     formats: Vec<String>,
     lonlat: Option<[f64; 4]>,
     said: String,
+    space: Option<Space>,
+}
+
+#[derive(Clone)]
+struct Space {
+    prefix: String,
+    uri: String,
+}
+
+fn space_of(feature_type: Node) -> Option<Space> {
+    let name = children(feature_type, "Name").next()?;
+    let (prefix, _) = name.text()?.trim().split_once(':')?;
+    name.lookup_namespace_uri(Some(prefix)).map(|uri| Space { prefix: prefix.to_owned(), uri: uri.to_owned() })
 }
 
 #[derive(Default)]
@@ -75,6 +88,8 @@ struct Features<'a> {
     own_order: Option<Option<bool>>,
     reach: Option<[f64; 4]>,
     listed: Vec<String>,
+    space: Option<Space>,
+    tells_its_space: bool,
 }
 
 fn endpoint(address: &str) -> Option<(String, Option<String>)> {
@@ -172,6 +187,7 @@ fn parse_caps(text: &str) -> Result<Caps, String> {
             formats: children(ft, "OutputFormats").flat_map(|o| children(o, "Format")).map(words).collect(),
             lonlat,
             said: words(ft),
+            space: space_of(ft),
             name,
         });
     }
@@ -183,7 +199,10 @@ fn capabilities(server: &Server) -> Result<Caps, Fault> {
         let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("REQUEST", "GetCapabilities".into()), (version.0, version.1.into())]);
         parse_caps(&http::decode_text(server.get(&url)?.body)).map_err(Fault::Failed)
     };
-    let first = answered(("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0"))?;
+    let first = answered(("ACCEPTVERSIONS", "2.0.0,1.1.0,1.0.0")).or_else(|refused| match refused {
+        Fault::Failed(_) | Fault::Refused(_) | Fault::Answered { status: 400..=499, .. } => answered(("VERSION", "2.0.0")).map_err(|_| refused),
+        other => Err(other),
+    })?;
     if !first.version.starts_with("1.0") {
         return Ok(first);
     }
@@ -288,24 +307,32 @@ struct Fes {
     fes: &'static str,
     gml: &'static str,
     reference: &'static str,
+    space: Option<Space>,
 }
 
 impl Fes {
     fn of(version: &str) -> Option<Fes> {
         match version {
-            v if v.starts_with('2') => Some(Fes { fes: "http://www.opengis.net/fes/2.0", gml: "http://www.opengis.net/gml/3.2", reference: "ValueReference" }),
-            v if v.starts_with("1.1") => Some(Fes { fes: "http://www.opengis.net/ogc", gml: "http://www.opengis.net/gml", reference: "PropertyName" }),
+            v if v.starts_with('2') => Some(Fes { fes: "http://www.opengis.net/fes/2.0", gml: "http://www.opengis.net/gml/3.2", reference: "ValueReference", space: None }),
+            v if v.starts_with("1.1") => Some(Fes { fes: "http://www.opengis.net/ogc", gml: "http://www.opengis.net/gml", reference: "PropertyName", space: None }),
             _ => None,
         }
     }
 
+    fn called(&self, field: &str) -> String {
+        match &self.space {
+            Some(space) if !field.contains([':', '/']) => format!("{}:{}", space.prefix, escaped(field)),
+            _ => escaped(field),
+        }
+    }
+
     fn compare(&self, op: &str, field: &str, value: &Json) -> String {
-        format!("<f:{op}><f:{r}>{}</f:{r}><f:Literal>{}</f:Literal></f:{op}>", escaped(field), literal(value), r = self.reference)
+        format!("<f:{op}><f:{r}>{}</f:{r}><f:Literal>{}</f:Literal></f:{op}>", self.called(field), literal(value), r = self.reference)
     }
 
     fn condition(&self, filter: &Filter) -> Option<String> {
         let value = filter.value.clone().unwrap_or(Json::Null);
-        let null = format!("<f:PropertyIsNull><f:{r}>{}</f:{r}></f:PropertyIsNull>", escaped(&filter.field), r = self.reference);
+        let null = format!("<f:PropertyIsNull><f:{r}>{}</f:{r}></f:PropertyIsNull>", self.called(&filter.field), r = self.reference);
         let any_of = |each: Vec<String>| if each.len() == 1 { each[0].clone() } else { format!("<f:Or>{}</f:Or>", each.concat()) };
         Some(match filter.op {
             Op::Equal => self.compare("PropertyIsEqualTo", &filter.field, &value),
@@ -317,7 +344,7 @@ impl Fes {
             Op::NotNull => format!("<f:Not>{null}</f:Not>"),
             Op::StartsWith => any_of(filter.beginnings().into_iter().map(|b| format!(
                 "<f:PropertyIsLike wildCard=\"*\" singleChar=\"#\" escapeChar=\"!\"><f:{r}>{}</f:{r}><f:Literal>{}*</f:Literal></f:PropertyIsLike>",
-                escaped(&filter.field), escaped(&with_one_for_any(b, &['*', '#', '!'], '#')), r = self.reference)).collect()),
+                self.called(&filter.field), escaped(&with_one_for_any(b, &['*', '#', '!'], '#')), r = self.reference)).collect()),
             Op::NotStartsWith => return None,
         })
     }
@@ -326,10 +353,11 @@ impl Fes {
         let mut parts: Vec<String> = filters.iter().filter_map(|f| self.condition(f)).collect();
         if let Some((geometry, b, srs)) = area {
             parts.insert(0, format!("<f:BBOX><f:{r}>{}</f:{r}><g:Envelope srsName=\"{}\"><g:lowerCorner>{} {}</g:lowerCorner><g:upperCorner>{} {}</g:upperCorner></g:Envelope></f:BBOX>",
-                escaped(geometry), escaped(srs), b[0], b[1], b[2], b[3], r = self.reference));
+                self.called(geometry), escaped(srs), b[0], b[1], b[2], b[3], r = self.reference));
         }
         let body = if parts.len() == 1 { parts.remove(0) } else { format!("<f:And>{}</f:And>", parts.concat()) };
-        format!("<f:Filter xmlns:f=\"{}\" xmlns:g=\"{}\">{body}</f:Filter>", self.fes, self.gml)
+        let space = self.space.as_ref().map(|space| format!(" xmlns:{}=\"{}\"", space.prefix, escaped(&space.uri))).unwrap_or_default();
+        format!("<f:Filter xmlns:f=\"{}\" xmlns:g=\"{}\"{space}>{body}</f:Filter>", self.fes, self.gml)
     }
 }
 
@@ -376,8 +404,12 @@ impl Features<'_> {
         if self.area_north_first { swapped(b) } else { b }
     }
 
+    fn space_told(&self) -> Option<Space> {
+        self.space.clone().filter(|_| self.tells_its_space)
+    }
+
     fn filter_in(&self, filters: &[&Filter], geometry: &str, bbox: Option<[f64; 4]>) -> String {
-        let fes = Fes::of(&self.version).expect("filters are kept only where FES is known");
+        let fes = Fes { space: self.space_told(), ..Fes::of(&self.version).expect("filters are kept only where FES is known") };
         fes.filter(filters, bbox.map(|b| (geometry, self.ordered(b), self.answer.srs.as_str())))
     }
 
@@ -390,6 +422,9 @@ impl Features<'_> {
             (type_param(&self.version), self.type_name.clone()),
             ("SRSNAME", self.answer.srs.clone()),
         ];
+        if let Some(Space { prefix, uri }) = self.space_told() {
+            params.push(if v2 { ("NAMESPACES", format!("xmlns({prefix},{uri})")) } else { ("NAMESPACE", format!("xmlns({prefix}={uri})")) });
+        }
         if hits {
             params.push(("RESULTTYPE", "hits".into()));
         } else if let Some(format) = &self.format {
@@ -464,6 +499,13 @@ impl Features<'_> {
             Ok((features, _, _)) if features.is_empty() => return self.first_without_crs(bbox),
             answered => return answered.map(|(features, _, _)| features),
         };
+        if self.space.is_some() && !self.tells_its_space {
+            self.tells_its_space = true;
+            if let Ok((features, _, _)) = self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
+                return Ok(features);
+            }
+            self.tells_its_space = false;
+        }
         let (filter, format) = (self.filter.take(), self.format.clone());
         let simpler = [filter.is_some().then(|| format.clone()), format.is_some().then_some(None)];
         for format in simpler.into_iter().flatten() {
@@ -678,6 +720,8 @@ impl Technique for Reader {
             own_order: None,
             reach: reach(server, t.lonlat, &code),
             listed: t.crs.clone(),
+            space: t.space.clone(),
+            tells_its_space: false,
         };
         session.page = server.page(Some(caps.count_default.unwrap_or(u64::MAX).min(if session.format.is_some() { 5000 } else { 1000 })));
         let filters = askable(&server.filters());
