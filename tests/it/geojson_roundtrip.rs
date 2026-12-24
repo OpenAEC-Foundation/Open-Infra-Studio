@@ -10,7 +10,7 @@ impl PluginRequestSender for Drawing {
     fn request(&self, req: Q) -> Result<A, PluginRequestError> {
         Ok(match req {
             Q::AddLayer(_) => A::OptHandle(Some(Handle::from(1000u64))),
-            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
+            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
             Q::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { .. } } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::AddEntities(entities) => {

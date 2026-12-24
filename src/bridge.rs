@@ -1797,6 +1797,7 @@ pub fn selection() -> Result<Vec<Handle>, String> {
 
 pub fn select(handles: &[Handle]) -> Result<(), String> {
     request(PluginRequest::SetSelection { handles: handles.to_vec() }).map(|_| ())?;
+    let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
@@ -1868,6 +1869,7 @@ pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<Entity
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.registered = true;
         let result = remove_view_parts(remove).and_then(|_| layers.add_batches(add, Some(label)));
         if !remove.is_empty() || result.is_ok() {
             let _ = request(PluginRequest::SetDirty);
@@ -1896,11 +1898,20 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
         let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
         Ok(removed)
     })
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    let n = update_in_place(label, entities)?;
+    if n > 0 {
+        let _ = request(PluginRequest::BumpGeometry);
+    }
+    Ok(n)
+}
+
+fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
         return Ok(0);
@@ -2346,13 +2357,22 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.registered = true;
         layers.write_entities_inner(entities, Some(label))
     })
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    update_drawn_with(label, entities, update_entities)
+}
+
+pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    update_drawn_with(label, entities, update_in_place)
+}
+
+fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        let refused = match update_entities(label, entities.clone()) {
+        let refused = match update(label, entities.clone()) {
             Ok(n) => return Ok(n),
             Err(e) => e,
         };
@@ -2363,7 +2383,7 @@ pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usi
         if layers.relock.is_empty() {
             return Err(refused);
         }
-        update_entities(label, entities)
+        update(label, entities)
     })
 }
 
@@ -2480,6 +2500,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
             })?;
         }
         let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
         Ok(removed)
     })
 }
@@ -2576,6 +2597,7 @@ pub(crate) struct ImportLayers {
     imported: Option<HashSet<String>>,
     kept_locked: BTreeMap<String, String>,
     found_locked: HashSet<String>,
+    registered: bool,
     pub(crate) group: Option<String>,
     label: String,
     origin: Origin,
@@ -2680,6 +2702,21 @@ impl ImportLayers {
                 added.extend(handles.iter().copied().filter(|h| !h.is_null()));
             }
         }
+        if !self.registered {
+            let data = chunk.iter().zip(&handles).filter(|(_, handle)| !handle.is_null())
+                .find_map(|(entity, &handle)| {
+                    entity.common().extended_data.get_record(XDATA_APP).cloned().map(|record| (handle, record))
+                });
+            if let Some((handle, record)) = data {
+                match request(PluginRequest::WriteRecord { handle, record })? {
+                    PluginResponse::Bool(true) => self.registered = true,
+                    _ => return Err(crate::lang::tr(
+                        "OCS kon de geïmporteerde objectgegevens niet registreren",
+                        "OCS could not register the imported object data",
+                    ).into()),
+                }
+            }
+        }
         if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
             return Err(self.locked_by_hand());
         }
@@ -2716,6 +2753,7 @@ fn with_layer_writes<R>(
             imported: None,
             kept_locked: BTreeMap::new(),
             found_locked: HashSet::new(),
+            registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
             origin: Origin::default(),
@@ -3057,7 +3095,7 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_entities(label, batch).map(drop))
+        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -3215,6 +3253,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
         let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
     }
     Ok(erased)
 }
@@ -3929,6 +3968,7 @@ impl ImportLayers {
         let added = result?;
         if !originals.is_empty() {
             let _ = request(PluginRequest::SetDirty);
+            let _ = request(PluginRequest::BumpGeometry);
         }
         Ok(added)
     }
@@ -3942,6 +3982,7 @@ impl ImportLayers {
         let handles = self.add_batches(entities, rollback_label)?;
         stamped.written(&handles);
         let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
 
@@ -4501,7 +4542,7 @@ mod tests {
                         PluginResponse::Bool(!refused)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -4628,7 +4669,7 @@ mod tests {
                         PluginResponse::Bool(true)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -4778,7 +4819,7 @@ mod tests {
                         let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
-                    PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
+                    PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
@@ -5150,7 +5191,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
                 }
-                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::PushUndo { .. } => A::Ok,
+                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::BumpGeometry | Q::PushUndo { .. } => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }

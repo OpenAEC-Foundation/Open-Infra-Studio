@@ -1,4 +1,4 @@
-use crate::lang::tr;
+use crate::{cores, lang::tr};
 
 pub type P3 = [f64; 3];
 
@@ -122,14 +122,12 @@ pub fn ground(points: &[P3], p: &Smrf) -> Result<Vec<bool>, String> {
         let z = |c: usize, r: usize| grid[r * cols + c];
         z(c0, r0) * (1.0 - u) * (1.0 - v) + z(c1, r0) * u * (1.0 - v) + z(c0, r1) * (1.0 - u) * v + z(c1, r1) * u * v
     };
-    Ok(points
-        .iter()
-        .map(|q| {
-            let d = sample(&dem, q[0], q[1]);
-            let s = slope[g.index(q[0], q[1])];
-            (q[2] - d).abs() <= p.threshold + p.scalar * s
-        })
-        .collect())
+    Ok(cores::map(points.len(), |i| {
+        let q = points[i];
+        let d = sample(&dem, q[0], q[1]);
+        let s = slope[g.index(q[0], q[1])];
+        (q[2] - d).abs() <= p.threshold + p.scalar * s
+    }))
 }
 
 pub const SPIKE: f64 = 0.4;
@@ -140,29 +138,27 @@ pub fn without_spikes(points: &[P3], cell: f64, spike: f64) -> Vec<bool> {
     for p in points {
         at.entry(key(p)).or_default().push(p[2]);
     }
-    points
-        .iter()
-        .map(|p| {
-            let (i, j) = key(p);
-            let k = ((1.0 / cell).round() as i64).clamp(1, 4);
-            let mut z: Vec<f64> = Vec::with_capacity(24);
-            for di in -k..=k {
-                for dj in -k..=k {
-                    if di == 0 && dj == 0 {
-                        continue;
-                    }
-                    if let Some(v) = at.get(&(i + di, j + dj)) {
-                        z.extend(v);
-                    }
+    cores::map(points.len(), |n| {
+        let p = &points[n];
+        let (i, j) = key(p);
+        let k = ((1.0 / cell).round() as i64).clamp(1, 4);
+        let mut z: Vec<f64> = Vec::with_capacity(24);
+        for di in -k..=k {
+            for dj in -k..=k {
+                if di == 0 && dj == 0 {
+                    continue;
+                }
+                if let Some(v) = at.get(&(i + di, j + dj)) {
+                    z.extend(v);
                 }
             }
-            if z.len() < 4 {
-                return true;
-            }
-            z.sort_by(f64::total_cmp);
-            p[2] - z[z.len() / 2] <= spike
-        })
-        .collect()
+        }
+        if z.len() < 4 {
+            return true;
+        }
+        z.sort_by(f64::total_cmp);
+        p[2] - z[z.len() / 2] <= spike
+    })
 }
 
 fn neighbours(c: usize, r: usize, cols: usize, rows: usize) -> impl Iterator<Item = (usize, usize)> {

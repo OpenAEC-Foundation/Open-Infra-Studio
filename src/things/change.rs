@@ -508,7 +508,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             let view_added = views.as_ref().map(|v| bridge::replace_view_parts(label, &v.remove, v.add.clone()));
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
-            bridge::entity_batches(update, |batch| bridge::update_drawn(label, batch).map(drop))?;
+            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
             also()?;
             if !definitions.is_empty() {
                 bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
@@ -957,13 +957,16 @@ fn let_go(d: &Drawing, t: &Thing) -> Write {
 }
 
 pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
-    let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
-    let wanted = |t: &&Thing| t.findings.iter().any(|f| question_of(f) == Some(question));
-    let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
     if !answers(question).iter().any(|(c, _)| *c == answer) {
         let options: Vec<String> = answers(question).into_iter().map(|(c, w)| format!("{c} ({w})")).collect();
         return Err(format!("ANSWER={answer} · {} {}", tr("kies uit", "choose from"), options.join(", ")));
     }
+    if (question, answer) == ("gone", "redraw") && ids.is_empty() {
+        return super::update::redraw(ids);
+    }
+    let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
+    let wanted = |t: &&Thing| t.findings.iter().any(|f| question_of(f) == Some(question));
+    let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
     if things.is_empty() {
         return Ok((json!({"answered": 0}), tr("Geen objecten met deze vraag.", "No objects with this question.").into()));
     }

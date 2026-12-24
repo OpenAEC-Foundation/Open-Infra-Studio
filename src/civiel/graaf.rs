@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::Alignment;
 use super::doorsnede::{self, Cuttable};
-use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn};
+use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn, ProjectArea};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::tr;
@@ -27,6 +27,8 @@ pub struct Product {
     pub tekenwijze: Option<Tekenwijze>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maaiveld_bron: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maaiveld_plaats: Option<ProjectArea>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,6 +218,7 @@ fn product(doc: &CadDocument, soort: &str, axis: Handle, plaats: Option<XY>, opt
         gemaakt: made.iter().map(|h| hex(*h)).collect(),
         snijlijnen: cut.map(|(s, _)| s),
         tekenwijze: Some(Tekenwijze::of(soort, opt)),
+        maaiveld_plaats: ground.as_ref().and(bridge::site()).and_then(|site| ProjectArea::of(&site)),
         maaiveld_bron: ground,
     })
 }
@@ -254,7 +257,7 @@ fn product_of(soort: &str, axis: Handle) -> Option<Product> {
 pub(super) fn laid_on(soort: &str, axis: Handle) -> Result<LaidOn, String> {
     match product_of(soort, axis) {
         None => Ok(LaidOn::default()),
-        Some(Product { maaiveld_bron: Some(name), .. }) => Ok(LaidOn { names: [name].into(), ..LaidOn::default() }),
+        Some(Product { maaiveld_bron: Some(name), maaiveld_plaats, .. }) => Ok(LaidOn { names: [name].into(), areas: maaiveld_plaats.into_iter().collect(), ..LaidOn::default() }),
         Some(p) => Ok(LaidOn { before_names: false, ..LaidOn::drawn(&p.gemaakt.iter().filter_map(|h| handle(h)).collect::<Vec<_>>())? }),
     }
 }
@@ -264,7 +267,8 @@ pub(super) fn laid_along(axis: Handle) -> Result<LaidOn, String> {
 }
 
 pub(super) fn ahn_asked_for_long_section(axis: Handle) -> Option<GivenGround> {
-    product_of(LENGTH, axis)?.tekenwijze?.grond.filter(|g| *g == GivenGround::Ahn)
+    let drawn_here = laid_on(LENGTH, axis).is_ok_and(|was| was.names_the_ground_here(bridge::site().as_ref()));
+    product_of(LENGTH, axis)?.tekenwijze?.grond.filter(|g| *g == GivenGround::Ahn && drawn_here)
 }
 
 pub fn register(doc: &CadDocument, soort: &str, axis: Handle, plaats: XY, opt: &CivielOptions, cut: Option<(Snijlijnen, &[Cuttable])>, objects: Option<&str>, ground: Option<String>, made: &[Handle]) -> Result<(), String> {
@@ -452,7 +456,7 @@ mod tests {
         p.add_point_with_bulge(Vector2::new(0.0, 0.0), 0.0);
         p.add_point_with_bulge(Vector2::new(100.0, 0.0), 0.0);
         let h = doc.add_entity(EntityType::LwPolyline(p)).unwrap();
-        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h, "lengteprofiel", &CivielOptions::default(), &mut Ground::read(&doc)).unwrap(), gemaakt: vec![], snijlijnen: None, tekenwijze: None, maaiveld_bron: None };
+        let product = Product { soort: "lengteprofiel".into(), as_handle: hex(h), plaats: None, bronnen: fingerprints(&doc, h, "lengteprofiel", &CivielOptions::default(), &mut Ground::read(&doc)).unwrap(), gemaakt: vec![], snijlijnen: None, tekenwijze: None, maaiveld_bron: None, maaiveld_plaats: None };
         assert_eq!(stale(&doc, std::slice::from_ref(&product)), vec![None]);
         if let Some(EntityType::LwPolyline(p)) = doc.get_entity_mut(h) {
             p.vertices[1].location.x = 120.0;

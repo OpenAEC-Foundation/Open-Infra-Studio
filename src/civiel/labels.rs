@@ -743,17 +743,24 @@ fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, 
     let mut made: HashSet<String> = HashSet::new();
     let mut flat = Vec::new();
     let mut owner = Vec::new();
+    let mut first: Option<ExtendedDataRecord> = None;
     let keys: Vec<String> = groups.iter().map(|g| g.key.clone()).collect();
     for (gi, g) in groups.into_iter().enumerate() {
         for (spec, e) in g.ents {
             if made.insert(spec.name.clone()) {
                 bridge::ensure_nlcs_layer(&spec);
             }
+            if first.is_none() {
+                first = e.common().extended_data.get_record(bridge::XDATA_APP).cloned();
+            }
             flat.push(e);
             owner.push(gi);
         }
     }
     let handles = bridge::add_entities_handles(label, flat)?;
+    if let (Some(h), Some(r)) = (handles.first(), first) {
+        bridge::register_object_data(*h, r);
+    }
     let mut per: Vec<Vec<Handle>> = vec![Vec::new(); keys.len()];
     for (h, gi) in handles.iter().zip(owner) {
         if !h.is_null() {
