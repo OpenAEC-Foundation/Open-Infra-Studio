@@ -172,6 +172,7 @@ fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
     let points = match entity {
         EntityType::Line(line) => vec![[line.start.x, line.start.y], [line.end.x, line.end.y]],
         EntityType::LwPolyline(line) => line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        EntityType::Polyline3D(line) => line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect(),
         EntityType::Circle(circle) => vec![[circle.center.x, circle.center.y]],
         EntityType::Text(text) => {
             let at = crate::emit::text_anchor(text);

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
@@ -961,7 +961,7 @@ pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, bui
     Ok(parts.join(" | "))
 }
 
-fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoogtebron, progress: &dyn Fn(String)) -> Result<String, String> {
+fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, bron: super::Hoogtebron, progress: &dyn Fn(String)) -> Result<String, String> {
     let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
     let opt = &ctx.opt;
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
@@ -970,6 +970,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
     let f = ctx.f;
     let k = ctx.k;
     let area = site.drawing_rect(f);
+    let mut ground = GroundOfObjects::new(bron, area, f);
     let mut out = Out::default();
     let (mut meshes, mut lines, mut symbols, mut faces, mut skipped) = (0usize, 0usize, 0usize, 0usize, 0usize);
     for (ci, (collection, features)) in data.iter().enumerate() {
@@ -984,8 +985,9 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
             let id = feat.props.get("lokaal_id").or_else(|| feat.props.get("identificatie_lokaal_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let d = record(&[("bron", "BGT 3D".into()), ("objecttype", collection.clone()), ("lokaal_id", id), ("nlcs", obj.id.to_string())]);
             let colour = wanted.realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
-            let made = object_3d(&mut bron, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, &mut out, &mut faces);
-            match made {
+            let made = object_3d(&mut ground, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, &mut out, &mut faces);
+            match ground.made(collection, made) {
+                Made::NoGround => {}
                 Made::Mesh => meshes += 1,
                 Made::Lines(n) => lines += n,
                 Made::Symbols(n) => symbols += n,
@@ -993,6 +995,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
             }
         }
     }
+    let told_of_the_ground = ground.told();
     progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
     let delivery = Delivery {
         service: Service::Named("BGT 3D".into()),
@@ -1002,7 +1005,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
         clipped: true,
         ..Delivery::default()
     };
-    let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()], &delivery)?;
+    let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), ground.bron.attribution().to_owned()], &delivery)?;
     let n = refreshed.in_drawing();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
@@ -1010,7 +1013,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
     super::api::note("symbolen", symbols);
     super::api::note("driehoeken", faces);
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.",
+        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.{told_of_the_ground}", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.{told_of_the_ground}",
         if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
     )))
 }
@@ -1020,11 +1023,82 @@ enum Made {
     Lines(usize),
     Symbols(usize),
     Nothing,
+    NoGround,
+}
+
+struct GroundOfObjects {
+    bron: super::Hoogtebron,
+    area: [f64; 4],
+    f: f64,
+    nearby: bool,
+    unknown: bool,
+    with_ground_nearby: usize,
+    not_drawn: BTreeMap<String, usize>,
+    partly_drawn: BTreeMap<String, usize>,
+}
+
+impl GroundOfObjects {
+    fn new(bron: super::Hoogtebron, area: [f64; 4], f: f64) -> Self {
+        Self { bron, area, f, nearby: false, unknown: false, with_ground_nearby: 0, not_drawn: BTreeMap::new(), partly_drawn: BTreeMap::new() }
+    }
+
+    fn at(&mut self, p: XY) -> Option<f64> {
+        let measured = smooth_ground(&mut self.bron, p, self.f);
+        if measured.is_some() {
+            return measured;
+        }
+        let ground = ground_nearby(&mut self.bron, p, self.area, self.f);
+        self.nearby |= ground.is_some();
+        self.unknown |= ground.is_none();
+        ground
+    }
+
+    fn along(&mut self, edge: &[XY]) -> Vec<f64> {
+        let measured: Vec<f64> = edge.iter().filter_map(|p| smooth_ground(&mut self.bron, *p, self.f)).collect();
+        if !measured.is_empty() {
+            return measured;
+        }
+        let ground: Vec<f64> = edge.iter().filter_map(|p| ground_nearby(&mut self.bron, *p, self.area, self.f)).collect();
+        self.nearby |= !ground.is_empty();
+        self.unknown |= ground.is_empty();
+        ground
+    }
+
+    fn made(&mut self, kind: &str, made: Made) -> Made {
+        let (nearby, unknown) = (std::mem::take(&mut self.nearby), std::mem::take(&mut self.unknown));
+        match made {
+            Made::Nothing if unknown => {
+                *self.not_drawn.entry(kind.to_owned()).or_default() += 1;
+                return Made::NoGround;
+            }
+            Made::Nothing => return made,
+            _ => {}
+        }
+        self.with_ground_nearby += usize::from(nearby);
+        if unknown {
+            *self.partly_drawn.entry(kind.to_owned()).or_default() += 1;
+        }
+        made
+    }
+
+    fn told(&self) -> String {
+        let mut told = told_of_the_ground(self.with_ground_nearby, 0);
+        let by_kind = |kinds: &BTreeMap<String, usize>| kinds.iter().map(|(kind, n)| format!("{n}× {kind}")).collect::<Vec<_>>().join(", ");
+        if !self.not_drawn.is_empty() {
+            let kinds = by_kind(&self.not_drawn);
+            told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want binnen 80 m is geen maaiveldhoogte bekend: {kinds}.", " NOTE: not drawn, because no ground height is known within 80 m: {kinds}."));
+        }
+        if !self.partly_drawn.is_empty() {
+            let kinds = by_kind(&self.partly_drawn);
+            told.push_str(&crate::lang::tr_format!(" LET OP: deels getekend, want voor de rest is binnen 80 m geen maaiveldhoogte bekend: {kinds}.", " NOTE: partly drawn, because for the rest no ground height is known within 80 m: {kinds}."));
+        }
+        told
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn object_3d(
-    bron: &mut super::Hoogtebron,
+    ground: &mut GroundOfObjects,
     to: &dyn Fn(XY) -> Option<XY>,
     f: f64,
     k: f64,
@@ -1055,34 +1129,35 @@ fn object_3d(
     if !rings.is_empty() {
         let mut m = MeshBuilder::default();
         for (outer, holes) in polygons(&rings) {
-            let edge: Vec<f64> = outer.iter().filter_map(|p| smooth_ground(bron, *p, f)).collect();
-            let ground_min = edge.iter().cloned().fold(f64::MAX, f64::min);
-            let ground_mid = if edge.is_empty() { 0.0 } else { edge.iter().sum::<f64>() / edge.len() as f64 };
             match shape {
                 Shape::Draped => {
                     let area = ring_area(&outer).abs() / (f * f);
                     let s = if area > 50_000.0 { 6.0 * f } else if area > 5_000.0 { 4.0 * f } else { step };
                     for t in draped_triangles(&outer, &holes, s) {
-                        let mut z = |p: XY| smooth_ground(bron, p, f).unwrap_or(ground_mid) * f;
-                        let (za, zb, zc) = (z(t[0]), z(t[1]), z(t[2]));
-                        m.tri([t[0][0], t[0][1], za], [t[1][0], t[1][1], zb], [t[2][0], t[2][1], zc]);
+                        if let [Some(a), Some(b), Some(c)] = t.map(|p| ground.at(p).map(|z| [p[0], p[1], z * f])) {
+                            m.tri(a, b, c);
+                        }
                     }
                 }
                 Shape::Level | Shape::Deck => {
                     let z = if shape == Shape::Level {
-                        if edge.is_empty() { 0.0 } else { ground_min + 0.05 }
+                        ground.along(&outer).into_iter().reduce(f64::min).map(|lowest| lowest + 0.05)
                     } else {
-                        let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
+                        let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| ground.bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
                         s.sort_by(f64::total_cmp);
-                        s.get(s.len() / 2).copied().unwrap_or(ground_mid)
-                    } * f;
+                        s.get(s.len() / 2).copied().or_else(|| {
+                            let edge = ground.along(&outer);
+                            (!edge.is_empty()).then(|| edge.iter().sum::<f64>() / edge.len() as f64)
+                        })
+                    };
+                    let Some(z) = z.map(|z| z * f) else { continue };
                     for t in flat_triangles(&outer, &holes) {
                         m.tri([t[0][0], t[0][1], z], [t[1][0], t[1][1], z], [t[2][0], t[2][1], z]);
                     }
                 }
                 Shape::Extruded => {
-                    let base = if edge.is_empty() { 0.0 } else { ground_min };
-                    let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
+                    let Some(base) = ground.along(&outer).into_iter().reduce(f64::min) else { continue };
+                    let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| ground.bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
                     s.sort_by(f64::total_cmp);
                     let default_h = if collection == "pand" { 6.0 } else { 1.0 };
                     let top = s.get(s.len() * 7 / 10).copied().filter(|t| *t > base + 0.2).unwrap_or(base + default_h);
@@ -1109,15 +1184,17 @@ fn object_3d(
     if !open.is_empty() {
         let mut n = 0;
         for l in open.iter().filter(|l| l.len() >= 2) {
-            let pts: Vec<Vector3> = densify(l, step, false).into_iter().map(|p| v3(p, smooth_ground(bron, p, f).unwrap_or(0.0) * f)).collect();
-            let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts));
-            let c = e.common_mut();
-            c.layer = layer.name.clone();
-            c.color = colour.unwrap_or(Color::ByLayer);
-            c.linetype_scale = k;
-            c.extended_data.add_record(d.clone());
-            out.put(layer, [e]);
-            n += 1;
+            let along: Vec<Option<Vector3>> = densify(l, step, false).into_iter().map(|p| ground.at(p).map(|z| v3(p, z * f))).collect();
+            for pts in along.split(Option::is_none).filter(|pts| pts.len() >= 2) {
+                let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().flatten().copied().collect()));
+                let c = e.common_mut();
+                c.layer = layer.name.clone();
+                c.color = colour.unwrap_or(Color::ByLayer);
+                c.linetype_scale = k;
+                c.extended_data.add_record(d.clone());
+                out.put(layer, [e]);
+                n += 1;
+            }
         }
         return if n > 0 { Made::Lines(n) } else { Made::Nothing };
     }
@@ -1126,8 +1203,10 @@ fn object_3d(
         return Made::Nothing;
     }
     let h = symbol_height(collection) * f;
+    let mut drawn = 0;
     for p in &pts {
-        let z = smooth_ground(bron, *p, f).unwrap_or(0.0) * f;
+        let Some(z) = ground.at(*p).map(|z| z * f) else { continue };
+        drawn += 1;
         if collection == "vegetatieobject_punt" {
             let mut m = MeshBuilder::default();
             let (r, rv, zc) = (2.5 * f, 0.33 * h, z + 0.67 * h);
@@ -1158,7 +1237,7 @@ fn object_3d(
         c.extended_data.add_record(d.clone());
         out.put(layer, [e]);
     }
-    Made::Symbols(pts.len())
+    if drawn > 0 { Made::Symbols(drawn) } else { Made::Nothing }
 }
 
 fn citygml_collection(class: &str) -> &'static str {
@@ -1242,7 +1321,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let natural = style != BagStyle::Nlcs;
     let rgb = |c: (u8, u8, u8)| natural.then_some(Color::Rgb { r: c.0, g: c.1, b: c.2 });
-    let mut bron: Option<super::Hoogtebron> = None;
+    let mut ground: Option<GroundOfObjects> = None;
     let mut out = Out::default();
     let (mut faces, mut skipped) = (0usize, 0usize);
     let mut per_theme: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -1273,15 +1352,18 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                 skipped += 1;
                 continue;
             };
-            if bron.is_none() {
-                bron = Some(super::hoogtebron(&ctx)?);
-            }
+            let ground = match &mut ground {
+                Some(ground) => ground,
+                none => none.insert(GroundOfObjects::new(super::hoogtebron(&ctx)?, area, f)),
+            };
             let feat = Feature { lines: o.surfaces.iter().flat_map(|(_, r)| r.iter().map(|ring| (ring.iter().map(|p| [p[0], p[1]]).collect(), true))).collect(), props: props.clone(), ..Default::default() };
             let colour = rgb(natural_colour(collection, &props));
             let ident = |p: XY| Some(p);
             let rings: Vec<(Vec<XY>, bool)> = feat.lines.iter().map(|(r, c)| (r.iter().filter_map(|p| to(*p)).collect(), *c)).collect();
             let feat = Feature { lines: rings, ..feat };
-            match object_3d(bron.as_mut().unwrap(), &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, &mut out, &mut faces) {
+            let made = object_3d(ground, &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, &mut out, &mut faces);
+            match ground.made(collection, made) {
+                Made::NoGround => {}
                 Made::Nothing => skipped += 1,
                 _ => *per_theme.entry(o.theme.label()).or_default() += 1,
             }
@@ -1375,6 +1457,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         super::api::note_height_unit(&height_unit);
     }
     let done: usize = per_theme.values().sum();
+    let told_of_the_ground = ground.as_ref().map(GroundOfObjects::told).unwrap_or_default();
+    if done == 0 && ground.as_ref().is_some_and(|ground| !ground.not_drawn.is_empty()) {
+        return Err(crate::lang::tr_format!("CityGML: niets getekend.{told_of_the_ground}", "CityGML: nothing was drawn.{told_of_the_ground}"));
+    }
     if done == 0 {
         return Err(crate::import::followed_by(crate::lang::tr_format!(
             "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
@@ -1410,7 +1496,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
         ..Default::default()
     };
-    let (refreshed, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
+    let (refreshed, placed) = crate::bridge::credited(kind, ground.as_ref().map(|ground| ground.bron.attribution().to_owned()), || {
         let refreshed = out.refresh(kind, &crate::bridge::file_source(path), &delivery)?;
         let handles = &refreshed.drawn;
         let mut placed = None;
@@ -1435,7 +1521,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
     let n = refreshed.in_drawing();
     Ok(refreshed.tell(crate::import::followed_by(crate::lang::tr_format!(
-        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{}",
+        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{told_of_the_ground}{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{told_of_the_ground}{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
