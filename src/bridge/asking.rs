@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender};
@@ -141,6 +142,7 @@ fn perhaps_done() -> PluginRequestError {
 #[derive(Default)]
 pub(super) struct Asking {
     reached_after: AtomicU64,
+    undo_group: Mutex<Option<String>>,
 }
 
 impl Asking {
@@ -161,6 +163,7 @@ impl Asking {
                     Some(req) => req,
                     None => bincode::deserialize(&once_more).map_err(|e| PluginRequestError(e.to_string()))?,
                 };
+                self.keep_in_the_undo_group(sender, &req)?;
                 let answer = sender.request(req)?;
                 if !asks_to_send_again(&answer) {
                     if passed_on || !may_come_from_a_stand_in(&answer) || undisturbed_since(steps, sender)? {
@@ -184,6 +187,27 @@ impl Asking {
 
     pub(super) fn arrives_unanswered(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
         Ok(COMMANDS_OPEN.load(SeqCst) == 0 && self.reaches_the_drawing(sender)?)
+    }
+
+    pub(super) fn post(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<(), PluginRequestError> {
+        self.keep_in_the_undo_group(sender, &req)?;
+        sender.post(req)
+    }
+
+    fn keep_in_the_undo_group(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
+        let mut group = self.undo_group.lock().unwrap_or_else(|e| e.into_inner());
+        match (when_sent_twice(req), req) {
+            (_, PluginRequest::BeginUndoGroup { label }) => *group = Some(label.clone()),
+            (_, PluginRequest::EndUndoGroup) => *group = None,
+            (SentTwice::AnswerTellsItWasDone, _) => {
+                if let Some(label) = group.clone() {
+                    drop(group);
+                    sender.post(PluginRequest::BeginUndoGroup { label })?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn reaches_the_drawing(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {

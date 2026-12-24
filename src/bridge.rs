@@ -99,7 +99,7 @@ impl PluginRequestSender for DrawingSender {
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
-        self.sender.post(req)
+        self.asking.post(&*self.sender, req)
     }
 }
 
