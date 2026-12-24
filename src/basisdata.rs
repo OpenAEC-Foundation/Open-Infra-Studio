@@ -112,7 +112,13 @@ fn prop_string(v: &serde_json::Value) -> Option<String> {
 pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = bgt::fetch(site, collections, progress)?;
     progress(crate::lang::tr("BGT tekenen…", "Drawing the BGT…").into());
-    bgt_place(site, &data, opt)
+    let placed = bgt_place(site, &data, opt)?;
+    Ok([Some(placed), bgt_left_out(collections)].into_iter().flatten().collect::<Vec<_>>().join(" "))
+}
+
+fn bgt_left_out(collections: &[&str]) -> Option<String> {
+    let left_out: Vec<&str> = bgt::GROUPS.iter().filter(|group| !group.collections.iter().any(|c| collections.contains(c))).map(|group| crate::lang::tr(group.label, group.label_en)).collect();
+    (!left_out.is_empty()).then(|| crate::lang::tr_format!("Niet opgehaald: {}. Die kiest u in het venster GIS_BGT.", "Not fetched: {}. Choose them in the GIS_BGT window.", left_out.join("; ")))
 }
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
@@ -267,8 +273,13 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
     let text_spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
     let ltscale = opt.scale / 1000.0 * f;
     let mut batch = Batch::new();
+    let (mut boundaries, mut numbers) = (0usize, 0usize);
     for g in &data.boundaries {
         let (lines, _) = vector::feature_to_drawing(site, g, &*to_site, f, opt.clip);
+        if lines.is_empty() {
+            continue;
+        }
+        boundaries += 1;
         let get = |k: &str| g.props.get(k).and_then(prop_string).unwrap_or_default();
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "kadastralegrens".into()), ("lokaal_id", get("identificatie_lokaal_id")), ("kwaliteit", get("classificatie_kwaliteit_waarde")), ("perceel_links", get("perceel_links_identificatie_lokaal_id")), ("perceel_rechts", get("perceel_rechts_identificatie_lokaal_id"))]);
         batch.push(&line_spec, emit::polylines(&lines, &line_spec.name, ltscale, d.as_ref()));
@@ -280,18 +291,26 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
             continue;
         }
         let Some(ring) = p.lines.iter().find(|(_, closed)| *closed).map(|(r, _)| r) else { continue };
-        let Some(at) = vector::label_point(ring).and_then(|q| to_site(q)).map(|q| site.to_drawing(q, f)) else { continue };
-        if opt.clip && !vector::inside(at, site.drawing_rect(f)) {
-            continue;
-        }
+        let middle = vector::label_point(ring).and_then(|q| to_site(q)).map(|q| site.to_drawing(q, f)).filter(|at| !opt.clip || vector::inside(*at, site.drawing_rect(f)));
+        let Some(at) = middle.or_else(|| middle_of_visible_part(&vector::feature_to_drawing(site, p, &*to_site, f, opt.clip).0)) else { continue };
+        numbers += 1;
         let rot = p.props.get("perceelnummer_rotatie").and_then(|v| v.as_f64()).unwrap_or(0.0).to_radians();
         let aanduiding = format!("{} {} {}", get("akr_kadastrale_gemeente_code_waarde"), get("sectie"), number);
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
     let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
+    let drawn_on = if numbers > 0 { format!("{} {} {}", line_spec.name, crate::lang::tr("en", "and"), text_spec.name) } else { line_spec.name.clone() };
     let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
-    Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
+    Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", boundaries, numbers, refreshed.in_drawing(), drawn_on)))
+}
+
+fn middle_of_visible_part(lines: &vector::Drawn) -> Option<XY> {
+    use vector::Stroke;
+    let area = |ring: &[XY]| (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>().abs();
+    let (largest, stroke) = lines.iter().filter(|(_, stroke)| matches!(stroke, Stroke::Closed | Stroke::Outline(_))).max_by(|(a, _), (b, _)| area(a).total_cmp(&area(b)))?;
+    let holes = lines.iter().filter(|(_, hole)| matches!((stroke, hole), (Stroke::Outline(of), Stroke::Hole(within)) if of == within)).map(|(ring, _)| ring);
+    crate::plannen::label_point(&std::iter::once(largest).chain(holes).cloned().collect::<Vec<_>>())
 }
 
 fn data_pairs(on: bool, pairs: &[(&str, String)]) -> Option<ExtendedDataRecord> {

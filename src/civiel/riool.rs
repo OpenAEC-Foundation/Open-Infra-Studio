@@ -4593,9 +4593,14 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let away = |p: &Raw| p.xy.distance(at);
         raw_puts.iter().filter(|p| p.naam == naam && p.network == home).min_by(|p, q| away(p).total_cmp(&away(q)))
     };
+    let taken_over: HashSet<uuid::Uuid> = used.iter().map(|h| ids.get(*h).object).collect();
+    let of_taken = |e: &EntityType| match data_value(e, "breedte_leiding") {
+        Some(_) => taken_over.contains(&ids.get(e.common().handle).object),
+        None => put_of_label(e).is_some_and(|p| used.contains(&p.handle)),
+    };
     let old_labels: Vec<Handle> = doc
         .model_space_entities()
-        .filter(|e| matches!(e, EntityType::Text(_)) && gwsw_entity(e) && put_of_label(e).is_some_and(|p| used.contains(&p.handle)))
+        .filter(|e| matches!(e, EntityType::Text(_)) && gwsw_entity(e) && of_taken(e))
         .map(|e| e.common().handle)
         .collect();
     let mut views = if earlier_groups.is_empty() { HashMap::new() } else { sewer_views(&doc) };

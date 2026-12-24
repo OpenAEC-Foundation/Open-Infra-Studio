@@ -10,6 +10,7 @@ use crate::gis::servers::{self, MapServer, ServerKind};
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature};
 use crate::gis::{caps, crs, osm, wfs};
+use crate::lang::DecimalMark;
 
 fn target() -> Result<Target, String> {
     bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
@@ -237,14 +238,28 @@ fn place_map(site: &Site, images: &[raster::PlacedImage], mut destination: MapDe
     })
 }
 
+struct Placed<'a> {
+    objects: Vec<&'a Feature>,
+    refreshed: bridge::Refreshed,
+}
+
+fn label_of(feature: &Feature, field: &str) -> Option<String> {
+    let text = vector::prop_text(feature.props.get(field)?)?;
+    let hectometres = (field == "hectomtrng").then(|| text.parse::<i64>().ok()).flatten();
+    let Some(hectometres) = hectometres else { return Some(text) };
+    let carriageway = feature.props.get("hectoLttr").and_then(vector::prop_text).filter(|letter| letter != "#").map(|letter| format!(" {letter}"));
+    Some(format!("km {}{}", format!("{:.1}", hectometres as f64 / 10.0).with_decimal_mark(), carriageway.unwrap_or_default()))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool, delivery: Delivery) -> Result<bridge::Refreshed, String> {
+fn place_features<'a>(placement: &crs::Placement, site: &Site, features: &'a [Feature], data_crs: &str, layer: &str, label: &str, group: &str, style: &VectorStyle, with_data: bool, delivery: Delivery) -> Result<Placed<'a>, String> {
     let t = target()?;
     let to_site = vector::data_to_site_in(placement, site, data_crs, features)?;
     let text_h = style.text_m * t.unit_factor;
     let mut polylines = Vec::new();
     let mut markers = Vec::new();
     let mut labels = Vec::new();
+    let mut objects = Vec::new();
     for feature in features {
         let (lines, points) = vector::feature_to_drawing(site, feature, &*to_site, t.unit_factor, style.clip);
         let placed = !lines.is_empty() || !points.is_empty();
@@ -252,11 +267,12 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
         if !placed {
             continue;
         }
+        objects.push(feature);
         let data = with_data.then(|| emit::feature_data(feature));
         let data = data.as_ref();
         polylines.extend(lines.iter().map(|(pts, stroke)| emit::polyline(pts, *stroke, false, layer, 1.0, data)));
         markers.extend(emit::markers(&points, layer, text_h * 0.25, data));
-        if let Some(text) = style.label_field.as_ref().and_then(|key| feature.props.get(key)).and_then(vector::prop_text) {
+        if let Some(text) = style.label_field.as_ref().and_then(|field| label_of(feature, field)) {
             let anchor = lines.first().into_iter().flat_map(|(pts, _)| pts).chain(&points);
             let (x, y, n) = anchor.fold((0.0, 0.0, 0usize), |(x, y, n), p| (x + p[0], y + p[1], n + 1));
             let at = [x / n as f64, y / n as f64];
@@ -266,13 +282,35 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
     polylines.append(&mut markers);
     polylines.append(&mut labels);
     let delivery = Delivery { area: Some(site.drawing_rect(t.unit_factor)), clipped: style.clip, labels: style.label_field.is_some(), ..delivery };
-    if polylines.is_empty() {
-        return bridge::refresh_import(label, group, polylines, &delivery);
-    }
-    bridge::with_import_undo(label, || {
-        bridge::ensure_layer(layer, Color::from_index(style.aci));
-        bridge::refresh_import(label, group, polylines, &delivery)
-    })
+    let refreshed = if polylines.is_empty() {
+        bridge::refresh_import(label, group, polylines, &delivery)?
+    } else {
+        bridge::with_import_undo(label, || {
+            bridge::ensure_layer(layer, Color::from_index(style.aci));
+            bridge::refresh_import(label, group, polylines, &delivery)
+        })?
+    };
+    Ok(Placed { objects, refreshed })
+}
+
+fn without_labels(objects: &[&Feature], style: &VectorStyle) -> Option<String> {
+    let field = style.label_field.as_ref().filter(|field| !objects.is_empty() && objects.iter().all(|object| !object.props.contains_key(*field)))?;
+    Some(crate::lang::tr_format!("Zonder tekst: de bron levert het veld {field} niet.", "Without text: the source does not deliver the field {field}."))
+}
+
+fn by_status(objects: &[&Feature]) -> Option<String> {
+    const FIELDS: [&str; 2] = ["levenscyclusStatus", "status"];
+    const MOST_TOLD: usize = 6;
+    let counts = |field: &str| {
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for status in objects.iter().filter_map(|object| object.props.get(field)).filter_map(vector::prop_text) {
+            *counts.entry(status).or_default() += 1;
+        }
+        counts
+    };
+    let counts = FIELDS.into_iter().map(counts).find(|counts| !counts.is_empty()).filter(|counts| (2..=MOST_TOLD).contains(&counts.len()))?;
+    let told = counts.iter().map(|(status, count)| format!("{status} {count}")).collect::<Vec<_>>().join(", ");
+    Some(crate::lang::tr_format!("Naar status: {told}.", "By status: {told}."))
 }
 
 pub fn wfs_fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: &dyn Fn(String)) -> Result<wfs::WfsResult, String> {
@@ -291,8 +329,9 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let layer = bridge::gis_layer("GIS", name);
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
     let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::default() };
-    let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, delivery)?;
-    let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
+    let Placed { objects, refreshed } = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, delivery)?;
+    let drawn = crate::lang::tr_format!("{} objecten van {} ({} elementen) op laag {layer}.", "{} objects of {} ({} entities) on layer {layer}.", objects.len(), ft.title, refreshed.in_drawing());
+    let message = refreshed.tell([Some(drawn), by_status(&objects), without_labels(&objects, style)].into_iter().flatten().collect::<Vec<_>>().join(" "));
     Ok(with_note(result.with_gaps(message), &result.placement, site))
 }
 
@@ -334,8 +373,8 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
             let res = wfs_fetch(site, c, t, limit, progress)?;
             let names = vector::property_names(&res.features);
             const HINTS: &[&str] = &["perceelnummer", "flurstueckskennzeichen", "flurstuecksnummer", "nationalCadastralReference", "label", "huisnummer", "naam", "name"];
-            let label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).unwrap_or(&HINTS[0]);
-            wfs_place(site, t, &res, &VectorStyle { aci: 2, label_field: Some(label.to_string()), text_m: 1.0, clip: true })
+            let label = HINTS.iter().find(|h| names.iter().any(|n| n == *h));
+            wfs_place(site, t, &res, &VectorStyle { aci: 2, label_field: label.map(|h| h.to_string()), text_m: 1.0, clip: true })
         }
     }
 }
@@ -367,14 +406,14 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels
         for (id, features) in theme_ids.iter().zip(&fetched.per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
-            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, Delivery { asked: vec![theme.id.to_owned()], ..Delivery::default() })?;
-            summary.push(format!("{}: {}", crate::lang::tr(theme.label, theme.label_en), refreshed.in_drawing()));
+            let Placed { objects, refreshed } = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, Delivery { asked: vec![theme.id.to_owned()], ..Delivery::default() })?;
+            summary.push(format!("{}: {}", crate::lang::tr(theme.label, theme.label_en), objects.len()));
             placed.include(refreshed);
         }
         Ok((summary, placed))
     })?;
     bridge::zoom_extents();
-    Ok(placed.tell(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current()))))
+    Ok(placed.tell(format!("OpenStreetMap — {} — {} {} ({}).", summary.join(", "), placed.in_drawing(), crate::lang::tr("elementen", "entities"), fetched.attribution(crate::lang::current()))))
 }
 
 pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: bool, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -457,8 +496,8 @@ pub const PDOK: &[Catalogued] = &[
     Catalogued { id: "ahn", label: "AHN hoogtekaart (DTM 0,5 m)", label_en: "AHN elevation map (0.5 m DTM)", group: "Kaartbeelden", group_en: "Map imagery", default_on: false, data: Dataset::Raster { server: "pdok-ahn-wms" } },
     Catalogued { id: "bag", label: "BAG panden", label_en: "BAG buildings", group: "Vectordata", group_en: "Vector data", default_on: true, data: Dataset::Wfs { server: "pdok-bag-wfs", typename: "bag:pand", label: None, aci: 30 } },
     Catalogued { id: "percelen", label: "Kadastrale percelen (met perceelnummer)", label_en: "Cadastral parcels (with parcel numbers)", group: "Vectordata", group_en: "Vector data", default_on: true, data: Dataset::Wfs { server: "pdok-kadastralekaart-wfs", typename: "kadastralekaart:Perceel", label: Some("perceelnummer"), aci: 3 } },
-    Catalogued { id: "nwb", label: "NWB wegvakken (met straatnaam)", label_en: "NWB road sections (with street names)", group: "Infra", group_en: "Infrastructure", default_on: true, data: Dataset::Wfs { server: "pdok-nwbwegen-wfs", typename: "nwbwegen:wegvakken", label: Some("stt_naam"), aci: 2 } },
-    Catalogued { id: "hecto", label: "NWB hectometerpunten", label_en: "NWB hectometre markers", group: "Infra", group_en: "Infrastructure", default_on: false, data: Dataset::Wfs { server: "pdok-nwbwegen-wfs", typename: "nwbwegen:hectopunten", label: Some("hectomtrng"), aci: 2 } },
+    Catalogued { id: "nwb", label: "NWB wegvakken (met straatnaam)", label_en: "NWB road sections (with street names)", group: "Infra", group_en: "Infrastructure", default_on: true, data: Dataset::Wfs { server: "pdok-nwbwegen-wfs", typename: "nwbwegen:wegvakken", label: Some("sttNaam"), aci: 2 } },
+    Catalogued { id: "hecto", label: "NWB hectometerpunten op de wegas", label_en: "NWB hectometre points on the road axis", group: "Infra", group_en: "Infrastructure", default_on: false, data: Dataset::Wfs { server: "pdok-nwbwegen-wfs", typename: "nwbwegen:hectopunten", label: Some("hectomtrng"), aci: 2 } },
     Catalogued { id: "spoor", label: "Spoorassen (ProRail)", label_en: "Railway centrelines (ProRail)", group: "Infra", group_en: "Infrastructure", default_on: false, data: Dataset::Wfs { server: "pdok-spoorwegen-wfs", typename: "spoorwegen:spooras", label: None, aci: 6 } },
     Catalogued { id: "spoorkm", label: "Spoorkilometrering (ProRail)", label_en: "Railway kilometre markers (ProRail)", group: "Infra", group_en: "Infrastructure", default_on: false, data: Dataset::Wfs { server: "pdok-spoorwegen-wfs", typename: "spoorwegen:kilometrering", label: Some("kmGeocodeT"), aci: 6 } },
     Catalogued { id: "vaarwegen", label: "NWB vaarwegen", label_en: "NWB waterways", group: "Infra", group_en: "Infrastructure", default_on: false, data: Dataset::Wfs { server: "pdok-nwbvaarwegen-wfs", typename: "", label: None, aci: 5 } },
@@ -675,7 +714,7 @@ mod import_layer_tests {
         let site = Site::default();
         let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
         let style = VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false };
-        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, Delivery::default()).map(|placed| placed.in_drawing())
+        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, Delivery::default()).map(|placed| placed.refreshed.in_drawing())
     }
 
     #[test]
