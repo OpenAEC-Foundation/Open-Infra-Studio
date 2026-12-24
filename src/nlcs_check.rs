@@ -188,6 +188,12 @@ fn text_height(e: &EntityType) -> Option<f64> {
     }
 }
 
+fn holds_pictures(layer: &str, elements: &[&EntityType]) -> bool {
+    let (pictures, rest): (Vec<&EntityType>, Vec<&EntityType>) = elements.iter().partition(|e| matches!(e, EntityType::RasterImage(_)));
+    let only_captions = rest.iter().all(|e| text_height(e).is_some());
+    !pictures.is_empty() && (rest.is_empty() || only_captions && nlcs::parse_layer(layer).is_err())
+}
+
 const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
@@ -214,7 +220,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             }
             continue;
         }
-        if !elements.is_empty() && elements.iter().all(|e| matches!(e, EntityType::RasterImage(_))) {
+        if holds_pictures(&name, elements) {
             report.pictures.push(name);
             report.entities -= elements.len();
             continue;

@@ -3492,7 +3492,7 @@ impl App {
                 ui.checkbox(&mut self.hoev.selection, tr("Alleen de selectie in de tekening", "Selected entities only"));
                 ui.checkbox(&mut self.hoev.per_object, tr("Per object (G, S en A samen; zonder teksten)", "By object (combine G, S and A, exclude text)"));
                 ui.add_enabled(!self.hoev.per_object, egui::Checkbox::new(&mut self.hoev.annotation, tr("Ook tekenblad en annotatie (AL, ZZ)", "Include drawing sheet and annotations (AL, ZZ)")));
-                ui.add(egui::TextEdit::singleline(&mut self.hoev.filter).hint_text(tr("filter, bijv. VH of asfalt", "filter, e.g. VH or asfalt")).desired_width(200.0));
+                ui.add(egui::TextEdit::singleline(&mut self.hoev.filter).hint_text(tr("filter, bijv. VH of asfalt", "filter, e.g. VH or building")).desired_width(200.0));
             });
         });
         let Some(q) = self.hoev.result.clone() else {
@@ -3518,7 +3518,6 @@ impl App {
                     }
                     ui.end_row();
                     let shown = |rule: Counted, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
-                    let (mut tl, mut ta) = (0.0, 0.0);
                     for r in &rows {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
@@ -3528,15 +3527,18 @@ impl App {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
                         ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
-                        tl += r.length;
-                        ta += r.area;
                     }
                     ui.label(RichText::new(tr("Totaal", "Total")).strong());
                     ui.label("");
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Length, tl)).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Area, ta)).strong()));
+                    let one_kind = hoeveelheden::measured_together(&rows);
+                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
+                        let cell = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if one_kind { shown(rule, total) } else { "–".into() }).strong())).inner;
+                        if !one_kind {
+                            cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Kies Per object voor een totaal per soort.", "Different kinds can lie on top of each other. Choose By object for a total per kind."));
+                        }
+                    }
                     ui.end_row();
                 });
             });
@@ -3582,7 +3584,7 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
-        page_header(ui, "axis", tr("Civiel — instellingen", "Civil — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
+        page_header(ui, "axis", tr("Civiel — instellingen", "Civil design — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil design tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
         let mut o = civiel::settings();
         let offsets = offsets.get_or_insert_with(|| offsets_text(&o.offsets));
         let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64, suffix: &str| {
@@ -4097,7 +4099,7 @@ impl App {
             let civil = super::product() == Product::Civiel;
             ui.horizontal(|ui| {
                 ui.add(icon(if civil { "axis" } else { "location" }).fit_to_exact_size(Vec2::splat(22.0)));
-                ui.label(RichText::new(if civil { tr("Open Infra · Civiel", "Open Infra · Civil") } else { "Open Infra · GIS" }).size(15.0).strong());
+                ui.label(RichText::new(if civil { tr("Open Infra · Civiel", "Open Infra · Civil design") } else { "Open Infra · GIS" }).size(15.0).strong());
             });
             ui.add_space(10.0);
             let mut nav = |ui: &mut egui::Ui, tab: Tab, ic: &str, label: &str| {

@@ -185,7 +185,7 @@ impl CadModule for CivielModule {
         "open_infra_civiel"
     }
     fn title(&self) -> &'static str {
-        "Civiel"
+        tr("Civiel", "Civil design")
     }
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         static GROUPS: OnceLock<Vec<RibbonGroup>> = OnceLock::new();

@@ -543,7 +543,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     says.push(' ');
                     says.push_str(tr(
                         "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
-                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil design → Create TIN, or LandXML) puts them at their real level.",
                     ));
                 }
                 api::note("things", v);

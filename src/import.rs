@@ -353,6 +353,16 @@ pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: boo
     osm_place(site, theme_ids, &fetched, labels, text_m, clip)
 }
 
+const ORIGIN_LAYER: &str = "GIS-BASISPUNT";
+
+fn origin_layers(site: &Site) -> Option<[crate::nlcs::LayerSpec; 2]> {
+    use crate::nlcs::{self, Element};
+    let in_nlcs = site.region == crate::localisation::Region::Netherlands && !bridge::layer_exists(ORIGIN_LAYER);
+    let point = nlcs::object_by_name("AL", "COORDINAATPUNT").filter(|_| in_nlcs)?;
+    let opt = crate::basisdata::NlcsOptions::default();
+    Some([Element::G, Element::T].map(|element| nlcs::layer(point, opt.status, &opt.discipline, element)))
+}
+
 pub fn geo_origin(site: &Site) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, EntityType, Line, Text, Vector3};
     let t = target()?;
@@ -360,23 +370,34 @@ pub fn geo_origin(site: &Site) -> Result<String, String> {
     let p = site.to_drawing([site.origin_e, site.origin_n], f);
     let [width, height] = site.drawing_size_in_metres();
     let r = (width.max(height) / 100.0).clamp(0.5, 25.0) * f;
-    let layer = "GIS-BASISPUNT";
+    let nlcs = origin_layers(site);
+    let text_mm = 2.5;
+    let text_height = if nlcs.is_some() { text_mm * crate::basisdata::NlcsOptions::default().scale / 1000.0 * f } else { 0.6 * r };
     let mut ents = vec![
         EntityType::Line(Line::from_points(Vector3::new(p[0] - 2.0 * r, p[1], 0.0), Vector3::new(p[0] + 2.0 * r, p[1], 0.0))),
         EntityType::Line(Line::from_points(Vector3::new(p[0], p[1] - 2.0 * r, 0.0), Vector3::new(p[0], p[1] + 2.0 * r, 0.0))),
         EntityType::Circle(Circle::from_center_radius(Vector3::new(p[0], p[1], 0.0), r)),
         EntityType::Text(
             Text::with_value(format!("GIS-basispunt {}  X {:.3}  Y {:.3}", site.crs, site.origin_e, site.origin_n), Vector3::new(p[0] + 2.2 * r, p[1] + 0.4 * r, 0.0))
-                .with_height(0.6 * r),
+                .with_height(text_height),
         ),
     ];
     for e in &mut ents {
-        e.common_mut().layer = layer.into();
-        e.common_mut().color = Color::ByLayer;
+        let words = matches!(e, EntityType::Text(_));
+        let common = e.common_mut();
+        common.color = Color::ByLayer;
+        common.layer = nlcs.as_ref().map_or(ORIGIN_LAYER, |[lines, text]| if words { &text.name } else { &lines.name }).into();
+        if nlcs.is_some() && words {
+            crate::tekenblad::text_pen(e, text_mm);
+        }
     }
+    let layer = ents[0].common().layer.clone();
     let label = crate::lang::tr("GIS basispunt", "GIS base point");
     bridge::with_import_undo(label, || {
-        bridge::ensure_layer(layer, Color::from_index(1));
+        match &nlcs {
+            Some(layers) => layers.iter().for_each(bridge::ensure_nlcs_layer),
+            None => bridge::ensure_layer(ORIGIN_LAYER, Color::from_index(1)),
+        }
         bridge::append_entities(label, None, ents, &[])
     })?;
     Ok(crate::lang::tr_format!("Basispunt geplaatst op laag {layer}.", "Base point placed on layer {layer}."))
@@ -760,14 +781,14 @@ mod import_layer_tests {
                 {
                     let mut doc = drawing.0.lock().unwrap();
                     assert_eq!(doc.model_space_entities().count(), 4);
-                    let layer = doc.layers.get_mut("GIS-BASISPUNT").unwrap();
+                    let layer = doc.layers.get_mut("B-XX-AL-COORDINAATPUNT-G").unwrap();
                     assert!(!layer.is_locked(), "a new origin marker must be editable");
                     layer.flags.locked = true;
                 }
                 geo_origin(&site).unwrap();
                 let doc = drawing.0.lock().unwrap();
                 assert_eq!(doc.model_space_entities().count(), 8);
-                assert!(doc.layers.get("GIS-BASISPUNT").unwrap().is_locked());
+                assert!(doc.layers.get("B-XX-AL-COORDINAATPUNT-G").unwrap().is_locked());
             });
         });
     }
