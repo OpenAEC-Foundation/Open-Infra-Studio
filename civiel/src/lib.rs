@@ -701,7 +701,6 @@ enum Place {
 
 struct PlaceViewCmd {
     what: Place,
-    axis: ocs_plugin_api::host::codec::Handle,
     size: [f64; 2],
 }
 
@@ -713,10 +712,10 @@ impl InteractiveCommand for PlaceViewCmd {
         }
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        let (what, axis, at) = (self.what, self.axis, [pt[0], pt[1]]);
+        let (what, at) = (self.what, [pt[0], pt[1]]);
         match what {
-            Place::LengthProfile => job_after_pick(tr("Lengteprofiel", "Long profile"), move |p| as_profiel::length_profile(&civiel::settings(), Some(axis), Some(at), p)),
-            Place::CrossSections => job_after_pick(tr("Dwarsprofielen", "Cross sections"), move |p| as_profiel::cross_sections(&civiel::settings(), Some(axis), Some(at), p)),
+            Place::LengthProfile => job_after_pick(tr("Lengteprofiel", "Long profile"), move |p| as_profiel::length_profile(&civiel::settings(), None, Some(at), p)),
+            Place::CrossSections => job_after_pick(tr("Dwarsprofielen", "Cross sections"), move |p| as_profiel::cross_sections(&civiel::settings(), None, Some(at), p)),
         }
         CommandStep::Done
     }
@@ -1575,7 +1574,6 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             }
         }
         "CIV_STATION" | "CIV_LONG_PROFILE" | "CIV_CROSS_SECTIONS" => {
-            let sel = host.selection();
             let Some(axis) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één as (polylijn, lijn of boog) en kies dan de opdracht, of geef AS=<handle>", "first select one axis (polyline, line or arc) and then choose the command, or give AS=<handle>").into());
             };
@@ -1584,11 +1582,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 "CIV_STATION" => bridge::start_interactive(host, Box::new(StationCmd { axis, f: unit })),
                 "CIV_LONG_PROFILE" => {
                     let k = base.nlcs.scale / 1000.0 * unit;
-                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::LengthProfile, axis: sel[0], size: [axis.length(), 80.0 * k] }));
+                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::LengthProfile, size: [axis.length(), 80.0 * k] }));
                 }
                 _ => {
                     let (w, h) = as_profiel::sections_extent(&axis, &base, unit);
-                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::CrossSections, axis: sel[0], size: [w, h] }));
+                    bridge::start_interactive(host, Box::new(PlaceViewCmd { what: Place::CrossSections, size: [w, h] }));
                 }
             }
         }
