@@ -27,5 +27,5 @@ jobs:
         run: |
           released=$(gh release view --json tagName --jq .tagName)
           git fetch -q --depth 1 origin tag "$released"
-          git diff --exit-code --diff-filter=MD "$released" -- 'assets/kinds/*.json' ||
+          git diff --exit-code --no-renames --diff-filter=MD "$released" -- 'assets/kinds/*.json' ||
             { echo "::error::A kind in $released stays as it is. Add the change as a new revision."; exit 1; }
