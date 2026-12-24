@@ -487,6 +487,12 @@ impl Ground {
     }
 
     pub fn notes(&self, grid: &Grid) -> Vec<Note> {
+        let mut notes = self.gaps(grid);
+        notes.extend(self.claims_said());
+        notes
+    }
+
+    pub fn gaps(&self, grid: &Grid) -> Vec<Note> {
         let mut notes = Vec::new();
         let gaps = 1.0 - grid.coverage();
         if gaps > if self.between_cells { 0.0 } else { 0.005 } {
@@ -495,7 +501,6 @@ impl Ground {
                 notes.push(Note::Missing { tiles: self.coverage.missing() });
             }
         }
-        notes.extend(self.claims_said());
         notes
     }
 
