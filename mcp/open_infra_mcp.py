@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.52.2"
+VERSION = "2026.52.3"
 PROTOCOL = "2025-06-18"
 
 
