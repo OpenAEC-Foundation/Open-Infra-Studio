@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -76,6 +77,26 @@ fn photometric_entry(bytes: &[u8], directory: usize, little: bool) -> Option<usi
     (first..bytes.len()).step_by(entry).take(entries).find(|at| number(*at, 2) == Some(PHOTOMETRIC)).map(|at| at + value)
 }
 
+fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
+    use tiff::decoder::Decoder;
+    use tiff::tags::{CompressionMethod, Tag};
+    const LOWEST_FIRST: u16 = 2;
+    let mut dec = Decoder::new(Cursor::new(&*bytes))?;
+    let jpeg = [CompressionMethod::JPEG, CompressionMethod::ModernJPEG].map(|method| Some(method.to_u16()));
+    if dec.find_tag_unsigned::<u16>(Tag::FillOrder)? != Some(LOWEST_FIRST) || jpeg.contains(&dec.find_tag_unsigned::<u16>(Tag::Compression)?) {
+        return Ok(());
+    }
+    let mut listed = |tag: Tag| Ok::<_, tiff::TiffError>(dec.find_tag_unsigned_vec::<u64>(tag)?.unwrap_or_default());
+    let (offsets, sizes) = ([listed(Tag::StripOffsets)?, listed(Tag::TileOffsets)?].concat(), [listed(Tag::StripByteCounts)?, listed(Tag::TileByteCounts)?].concat());
+    let pieces: BTreeSet<(u64, u64)> = offsets.into_iter().zip(sizes).collect();
+    for (offset, size) in pieces {
+        let start = usize::try_from(offset)?.min(bytes.len());
+        let end = start.saturating_add(usize::try_from(size)?).min(bytes.len());
+        bytes[start..end].iter_mut().for_each(|byte| *byte = byte.reverse_bits());
+    }
+    Ok(())
+}
+
 fn numbers_instead_of_colours(bytes: &mut [u8]) -> tiff::TiffResult<Option<Vec<[u8; 3]>>> {
     use tiff::decoder::Decoder;
     use tiff::tags::{ByteOrder, PhotometricInterpretation, Tag};
@@ -129,6 +150,7 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
     use tiff::tags::{PlanarConfiguration, Tag};
     use tiff::ColorType;
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    turn_bits_stored_lowest_first(&mut bytes).map_err(err)?;
     let palette = numbers_instead_of_colours(&mut bytes).map_err(err)?;
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
@@ -141,6 +163,9 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
         None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
     let color = dec.colortype().map_err(unsupported_layout)?;
+    if !matches!(color, ColorType::Gray(1 | 2 | 4 | 8 | 16 | 32 | 64) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8)) {
+        return Err(unsupported_layout(format!("{color:?}")));
+    }
     const MOST_PIXELS: u64 = 256 * 1024 * 1024;
     let too_large = || crate::lang::tr_format!("deze TIFF is te groot om in één keer te lezen ({w} bij {h} pixels); knip hem in een GIS-programma in delen of maak de pixels groter", "this TIFF is too large to read at once ({w} by {h} pixels); cut it into parts in a GIS program or make the pixels larger");
     if u64::from(w) * u64::from(h) > MOST_PIXELS {
