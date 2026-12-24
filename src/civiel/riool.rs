@@ -2766,7 +2766,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         ground.label(),
         opt.nlcs.scale,
         (opt.nlcs.scale / v).round(),
-        v,
+        super::exaggeration_said(v).with_decimal_mark(),
         dec(len, 1)
     );
     let t = ctx.text([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, tag);
@@ -3540,6 +3540,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
     if let Some(site) = abroad.as_ref().filter(|_| formaat != Formaat::Csv) {
         if let Some(put) = nets.iter().flat_map(|net| &net.putten).next().filter(|_| !project_abroad) {
             let [x, y] = site.coordinates(put.xy);
+            let crs = &site.crs;
             let (drawn, setting) = if site.absolute {
                 (tr("vanaf 0,0", "from 0,0"), tr("Relatief — basispunt = 0,0", "Relative — origin = 0,0"))
             } else {
@@ -3549,8 +3550,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
                 "De projectlocatie ({}) ligt in Nederland, maar put {} ligt op X {x:.2}, Y {y:.2} in {crs}, en dat is erbuiten. GWSW en HydX zijn Nederlandse formaten in RD. Ligt het riool daar echt, gebruik dan CIV_SEWER_EXPORT FORMAAT=CSV: dat geeft de coördinaten in {crs}. Is het riool {drawn} getekend, kies dan bij Projectlocatie \"{setting}\" en voer CIV_SEWER_UPDATE uit.",
                 "The project location ({}) is in the Netherlands, but manhole {} is at X {x:.2}, Y {y:.2} in {crs}, which is outside it. GWSW and HydX are Dutch formats in RD. If the sewer really lies there, use CIV_SEWER_EXPORT FORMAAT=CSV: that gives the coordinates in {crs}. If the sewer was drawn {drawn}, choose \"{setting}\" under Project location and run CIV_SEWER_UPDATE.",
                 site.label,
-                put.naam,
-                crs = site.crs
+                put.naam
             ));
         }
         return Err(t!(

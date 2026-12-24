@@ -104,6 +104,9 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     };
     let site = bridge::site();
     let reply = bridge::take_reply_id();
+    if let Err(refused) = crate::sources::store::no_key_in(&a) {
+        return bridge::with_command_context(target, site, reply, || bridge::error(&refused));
+    }
     if verb == "GIS_SOURCE" && text.split_whitespace().any(|w| w.eq_ignore_ascii_case("STOP")) {
         return stop(target, site, reply);
     }
@@ -229,7 +232,8 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     } else {
         let kinds = copies::kinds()?;
         let form = match copies::form_here(named, &kinds)? {
-            Some(form) => form,
+            Some(form) if named.contains('@') => form,
+            Some(form) => copies::newer_in_program(&form).unwrap_or(form),
             None => match crate::sources::store::open(named)? {
                 (form, true) => form,
                 (_, false) => return Err(crate::sources::store::unfinished()),
@@ -244,7 +248,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, key: a.str("KEY").map(str::to_string), incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
@@ -492,16 +496,20 @@ fn listed(a: &Args, key: &str) -> Vec<String> {
     a.str(key).map(|v| v.split(';').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()).unwrap_or_default()
 }
 
+fn drawn(a: &Args, key: &str) -> Result<Option<Vec<crate::gis::crs::XY>>, String> {
+    Ok(a.points(key)?.map(|points| points.into_iter().map(bridge::to_drawing).collect()))
+}
+
 fn section(a: &Args) -> Result<Json, String> {
     let unit_factor = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
-    let line = a.points("LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in tekeningcoördinaten", "LINE missing: the cut line as x,y;x,y in drawing coordinates").to_string())?;
+    let line = drawn(a, "LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in projectcoördinaten", "LINE missing: the cut line as x,y;x,y in project coordinates").to_string())?;
     let spec = views::section::Spec {
         name: a.str("NAME").unwrap_or("").to_string(),
         line,
         width: a.f64("WIDTH")?.unwrap_or(2.0) * unit_factor,
         kinds: listed(a, "KINDS"),
         scale: a.f64("SCALE")?.unwrap_or(200.0),
-        at: a.points("AT")?.and_then(|p| p.first().copied()),
+        at: drawn(a, "AT")?.and_then(|p| p.first().copied()),
         datum: a.str("DATUM").and_then(crate::sources::form::epsg),
     };
     views::section::Spec::of(&spec.json())?;
@@ -526,8 +534,9 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
             self.first = Some([pt[0], pt[1]]);
             return ocs_plugin_api::host::CommandStep::NeedPoint;
         };
+        let line = [a, [pt[0], pt[1]]].map(bridge::from_drawing).map(|p| format!("{},{}", p[0], p[1])).join(";");
         let mut pairs: Vec<(&str, String)> = ["NAME", "WIDTH", "KINDS", "SCALE", "AT", "DATUM"].into_iter().filter_map(|k| self.args.str(k).map(|v| (k, v.to_string()))).collect();
-        pairs.push(("LINE", format!("{},{};{},{}", a[0], a[1], pt[0], pt[1])));
+        pairs.push(("LINE", line));
         let args = Args::of(&pairs);
         bridge::spawn_command(move || match bridge::as_one_step(tr("Open Infra: doorsnede", "Open Infra: section"), || section(&args)) {
             Ok(v) => {
@@ -543,7 +552,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     says.push(' ');
                     says.push_str(tr(
                         "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
-                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil design → Create TIN, or LandXML) puts them at their real level.",
                     ));
                 }
                 api::note("things", v);
@@ -566,7 +575,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
 }
 
 fn quantities(a: &Args) -> Result<Json, String> {
-    let at = a.points("AT")?.and_then(|p| p.first().copied());
+    let at = drawn(a, "AT")?.and_then(|p| p.first().copied());
     views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or(crate::basisdata::NlcsOptions::default().scale), a.str("CSV").map(std::path::PathBuf::from))
 }
 

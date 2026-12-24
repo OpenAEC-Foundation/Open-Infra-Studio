@@ -9,7 +9,7 @@ use crate::sources::meaning;
 use crate::things::kinds::{tokens, Kind, Property, Unit};
 
 fn units() -> impl Iterator<Item = (&'static str, Unit)> {
-    const LENGTHS: [Unit; 6] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot];
+    const LENGTHS: [Unit; 7] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot];
     crate::gis::units::LENGTHS.iter().filter_map(|(word, metres)| Some((*word, LENGTHS.into_iter().find(|u| u.to_si() == *metres)?)))
 }
 

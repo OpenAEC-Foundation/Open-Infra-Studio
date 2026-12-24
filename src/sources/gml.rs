@@ -10,6 +10,7 @@ pub struct Page {
     pub features: Vec<Json>,
     pub matched: Option<u64>,
     pub counted: Option<u64>,
+    pub more: bool,
 }
 
 type P = Vec<f64>;
@@ -205,20 +206,65 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
     }
 }
 
-fn geometric<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
-    node.children().find(|c| c.is_element() && gml(*c) && c.tag_name().name() != "FeatureCollection")
+fn holds_features(node: Node) -> bool {
+    gml(node) && matches!(node.tag_name().name(), "FeatureCollection" | "featureMember" | "featureMembers")
 }
 
-fn held<'a, 'i>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
-    node.children().filter(|c| c.is_element() && !gml(*c)).find_map(|c| geometric(c).or_else(|| held(c)))
+fn is_geometry(node: Node) -> bool {
+    node.is_element() && gml(node) && !holds_features(node) && node.tag_name().name() != "Null"
 }
 
-fn flatten(node: Node, at: String, into: &mut Map<String, Json>) {
-    flatten_but(node, at, into, None);
+struct Found<'a, 'i> {
+    shape: Node<'a, 'i>,
+    path: Vec<&'a str>,
 }
 
-fn flatten_but(node: Node, at: String, into: &mut Map<String, Json>, shape: Option<Node>) {
-    let elements: Vec<Node> = node.children().filter(|c| c.is_element() && Some(*c) != shape).collect();
+fn found<'a, 'i>(property: Node<'a, 'i>, above: &[&'a str], into: &mut Vec<Found<'a, 'i>>) {
+    let path = [above, &[property.tag_name().name()]].concat();
+    match property.children().find(|c| is_geometry(*c)) {
+        Some(shape) => into.push(Found { shape, path }),
+        None => property.children().filter(|c| c.is_element() && (!gml(*c) || holds_features(*c))).for_each(|c| found(c, &path, into)),
+    }
+}
+
+fn bounds_or_name(property: Node) -> bool {
+    gml(property) && matches!(property.tag_name().name(), "boundedBy" | "name" | "description" | "identifier")
+}
+
+fn is_the_reference(shape: Node) -> bool {
+    let holder = shape.parent().and_then(|property| property.parent());
+    holder.is_some_and(|h| h.children().any(|c| c.tag_name().name() == "referenceGeometry" && text(c).trim() == "true"))
+}
+
+fn parts_of_one_shape<'a, 'i>(shapes: &[Found<'a, 'i>], wanted: Option<Shape>) -> Vec<Node<'a, 'i>> {
+    let shape_of = |f: &Found| shape_named(f.shape.tag_name().name());
+    let Some(first) = shapes.iter().find(|f| wanted.is_some() && shape_of(f) == wanted).or(shapes.first()) else { return Vec::new() };
+    match shape_of(first) {
+        Some(Shape::Line | Shape::Area) => {
+            let together: Vec<Node> = shapes.iter().filter(|f| f.path == first.path && shape_of(f) == shape_of(first)).map(|f| f.shape).collect();
+            together.iter().copied().find(|s| is_the_reference(*s)).map_or(together, |reference| vec![reference])
+        }
+        _ => vec![first.shape],
+    }
+}
+
+fn joined(mut parts: Vec<Json>) -> Json {
+    if parts.len() == 1 {
+        return parts.remove(0);
+    }
+    let area = parts.iter().any(|p| p["type"].as_str().is_some_and(|t| t.ends_with("Polygon")));
+    let coordinates: Vec<Json> = parts.into_iter().flat_map(|mut part| {
+        let several = part["type"].as_str().is_some_and(|t| t.starts_with("Multi"));
+        match part["coordinates"].take() {
+            Json::Array(members) if several => members,
+            one => vec![one],
+        }
+    }).collect();
+    json!({"type": if area { "MultiPolygon" } else { "MultiLineString" }, "coordinates": coordinates})
+}
+
+fn flatten(node: Node, at: String, into: &mut Map<String, Json>, shapes: &[Node]) {
+    let elements: Vec<Node> = node.children().filter(|c| c.is_element() && !shapes.contains(c)).collect();
     for attribute in node.attributes() {
         let name = attribute.name();
         if attribute.namespace() == Some("http://www.w3.org/2001/XMLSchema-instance") {
@@ -240,7 +286,7 @@ fn flatten_but(node: Node, at: String, into: &mut Map<String, Json>, shape: Opti
         return;
     }
     for child in elements {
-        flatten_but(child, format!("{at}.{}", child.tag_name().name()), into, shape);
+        flatten(child, format!("{at}.{}", child.tag_name().name()), into, shapes);
     }
 }
 
@@ -257,37 +303,35 @@ pub fn shape_named(name: &str) -> Option<Shape> {
 fn feature(node: Node, reader: &Reader, wanted: Option<Shape>) -> Json {
     let id = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| GML.contains(&ns))).or_else(|| node.attributes().find(|a| a.name() == "fid")).map(|a| a.value().to_owned());
     let mut properties = Map::new();
-    let mut geometry = Json::Null;
-    let mut more = 0;
-    let mut shapes = node.children().filter(|c| c.is_element() && !(gml(*c) && c.tag_name().name() == "boundedBy")).filter_map(|c| geometric(c).or_else(|| held(c)));
-    let fitting = wanted.and_then(|wanted| shapes.find(|s| shape_named(s.tag_name().name()) == Some(wanted)));
+    let mut shapes = Vec::new();
+    node.children().filter(|c| c.is_element() && !bounds_or_name(*c)).for_each(|c| found(c, &[], &mut shapes));
+    let parts = parts_of_one_shape(&shapes, wanted);
+    let geometry = match parts.iter().map(|part| reader.geometry(*part)).collect::<Result<Vec<_>, _>>() {
+        Ok(read) if read.is_empty() => Json::Null,
+        Ok(read) => joined(read),
+        Err(e) => {
+            properties.insert(UNREAD.into(), Json::String(e));
+            Json::Null
+        }
+    };
     for property in node.children().filter(|c| c.is_element()) {
         let name = property.tag_name().name().to_owned();
-        if gml(property) && matches!(name.as_str(), "boundedBy" | "name" | "description" | "identifier") {
+        if bounds_or_name(property) {
             if name != "boundedBy" {
                 properties.insert(format!("gml_{name}"), Json::String(text(property).trim().to_owned()));
             }
             continue;
         }
-        let direct = geometric(property);
-        match direct.or_else(|| held(property)) {
-            Some(shape) if geometry.is_null() && !properties.contains_key(UNREAD) && fitting.is_none_or(|f| f == shape) => {
-                match reader.geometry(shape) {
-                    Ok(read) => geometry = read,
-                    Err(e) => {
-                        properties.insert(UNREAD.into(), Json::String(e));
-                    }
-                }
-                if direct.is_none() {
-                    flatten_but(property, name, &mut properties, Some(shape));
-                }
-            }
-            Some(_) => more += 1,
-            None => flatten(property, name, &mut properties),
+        let mut within = Vec::new();
+        found(property, &[], &mut within);
+        let holds_the_shape = within.iter().any(|f| parts.contains(&f.shape));
+        if within.is_empty() || holds_the_shape && !property.children().any(is_geometry) {
+            flatten(property, name, &mut properties, &parts);
         }
     }
-    if more > 0 {
-        properties.insert("gml_other_geometries".into(), json!(more));
+    let others = shapes.len() - parts.len();
+    if others > 0 {
+        properties.insert("gml_other_geometries".into(), json!(others));
     }
     let mut out = json!({"type": "Feature", "geometry": geometry, "properties": properties});
     if let Some(id) = id {
@@ -333,5 +377,6 @@ pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Optio
         }).collect(),
         matched: count(root, "numberMatched"),
         counted: count(root, "numberReturned").or_else(|| count(root, "numberOfFeatures")),
+        more: root.attribute("next").is_some_and(|next| !next.trim().is_empty()),
     })
 }

@@ -59,12 +59,14 @@ struct Features<'a> {
     stored: Option<String>,
     answer: Frame,
     area_north_first: bool,
+    area_without_crs: bool,
     format: Option<String>,
     filter: Option<(Vec<&'a Filter>, String)>,
     sort: Option<String>,
     paging: bool,
     page: u64,
     count_default: Option<u64>,
+    fields: Option<BTreeSet<String>>,
     numbers: BTreeSet<String>,
     metres: Box<dyn Fn() -> Result<bool, String>>,
     counts: bool,
@@ -248,7 +250,7 @@ fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
     Ok(parse_schema(&http::decode_text(fetched.body), name)?)
 }
 
-fn geojson_format(formats: &[String]) -> Option<String> {
+pub(crate) fn geojson_format(formats: &[String]) -> Option<String> {
     let lower = |f: &String| f.to_ascii_lowercase();
     ["application/json", "application/geo+json", "application/vnd.geo+json"].iter().find_map(|want| formats.iter().find(|f| lower(f) == *want))
         .or_else(|| formats.iter().find(|f| lower(f).contains("geojson") || lower(f).contains("geo+json")))
@@ -266,7 +268,7 @@ fn not_delivered(want: &str, listed: &[String]) -> String {
     format!("{want} · {} {}", tr("levert deze WFS-laag niet; hij biedt", "is not delivered by this WFS layer; it offers"), listed.join(", "))
 }
 
-fn names_axis_order(srs: &str) -> bool {
+pub(crate) fn names_axis_order(srs: &str) -> bool {
     let srs = srs.trim().to_ascii_lowercase();
     srs.starts_with("urn:") || srs.contains("opengis.net/def/crs/")
 }
@@ -339,12 +341,12 @@ fn swapped(b: [f64; 4]) -> [f64; 4] {
     [b[1], b[0], b[3], b[2]]
 }
 
-fn widened(b: [f64; 4]) -> [f64; 4] {
+pub(crate) fn widened(b: [f64; 4]) -> [f64; 4] {
     let m = (b[2] - b[0]).max(b[3] - b[1]) * 0.01;
     [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
 }
 
-fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
+pub(crate) fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
     let mut read = features.iter().filter_map(|f| {
         let extent = file::bounds(&f["geometry"])?;
         let (as_sent, turned) = (file::meets(Some(extent), within), file::meets(Some(swapped(extent)), within));
@@ -406,7 +408,7 @@ impl Features<'_> {
             (Some((filters, geometry)), b) => params.push(("FILTER", self.filter_in(filters, geometry, b))),
             (_, Some(b)) => {
                 let [a, b2, c, d] = self.ordered(b);
-                let suffix = if self.version.starts_with("1.0") { String::new() } else { format!(",{}", self.answer.srs) };
+                let suffix = if self.version.starts_with("1.0") || self.area_without_crs { String::new() } else { format!(",{}", self.answer.srs) };
                 params.push(("BBOX", format!("{a},{b2},{c},{d}{suffix}")));
             }
             _ => {}
@@ -433,14 +435,22 @@ impl Features<'_> {
         let mut features = page.features;
         for feature in &mut features {
             if let Some(properties) = feature["properties"].as_object_mut() {
+                for field in self.left_out_when_empty() {
+                    properties.entry(field).or_insert(Json::Null);
+                }
                 for (_, value) in properties.iter_mut().filter(|(name, _)| self.numbers.contains(*name)) {
-                    if let Some(n) = meaning::number(value).and_then(serde_json::Number::from_f64) {
-                        *value = Json::Number(n);
+                    if let Some(number) = meaning::as_number(value) {
+                        *value = number;
                     }
                 }
             }
         }
         Ok((features, page.matched, page.counted))
+    }
+
+    fn left_out_when_empty(&self) -> impl Iterator<Item = &str> {
+        let filters = if self.filter.is_none() { self.server.filters() } else { Vec::new() };
+        filters.into_iter().map(|f| f.field.as_str()).filter(|field| self.fields.as_ref().is_none_or(|known| known.contains(*field)))
     }
 
     fn get(&self, params: &[(&'static str, String)]) -> Result<(Vec<Json>, Option<u64>, Option<u64>), End> {
@@ -451,6 +461,7 @@ impl Features<'_> {
     fn first(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
         let refused = match self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
             Err(refused) if refused.is_refusal() => refused,
+            Ok((features, _, _)) if features.is_empty() => return self.first_without_crs(bbox),
             answered => return answered.map(|(features, _, _)| features),
         };
         let (filter, format) = (self.filter.take(), self.format.clone());
@@ -465,7 +476,25 @@ impl Features<'_> {
         Err(refused)
     }
 
-    fn own_order(&mut self, reach: [f64; 4]) -> Result<Option<bool>, End> {
+    fn is_mirrored(&self, near: [f64; 4]) -> bool {
+        self.reach.is_none_or(|reach| file::meets(Some(swapped(near)), reach)) && lies_in_its_system(swapped(near), &self.answer.code)
+    }
+
+    fn first_without_crs(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
+        let Some(bbox) = bbox.filter(|_| self.version.starts_with("1.1") && self.filter.is_none() && !self.area_without_crs) else {
+            return Ok(Vec::new());
+        };
+        self.area_without_crs = true;
+        let found = match self.get(&self.params(Some(bbox), Some(JUDGED), 0, false, false)) {
+            Err(refused) if refused.is_refusal() => Ok(Vec::new()),
+            answered => answered.map(|(features, _, _)| features),
+        };
+        self.area_without_crs = found.as_ref().is_ok_and(|features| read_north_first(features, widened(bbox)).is_some());
+        found.map(|features| if self.area_without_crs { features } else { Vec::new() })
+    }
+
+    fn own_order(&mut self) -> Result<Option<bool>, End> {
+        let Some(reach) = self.reach else { return Ok(None) };
         if self.own_order.is_none() {
             let asked_with = (self.filter.clone(), self.format.clone());
             let answered = self.first(None);
@@ -483,11 +512,8 @@ impl Features<'_> {
             return self.settle_as_stated(bbox);
         }
         let near = widened(bbox);
-        let mirrored = self.reach.is_none_or(|reach| file::meets(Some(swapped(near)), reach)) && lies_in_its_system(swapped(near), &self.answer.code);
-        let own = match self.reach.filter(|_| mirrored) {
-            Some(reach) => self.own_order(reach)?,
-            None => None,
-        };
+        let mirrored = self.is_mirrored(near);
+        let own = if mirrored { self.own_order()? } else { None };
         let in_area = |features: &[Json]| read_north_first(features, near).filter(|read| own.is_none_or(|own| own == *read));
 
         self.area_north_first = self.table;
@@ -534,14 +560,17 @@ impl Features<'_> {
     fn settle_as_stated(&mut self, bbox: [f64; 4]) -> Result<(), End> {
         let said = self.server.north_first(false);
         self.area_north_first = said;
-        self.answer.north_first = said;
+        let near = widened(bbox);
         let found = self.first(Some(bbox))?;
-        match read_north_first(&found, widened(bbox)) {
-            Some(answers) if answers != said => {
-                return Err(End::Failed(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said), tr("de server antwoordt", "the server answers"), order(answers), self.answer.code))));
-            }
-            _ => self.settled = true,
+        let read = read_north_first(&found, near);
+        let own = if !found.is_empty() && self.is_mirrored(near) { self.own_order()? } else { None };
+        if read.zip(own).is_some_and(|(read, own)| read != own) {
+            return Err(End::Failed(Fault::Axes(format!("axis_order {} · {}", order(said), tr(
+                "zo gevraagd geeft de server objecten op de gespiegelde plek, niet hier. Zet axis_order op {other}.",
+                "asked that way the server gives objects at the mirrored place, not here. Set axis_order to {other}.").replace("{other}", order(!said))))));
         }
+        self.answer.north_first = read.or(own).unwrap_or(said);
+        self.settled = read.is_some();
         Ok(())
     }
 
@@ -633,12 +662,14 @@ impl Technique for Reader {
             stored: t.crs.first().map(|c| crs::normalize(c)),
             answer: Frame { srs, code: code.clone(), north_first: table },
             area_north_first: table,
+            area_without_crs: false,
             format: geojson_format(&formats),
             filter: None,
             sort: identifier.filter(|_| caps.sorting && version.starts_with('2')),
             paging: caps.paging.unwrap_or(!version.starts_with("1.0")),
             page: 0,
             count_default: caps.count_default,
+            fields: schema.as_ref().map(|s| s.fields.iter().map(|f| f.name.clone()).collect()),
             numbers: schema.iter().flat_map(|s| &s.fields).filter(|f| f.number).map(|f| f.name.clone()).collect(),
             metres: Box::new(crate::gis::files::metres_once(Some(code.clone()))),
             counts: true,
