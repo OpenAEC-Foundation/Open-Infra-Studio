@@ -438,7 +438,7 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
 }
 
 fn shown(d: &Data, key: &str) -> Option<String> {
-    let object = if get(d, "corridor").is_some() { "corridor" } else { "" };
+    let object = if get(d, "corridor").is_some() { "corridor" } else { key };
     get(d, key).map(|v| crate::lang::shown_name(object, key, v).into_owned())
 }
 
@@ -448,6 +448,11 @@ fn road_of(d: &Data) -> Option<String> {
         (Some(c), None) => Some(c.to_string()),
         (None, _) => get(d, "kruispunt").or_else(|| get(d, "rotonde")).map(str::to_string),
     }
+}
+
+fn road_name(road: &str) -> String {
+    let stored = crate::civiel::corridor::from_index_key(road).0.to_string();
+    ["kruispunt", "rotonde"].iter().fold(stored, |name, kind| crate::lang::shown_name(kind, kind, &name).into_owned())
 }
 
 fn sewer_props(d: &Data) -> Data {
@@ -1059,7 +1064,8 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         self.pset(object, &format!("{prefix}nlcs"), "OpenInfra_NLCS", &nlcs_props, owner)?;
         if !data.is_empty() {
-            self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", data, owner)?;
+            let read: Data = data.iter().map(|(k, v)| (k.clone(), shown(data, k).unwrap_or_else(|| v.clone()))).collect();
+            self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", &read, owner)?;
         }
         Ok(())
     }
@@ -1506,8 +1512,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         for name in names {
             let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
             let g = self.guid(lead, "road");
-            let shown = crate::civiel::corridor::from_index_key(name).0;
-            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(shown), self.c.placement))?;
+            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(&road_name(name)), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
             if let Some(rp) = road_parts.get(name) {
                 members.extend(&rp.members);
@@ -2555,6 +2560,10 @@ pub mod tests {
         assert_eq!(n("IfcRoad"), 2, "the corridor and the junction");
         assert_eq!(r.skipped.get("profieltype"), Some(&1), "{:?}", r.skipped);
         assert!(out.contains(".PAVEMENT.") && out.contains("'menggranulaat (fundering)'"), "courses: surfacing and a named foundation");
+        let tr = crate::lang::tr;
+        let says = |entity: &str, words: &str| out.lines().any(|l| l.contains(&format!("={entity}(")) && l.contains(&format!("'{words}'")));
+        assert!(says("IFCPROPERTYSINGLEVALUE", tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)")));
+        assert!(says("IFCROAD", tr("Kruispunt A1 / B1", "Junction A1 / B1")) && says("IFCPROPERTYSINGLEVALUE", tr("Kruispunt A1 / B1", "Junction A1 / B1")));
     }
 
     #[test]

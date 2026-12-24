@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
+use crate::gis::ground_claim::without_caveat;
 use crate::identity::{Identities, State as IdState};
 use crate::lang::{shown_name, stored_name, tr};
 
@@ -419,7 +420,7 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
         "riool/leiding" => match field {
             "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
             "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
-            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
+            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "dekking_gelegd" | "wanddikte" | "binnendiameter" | "type" => true,
             _ => false,
         },
         "as" => field == "lengte_m",
@@ -437,7 +438,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT)
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
@@ -1100,7 +1101,12 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         let info = field_info(k);
         let absent = if fields == Fields::All && info.unit == Unit::YesNo { "nee" } else { "" };
         let (o, n) = (old.map_or(absent, String::as_str), new.map_or(absent, String::as_str));
-        if same_value(info.unit, o, n) {
+        let same = match k.as_str() {
+            "verhang" => same_slope(o, n, after.fields.get("lengte")),
+            "bron" => same_value(info.unit, without_caveat(o), without_caveat(n)),
+            _ => same_value(info.unit, o, n),
+        };
+        if same {
             continue;
         }
         let followed = match fields {
@@ -1331,6 +1337,7 @@ fn field_info(key: &str) -> FieldInfo {
         "dekking_van" => i("dekking begin", "cover start", Unit::Metre),
         "dekking_naar" => i("dekking eind", "cover end", Unit::Metre),
         "dekking_berekend" => i("kleinste dekking", "least cover", Unit::Metre),
+        "dekking_gelegd" => i("dekking bij het leggen", "cover when laid", Unit::Text),
         "dekking_min" => i("minimale dekking", "minimum cover", Unit::Metre),
         "van" => i("van put", "from manhole", Unit::Text),
         "naar" => i("naar put", "to manhole", Unit::Text),
@@ -1343,6 +1350,14 @@ fn field_info(key: &str) -> FieldInfo {
         "p.scale" => i("schaal", "scale", Unit::Number),
         "p.status" => i("status", "status", Unit::Text),
         _ => i("", "", Unit::Number),
+    }
+}
+
+fn same_slope(a: &str, b: &str, length: Option<&String>) -> bool {
+    let number = |s: &str| s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    match (number(a), number(b), length.and_then(|l| number(l))) {
+        (Some(x), Some(y), Some(length)) => (x - y).abs() * length <= TOLERANCE_M,
+        _ => same_value(Unit::Slope, a, b),
     }
 }
 

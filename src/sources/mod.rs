@@ -1,4 +1,5 @@
 pub mod beyond;
+mod strict;
 pub mod draft;
 pub mod fetch;
 pub mod form;

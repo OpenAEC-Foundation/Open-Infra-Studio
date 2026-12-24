@@ -891,18 +891,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "copc-rs"
-version = "0.7.0"
-source = "git+https://github.com/pka/copc-rs?rev=1cff2a6be1f4d9a421610c22268af2a920cee1c8#1cff2a6be1f4d9a421610c22268af2a920cee1c8"
-dependencies = [
- "byteorder",
- "las",
- "laz",
- "log",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3012,11 +3000,10 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.52.0"
+version = "2026.52.1"
 dependencies = [
  "bincode",
  "chrono",
- "copc-rs",
  "delaunator",
  "e57",
  "earcutr 0.4.3",
@@ -3029,6 +3016,7 @@ dependencies = [
  "klic2geo",
  "las",
  "las-crs",
+ "laz",
  "lerc-rs",
  "nlcspp",
  "ocs_plugin_api",
@@ -3058,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.52.0"
+version = "2026.52.1"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3067,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.52.0"
+version = "2026.52.1"
 dependencies = [
  "open-infra",
 ]

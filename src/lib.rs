@@ -20,6 +20,7 @@ pub mod import;
 pub mod basisdata;
 pub mod bestand;
 mod survey;
+mod cores;
 pub mod plannen;
 pub mod bijwerken;
 pub mod lang;
