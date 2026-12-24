@@ -906,12 +906,11 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
     let doc = super::document(needs, &sources)?;
     let mut tin_cache = HashMap::new();
     let (mut redraw, mut changes, mut gone, mut same, mut removed) = (Vec::new(), Vec::new(), 0usize, 0usize, Vec::new());
-    for (key, handles) in groups {
-        let Some((kind, bron, variant)) = parse_key(&key) else { continue };
-        let mut labels = Vec::new();
-        for chunk in handles.chunks(500) {
-            labels.extend(bridge::entities(chunk)?.into_iter().flatten());
-        }
+    let groups: Vec<_> = groups.into_iter().filter_map(|(key, handles)| parse_key(&key).map(|parts| (key, parts, handles))).collect();
+    let listed: Vec<Handle> = groups.iter().flat_map(|(_, _, handles)| handles).copied().collect();
+    let mut drawn = bridge::entities_together(&listed)?.into_iter();
+    for (key, (kind, bron, variant), handles) in groups {
+        let labels: Vec<EntityType> = drawn.by_ref().take(handles.len()).flatten().collect();
         if labels.is_empty() {
             changes.push((key, Vec::new()));
             continue;

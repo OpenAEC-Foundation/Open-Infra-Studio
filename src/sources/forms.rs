@@ -119,10 +119,12 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
             lines.push((TextStyle::Warning, at(why.says(count))));
         }
         for (property, words) in &outcome.unmapped {
-            let mut listed: Vec<(&String, &usize)> = words.iter().collect();
-            listed.sort_by(|a, b| b.1.cmp(a.1));
-            let shown: Vec<String> = listed.iter().take(5).map(|(w, n)| format!("«{w}» ×{n}")).collect();
-            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", shown.join(", "), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", most_seen(words), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+        }
+        for (property, written) in &outcome.unreadable {
+            let count: usize = written.values().sum();
+            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written),
+                tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.")))));
         }
         delivered.insert(layer.clone(), delivery.crs);
         outcomes.insert(layer, outcome);
@@ -1038,6 +1040,12 @@ fn kind_json(kind: &Kind) -> Json {
     said
 }
 
+fn most_seen(words: &BTreeMap<String, usize>) -> String {
+    let mut listed: Vec<(&String, &usize)> = words.iter().collect();
+    listed.sort_by(|a, b| b.1.cmp(a.1));
+    listed.iter().take(5).map(|(word, count)| format!("«{word}» ×{count}")).collect::<Vec<_>>().join(", ")
+}
+
 fn unknown_because(reason: Reason) -> &'static str {
     match reason {
         Reason::Absent => "no value: the field is empty, or the form takes no field for this property",
@@ -1060,10 +1068,19 @@ fn map_sheets_help() -> Json {
     })
 }
 
+fn levels_and_numbers() -> Json {
+    json!({
+        "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
+        "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands, always three digits; 2.5 therefore stays 2.5, for a supplier who mixes the two. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
+        "classes": "for a number the supplier gives as a class, such as «6 to 9 m»: \"from\": \"<field>\", \"classes\": {\"6 to 9 m\": 6, \"above 24 m\": 24} with unit. Use it twice, once for the property that holds the least and once for the one that holds the most, such as height_least and height_most of a tree; null where the class is open on that side. Never put the middle of a class in height",
+        "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
+    })
+}
+
 fn kinds_answer() -> Json {
     let mut answer = json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
-        "subjects": form::subjects(),
+        "subject": {"when": "only in a form for images or heights; a source of objects has the subject of its kind", "one_of": form::subjects()},
         "statuses": {
             "existing": "there now, and the design keeps it",
             "planned": "not there yet: the supplier or the design means to build it",
@@ -1095,7 +1112,7 @@ fn kinds_answer() -> Json {
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
                 "shape": {"accuracy": "metres within which a level, datum or position holds; required for a level. For a position people see it, on top of the conversion's own accuracy: widen it when the data could also be in a neighbouring system", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
-                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
+                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>, or a supplier's own datum as the claim writes it", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>", "at": "[x, y] in the CRS of sample; needed where against.datum is another than the claimed one: the check then converts the reference by the published conversion at that place"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
                 "recomputed": "the check recomputes rows and points. For position: at least 20 points, 80% within expect metres after undoing published_by, while copied numbers and the usual conversion fit at most half as well. For rows: at least 20, 80% within expect, every other length unit and every alternative at most half as good. For a missing value (properties.<name>.missing): at least 20 rows holding it and 20 holding other values; the others fit 80% within expect, the missing value at most half as well. Each marker with 20 rows or more is judged alone. A marker that means empty only together with another field is {\"value\": 0, \"where\": {\"other_field\": [0, 0]}} (from and to) or {\"other_field\": [\"a text\", null]}, null meaning empty; give only its rows where that holds. Without rows it tests what the sample itself shows: a size against the kind's plausible range, the line's start by where neighbouring lines meet",
             },
             "except": "beside the supplier's words, where a measurement showed some objects do not follow them: {says, at, except: <measurement>}. The claim stays; the next checker sees what was found and does not fail the form for it again",
@@ -1111,6 +1128,9 @@ fn kinds_answer() -> Json {
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
     });
+    if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
+        answer.extend(more);
+    }
     answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
     answer["values_file"] = json!(apart::SHAPE);
     answer["limits_on_use"] = json!("terms.limits: [{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}]: what the owner limits, other than commercial use, which commercial: no already says. A person reads it before placing; it blocks nothing");
@@ -1329,7 +1349,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
             if property.quantity == Some(crate::things::kinds::Quantity::Elevation) {
                 let seen = sentences(&d.described.said, DATUM_WORDS).into_iter().map(|s| Evidence::words(s, "layer")).collect();
-                questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier, of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words, or leave the elevation without a datum.")), seen));
+                questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier; een eigen peil met naam en van wie, zoals Cero Wharton (Montevideo); of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words; its own datum by name and whose it is, such as Cero Wharton (Montevideo); or leave the elevation without a datum.")), seen));
             }
             let empties = propose::empties(&d.sample, &field.name);
             if !empties.is_empty() {
@@ -1554,10 +1574,6 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if form.attribution.is_empty() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), attribution.iter().map(|s| Evidence::words(s.clone(), "layer")).collect()));
     }
-    form.subject = form.subject.or(kind.subject);
-    if form.subject.is_none() {
-        form.questions.push(question("subject", format!("{} {}", tr("Wat bevat de bron? Eén van", "What does the source hold? One of"), serde_json::to_value(form::subjects()).unwrap_or_default().as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), Vec::new()));
-    }
     form.questions.push(question("check.expect.values", tr("Reken voor één object uit het voorbeeld met de hand uit wat er in de tekening moet komen (eenheid, leeg, term) en zet dat in check.expect.values.", "Work out by hand, for one object of the sample, what must come into the drawing (unit, empty, term) and put it in check.expect.values."), Vec::new()));
     let n = sample.len();
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
@@ -1614,7 +1630,7 @@ fn list() -> Json {
             "finished": k.finished,
             "terms": k.terms,
             "note": k.note,
-            "subject": form.as_ref().and_then(|f| f.subject),
+            "subject": k.subject,
             "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
             "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),
             "checked_by": form.as_ref().and_then(|f| f.check.as_ref()).and_then(|c| c.by.clone()),
