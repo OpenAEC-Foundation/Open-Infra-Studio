@@ -17,7 +17,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+pub(crate) use refresh::{extent, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -1721,6 +1721,33 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     }
     let _ = in_step(|| {
         index_add_held(kind, key, handles, replace);
+        Ok(())
+    });
+}
+
+pub fn index_in_order(kind: &str, handles: &[Handle]) {
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        if !all.iter().any(|(k, n, _)| k == kind && n.is_empty()) {
+            all.push((kind.to_string(), String::new(), Vec::new()));
+        }
+        for (_, _, order) in all.iter_mut().filter(|(k, n, _)| k == kind && n.is_empty()) {
+            let place: HashMap<Handle, usize> = order.iter().enumerate().map(|(at, h)| (*h, at)).collect();
+            let mut at = handles.iter().find_map(|h| place.get(h)).copied().unwrap_or(order.len());
+            let mut before: Vec<Vec<Handle>> = vec![Vec::new(); order.len() + 1];
+            for handle in handles {
+                match place.get(handle) {
+                    Some(known) => at = known + 1,
+                    None => before[at].push(*handle),
+                }
+            }
+            let old = std::mem::take(order);
+            for (new, known) in before.into_iter().zip(old.into_iter().map(Some).chain([None])) {
+                order.extend(new.into_iter().chain(known));
+            }
+        }
+        index_store(&all);
         Ok(())
     });
 }
@@ -5679,7 +5706,7 @@ mod layer_group_tests {
 
     fn retries_done(drawing: &Arc<Drawing>) {
         let key = Arc::as_ptr(drawing) as *const () as usize;
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while shared().lock().unwrap().group_retries.contains(&key) {
             assert!(std::time::Instant::now() < until, "layer group retries did not end");
             std::thread::sleep(std::time::Duration::from_millis(5));

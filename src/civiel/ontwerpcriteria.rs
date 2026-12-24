@@ -442,7 +442,9 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
             }
         }
     }
-    let written = if out.is_empty() { 0 } else { out.write(&crate::lang::tr_format!("Toets {name}", "Check {name}"))? };
+    let label = crate::lang::tr_format!("Toets {name}", "Check {name}");
+    let run = super::rerun::key("toets", &super::api::handle_text(h));
+    let (written, _, _) = super::rerun::replace(&label, Some(&run), Ok, || if out.is_empty() { Ok(0) } else { out.write(&label) })?;
     let errors = found.iter().filter(|f| f.severity == "fout").count();
     super::api::note("criteria", limits_json(&g, &c, &l));
     super::api::note("keuze", choice.text());

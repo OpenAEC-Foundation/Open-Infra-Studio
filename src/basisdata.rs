@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::EntityType;
@@ -8,7 +8,7 @@ use crate::bridge::{self, Target};
 use crate::emit;
 use crate::gis::crs::XY;
 use crate::gis::site::Site;
-use crate::gis::vector::{self, Feature};
+use crate::gis::vector::{self, Feature, Rect};
 use crate::gis::{bgt, klic, ogcapi};
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
@@ -29,7 +29,7 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
-    fn delivery(&self, area: vector::Rect, asked: Vec<String>) -> bridge::Delivery {
+    fn delivery(&self, area: Rect, asked: Vec<String>) -> bridge::Delivery {
         bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::default() }
     }
 
@@ -116,7 +116,7 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 }
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
-    let drawn = bgt_draw(site, data, opt)?;
+    let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
     let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt));
     let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
     Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
@@ -127,7 +127,7 @@ fn bgt_asked(data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Vec<String> 
 }
 
 const BGT_LABEL: &str = "BGT (NLCS)";
-const BGT_GROUP: &str = "BGT";
+pub(crate) const BGT_GROUP: &str = "BGT";
 const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
 
 fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
@@ -151,9 +151,10 @@ pub(crate) fn bgt_place_with(
     site: &Site,
     data: &[(String, Vec<Feature>)],
     opt: &NlcsOptions,
+    within: &HashMap<BgtKey, Rect>,
     finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
-    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt)?;
+    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, within)?;
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
@@ -162,17 +163,24 @@ pub(crate) fn bgt_place_with(
     Ok(bgt_summary(data, n, layers, unmapped))
 }
 
-fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<BgtDrawn, String> {
+pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
+    opt.paper(0.5, unit_factor)
+}
+
+fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, within: &HashMap<BgtKey, Rect>) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let ltscale = opt.scale / 1000.0 * f;
     let mut batch = Batch::new();
+    let own_area = site.drawing_rect(f);
     let mut prepared = std::collections::HashSet::new();
     let mut unmapped = 0usize;
     for (collection, features) in data {
         for feat in features {
             let before = batch.entities.len();
+            let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
+            let area = opt.clip.then(|| key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(own_area));
             let mut pairs: Vec<(&str, String)> = vec![("bron", "BGT".into()), ("objecttype", collection.clone())];
             for (k, v) in &feat.props {
                 if !bgt_skip(k) {
@@ -188,11 +196,14 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> 
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
                 let mm = if collection == "openbareruimtelabel" { 2.5 } else { 1.8 };
-                let (_, pts) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+                let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));
                 let d = record(opt.object_data, pairs);
                 let ents = pts.iter().map(|p| emit::text(*p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref())).collect();
                 batch.push(&spec, ents);
+                if batch.entities.len() > before {
+                    prepared.extend(key);
+                }
                 continue;
             }
             let id = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection));
@@ -202,19 +213,17 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> 
             };
             pairs.push(("nlcs", obj.id.to_string()));
             let d = record(opt.object_data, pairs);
-            let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+            let (lines, points) = vector::feature_within(site, feat, &*to_site, f, area);
             if !lines.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
                 batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
             }
             if !points.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::S);
-                batch.push(&spec, emit::markers(&points, &spec.name, opt.paper(0.5, f), d.as_ref()));
+                batch.push(&spec, emit::markers(&points, &spec.name, bgt_marker(opt, f), d.as_ref()));
             }
             if batch.entities.len() > before {
-                if let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) {
-                    prepared.insert((collection.clone(), id.to_owned()));
-                }
+                prepared.extend(key);
             }
         }
     }

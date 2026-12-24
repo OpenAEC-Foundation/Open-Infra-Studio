@@ -535,6 +535,12 @@ pub struct Kind {
     pub text_only: bool,
 }
 
+impl Kind {
+    pub fn is_a_boundary(&self) -> bool {
+        self.shape == Shape::Area && self.subject == Some(crate::sources::form::Subject::Admin)
+    }
+}
+
 pub fn everyday(kind: &str, language: &str) -> impl Iterator<Item = &'static str> {
     let row = include_str!("../../assets/kinds/words.tsv").lines().skip(1).filter_map(|line| {
         let mut cells = line.split('\t');

@@ -515,9 +515,10 @@ impl Net {
         };
         let default_parts = ground_parts(self.lengte(i), super::CivielOptions::default().step);
         let laid_over = laid_parts.map_or_else(|| vec![parts, default_parts], |n| vec![n]);
-        let covers: Vec<[Option<f64>; 3]> = laid_over.into_iter().map(|n| if n == parts { cover_now } else { self.cover_at_ends_and_least(i, &self.ground_along(i, n, ground).0) }).collect();
+        let mut cover_over = |n: usize| if n == parts { cover_now } else { self.cover_at_ends_and_least(i, &self.ground_along(i, n, ground).0) };
+        let covers: Vec<[Option<f64>; 3]> = laid_over.into_iter().map(&mut cover_over).collect();
         let on_same_ground = covers.iter().any(|now| then.into_iter().zip(*now).all(|(then, now)| same(then, now, SAME_GROUND_M)));
-        (on_same_ground, covers.into_iter().chain([cover_now]).filter_map(|c| c[2]).reduce(f64::min))
+        (on_same_ground, covers.into_iter().chain([cover_now, cover_over(default_parts)]).filter_map(|c| c[2]).reduce(f64::min))
     }
 
     pub fn sample_ground(&mut self, ground: &mut dyn FnMut(Metric) -> Option<f64>, step: f64) -> Vec<Bevinding> {

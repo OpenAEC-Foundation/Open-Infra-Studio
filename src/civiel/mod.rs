@@ -320,6 +320,10 @@ impl Out {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
     }
 
+    pub(crate) fn counts(&self) -> Vec<(String, usize)> {
+        self.layers.iter().map(|(spec, e)| (spec.name.clone(), e.len())).collect()
+    }
+
     pub(crate) fn take(&mut self, other: Out) {
         for (spec, e) in other.layers {
             self.put(&spec, e);
@@ -334,8 +338,14 @@ impl Out {
         self.write_to(label, LayerWrite::Draw)
     }
 
-    pub(crate) fn write_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        bridge::credited(label, credits, || self.write_import(label, group))
+    pub(crate) fn refresh_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        bridge::credited(label, credits, || self.refresh(label, group, delivery))
+    }
+
+    pub(crate) fn refresh(self, label: &str, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
     pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {

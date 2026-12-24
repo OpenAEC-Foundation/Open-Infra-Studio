@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
-use crate::things::kinds::{Footprint, Kind, Plan, Unit};
+use crate::things::kinds::{Footprint, Kind, Plan, Shape, Unit};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -95,8 +95,9 @@ fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, pla
             let longest = lines.iter().max_by(|a, b| length(a).total_cmp(&length(b)))?;
             let (mid, a) = crate::emit::label_spot(longest)?;
             let r = crate::emit::readable(a);
+            let side = if kind.shape == Shape::Area { a } else { r };
             let lift = height * 0.8;
-            ([mid[0] - r.sin() * lift, mid[1] + r.cos() * lift], r, false)
+            ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
         Placed::Areas(polygons) => {
             let rings = polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?;
