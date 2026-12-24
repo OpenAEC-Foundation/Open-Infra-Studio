@@ -154,6 +154,7 @@ pub enum Note {
     ReadParts { release: Option<String>, bytes: u64 },
     WithoutPosition { rows: u64 },
     CodePageAssumed { says: String },
+    EarlierCompanion { says: String },
 }
 
 impl Delivery {
@@ -183,6 +184,13 @@ impl Delivery {
             1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
             rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
         }
+    }
+
+    pub fn earlier_companion(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::EarlierCompanion { says } => Some(says.clone()),
+            _ => None,
+        })
     }
 
     pub fn code_page_assumed(&self) -> Option<String> {

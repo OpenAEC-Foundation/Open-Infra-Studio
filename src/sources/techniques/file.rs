@@ -48,8 +48,18 @@ struct About {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 enum Companion {
     Here { etag: Option<String>, modified: Option<String> },
+    Earlier { etag: Option<String>, modified: Option<String>, says: String },
     Absent,
     Failed(String),
+}
+
+impl Companion {
+    fn kept(&self) -> Option<(&Option<String>, &Option<String>)> {
+        match self {
+            Companion::Here { etag, modified } | Companion::Earlier { etag, modified, .. } => Some((etag, modified)),
+            Companion::Absent | Companion::Failed(_) => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -81,6 +91,11 @@ impl Copy {
             _ => return Ok(()),
         };
         Err(format!("{why} · {}", tr("zonder dit bestand is de shapefile niet te lezen", "the shapefile cannot be read without this file")))
+    }
+
+    fn earlier(&self) -> Option<Note> {
+        let failures: Vec<&str> = self.about.companions.values().filter_map(|c| if let Companion::Earlier { says, .. } = c { Some(says.as_str()) } else { None }).collect();
+        (!failures.is_empty()).then(|| Note::EarlierCompanion { says: format!("{} · {}", failures.join(" · "), tr("de versie van de vorige keer is gebruikt", "the copy of last time was used")) })
     }
 
     fn note(&self) -> Note {
@@ -175,17 +190,20 @@ fn since<'a>(etag: &'a Option<String>, modified: &'a Option<String>) -> Vec<(&'s
     etag.into_iter().chain(modified.as_deref().map(|modified| ("If-Modified-Since", modified))).collect()
 }
 
-fn fetch_companion(server: &Server, address: &str, known: Option<&Companion>, arriving: &Path) -> Result<Companion, Fault> {
-    let headers = match known {
-        Some(Companion::Here { etag, modified }) => since(etag, modified),
-        _ => Vec::new(),
-    };
+fn fetch_companion(server: &Server, address: &str, known: Option<(&Option<String>, &Option<String>)>, same_shapes: bool, arriving: &Path) -> Result<Companion, Fault> {
+    let headers = known.map(|(etag, modified)| since(etag, modified)).unwrap_or_default();
     match server.download(address, &headers, arriving) {
-        Ok(got) if got.unchanged => Ok(known.cloned().unwrap_or(Companion::Absent)),
+        Ok(got) if got.unchanged => Ok(known.map_or(Companion::Absent, |(etag, modified)| Companion::Here { etag: etag.clone(), modified: modified.clone() })),
         Ok(got) => Ok(Companion::Here { etag: got.etag, modified: got.modified }),
         Err(Fault::Cancelled) => Err(Fault::Cancelled),
         Err(Fault::Answered { status: 404 | 410, .. }) => Ok(Companion::Absent),
-        Err(fault) => Ok(Companion::Failed(format!("{} · {}", file_name(address), fault.message().trim_end_matches('.')))),
+        Err(fault) => {
+            let says = format!("{} · {}", file_name(address), fault.message().trim_end_matches('.'));
+            Ok(match known.filter(|_| same_shapes) {
+                Some((etag, modified)) => Companion::Earlier { etag: etag.clone(), modified: modified.clone(), says },
+                None => Companion::Failed(says),
+            })
+        }
     }
 }
 
@@ -197,14 +215,14 @@ fn arriving(folder: &Path, ending: &str) -> PathBuf {
     folder.join(format!("arriving.{ending}"))
 }
 
-fn fetch_companions(server: &Server, addresses: [&str; 2], folder: &Path, known: &BTreeMap<String, Companion>) -> Result<BTreeMap<String, Companion>, Fault> {
+fn fetch_companions(server: &Server, addresses: [&str; 2], folder: &Path, known: &BTreeMap<String, Companion>, same_shapes: bool) -> Result<BTreeMap<String, Companion>, Fault> {
     let mut companions = BTreeMap::new();
     for ending in COMPANIONS {
         let Some(address) = addresses.into_iter().find_map(|shapefile| companion(shapefile, ending)) else { continue };
         let arriving = arriving(folder, ending);
         let _ = std::fs::remove_file(&arriving);
-        let known = known.get(ending).filter(|_| beside(folder, ending).exists());
-        companions.insert(ending.to_owned(), fetch_companion(server, &address, known, &arriving)?);
+        let known = known.get(ending).and_then(Companion::kept).filter(|_| beside(folder, ending).exists());
+        companions.insert(ending.to_owned(), fetch_companion(server, &address, known, same_shapes, &arriving)?);
     }
     Ok(companions)
 }
@@ -212,7 +230,7 @@ fn fetch_companions(server: &Server, addresses: [&str; 2], folder: &Path, known:
 fn keep(folder: &Path, about: &About) -> Result<(), String> {
     for ending in COMPANIONS {
         let (arriving, beside) = (arriving(folder, ending), beside(folder, ending));
-        if !matches!(about.companions.get(ending), Some(Companion::Here { .. })) {
+        if about.companions.get(ending).and_then(Companion::kept).is_none() {
             let _ = std::fs::remove_file(beside);
         } else if arriving.exists() {
             std::fs::rename(arriving, beside).map_err(fault)?;
@@ -237,7 +255,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let partial = folder.join("download.part");
     let got = server.download(&url, &headers, &partial)?;
     let beside_it = |kind: &str, known: Option<&About>| match kind {
-        "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default()),
+        "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default(), got.unchanged),
         _ => Ok(BTreeMap::new()),
     };
     if let (true, Some(mut about)) = (got.unchanged, known.clone()) {
@@ -1141,6 +1159,6 @@ impl Session for Download<'_> {
             _ => None,
         };
         let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
-        std::iter::once(copy.note()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        std::iter::once(copy.note()).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

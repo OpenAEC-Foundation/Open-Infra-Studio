@@ -126,6 +126,9 @@ pub fn with_values(form: &Form, file: &str) -> Result<Filled, String> {
     let seen: Seen = serde_json::from_str(&text).map_err(|e| format!("{} · {e} · {SHAPE}", path.display()))?;
     let mut form = form.clone();
     fill_values(&mut form, seen.values)?;
+    for check in &mut form.check {
+        check.expect.digest = None;
+    }
     let rows = fill_rows(&mut form, seen.measured)?;
     Ok(Filled { form, rows })
 }

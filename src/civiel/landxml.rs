@@ -82,8 +82,8 @@ fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>,
     }).transpose()
 }
 
-fn unit_of(name: &str) -> f64 {
-    crate::gis::units::length_in_metres(name).unwrap_or(1.0)
+fn unit_of(name: &str) -> Result<f64, String> {
+    crate::gis::units::length_in_metres(name).ok_or_else(|| crate::lang::tr_format!("LandXML: onbekende lengte-eenheid '{name}'; er is niets ingelezen, want de maten zouden niet kloppen", "LandXML: unknown unit of length '{name}'; nothing was read, because the sizes would be wrong"))
 }
 
 fn file_dates(root: roxmltree::Node) -> super::levering::Dates {
@@ -113,7 +113,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     let mut out = LandXml { unit: 1.0, dates: file_dates(root), ..Default::default() };
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
-            out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"));
+            out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"))?;
         }
     }
     let unit = out.unit;
@@ -1079,7 +1079,7 @@ mod tests {
 
     #[test]
     fn units_and_errors() {
-        assert!((unit_of("USSurveyFoot") - 0.3048006).abs() < 1e-6);
+        assert!((unit_of("USSurveyFoot").unwrap() - 0.3048006).abs() < 1e-6);
         assert!(parse("<Other/>").is_err());
         assert!(parse("<LandXML/>").is_err());
     }

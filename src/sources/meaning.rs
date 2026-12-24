@@ -94,6 +94,10 @@ impl NoStart {
 }
 
 impl Outcome {
+    pub fn named(&self, given: &str) -> Option<&Thing> {
+        self.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| names(given, id)))
+    }
+
     pub fn without(&self, field: &str) -> String {
         let why = match (field == super::form::OWN_ID, self.own_ids) {
             (true, _) => tr("de dienst geeft zijn objecten geen blijvend eigen nummer: het ontbreekt, of het is bij elk verzoek nieuw", "the service gives its objects no lasting id of their own: it is missing, or new with every request").to_owned(),
@@ -757,11 +761,14 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     for expected in check.expect.values.iter().filter(|e| e.property != POSITION) {
         let layer = expected.layer.clone().unwrap_or_else(|| form.layers[0].name.clone());
         let at = |what: String| format!("{layer} · {} · {} · {what}", expected.id, expected.property);
-        let Some(thing) = outcomes.get(&layer).and_then(|o| o.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| names(&expected.id, id)))) else {
+        let Some(thing) = outcomes.get(&layer).and_then(|o| o.named(&expected.id)) else {
             failures.push(at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into()));
             continue;
         };
-        let Some(kind) = kinds.get(&thing.kind) else { continue };
+        let Some(kind) = kinds.get(&thing.kind) else {
+            failures.push(at(format!("{} · {}", thing.kind, tr("onbekende soort", "unknown kind"))));
+            continue;
+        };
         let found = if expected.property == STATUS {
             serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Term(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
         } else {
@@ -791,7 +798,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
 pub fn seen(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<String, Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
     check.expect.values.iter().filter_map(|expected| {
         let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
-        let thing = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref() == Some(expected.id.as_str()))?;
+        let thing = outcomes.get(layer)?.named(&expected.id)?;
         let value = match expected.property.as_str() {
             POSITION => json!(null),
             STATUS => json!(thing.status),
