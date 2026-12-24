@@ -490,11 +490,28 @@ fn same(then: Option<f64>, now: Option<f64>, within: f64) -> bool {
     }
 }
 
-#[derive(Clone)]
-struct Upstream {
-    length: f64,
-    carries: Vec<Stelsel>,
-    from: Vec<usize>,
+struct Flow {
+    carries: Vec<Vec<Stelsel>>,
+    from: Vec<Vec<usize>>,
+}
+
+impl Flow {
+    fn draining_through(&self, pipe: usize) -> Vec<usize> {
+        let mut seen = vec![false; self.from.len()];
+        seen[pipe] = true;
+        let mut found = vec![pipe];
+        let mut next = 0;
+        while let Some(&i) = found.get(next) {
+            found.extend(self.from[i].iter().filter(|j| !std::mem::replace(&mut seen[**j], true)));
+            next += 1;
+        }
+        found
+    }
+}
+
+pub struct Share {
+    pub of_pipe: Vec<f64>,
+    pub splits_at: BTreeSet<usize>,
 }
 
 impl Net {
@@ -854,65 +871,86 @@ impl Net {
         ground.iter().filter_map(|(x, g)| Some((*x, g - (l.bob_at(*x, len)? + l.hoogte())))).collect()
     }
 
-    fn takes(&self, pipe: usize, carried: &[Stelsel]) -> bool {
-        let system = self.leidingen[pipe].stelsel;
-        system.flows_full_under_gravity() && (carried.is_empty() || carried.iter().any(|s| system.receives(*s)))
+    fn inflow_length(&self, i: usize) -> f64 {
+        if self.leidingen[i].stelsel.flows_under_pressure() { 0.0 } else { self.lengte(i) }
     }
 
-    fn upstream(&self) -> Vec<Upstream> {
-        fn visit(net: &Net, i: usize, entered: &mut [bool], found: &mut [Option<Upstream>]) {
-            if std::mem::replace(&mut entered[i], true) {
-                return;
-            }
-            let l = &net.leidingen[i];
-            let is_checked = l.stelsel.flows_full_under_gravity();
-            let mut up = Upstream { length: if l.stelsel.flows_under_pressure() { 0.0 } else { net.lengte(i) }, carries: if is_checked { vec![l.stelsel] } else { Vec::new() }, from: Vec::new() };
-            for j in net.incoming(l.van) {
-                visit(net, j, entered, found);
-                let Some(before) = &found[j] else { continue };
-                let flows_in = if is_checked { net.takes(i, &before.carries) } else { !net.outgoing(l.van).any(|other| net.takes(other, &before.carries)) };
-                if !flows_in {
-                    continue;
-                }
-                up.length += before.length;
-                up.from.push(j);
-                if !is_checked {
-                    up.carries.extend(&before.carries);
-                }
-            }
-            up.carries.sort();
-            up.carries.dedup();
-            found[i] = Some(up);
+    fn flow(&self) -> Flow {
+        let (mut arriving, mut leaving) = (vec![Vec::new(); self.putten.len()], vec![Vec::new(); self.putten.len()]);
+        for (i, l) in self.leidingen.iter().enumerate() {
+            arriving[l.naar].push(i);
+            leaving[l.van].push(i);
         }
-        let mut entered = vec![false; self.leidingen.len()];
-        let mut found = vec![None; self.leidingen.len()];
-        (0..self.leidingen.len()).for_each(|i| visit(self, i, &mut entered, &mut found));
-        found.into_iter().flatten().collect()
+        let by_gravity = |i: usize| self.leidingen[i].stelsel.flows_full_under_gravity();
+        let under_pressure = |i: usize| self.leidingen[i].stelsel.flows_under_pressure();
+        let taken_at = |put: usize, s: Stelsel| leaving[put].iter().any(|&i| by_gravity(i) && self.leidingen[i].stelsel.receives(s));
+        let mut carries: Vec<Vec<Stelsel>> = self.leidingen.iter().map(|l| Some(l.stelsel).filter(|s| s.flows_full_under_gravity()).into_iter().collect()).collect();
+        let mut takes_all = vec![false; self.leidingen.len()];
+        loop {
+            let mut to_pass_on: Vec<usize> = (0..self.leidingen.len()).collect();
+            while let Some(j) = to_pass_on.pop() {
+                let put = self.leidingen[j].naar;
+                for &i in leaving[put].iter().filter(|i| !by_gravity(**i)) {
+                    let new: Vec<Stelsel> = carries[j].iter().copied().filter(|s| !carries[i].contains(s) && (takes_all[i] || !taken_at(put, *s))).collect();
+                    if !new.is_empty() {
+                        carries[i].extend(new);
+                        to_pass_on.push(i);
+                    }
+                }
+            }
+            let left_dry: Vec<usize> = (0..self.leidingen.len()).filter(|&i| under_pressure(i) && carries[i].is_empty() && !takes_all[i]).collect();
+            if left_dry.is_empty() {
+                break;
+            }
+            left_dry.into_iter().for_each(|i| takes_all[i] = true);
+        }
+        let runs_into = |j: usize, i: usize| {
+            let (put, system) = (self.leidingen[i].van, self.leidingen[i].stelsel);
+            match (carries[j].as_slice(), by_gravity(i)) {
+                ([], true) => true,
+                ([], false) => under_pressure(i) || !leaving[put].iter().any(|&other| by_gravity(other)),
+                (carried, true) => carried.iter().any(|s| system.receives(*s)),
+                (carried, false) => takes_all[i] || carried.iter().any(|s| !taken_at(put, *s)),
+            }
+        };
+        let from = (0..self.leidingen.len()).map(|i| arriving[self.leidingen[i].van].iter().copied().filter(|&j| runs_into(j, i)).collect()).collect();
+        Flow { carries, from }
     }
 
-    pub fn aandeel(&self) -> Vec<f64> {
-        let up = self.upstream();
+    pub fn aandeel(&self) -> Share {
+        let flow = self.flow();
         let mut group: Vec<usize> = (0..Stelsel::ALL.len()).collect();
-        let mut is_outlet = vec![true; up.len()];
-        for pipe in &up {
-            let mut joined = pipe.carries.clone();
-            for &j in &pipe.from {
-                is_outlet[j] = false;
-                joined.extend(&up[j].carries);
-            }
+        for (carried, from) in flow.carries.iter().zip(&flow.from) {
+            let joined: Vec<Stelsel> = carried.iter().chain(from.iter().flat_map(|j| &flow.carries[*j])).copied().collect();
             for pair in joined.windows(2) {
                 let (keep, merge) = (group[pair[0] as usize], group[pair[1] as usize]);
                 group.iter_mut().filter(|g| **g == merge).for_each(|g| *g = keep);
             }
         }
-        let group_of = |pipe: &Upstream| pipe.carries.first().map(|s| group[*s as usize]);
+        let mut in_total = vec![vec![false; self.leidingen.len()]; Stelsel::ALL.len()];
         let mut total = vec![0.0; Stelsel::ALL.len()];
-        for (pipe, _) in up.iter().zip(&is_outlet).filter(|(_, is_outlet)| **is_outlet) {
-            if let Some(g) = group_of(pipe) {
-                total[g] += pipe.length;
+        let collected: Vec<Option<(f64, usize)>> = (0..self.leidingen.len())
+            .map(|i| {
+                let g = group[*flow.carries[i].first()? as usize];
+                let draining = flow.draining_through(i);
+                for &j in &draining {
+                    if !std::mem::replace(&mut in_total[g][j], true) {
+                        total[g] += self.inflow_length(j);
+                    }
+                }
+                Some((draining.iter().map(|j| self.inflow_length(*j)).sum(), g))
+            })
+            .collect();
+        let mut branches = vec![(0, false); self.leidingen.len()];
+        for (i, from) in flow.from.iter().enumerate() {
+            for &j in from {
+                branches[j] = (branches[j].0 + 1, branches[j].1 || self.leidingen[i].stelsel.flows_full_under_gravity());
             }
         }
-        up.iter().map(|pipe| group_of(pipe).map_or(0.0, |g| pipe.length / total[g].max(1e-9))).collect()
+        Share {
+            of_pipe: collected.into_iter().map(|c| c.map_or(0.0, |(length, g)| length / total[g].max(1e-9))).collect(),
+            splits_at: branches.into_iter().zip(&self.leidingen).filter(|((n, checked), _)| *n > 1 && *checked).map(|(_, l)| l.naar).collect(),
+        }
     }
 
     pub fn pad(&self, from: Option<usize>, to: Option<usize>) -> Result<Vec<usize>, String> {
@@ -3391,6 +3429,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut hydraulics = Vec::new();
     let mut crossings = Vec::new();
     let mut checked = Vec::new();
+    let mut splits: Vec<String> = Vec::new();
     for g in all.iter().filter(|g| names.contains(&g.net.naam)) {
         progress(t!("{} toetsen …", "Checking {} …", g.net.naam));
         let mut net = g.net.clone();
@@ -3420,7 +3459,15 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE", g.changes.join(", ")), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
         let share = net.aandeel();
-        for (i, share_i) in share.iter().copied().enumerate() {
+        if flow.is_some() && !share.splits_at.is_empty() {
+            let at: Vec<String> = share.splits_at.iter().map(|k| net.putten[*k].naam.clone()).collect();
+            splits.push(t!(
+                "{} splitst zich bij {}: elke tak daar is getoetst op alles wat van boven komt.",
+                "{} splits at {}: each branch there is checked on all that comes from above.",
+                net.naam, first_few(&at)
+            ));
+        }
+        for (i, share_i) in share.of_pipe.iter().copied().enumerate() {
             let l = net.leidingen[i].clone();
             let name = net.naam_leiding(i);
             let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -3639,8 +3686,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     api::note("markeringen", handles.len());
     let kinds = by_kind.iter().map(|(k, n)| format!("{} {n}", finding_word(k))).collect::<Vec<_>>().join(", ");
     Ok(t!(
-        "Riooltoets {}: {} fout(en), {} waarschuwing(en){}; {} kruising(en) ({} KLIC-objecten in de tekening){}. Rapport: {}",
-        "Sewer check {}: {} error(s), {} warning(s){}; {} crossing(s) ({} KLIC objects in the drawing){}. Report: {}",
+        "Riooltoets {}: {} fout(en), {} waarschuwing(en){}; {} kruising(en) ({} KLIC-objecten in de tekening){}.{} Rapport: {}",
+        "Sewer check {}: {} error(s), {} warning(s){}; {} crossing(s) ({} KLIC objects in the drawing){}.{} Report: {}",
         checked.join(", "),
         errors,
         warnings,
@@ -3648,6 +3695,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         crossings.len(),
         cables.len(),
         flow.map(|f| format!("; {}", f.1)).unwrap_or_else(|| tr("; geen ontwerpdebiet (Q=, OPPERVLAK= of INWONERS=)", "; no design flow (Q=, OPPERVLAK= or INWONERS=)").into()),
+        splits.iter().map(|s| format!(" {s}")).collect::<String>(),
         csv_path.display()
     ))
 }
@@ -4964,7 +5012,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     Ok(t!(
         "GWSW overgenomen als bewerkbaar riool: {}. {} GWSW-elementen vervangen{}.{} Sluit een nieuw riool aan door CIV_SEWER in een van deze putten te laten eindigen.",
         "GWSW taken over as an editable sewer: {}. {} GWSW entities replaced{}.{} Join a new sewer by ending CIV_SEWER in one of these manholes.",
-        msgs.join(" | "),
+        msgs.join(" | ").trim_end_matches('.'),
         removed,
         notes,
         skipped
@@ -5258,8 +5306,7 @@ mod tests {
         assert_eq!(net.pad(None, None).unwrap(), vec![2, 1]);
         assert_eq!(net.pad(Some(0), None).unwrap(), vec![0, 1]);
         assert!(net.pad(Some(2), Some(0)).is_err());
-        let up = net.upstream();
-        assert!((up[1].length - (50.0 + 50.0 + 60.0)).abs() < 1e-9);
+        assert_eq!(net.aandeel().of_pipe, [50.0 / 160.0, 1.0, 60.0 / 160.0]);
     }
 
     #[test]
@@ -5367,24 +5414,47 @@ mod tests {
     #[test]
     fn the_design_flow_is_shared_out_over_the_pipes_that_collect_it() {
         use Stelsel::{Druk, Dwa, Gwa, Hwa, NietOpgegeven, Vacuum};
-        type Pipe = (usize, usize, Stelsel, f64, Option<f64>);
-        let nets: [(&str, [f64; 4], &[Pipe]); 6] = [
-            ("two systems in opposite directions between the same manholes", [0.0, 300.0, 350.0, 0.0], &[(0, 1, Dwa, 300.0, Some(300.0 / 350.0)), (1, 2, Dwa, 50.0, Some(1.0)), (2, 1, Hwa, 50.0, Some(1.0))]),
-            ("a pressure main between combined pipes", [0.0, 100.0, 2100.0, 2200.0], &[(0, 1, Gwa, 100.0, Some(0.5)), (1, 2, Druk, 2000.0, None), (2, 3, Gwa, 100.0, Some(1.0))]),
-            ("a vacuum main between combined pipes", [0.0, 100.0, 2100.0, 2200.0], &[(0, 1, Gwa, 100.0, Some(0.5)), (1, 2, Vacuum, 2000.0, None), (2, 3, Gwa, 100.0, Some(1.0))]),
-            ("a pressure main that joins from the side", [0.0, 100.0, 2100.0, 200.0], &[(0, 1, Gwa, 100.0, Some(0.5)), (2, 1, Druk, 2000.0, None), (1, 3, Gwa, 100.0, Some(1.0))]),
-            ("a pressure main that pumps back", [0.0, 100.0, 200.0, 0.0], &[(0, 1, Gwa, 100.0, Some(0.5)), (1, 2, Gwa, 100.0, Some(1.0)), (2, 1, Druk, 100.0, None)]),
-            ("a pipe without a system between combined pipes", [0.0, 50.0, 100.0, 150.0], &[(0, 1, Gwa, 50.0, Some(1.0 / 3.0)), (1, 2, NietOpgegeven, 50.0, None), (2, 3, Gwa, 50.0, Some(1.0))]),
+        type Pipe = (usize, usize, Stelsel, Option<f64>);
+        let nets: [(&str, &[[f64; 2]], &[Pipe], &[usize]); 14] = [
+            ("two systems in opposite directions between the same manholes", &[[0.0, 0.0], [300.0, 0.0], [350.0, 0.0]], &[(0, 1, Dwa, Some(300.0 / 350.0)), (1, 2, Dwa, Some(1.0)), (2, 1, Hwa, Some(1.0))], &[]),
+            ("a pressure main between combined pipes", &[[0.0, 0.0], [100.0, 0.0], [2100.0, 0.0], [2200.0, 0.0]], &[(0, 1, Gwa, Some(0.5)), (1, 2, Druk, None), (2, 3, Gwa, Some(1.0))], &[]),
+            ("a vacuum main between combined pipes", &[[0.0, 0.0], [100.0, 0.0], [2100.0, 0.0], [2200.0, 0.0]], &[(0, 1, Gwa, Some(0.5)), (1, 2, Vacuum, None), (2, 3, Gwa, Some(1.0))], &[]),
+            ("a pressure main that joins from the side", &[[0.0, 0.0], [100.0, 0.0], [2100.0, 0.0], [200.0, 0.0]], &[(0, 1, Gwa, Some(0.5)), (2, 1, Druk, None), (1, 3, Gwa, Some(1.0))], &[]),
+            ("a pump pit with an overflow", &[[0.0, 0.0], [60.0, 0.0], [460.0, 0.0], [510.0, 0.0], [60.0, 20.0]], &[(0, 1, Gwa, Some(60.0 / 130.0)), (1, 2, Druk, None), (2, 3, Gwa, Some(110.0 / 130.0)), (1, 4, Gwa, Some(80.0 / 130.0))], &[1]),
+            ("a pump pit with an overflow, pumped on twice", &[[0.0, 0.0], [60.0, 0.0], [460.0, 0.0], [860.0, 0.0], [910.0, 0.0], [460.0, 20.0]], &[(0, 1, Gwa, Some(60.0 / 130.0)), (1, 2, Druk, None), (2, 3, Vacuum, None), (3, 4, Gwa, Some(110.0 / 130.0)), (2, 5, Gwa, Some(80.0 / 130.0))], &[2]),
+            ("a storm sewer through the pump pit of a foul one", &[[0.0, 0.0], [100.0, 0.0], [500.0, 0.0], [600.0, 0.0], [100.0, 100.0], [100.0, 1100.0]], &[(0, 1, Dwa, Some(0.5)), (4, 1, Hwa, Some(100.0 / 1200.0)), (1, 2, Druk, None), (2, 3, Dwa, Some(1.0)), (1, 5, Hwa, Some(1.0))], &[]),
+            ("a pressure main that pumps back", &[[0.0, 0.0], [100.0, 0.0], [200.0, 0.0]], &[(0, 1, Gwa, Some(0.5)), (1, 2, Gwa, Some(1.0)), (2, 1, Druk, None)], &[]),
+            ("a pipe without a system between combined pipes", &[[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [150.0, 0.0]], &[(0, 1, Gwa, Some(1.0 / 3.0)), (1, 2, NietOpgegeven, None), (2, 3, Gwa, Some(1.0))], &[]),
+            ("a pipe that feeds two", &[[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [100.0, 100.0]], &[(0, 1, Gwa, Some(1.0 / 3.0)), (1, 2, Gwa, Some(2.0 / 3.0)), (1, 3, Gwa, Some(2.0 / 3.0))], &[1]),
+            ("two pressure mains side by side", &[[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [300.0, 0.0]], &[(0, 1, Gwa, Some(0.5)), (1, 2, Druk, None), (1, 2, Druk, None), (2, 3, Gwa, Some(1.0))], &[]),
+            (
+                "branches that come together again beside a sewer with its own outlet",
+                &[[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [200.0, 0.0], [200.0, 100.0], [300.0, 100.0], [0.0, 500.0], [600.0, 500.0]],
+                &[(0, 1, Gwa, Some(1.0 / 12.0)), (1, 2, Gwa, Some(2.0 / 12.0)), (1, 3, Gwa, Some(2.0 / 12.0)), (2, 4, Gwa, Some(3.0 / 12.0)), (3, 4, Gwa, Some(3.0 / 12.0)), (4, 5, Gwa, Some(0.5)), (6, 7, Gwa, Some(0.5))],
+                &[1],
+            ),
+            (
+                "a ring of one system",
+                &[[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [200.0, 100.0], [100.0, 100.0], [300.0, 0.0]],
+                &[(0, 1, Gwa, Some(1.0 / 6.0)), (1, 2, Gwa, Some(5.0 / 6.0)), (2, 3, Gwa, Some(5.0 / 6.0)), (3, 4, Gwa, Some(5.0 / 6.0)), (4, 1, Gwa, Some(5.0 / 6.0)), (2, 5, Gwa, Some(1.0))],
+                &[2],
+            ),
+            ("a ring without a way out", &[[0.0, 0.0], [100.0, 0.0]], &[(0, 1, Gwa, Some(1.0)), (1, 0, Gwa, Some(1.0))], &[]),
         ];
-        for (what, places, pipes) in nets {
-            let putten: Vec<Put> = places.iter().map(|x| Put::new(format!("{x}"), Metric::from_metres([*x, 0.0]), Gwa, None)).collect();
-            for pipes in [pipes.to_vec(), pipes.iter().rev().copied().collect()] {
-                let leidingen = pipes.iter().map(|(van, naar, system, ..)| Leiding::new(*van, *naar, 300.0, Materiaal::Beton, *system)).collect();
-                let net = Net { putten: putten.clone(), leidingen, ..Net::default() };
-                for (i, (share, (.., length, expected))) in net.aandeel().into_iter().zip(&pipes).enumerate() {
-                    assert!((net.lengte(i) - length).abs() < 1e-9, "{what}, pipe {i}");
-                    assert!(expected.is_none_or(|e| (share - e).abs() < 1e-9), "{what}, pipe {i}: {share}, not {expected:?}");
+        for (what, places, pipes, splits) in nets {
+            let putten: Vec<Put> = places.iter().map(|xy| Put::new(format!("{xy:?}"), Metric::from_metres(*xy), Gwa, None)).collect();
+            for turn in 0..2 * pipes.len() {
+                let mut pipes = pipes.to_vec();
+                pipes.rotate_left(turn / 2);
+                if turn % 2 == 1 {
+                    pipes.reverse();
                 }
+                let leidingen = pipes.iter().map(|(van, naar, system, _)| Leiding::new(*van, *naar, 300.0, Materiaal::Beton, *system)).collect();
+                let share = Net { putten: putten.clone(), leidingen, ..Net::default() }.aandeel();
+                for (share, (van, naar, _, expected)) in share.of_pipe.iter().zip(&pipes) {
+                    assert!(expected.is_none_or(|e| (share - e).abs() < 1e-9), "{what}, pipe {van}-{naar}: {share}, not {expected:?}");
+                }
+                assert!(share.splits_at.iter().eq(splits), "{what}: {:?}", share.splits_at);
             }
         }
     }

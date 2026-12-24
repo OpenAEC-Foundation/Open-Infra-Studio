@@ -34,7 +34,7 @@ fn stated_system(word: &str) -> Option<&'static str> {
     let says = |parts: &[&str]| parts.iter().any(|p| word.contains(p));
     Some(match () {
         _ if says(&["drain", "dt_riool"]) => "DRAINAGE",
-        _ if says(&["druk", "pers", "pompunit"]) => "PERSLEIDING",
+        _ if says(&["druk", "pers", "pompunit", "mechanische", "spoelleiding"]) || word == "leidingsegment" => "PERSLEIDING",
         _ if says(&["vacuum"]) => "VACUUMLEIDING",
         _ if says(&["infiltr", "dit_riool"]) => "ITR",
         _ if says(&["hemelwater", "regenwater", "hwa", "lijngoot"]) => "HWA",
@@ -1056,7 +1056,9 @@ mod tests {
             ("beheerleiding", "Drukleiding", "", "PERSLEIDING"),
             ("beheerleiding", "VrijvervalRioolleiding", "Rioolstelsel", "OVERIG_RIOOLLEIDING"),
             ("beheerleiding", "VrijvervalRioolleiding", "GemengdStelsel", "GWA_RIOOLLEIDING"),
-            ("beheerleiding", "Leidingsegment", "", "OVERIG_RIOOLLEIDING"),
+            ("beheerleiding", "Leidingsegment", "", "PERSLEIDING"),
+            ("beheerleiding", "MechanischeTransportleiding", "GemengdStelsel", "PERSLEIDING"),
+            ("beheerleiding", "VrijvervalLeidingsegment", "GemengdStelsel", "GWA_RIOOLLEIDING"),
             ("beheerleiding", "Duiker", "GemengdStelsel", "OVERIG_DUIKER"),
             ("beheerleiding", "Duiker", "", "OVERIG_DUIKER"),
             ("beheerleiding", "Mantelbuis", "", "OVERIG_MANTELBUIS"),
