@@ -14,7 +14,7 @@ use crate::sources::fetch::Area;
 use crate::sources::meaning::undotted;
 use crate::things::shape::Geometry;
 use crate::things::copies::FORM_PATH;
-use crate::things::kinds::{Count, Kind, Kinds, Plan, Quantity, Unit};
+use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
 use crate::things::border::Borders;
 use crate::things::place::{placed_in, runs_on, status_of};
@@ -153,11 +153,10 @@ fn key(kind: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Ke
         (Some(status_of(r) as u8 as f64), None)
     } else {
         match r.value(kind, property) {
-            Value::Term(t) => {
+            Value::Text(t) if !t.trim().is_empty() => {
                 let rank = kind.property(property).and_then(|p| p.terms.iter().position(|x| *x == t)).map(|i| i as f64);
-                (rank, Some(t))
+                (rank, Some(undotted(&t).to_owned()))
             }
-            Value::Text(t) if !t.trim().is_empty() => (None, Some(undotted(&t).to_owned())),
             Value::Number(n) => (Some(n), None),
             Value::Elevation(e) => (Some(e.metres()), None),
             _ => (None, None),
@@ -176,14 +175,13 @@ fn label(kind: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -
         looks.status_word(status_of(&shown.record)).to_string()
     } else {
         match shown.record.value(kind, property) {
-            Value::Term(t) => kind.property(property).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, looks.language)),
-            Value::Text(t) if !t.trim().is_empty() => t,
-            Value::Number(n) if kind.property(property).and_then(|p| p.quantity) == Some(Quantity::Number) => {
-                format!("{} {}", kind.property_name(property, looks.language), number(n, looks.language))
-            }
-            Value::Number(n) => match label_unit(kind, property) {
-                Some(u) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
-                None => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            Value::Text(t) if !t.trim().is_empty() => kind.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
+            Value::Number(n) => match (label_unit(kind, property), kind.property(property)) {
+                (_, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) => {
+                    format!("{} {}", kind.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
+                }
+                (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
+                (None, _) => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
             },
             Value::Elevation(e) => level(e.metres(), looks.language),
             _ => format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend", "unknown")),

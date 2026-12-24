@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::EntityType;
 use uuid::Uuid;
 
 use super::kinds::Kinds;
-use super::record::{self, Read, Record};
+use super::record::{self, Read};
 use super::shape::{self, Ring};
 use super::views::{self, plan, plan::Placed};
 use crate::identity;
@@ -50,7 +50,7 @@ impl Placement<'_> {
         }
         let own = self.own();
         let Some(placed) = plan::placed_of(&own) else { return own.is_empty() };
-        let reshaped = || own.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+        let reshaped = || own.iter().find_map(|(_, _, e)| match record::of(e)? {
             Read::Thing(r) => Some(r.fp),
             _ => None,
         }).is_some_and(|written| written != shape::fingerprint(own.iter().map(|(_, _, e)| *e)));
@@ -65,7 +65,7 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
             if plan::followed(&tag) {
                 placements.entry(thing).or_default().views.push(e);
             }
-        } else if e.common().extended_data.get_record(record::APP).is_some() {
+        } else if record::carried_by(e) {
             if let Some((thing, part)) = identity::part_of(e) {
                 placements.entry(thing).or_default().parts.push((part, identity::ring_of(e), e));
             }

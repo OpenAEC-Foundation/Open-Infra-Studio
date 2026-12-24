@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::Handle;
@@ -9,6 +9,7 @@ use super::landmeten::Format;
 use super::CivielOptions;
 use crate::gis::crs::{self, XY};
 
+#[derive(Clone)]
 pub struct Args {
     pub words: Vec<String>,
     kv: HashMap<String, String>,
@@ -37,7 +38,19 @@ pub fn split(s: &str) -> Vec<String> {
     out
 }
 
-fn num(t: &str) -> Result<f64, String> {
+pub fn quoted(value: &str) -> String {
+    if value.is_empty() || value.contains(|c: char| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn spelled(args: &BTreeMap<String, String>) -> String {
+    args.iter().map(|(k, v)| format!("{k}={}", quoted(v))).collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
 }
@@ -82,6 +95,17 @@ impl Args {
 
     pub fn without(&self, keys: &[&str]) -> Args {
         Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
+    }
+
+    pub fn or(mut self, earlier: &BTreeMap<String, String>) -> Args {
+        for (k, v) in earlier {
+            self.kv.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        self
+    }
+
+    pub fn only(&self, keys: &[&str]) -> BTreeMap<String, String> {
+        self.kv.iter().filter(|(k, _)| keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn str(&self, k: &str) -> Option<&str> {
@@ -240,13 +264,14 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
         Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
     });
     let data = take();
-    (r.map(|message| with_height_notes(message, &data)), data)
+    (r.map(|message| with_notes_from(message, &data)), data)
 }
 
 const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
+pub const OLDER_EDITION: &str = "ahn_editie_melding";
 
-fn with_height_notes(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT].iter().filter_map(|k| data.get(*k)?.as_str()) {
+fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, OLDER_EDITION].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
@@ -266,7 +291,7 @@ pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {
 }
 
 pub fn with_notes(message: String) -> String {
-    DATA.with(|d| with_height_notes(message, &d.borrow()))
+    DATA.with(|d| with_notes_from(message, &d.borrow()))
 }
 
 pub fn result_dir() -> PathBuf {
@@ -314,5 +339,13 @@ mod tests {
         assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");
+    }
+
+    #[test]
+    fn a_name_written_in_a_command_is_read_back_as_it_was() {
+        for name in ["Weg", "Sewer 1", "Riool \"Oost\" 2", "\"Oost\"", "a\"b", "", " ", "x=1 y=2", "C:\\Mijn map\\punten.csv", "\""] {
+            let back = Args::parse(&format!("A=1 RIOOL={} REFERENTIE=ONTWERP", quoted(name)));
+            assert_eq!((back.str("RIOOL"), back.str("REFERENTIE"), back.words.len()), (Some(name), Some("ONTWERP"), 0), "{name}");
+        }
     }
 }

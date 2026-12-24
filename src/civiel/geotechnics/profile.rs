@@ -219,5 +219,5 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         tr("grondmodel opgeslagen als", "soil model kept as"),
         name,
         disclaimer()
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }

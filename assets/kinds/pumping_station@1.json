@@ -7,7 +7,7 @@
   "properties": {
     "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]},
     "station_type": {"type": "term", "terms": ["foul", "storm", "combined", "polder", "drinking", "irrigation"], "names": {"en": {"foul": "foul water", "storm": "storm water", "combined": "combined", "polder": "polder or land drainage", "drinking": "drinking water", "irrigation": "irrigation"}, "nl": {"foul": "afvalwater", "storm": "regenwater", "combined": "gemengd", "polder": "polder", "drinking": "drinkwater", "irrigation": "beregening"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie", "water", "system"]]},
-    "capacity": {"quantity": "number", "name": {"en": "Capacity", "nl": "Capaciteit"}, "words": [["capacity", "capaciteit", "debit", "kapazitat", "caudal", "discharge", "flow"]], "defined": {"en": "Capacity in cubic metres per hour"}},
+    "capacity": {"quantity": "flow", "name": {"en": "Capacity", "nl": "Capaciteit"}, "words": [["capacity", "capaciteit", "debit", "kapazitat", "caudal", "discharge", "flow"]], "defined": {"en": "Volume of water the station can pump per unit of time"}},
     "ground_level": {"quantity": "elevation", "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}, "words": [["ground", "surface", "terrain", "terrein", "maaiveld", "gelande", "sol", "terreno", "suelo"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level of the ground at the station"}}
   },
   "plan": [{"recipe": "label", "text": "{name}"}],

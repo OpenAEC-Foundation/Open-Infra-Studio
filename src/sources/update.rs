@@ -94,7 +94,7 @@ fn nothing(v: Option<&Value>) -> bool {
     match v {
         None => true,
         Some(Value::Unknown(Reason::Absent | Reason::DeclaredEmpty | Reason::Sentinel)) => true,
-        Some(Value::Text(t)) | Some(Value::Term(t)) => t.trim().is_empty(),
+        Some(Value::Text(t)) => t.trim().is_empty(),
         _ => false,
     }
 }
@@ -110,7 +110,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => close(*x, *y),
         (Some(Value::Elevation(x)), Some(Value::Elevation(y))) => x.datum() == y.datum() && close(x.metres(), y.metres()),
-        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => same_text(x, y),
+        (Some(Value::Text(x)), Some(Value::Text(y))) => same_text(x, y),
         (Some(Value::Table(x)), Some(Value::Table(y))) => x == y,
         (Some(Value::Unknown(x)), Some(Value::Unknown(y))) => x == y,
         _ => false,
@@ -263,7 +263,7 @@ fn content_key(s: &Supplied) -> String {
         let said = match v {
             Value::Number(n) => format!("{n:.9e}"),
             Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum().map(|d| d.to_string())),
-            Value::Text(t) | Value::Term(t) => undotted(t).to_string(),
+            Value::Text(t) => undotted(t).to_string(),
             other => format!("{other:?}"),
         };
         out.push_str(&format!("|{name}={said}"));

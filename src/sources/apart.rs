@@ -137,7 +137,7 @@ pub fn spelled(value: &Value) -> Json {
     match value {
         Value::Number(n) => json!(n),
         Value::Elevation(e) => json!({"metres": e.metres(), "datum": e.datum()}),
-        Value::Text(t) | Value::Term(t) => json!(t),
+        Value::Text(t) => json!(t),
         Value::Table(rows) => json!(rows),
         Value::Unknown(reason) => json!({"unknown": reason}),
     }

@@ -320,7 +320,7 @@ const SOIL_MIN: Arg = k("min_layer", "MINLAAG", Ty::Num, "Thinnest layer kept (m
 const CORRIDOR_ARGS: &[Arg] = &[
     AXIS,
     k("assembly", "SJABLOON", Ty::Choice(&["weg", "fietspad", "snelweg", "dijk"]), "Preset assembly; for any assembly (own JSON) use assembly_name"),
-    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them)"),
+    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them); without it a corridor that already lies there is drawn again with the arguments it had"),
     k("from_station", "VAN", Ty::Num, "Start station (m), e.g. a junction's mouth"),
     k("to_station", "TOT", Ty::Num, "End station (m)"),
     k("targets", "DOELEN", Ty::Targets, "Named lines for width or level targets: name → handle"),
@@ -491,7 +491,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_THINGS_INSPECT",
-        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities.",
+        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities. Lengths in metres, areas in m², angles in radians, flows in m³/s. GIS_THING takes an angle in degrees and a flow in m³/h.",
         args: &[k("detail", "DETAIL", Ty::Choice(&["all", "counts"]), "counts: only how many of each, without the objects")],
     },
     Cmd {
@@ -523,7 +523,7 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("things", "THINGS", Ty::Text, "Object ids from GIS_THINGS_INSPECT, several with ;; empty: the selection"),
             k("property", "PROPERTY", Ty::Text, "Property to set"),
-            k("value", "VALUE", Ty::Text, "Its value"),
+            k("value", "VALUE", Ty::Text, "Its value: a length or level in metres and an area in m², whatever the unit of the drawing; an angle in degrees, counter-clockwise from east; a flow in m³/h"),
             k("status", "STATUS", Ty::Text, "Status to set, from GIS_FORM_KINDS"),
             k("source", "SOURCE", Ty::Text, "Property to give back to the supplier's value"),
             k("back", "BACK", Ty::Int, "Number of an earlier change to return to"),
