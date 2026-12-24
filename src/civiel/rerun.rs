@@ -11,10 +11,7 @@ pub fn key(tool: &str, subject: &str) -> String {
 }
 
 pub fn question(asked: impl std::fmt::Debug) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::hash::DefaultHasher::new();
-    format!("{asked:?}").hash(&mut hash);
-    format!("{:016x}", hash.finish())
+    format!("{:016x}", crate::identity::hash(&format!("{asked:?}")))
 }
 
 pub fn drawn(key: &str) -> Vec<Handle> {
