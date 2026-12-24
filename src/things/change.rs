@@ -628,8 +628,9 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
         }
     }
     let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.as_ref().map(|o| format!(" ({o})")).unwrap_or_default(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
-    if !status.is_empty() {
-        lines.push(format!("{}: {}", property_word(None, STATUS), each(&status)));
+    if let Some(r) = &t.record {
+        let told = if status.is_empty() { status_word(place::status_of(r)).to_string() } else { each(&status) };
+        lines.push(format!("{}: {told}", property_word(None, STATUS)));
     }
     for (name, values) in &properties {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));

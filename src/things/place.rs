@@ -1077,5 +1077,5 @@ pub fn says(report: &Json) -> String {
 }
 
 pub fn status_of(r: &Record) -> Status {
-    r.status.iter().rev().map(|(_, s)| *s).next().unwrap_or(Status::Existing)
+    r.status.iter().max_by_key(|(layer, _)| *layer).map_or(Status::Unknown, |(_, status)| *status)
 }
