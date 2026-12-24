@@ -283,6 +283,10 @@ fn stands_for_nothing(raw: &Json) -> bool {
     WORDS.contains(&text.as_str()) || DAYS.iter().any(|day| text.starts_with(day))
 }
 
+fn named<T: Serialize>(map: &BTreeMap<String, T>) -> BTreeMap<String, String> {
+    map.iter().filter_map(|(word, to)| Some((word.clone(), meaning::text(&serde_json::to_value(to).ok()?)?))).collect()
+}
+
 impl Question {
     fn knows(&self, word: &Json, raw: &Json) -> bool {
         let ending = || meaning::text(raw).and_then(|text| text.rsplit(['/', '#']).next().map(str::to_owned));
@@ -308,9 +312,10 @@ impl Look<'_> {
         let markers = || source.missing.iter().filter_map(|m| m.marker()).filter_map(|m| serde_json::to_value(m).ok());
         if let Some(field) = &source.from {
             let claim = format!("properties.{name}");
-            if !source.map.is_empty() {
-                let known = source.map.keys().cloned().chain(markers().filter_map(|m| meaning::text(&m)));
-                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false, becomes: source.map.clone(), addresses: source.uri_term });
+            if !source.map.is_empty() || !source.classes.is_empty() {
+                let becomes: BTreeMap<String, String> = source.map.clone().into_iter().chain(named(&source.classes)).collect();
+                let known = source.map.keys().chain(source.classes.keys()).cloned().chain(markers().filter_map(|m| meaning::text(&m)));
+                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false, becomes, addresses: source.uri_term });
             } else {
                 let seen: Vec<&Json> = self.sample.iter().map(|f| &f["properties"][field.as_str()]).filter(|raw| raw.is_number() || day(raw)).collect();
                 let ends = seen.iter().min_by(|a, b| ordered(a, b)).zip(seen.iter().max_by(|a, b| ordered(a, b)));
@@ -333,9 +338,6 @@ impl Look<'_> {
         let mut words = |claim: String, field: &str, known: Vec<String>, past_the_filter: bool, becomes: BTreeMap<String, String>| {
             questions.push(Question { claim, field: field.to_owned(), wanted: Wanted::Words(self.typed(field, known.into_iter())), past_the_filter, becomes, addresses: false });
         };
-        fn named<T: Serialize>(map: &BTreeMap<String, T>) -> BTreeMap<String, String> {
-            map.iter().filter_map(|(word, to)| Some((word.clone(), meaning::text(&serde_json::to_value(to).ok()?)?))).collect()
-        }
         if let Some(from) = &meaning.kind_from {
             words("kind".into(), &from.field, from.map.keys().cloned().collect(), false, named(&from.map));
         }

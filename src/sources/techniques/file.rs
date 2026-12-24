@@ -285,6 +285,18 @@ pub(super) fn now() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+fn ending_named(from: &str, url: &str, packed: bool) -> Option<String> {
+    let inner = |address: &str| {
+        let path = path_of(address);
+        suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
+    };
+    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json")
+}
+
+pub(super) fn is_kmz(from: &str, url: &str) -> bool {
+    ending_named(from, url, false).as_deref() == Some("kmz")
+}
+
 pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
     let folder = folder_for(&url);
@@ -324,11 +336,7 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         std::fs::rename(&unpacking, &partial).map_err(fault)?;
         read = head_of(&mut head);
     }
-    let inner = |address: &str| {
-        let path = path_of(address);
-        suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
-    };
-    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json");
+    let named = ending_named(&got.from, &url, packed);
     let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
         (Some("zip"), Some(named), _) if named == "kmz" => named,
         (Some(found), _, _) => found.to_owned(),

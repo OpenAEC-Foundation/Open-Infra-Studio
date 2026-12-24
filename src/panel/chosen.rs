@@ -131,7 +131,7 @@ fn layer_word(l: Layer) -> &'static str {
 fn plain(v: &Value) -> String {
     match v {
         Value::Number(n) => draft::number(*n),
-        Value::Elevation(e) => draft::number(e.datum().and_then(|d| e.in_datum(d)).or_else(|| e.without_reference()).unwrap_or_else(|| e.metres())),
+        Value::Elevation(e) => draft::number(e.metres()),
         Value::Text(t) | Value::Term(t) => t.clone(),
         _ => String::new(),
     }

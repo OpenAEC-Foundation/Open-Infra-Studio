@@ -3,6 +3,7 @@ pub mod change;
 pub mod check;
 mod border;
 pub mod copies;
+pub mod datums;
 pub mod follow;
 pub mod geodata;
 pub mod ground;
@@ -348,7 +349,7 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
         let request = request(a, &site)?;
         let mut setting = setting(&target, &site)?;
         if let Some(d) = a.str("DATUM") {
-            setting.datum = crate::sources::form::epsg(d);
+            setting.datum = crate::datum::Datum::declared(d);
         }
         Ok::<_, String>((request, setting))
     });
@@ -510,7 +511,7 @@ fn section(a: &Args) -> Result<Json, String> {
         kinds: listed(a, "KINDS"),
         scale: a.f64("SCALE")?.unwrap_or(200.0),
         at: drawn(a, "AT")?.and_then(|p| p.first().copied()),
-        datum: a.str("DATUM").and_then(crate::sources::form::epsg),
+        datum: a.str("DATUM").and_then(crate::datum::Datum::declared),
     };
     views::section::Spec::of(&spec.json())?;
     views::create_section(spec, a.f64("SCALE")?.is_none())
@@ -547,6 +548,9 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     n => format!("{n} {}", tr("objecten gesneden.", "objects cut.")),
                 };
                 let mut says = format!("{} {} {}; {what}", tr("Doorsnede", "Section"), v["name"].as_str().unwrap_or_default(), tr("getekend onder de kaart", "drawn below the map"));
+                for sentence in v["datums_said"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
+                    says.push_str(&format!(" {sentence}."));
+                }
                 let unknown_ground = v["relative"] == true && cut > 0;
                 if unknown_ground {
                     says.push(' ');

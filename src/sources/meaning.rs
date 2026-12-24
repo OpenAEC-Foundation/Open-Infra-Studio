@@ -3,6 +3,7 @@ use std::f64::consts::TAU;
 
 use serde_json::{json, Map, Value as Json};
 
+use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
@@ -62,6 +63,7 @@ pub struct Outcome {
     pub absent_fields: BTreeSet<String>,
     pub own_ids: bool,
     pub unmapped: BTreeMap<String, BTreeMap<String, usize>>,
+    pub unreadable: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
     pub no_start: BTreeMap<usize, NoStart>,
@@ -115,7 +117,7 @@ impl Outcome {
 pub fn text(raw: &Json) -> Option<String> {
     match raw {
         Json::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-        Json::Number(n) => Some(n.to_string()),
+        Json::Number(n) => Some(n.as_f64().filter(|v| n.is_f64() && v.fract() == 0.0 && v.abs() < 2f64.powi(53)).map_or_else(|| n.to_string(), |v| format!("{v:.0}"))),
         Json::Bool(b) => Some(b.to_string()),
         _ => None,
     }
@@ -325,6 +327,25 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     if marked(&raw) {
         return Value::Unknown(Reason::Sentinel);
     }
+    let raw = match (source.decimal, raw.as_str()) {
+        (Some(decimal), Some(written)) => match decimal.plain(written) {
+            Some(plain) => Json::from(plain),
+            None => return Value::Unknown(Reason::Unreadable),
+        },
+        _ => raw,
+    };
+    if source.decimal.is_some() && marked(&raw) {
+        return Value::Unknown(Reason::Sentinel);
+    }
+    let raw = if source.classes.is_empty() {
+        raw
+    } else {
+        match text(&raw).and_then(|word| source.classes.get(&word)) {
+            Some(Some(bound)) => Json::from(*bound),
+            Some(None) => return Value::Unknown(Reason::DeclaredEmpty),
+            None => return Value::Unknown(Reason::Unmapped),
+        }
+    };
     match property.value_type() {
         ValueType::Text if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
         ValueType::Text if property.tells_a_date() && text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
@@ -373,8 +394,8 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 return Value::Number(value);
             }
             let datum = match &source.datum_field {
-                Some(field) => text(reader.get(field)).and_then(|d| listed(&source.datum_map, &d)).and_then(|d| form::epsg(d)),
-                None => source.datum.as_deref().and_then(form::epsg),
+                Some(field) => text(reader.get(field)).and_then(|d| listed(&source.datum_map, &d)).and_then(|d| Datum::written(d)),
+                None => source.datum.as_deref().and_then(Datum::written),
             };
             Value::Elevation(Elevation::new(value, datum))
         }
@@ -644,7 +665,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
-    let Outcome { absent_fields: absent, unmapped, no_start, .. } = outcome;
+    let Outcome { absent_fields: absent, unmapped, unreadable, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
     let reference = match (&meaning.kind, &meaning.kind_from) {
@@ -703,12 +724,16 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             let word = if source.uri_term { word.rsplit(['/', '#']).next().unwrap_or_default().to_owned() } else { word };
             *unmapped.entry(name.clone()).or_default().entry(word).or_default() += 1;
         }
+        if value == Value::Unknown(Reason::Unreadable) {
+            let written = source.from.as_ref().and_then(|field| text(reader.get(field))).unwrap_or_default();
+            *unreadable.entry(name.clone()).or_default().entry(written).or_default() += 1;
+        }
         properties.insert(name.clone(), value);
     }
     for (sum, a, b) in kind.sums() {
         let number = |n: &str| properties.get(n).and_then(Value::number);
         if let (Some((s, ds)), Some((x, dx)), Some((y, dy))) = (number(sum), number(a), number(b)) {
-            let datums: BTreeSet<u32> = [ds, dx, dy].into_iter().flatten().collect();
+            let datums: BTreeSet<Datum> = [ds, dx, dy].into_iter().flatten().collect();
             if datums.len() <= 1 && !kind.consistent(s, x, y) {
                 for name in [sum, a, b] {
                     properties.insert(name.to_owned(), Value::Unknown(Reason::Conflict));
@@ -849,7 +874,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
             (Expectation::Number(want), Value::Number(value)) => expected.datum.is_none() && (want - value).abs() <= expected.tolerance,
             (Expectation::Number(want), Value::Elevation(e)) => {
                 let value = match expected.datum.as_deref() {
-                    Some(d) => form::epsg(d).and_then(|epsg| e.in_datum(epsg)),
+                    Some(d) => Datum::written(d).and_then(|datum| e.in_datum(datum)),
                     None => e.without_reference(),
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
@@ -895,7 +920,7 @@ fn as_expected(found: &Value) -> String {
     match found {
         Value::Number(n) => n.to_string(),
         Value::Elevation(e) => match e.datum() {
-            Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"EPSG:{datum}\""), &format!("with \"datum\": \"EPSG:{datum}\""))),
+            Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"{datum}\""), &format!("with \"datum\": \"{datum}\""))),
             None => e.metres().to_string(),
         },
         Value::Text(t) | Value::Term(t) => json!(t).to_string(),

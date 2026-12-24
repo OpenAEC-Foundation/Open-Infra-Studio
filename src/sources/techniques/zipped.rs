@@ -245,7 +245,7 @@ impl<'a> Zip<'a> {
             Err(_) => return Ok(None),
             Ok(about) => about,
         };
-        let Some(size) = about.size.filter(|size| *size > SOONER_WHOLE) else { return Ok(None) };
+        let Some(size) = about.size.filter(|size| *size > SOONER_WHOLE && !file::is_kmz(&about.address, url)) else { return Ok(None) };
         let address = if server.caller().has_key() { url.to_owned() } else { about.address.clone() };
         match server.part_at(&address, url, 0, 3) {
             Ok(head) if head == b"PK\x03\x04" => {}

@@ -302,6 +302,7 @@ struct Pages<'a> {
     written: Written,
     most: Option<u64>,
     largest: u64,
+    total_goes_beyond_a_page: bool,
     without_an_end: u32,
 }
 
@@ -362,6 +363,16 @@ impl Pages<'_> {
     fn may_have_more(&self, returned: u64, limit: u64) -> bool {
         self.most.is_some_and(|most| returned >= most) || may_be_cut_off(returned, limit)
     }
+
+    fn is_counted_on(&self) -> bool {
+        matches!(self.paging, Paging::Offset | Paging::Number(_))
+    }
+
+    fn may_count_only_its_own_page(&self, page: &Page, total: u64, limit: u64) -> bool {
+        let returned = page.features.len() as u64;
+        let another_may_follow = page.next.is_some() || self.may_have_more(returned, limit) || self.is_counted_on() && returned >= self.largest.min(limit);
+        !self.total_goes_beyond_a_page && returned > 0 && total == returned && another_may_follow
+    }
 }
 
 impl Pages<'_> {
@@ -398,26 +409,33 @@ impl Session for Pages<'_> {
         let mut url = if self.paging == Paging::Cursor { without_a_start(&first) } else { self.turned_to(&first, start) };
         let (mut part, mut asked, mut seen) = (Part::default(), BTreeSet::new(), BTreeSet::new());
         let (mut rows, mut empty, mut last) = (0u64, 0u32, 0u64);
+        let mut unproven_total = None;
         loop {
             asked.insert(url.clone());
             let page = match self.read(&url) {
                 Ok(page) => page,
                 Err(Fault::Answered { status: 404, .. }) if !by_link && rows > 0 => return part,
                 Err(Fault::Answered { status: 400 | 416 | 422, .. }) if !by_link && rows > 0 && part.matched.is_none() && !self.may_have_more(last, limit) => return part,
+                Err(Fault::Answered { .. }) if unproven_total == Some(rows) => return Part { end: End::Capped, ..part },
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
             let returned = page.features.len() as u64;
             let fresh = page.features.iter().filter(|feature| seen.insert(Server::told_by(feature))).count();
             if returned > 0 && fresh == 0 {
+                part.matched = part.matched.or(unproven_total.filter(|total| *total == rows && !self.may_have_more(rows, limit)));
                 return self.same_again(part, rows);
             }
-            let alone = rows == 0 && page.next.is_none() && !matches!(self.paging, Paging::Offset | Paging::Number(_));
-            let only_this_page = |total: &u64| alone && *total == returned && self.may_have_more(returned, limit);
-            part.matched = part.matched.or(page.total.filter(|total| !only_this_page(total)));
-            part.features.extend(page.features);
+            self.largest = self.largest.max(returned);
+            let first_page = rows == 0;
             rows += returned;
             last = returned;
-            self.largest = self.largest.max(returned);
+            if first_page {
+                unproven_total = page.total.filter(|total| self.may_count_only_its_own_page(&page, *total, limit));
+            }
+            let total = page.total.filter(|total| if first_page { unproven_total.is_none() } else { *total >= rows });
+            self.total_goes_beyond_a_page |= total.is_some_and(|total| total > returned);
+            part.matched = part.matched.or(total);
+            part.features.extend(page.features);
             empty = if returned == 0 { empty + 1 } else { 0 };
             let whole = part.matched.is_some_and(|total| rows >= total);
             let more = match self.paging {
@@ -466,7 +484,7 @@ fn pages<'a>(server: &'a Server<'a>) -> Result<Pages<'a>, Fault> {
     crs::ensure(&crs)?;
     crs::ensure(&area_crs)?;
     let written = Written { geographic: crs::is_geographic(&area_crs), metres: crs::metres_per_unit(&area_crs).unwrap_or(1.0) };
-    Ok(Pages { server, parts: form.answer.clone().unwrap_or_default(), paging: paging(form), crs, area_crs, written, most: form.limits.page_size, largest: 0, without_an_end: 0 })
+    Ok(Pages { server, parts: form.answer.clone().unwrap_or_default(), paging: paging(form), crs, area_crs, written, most: form.limits.page_size, largest: 0, total_goes_beyond_a_page: false, without_an_end: 0 })
 }
 
 fn about(server: &Server, features: &[Json]) -> Offered {
@@ -550,6 +568,13 @@ fn with_the_area_open(address: &str) -> Option<String> {
     area.then(|| format!("{path}?{}", opened.join("&")))
 }
 
+fn asking_for_one(template: &str, address: &str) -> Option<String> {
+    let (path, query) = address.split_once('?')?;
+    let limit = template.split_once('?')?.1.split('&').find_map(|pair| pair.strip_suffix("={limit}"))?;
+    let pairs: Vec<String> = query.split('&').map(|pair| if pair.split_once('=').is_some_and(|(name, _)| name == limit) { format!("{limit}=1") } else { pair.to_owned() }).collect();
+    Some(format!("{path}?{}", pairs.join("&")))
+}
+
 fn first_list(json: &Json, path: &str, depth: u32) -> Option<String> {
     let fields = json.as_object()?;
     let named = |name: &str| if path.is_empty() { name.to_owned() } else { format!("{path}.{name}") };
@@ -569,7 +594,20 @@ impl Technique for Reader {
         let object = at(&json, &objects).map_or(&Json::Null, |list| &list[0]);
         let paged = ["offset", "page"].iter().any(|way| holds(&server.form.url, way));
         let next = NEXT.iter().find(|path| at(&json, path).is_some_and(|next| next.as_str().is_some_and(|next| next.contains(['/', '?'])))).filter(|_| !paged).map(|path| path.to_string());
-        let total = TOTALS.iter().find(|path| at(&json, path).and_then(Json::as_u64).is_some_and(|total| total > returned as u64 || total == returned as u64 && next.is_none())).map(|path| path.to_string());
+        let counts = |json: &Json, path: &str| at(json, path).and_then(Json::as_u64);
+        let beyond = |json: &Json| {
+            let returned = at(json, &objects).and_then(Json::as_array).map(Vec::len)? as u64;
+            TOTALS.into_iter().find(|path| counts(json, path).is_some_and(|total| total > returned))
+        };
+        let equal = TOTALS.into_iter().find(|path| next.is_none() && counts(&json, path) == Some(returned as u64));
+        let total = match (beyond(&json), equal, asking_for_one(&server.form.url, address)) {
+            (None, Some(_), Some(smaller)) => match server.get(&smaller) {
+                Err(Fault::Cancelled) => return Err(Fault::Cancelled),
+                answer => answer.ok().and_then(|answer| serde_json::from_slice(&answer.body).ok()).and_then(|json| beyond(&json)),
+            },
+            (None, equal, None) => equal.filter(|_| !paged && !may_be_cut_off(returned as u64, u64::MAX)),
+            (beyond, ..) => beyond,
+        }.map(str::to_owned);
         let capped = total.as_ref().map(|total| format!("{total}_is_capped")).filter(|path| at(&json, path).is_some());
         let field = |names: &[&str]| object.as_object().and_then(|fields| names.iter().find_map(|name| fields.keys().find(|key| key.eq_ignore_ascii_case(name)))).cloned();
         let plain = object.is_object() && !is_feature(object);

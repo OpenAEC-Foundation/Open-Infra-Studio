@@ -128,7 +128,7 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
         Value::Number(n) if matches!(quantity, Some(Quantity::Length | Quantity::Elevation)) => format!("{} m", number(*n)),
         Value::Number(n) => number(*n),
         Value::Elevation(e) => match e.datum() {
-            Some(d) => format!("{} m {}", number(e.in_datum(d).unwrap_or_default()), crate::things::views::datum_name(d)),
+            Some(d) => format!("{} m {}", number(e.metres()), d.name()),
             None => format!("{} m {}", number(e.without_reference().unwrap_or_default()), tr("zonder peil", "without reference")),
         },
         Value::Text(t) => t.clone(),
