@@ -180,12 +180,13 @@ pub struct Looks {
     pub scale: f64,
     pub unit_factor: f64,
     pub language: &'static str,
+    pub dotted: bool,
 }
 
 impl Looks {
     pub fn new(region: Region, scale: f64, unit_factor: f64) -> Looks {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-        Looks { standard: Standard::of(region), scale, unit_factor, language }
+        Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer() }
     }
 
     pub fn paper(&self, mm: f64) -> f64 {
@@ -198,6 +199,9 @@ impl Looks {
     }
 
     fn status(&self, status: Status) -> (String, Option<String>) {
+        if self.dotted && self.standard == Standard::Neutral && status == Status::Unknown {
+            return (DOTTED.into(), None);
+        }
         match self.status_row(status) {
             Some(r) => (r.layer.clone(), Some(r.linetype.clone()).filter(|l| !l.is_empty())),
             None => (serde_json::to_value(status).ok().and_then(|v| v.as_str().map(str::to_uppercase)).unwrap_or_default(), None),
@@ -263,6 +267,13 @@ impl Looks {
         }
     }
 
+    pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
+        on_the_dotted_layer(layer)
+            || [Standard::Nlcs, Standard::Neutral].into_iter().any(|standard| {
+                Status::ALL.into_iter().any(|status| Looks { standard, ..*self }.look(kind, View::Shape, status, said).layer.name.eq_ignore_ascii_case(layer))
+            })
+    }
+
     pub fn sheet(&self, sheet: Sheet, text: bool) -> Look {
         let row = rows().iter().find(|r| r.standard == self.standard.code() && r.kind == "*" && r.view == sheet.code());
         let paper = row.and_then(|r| r.paper).unwrap_or(2.0);
@@ -313,7 +324,19 @@ impl Looks {
     }
 }
 
-fn status_word(status: Status, language: &str) -> &'static str {
+const DOTTED: &str = "UNKN";
+
+pub fn view_on_the_dotted_layer(layer: &str) -> Option<View> {
+    let name = layer.to_ascii_uppercase();
+    let (subject, view) = [View::Label, View::Hatch].into_iter().find_map(|view| Some((name.strip_suffix(view.suffix())?, view))).unwrap_or((&name, View::Shape));
+    subject.strip_suffix(DOTTED)?.ends_with('-').then_some(view)
+}
+
+pub fn on_the_dotted_layer(layer: &str) -> bool {
+    view_on_the_dotted_layer(layer).is_some()
+}
+
+pub fn status_word(status: Status, language: &str) -> &'static str {
     let (nl, en) = match status {
         Status::Existing => ("bestaand", "existing"),
         Status::Planned => ("nieuw", "planned"),
@@ -321,7 +344,7 @@ fn status_word(status: Status, language: &str) -> &'static str {
         Status::Removed => ("te verwijderen", "to be removed"),
         Status::Disused => ("buiten gebruik", "out of use"),
         Status::Temporary => ("tijdelijk", "temporary"),
-        Status::Unknown => ("status onbekend", "status unknown"),
+        Status::Unknown => ("niet vermeld", "not stated"),
     };
     if language == "nl" { nl } else { en }
 }

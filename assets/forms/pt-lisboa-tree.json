@@ -2,9 +2,9 @@
   "attribution": "CM Lisboa (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west30",
-    "checked": "2026-12-22T20:23:43.108060085+01:00",
-    "digest": "f844a0524aec33c2",
+    "by": "checker-gap-41",
+    "checked": "2026-12-24T14:23:26.324388882+01:00",
+    "digest": "e6ad8d49d2744e28",
     "expect": {
       "values": [
         {
@@ -17,6 +17,18 @@
           "equals": "Pyrus calleryana var. Chanticleer",
           "id": "8638",
           "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "9861",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "8638",
+          "property": "status",
           "tolerance": 0
         }
       ]
@@ -110,15 +122,23 @@
       }
     },
     "status": {
-      "all": "existing"
+      "field": "OCUPACAO",
+      "map": {
+        "Árvore": "existing",
+        "Árvore seca": "existing"
+      }
     }
   },
   "name": {
     "en": "Trees of Lisbon",
     "pt": "Arvoredo de Lisboa"
   },
+  "note": {
+    "en": "A tree the city records as dry (Árvore seca) still stands and counts as existing; it may be dead. Left out: tree places the city calls empty (Vazia), removed (Eliminada), stump (Cepo), paved over (Pavimentada) or being updated (Em atualização), and places where it states nothing. So a stump can be in the ground where the drawing shows nothing.",
+    "nl": "Een boom die de stad als dor noteert (Árvore seca) staat er nog en telt als bestaand; hij kan dood zijn. Weggelaten: boomplaatsen die de stad leeg (Vazia), verwijderd (Eliminada), stobbe (Cepo), dichtgestraat (Pavimentada) of in bewerking (Em atualização) noemt, en plaatsen waar zij niets vermeldt. Er kan dus een stobbe in de grond zitten waar de tekening niets toont."
+  },
   "provider": "Câmara Municipal de Lisboa",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "arcgis_layer",
   "terms": {

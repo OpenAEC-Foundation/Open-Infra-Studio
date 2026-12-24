@@ -323,6 +323,7 @@ pub fn place_now(host: &mut dyn HostApi) {
     };
     let cancel = begin(host, format!("{}: {}", words.name, tr("beginnen…", "starting…")));
     std::thread::spawn(move || {
+        things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
         let cancelled = move || stop.load(Ordering::SeqCst) || things::stopped();
         let said = progress(cancel.clone());
@@ -516,8 +517,9 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         }).collect();
         lines.push((TextStyle::Muted, format!("{} {}", tr("Onbekend gelaten:", "Left unknown:"), said.join("; "))));
     }
+    lines.extend(layers.iter().find_map(|l| l["status_unstated"].as_str()).map(|said| (TextStyle::Muted, said.to_owned())));
     for layer in &layers {
-        for said in ["reading", "caution", "use_answered_by", "status_unstated"].into_iter().filter_map(|k| layer[k].as_str()) {
+        for said in ["reading", "caution", "use_answered_by"].into_iter().filter_map(|k| layer[k].as_str()) {
             lines.push((TextStyle::Warning, said.to_owned()));
         }
         if let Some(terms) = layer["terms"].as_str() {

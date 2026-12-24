@@ -246,7 +246,7 @@ fn open(form: &Form) -> Form {
 
 fn unreachable(form: &Form, fault: &Fault) -> String {
     let what = match fault {
-        Fault::Keyless(_) | Fault::Locked => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
+        Fault::Keyless(_) | Fault::Locked(_) => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
         Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
         Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
         _ => tr("De bron gaf geen bruikbaar antwoord.", "The source gave no usable answer."),
@@ -1350,24 +1350,24 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let drawn: Vec<(u32, Option<Ring>, EntityType)> = t.parts.iter().filter_map(|p| here.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
     let (mut updates, mut adds, mut removes, mut layers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let placed = if reshape {
-        let built = build(&kind, id, &mut r, g, j, looks, borders)?;
+        let mut built = build(&kind, id, &mut r, g, j, looks, borders)?;
         let fits = built.shapes.len() == drawn.len() && built.shapes.iter().zip(&drawn).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && same_variant(&a.2, &b.2));
         layers.push(built.layer.clone());
+        let look = place::shape_look(&kind, &r, looks);
         if fits {
             for ((_, _, mut e), (_, _, old)) in built.shapes.into_iter().zip(drawn.iter()) {
                 let fresh = e.common().extended_data.clone();
-                let (layer, linetype) = (e.common().layer.clone(), e.common().linetype.clone());
                 *e.common_mut() = old.common().clone();
-                e.common_mut().layer = layer;
-                if linetype.eq_ignore_ascii_case(views::DISUSED) || old.common().linetype.eq_ignore_ascii_case(views::DISUSED) {
-                    e.common_mut().linetype = linetype;
-                }
+                place::wear_again(&mut e, &kind, t.record.as_ref(), &look, looks);
                 for record in fresh.records().iter().filter(|r| !record::is_store(&r.application_name)) {
                     e.common_mut().extended_data.upsert_record(record.clone());
                 }
                 updates.push(e);
             }
         } else {
+            if let Some(own) = drawn.iter().find_map(|(_, _, e)| place::layer_of_the_user(&kind, t.record.as_ref(), looks, e)) {
+                built.shapes.iter_mut().for_each(|(_, _, e)| e.common_mut().layer.clone_from(&own));
+            }
             removes.extend(drawn.iter().map(|(_, _, e)| e.common().handle));
             adds.extend(built.shapes.into_iter().map(|(_, _, e)| e));
         }
@@ -1382,10 +1382,9 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         }
         let look = place::shape_look(&kind, &r, looks);
         for (_, _, e) in &mut shapes {
-            if !e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+            if place::wear_again(e, &kind, t.record.as_ref(), &look, looks) {
                 layers.push(look.layer.clone());
             }
-            place::wear(e, &look);
         }
         if !edited_unanswered(t) {
             r.fp = shape::fingerprint(shapes.iter().map(|(_, _, e)| e));

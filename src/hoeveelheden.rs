@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::lang::tr;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
-use crate::things::record::{self, Read};
+use crate::things::record::{self, Read, Status};
 use crate::things::views::quantity::{rules, Rule};
 use crate::things::views::{fixed, Looks};
 use crate::{identity, library::infra::host, nlcs};
@@ -673,7 +673,11 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     for s in crate::things::views::things(doc) {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
         let role = nlcs::parse_layer(layer).ok();
-        let status = role.as_ref().map_or_else(|| looks.status_word(crate::things::place::status_of(&s.record)).to_string(), |r| r.status.code().to_string());
+        let stated = crate::things::place::status_of(&s.record);
+        let status = match &role {
+            Some(r) if stated != Status::Unknown || r.status != nlcs::Status::B => r.status.code(),
+            _ => looks.status_word(stated),
+        }.to_string();
         let rules = rules(kind);
         let row = rows.entry((layer.to_string(), kind.kind.clone(), status.clone())).or_insert_with(|| Row {
             layer: layer.to_string(),
@@ -1090,7 +1094,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
-        text(cols[0] + 2.0, y, &if row.nlcs() { format!("{}-{}", row.group, row.status) } else { String::new() }, 1.8, false);
+        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, 1.8, false);
         let mut label = row.object_label();
         if label.chars().count() > 42 {
             label = label.chars().take(41).collect::<String>() + "…";

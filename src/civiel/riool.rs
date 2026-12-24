@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, Circle, Color, EntityType, Handle, Vector3};
@@ -2141,6 +2142,89 @@ impl Default for Ontwerp {
     }
 }
 
+const LONGEST_PIPE_M: f64 = 5_000.0;
+
+fn too_far_on(number: usize, from: Metric, to: Metric) -> Option<String> {
+    let far = from.distance(to);
+    (far > LONGEST_PIPE_M).then(|| t!(
+        "put {} ligt {} km van put {} en een leiding is hoogstens {} km lang. Controleer het punt",
+        "manhole {} is {} km from manhole {} and a pipe is at most {} km long. Check the point",
+        number, dec(far / 1000.0, 1), number - 1, dec(LONGEST_PIPE_M / 1000.0, 0)
+    ))
+}
+
+pub fn next_manhole(opt: &super::CivielOptions, before: &[XY], at: XY) -> Result<(), String> {
+    let Some(last) = before.last() else { return Ok(()) };
+    let ctx = Ctx::new(opt)?;
+    too_far_on(before.len() + 1, ctx.metric_at(*last), ctx.metric_at(at)).map_or(Ok(()), Err)
+}
+
+struct Line {
+    joined: u64,
+    served: u64,
+    doing: &'static str,
+}
+
+struct Turn {
+    tab: u64,
+    place: u64,
+    label: &'static str,
+}
+
+static LINES: (Mutex<BTreeMap<u64, Line>>, Condvar) = (Mutex::new(BTreeMap::new()), Condvar::new());
+
+impl Turn {
+    fn join(label: &'static str) -> Option<Turn> {
+        let tab = bridge::target()?.tab_id;
+        let (place, ahead) = {
+            let mut lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+            let line = lines.entry(tab).or_insert(Line { joined: 0, served: 0, doing: label });
+            line.joined += 1;
+            (line.joined - 1, (line.served + 1 < line.joined).then_some(line.doing))
+        };
+        let turn = Turn { tab, place, label };
+        if let Some(doing) = ahead {
+            bridge::push_info(&t!("{}: nog bezig in deze tekening. {} volgt zodra dat klaar is.", "{}: still running in this drawing. {} follows when it is done.", doing, label));
+        }
+        Some(turn)
+    }
+
+    fn comes(&self) -> MutexGuard<'static, BTreeMap<u64, Line>> {
+        let lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lines = LINES.1.wait_while(lines, |lines| lines[&self.tab].served < self.place).unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = lines.get_mut(&self.tab) {
+            line.doing = self.label;
+        }
+        lines
+    }
+
+    fn wait(label: &'static str) -> Option<Turn> {
+        let turn = Turn::join(label)?;
+        drop(turn.comes());
+        Some(turn)
+    }
+
+    fn wait_for_the_sewers_meant(ctx: &Ctx, naam: Option<String>, label: &'static str) -> Result<(Option<Turn>, Vec<String>), String> {
+        let turn = Turn::join(label);
+        let names = meant(ctx, naam)?;
+        if let Some(turn) = &turn {
+            drop(turn.comes());
+        }
+        Ok((turn, names))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut lines = self.comes();
+        if let Some(line) = lines.get_mut(&self.tab) {
+            line.served += 1;
+        }
+        lines.retain(|_, line| line.served < line.joined);
+        LINES.1.notify_all();
+    }
+}
+
 fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<Metric>, String> {
     let pts: Vec<Metric> = match input {
         Invoer::Project(p) => p.into_iter().map(|q| ctx.metric(q)).collect(),
@@ -2173,7 +2257,10 @@ fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<Metri
     if out.len() < 2 {
         return Err(tr("een riool heeft minstens twee putten nodig", "a sewer needs at least two manholes").into());
     }
-    Ok(out)
+    match out.windows(2).enumerate().find_map(|(i, w)| too_far_on(i + 2, w[0], w[1])) {
+        Some(why) => Err(why),
+        None => Ok(out),
+    }
 }
 
 fn put_near(nets: &[Gelezen], p: Metric) -> Option<(usize, usize)> {
@@ -2189,16 +2276,19 @@ fn put_near(nets: &[Gelezen], p: Metric) -> Option<(usize, usize)> {
     best.map(|b| (b.1, b.2))
 }
 
-fn next_putnr(net: &Net, netnr: usize) -> String {
-    let max = net.putten.iter().filter_map(|p| p.naam.strip_prefix('P').and_then(|n| n.parse::<u64>().ok())).max();
-    match max {
-        Some(m) => format!("P{}", m + 1),
-        None => format!("P{}", netnr * 100 + 1),
+fn next_putnr(net: &Net, others: &[Gelezen], netnr: u64) -> String {
+    let numbers = |net: &Net| net.putten.iter().filter_map(|p| p.naam.strip_prefix('P')?.parse::<u64>().ok()).collect::<Vec<_>>();
+    if let Some(last) = numbers(net).into_iter().max() {
+        return format!("P{}", last + 1);
     }
+    let used: HashSet<u64> = others.iter().flat_map(|g| numbers(&g.net)).map(|n| n / 100).collect();
+    let free = (netnr..).find(|hundred| !used.contains(hundred)).unwrap_or(netnr);
+    format!("P{}", free * 100 + 1)
 }
 
 pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Riool ontwerpen", "Design sewer"));
     let extra: Vec<Handle> = match &input {
         Invoer::Lijn(Some(h)) => vec![*h],
         _ => Vec::new(),
@@ -2229,12 +2319,12 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     if joined.is_some() && o.naam.as_ref().is_some_and(|n| *n != g.net.naam) {
         return Err(t!("het riool sluit aan op {}: laat NAAM= weg of kies een begin- en eindpunt los van andere putten", "the sewer joins {}: leave out NAAM= or start and end away from other manholes", g.net.naam));
     }
-    let netnr = net_number(&g.net.naam).unwrap_or(nets.len() + 1);
+    let netnr = net_number(&g.net.naam).unwrap_or(nets.len() + 1) as u64;
     let dn = o.dn.unwrap_or_else(|| standaard_diameter(o.stelsel));
     let mat = o.materiaal.unwrap_or_else(|| standaard_materiaal(dn));
     let maat = o.put.unwrap_or_else(|| standaard_put(dn));
     let first_new = g.net.putten.len();
-    let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, netnr));
+    let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, &nets, netnr));
     let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
     let n_new = pts.iter().filter(|p| joined.is_none() || existing(**p, &g).is_none()).count();
     let taken: HashSet<String> = g.net.putten.iter().map(|p| p.naam.clone()).collect();
@@ -2512,23 +2602,25 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     Ok(done)
 }
 
-fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelezen>, String> {
+fn meant(ctx: &Ctx, naam: Option<String>) -> Result<Vec<String>, String> {
+    if naam.is_some() || bridge::selection()?.is_empty() {
+        return Ok(naam.into_iter().collect());
+    }
+    let nets = lees(&super::document(&["riool"], &[])?, ctx);
+    let selected: HashSet<Handle> = bridge::selection()?.into_iter().collect();
+    Ok(nets.into_iter().filter(|g| g.handles.iter().any(|h| selected.contains(h))).map(|g| g.net.naam).collect())
+}
+
+fn choose(nets: Vec<Gelezen>, names: &[String], all: bool) -> Result<Vec<Gelezen>, String> {
     if nets.is_empty() {
         return Err(tr("geen riool in de tekening: ontwerp er een met CIV_SEWER", "no sewer in the drawing: design one with CIV_SEWER").into());
     }
-    if let Some(n) = naam {
-        let found: Vec<Gelezen> = nets.into_iter().filter(|g| g.net.naam.eq_ignore_ascii_case(n)).collect();
-        if found.is_empty() {
-            return Err(t!("geen riool {} in de tekening", "no sewer {} in the drawing", n));
-        }
-        return Ok(found);
+    let called = |g: &Gelezen, name: &String| g.net.naam.eq_ignore_ascii_case(name);
+    if let Some(gone) = names.iter().find(|name| !nets.iter().any(|g| called(g, name))) {
+        return Err(t!("geen riool {} in de tekening", "no sewer {} in the drawing", gone));
     }
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
-    if !sel.is_empty() {
-        let picked: Vec<usize> = nets.iter().enumerate().filter(|(_, g)| g.handles.iter().any(|h| sel.contains(h))).map(|(i, _)| i).collect();
-        if !picked.is_empty() {
-            return Ok(nets.into_iter().enumerate().filter(|(i, _)| picked.contains(i)).map(|(_, g)| g).collect());
-        }
+    if !names.is_empty() {
+        return Ok(nets.into_iter().filter(|g| names.iter().any(|name| called(g, name))).collect());
     }
     if nets.len() == 1 || all {
         return Ok(nets);
@@ -2539,9 +2631,10 @@ fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelez
 
 pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
-    let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let targeted = naam.is_some() || !w.is_empty();
-    let chosen = choose(lees(&doc, &ctx), naam.as_deref(), !targeted)?;
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool bijwerken", "Update sewer"))?;
+    let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
+    let chosen = choose(lees(&doc, &ctx), &names, !targeted)?;
     if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
         return Err(tr("PUTNR= en LEIDING= gelden voor één riool: geef RIOOL=<naam>", "PUTNR= and LEIDING= apply to one sewer: give RIOOL=<name>").into());
     }
@@ -2890,8 +2983,9 @@ fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFra
 
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Lengteprofiel riool", "Sewer length profile"))?;
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
-    let mut chosen = choose(lees(&doc, &ctx), naam.as_deref(), false)?;
+    let mut chosen = choose(lees(&doc, &ctx), &names, false)?;
     let g = chosen.remove(0);
     if !g.changes.is_empty() {
         return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
@@ -3095,10 +3189,11 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
 
 pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riooltoets", "Sewer check"))?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["riool", "riooltoets", "tin"], &[])?;
     let all = lees(&doc, &ctx);
-    let names: Vec<String> = choose(lees(&doc, &ctx), naam.as_deref(), true)?.into_iter().map(|g| g.net.naam).collect();
+    let names: Vec<String> = choose(lees(&doc, &ctx), &names, true)?.into_iter().map(|g| g.net.naam).collect();
     let cables = klic_cables(&doc, &ctx);
     let gwsw = HeightReference::nap().into();
     let flow = t.debiet();
@@ -3579,8 +3674,9 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
 
 pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<Formaat>, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool exporteren", "Export sewer"))?;
     let doc = super::document(&["riool"], &[])?;
-    let chosen = choose(lees(&doc, &ctx), naam.as_deref(), true)?;
+    let chosen = choose(lees(&doc, &ctx), &names, true)?;
     if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
         return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
     }
@@ -3911,8 +4007,9 @@ type Who = (uuid::Uuid, Option<String>);
 
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = bridge::selection()?.into_iter().collect();
     let gwsw_entity = |e: &EntityType| data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-");
     let mut pipe_ents: Vec<&EntityType> = doc
         .model_space_entities()

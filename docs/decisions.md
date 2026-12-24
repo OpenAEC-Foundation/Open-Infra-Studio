@@ -39,7 +39,12 @@ report a change back to the register it came from, as BGT mutation does.
    Where the supplier is silent, a measurement against another source may prove
    it, once a second agent repeats it and the check recomputes it; the drawing
    then says "measured", never "stated by the supplier".
-6. **Narrow first, then broad**, behind a switch until it is better than what
+6. **"Existing" needs proof too.** A form says an object exists only when the
+   supplier's words prove it for these objects. Otherwise its status is "not
+   stated": the object says so, the quantities count it so, and it is drawn on
+   the ordinary layer, where existing objects are. That a source holds an object
+   does not prove that it stands there.
+7. **Narrow first, then broad**, behind a switch until it is better than what
    it replaces. Every release keeps working and nobody loses work.
 
 Also settled: no country setting, the project's location decides what is
