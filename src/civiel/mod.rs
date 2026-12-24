@@ -137,6 +137,10 @@ impl Ctx {
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
     }
 
+    pub fn given_system(&self) -> Result<Option<&str>, String> {
+        crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
+    }
+
     pub fn to_drawing(&self, p: XY) -> XY {
         match &self.site {
             Some(s) => s.to_drawing(p, self.f),

@@ -1,6 +1,7 @@
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Point};
 use open_infra::{
     bridge,
+    gis::site::DrawingScale,
     civiel::{api::Args, doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
 };
 use std::path::Path;
@@ -58,24 +59,27 @@ fn a_landxml_in_another_system_lands_where_proj_puts_it() {
     std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="26918"/>
         <CgPoints><CgPoint name="1">4511200 584900 5</CgPoint></CgPoints>
         <Alignments><Alignment name="axis"><CoordGeom><Curve rot="ccw"><Start>4511200 584900</Start><Center>4511300 584900</Center><End>4511300 585000</End></Curve></CoordGeom></Alignment></Alignments></LandXML>"#).unwrap();
-    let drawing = Arc::new(Drawing::default());
-    let target = bridge::Target { sender: drawing.clone(), tab_id: 73008, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-    let site = open_infra::gis::site::Site { crs: "EPSG:2263".into(), origin_e: 985800.0, origin_n: 211500.0, ..Default::default() };
-    let options = CivielOptions { point_labels: false, ..Default::default() };
-    let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+    let true_scale = open_infra::gis::site::Site { crs: "EPSG:2263".into(), origin_e: 985800.0, origin_n: 211500.0, ..Default::default() };
+    let drawn_as_metres = open_infra::gis::site::Site { drawing_scale: Some(DrawingScale::Legacy("EPSG:2263".into())), ..true_scale.clone() };
+    for (site, metres_per_foot) in [(true_scale, 1200.0 / 3937.0), (drawn_as_metres, 1.0)] {
+        let drawing = Arc::new(Drawing::default());
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 73008, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let options = CivielOptions { point_labels: false, ..Default::default() };
+        let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        assert!(said.contains("EPSG:26918 → EPSG:2263"), "{said}");
+        let near = |drawn: [f64; 2], proj_feet: [f64; 2]| {
+            let proj = proj_feet.map(|feet| feet * metres_per_foot);
+            assert!((drawn[0] - proj[0]).hypot(drawn[1] - proj[1]) < 0.001, "{drawn:?} is not {proj:?}");
+        };
+        let entities = drawing.entities.lock().unwrap();
+        let point = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some(p.location) } else { None }).unwrap();
+        near([point.x, point.y], [985817.2914839016, 211564.68592815165]);
+        let axis = entities.iter().find_map(|e| if let EntityType::LwPolyline(p) = e { Some(&p.vertices) } else { None }).unwrap();
+        near([axis[0].location.x, axis[0].location.y], [985817.2914839016, 211564.68592815165]);
+        let end = axis.last().unwrap().location;
+        near([end.x, end.y], [986149.1933599461, 211889.110063317]);
+    }
     std::fs::remove_file(path).unwrap();
-    assert!(said.contains("EPSG:26918 → EPSG:2263"), "{said}");
-    let near = |drawn: [f64; 2], proj_feet: [f64; 2]| {
-        let proj = proj_feet.map(|feet| feet * 1200.0 / 3937.0);
-        assert!((drawn[0] - proj[0]).hypot(drawn[1] - proj[1]) < 0.001, "{drawn:?} is not {proj:?}");
-    };
-    let entities = drawing.entities.lock().unwrap();
-    let point = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some(p.location) } else { None }).unwrap();
-    near([point.x, point.y], [985817.2914839016, 211564.68592815165]);
-    let axis = entities.iter().find_map(|e| if let EntityType::LwPolyline(p) = e { Some(&p.vertices) } else { None }).unwrap();
-    near([axis[0].location.x, axis[0].location.y], [985817.2914839016, 211564.68592815165]);
-    let end = axis.last().unwrap().location;
-    near([end.x, end.y], [986149.1933599461, 211889.110063317]);
 }
 
 #[test]

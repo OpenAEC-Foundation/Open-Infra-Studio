@@ -172,6 +172,16 @@ pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site
     }
 }
 
+pub(crate) fn given_system<'a>(given: Option<&'a str>, site: Option<&Site>) -> Result<Option<&'a str>, String> {
+    match (given, site) {
+        (Some(code), None) => Err(crate::lang::tr_format!(
+            "stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE): zonder is er geen stelsel om {code} naar om te rekenen",
+            "set the project location first (GIS → Location, or GIS_SITE): without one there is no system to convert {code} to"
+        )),
+        _ => Ok(given),
+    }
+}
+
 pub(crate) fn way_out(command: &str, stated: &str, site: &Site) -> String {
     if crs::without_height(stated) == crs::without_height(&site.crs) {
         return String::new();
@@ -280,10 +290,10 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
-    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: !result.truncated, ..Delivery::default() };
+    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::default() };
     let refreshed = place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &format!("GIS WFS {}", ft.title), &group, style, true, delivery)?;
     let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
-    Ok(with_note(message, &result.placement, site))
+    Ok(with_note(result.with_gaps(message), &result.placement, site))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -675,7 +685,7 @@ mod import_layer_tests {
             bridge::with_command_context(target, None, None, || {
                 let ft = WfsType { name: "bgt:bgt".into(), title: "BGT".into(), crs: vec![], bbox: None };
                 let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
-                let result = wfs::WfsResult { features: vec![feature], data_crs: "EPSG:4326".into(), truncated: false, address: String::new(), placement: Default::default() };
+                let result = wfs::WfsResult { features: vec![feature], data_crs: "EPSG:4326".into(), truncated: false, gaps: Vec::new(), address: String::new(), placement: Default::default() };
                 write_wfs(&site, &ft, &result, &VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false }).unwrap();
             });
             let groups = host.groups.lock().unwrap().clone();
@@ -967,7 +977,7 @@ mod tests {
         });
         let site = Site { origin_e: 105000.0, origin_n: 425000.0, ..Site::default() };
         let ft = WfsType { name: "bag:pand".into(), title: "Pand".into(), crs: vec![site.crs.clone()], bbox: None };
-        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, address: String::new(), placement: Default::default() };
+        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, gaps: Vec::new(), address: String::new(), placement: Default::default() };
         let style = VectorStyle { aci: 30, label_field: None, text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
         let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };
@@ -1014,7 +1024,7 @@ mod tests {
         });
         let site = Site { origin_e: 5.0, origin_n: 5.0, width: 10.0, height: 10.0, ..Site::default() };
         let ft = WfsType { name: "test:features".into(), title: "Test".into(), crs: vec![site.crs.clone()], bbox: None };
-        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, address: String::new(), placement: Default::default() };
+        let result = wfs::WfsResult { features: vector::parse_geojson(&response), data_crs: site.crs.clone(), truncated: false, gaps: Vec::new(), address: String::new(), placement: Default::default() };
         let style = VectorStyle { aci: 2, label_field: Some("name".into()), text_m: 1.0, clip: true };
         let drawing = Arc::new(Drawing::default());
         let target = Target { sender: drawing.clone(), tab_id: 139, unit_factor: 1.0, doc_path: None, writes: Default::default() };

@@ -19,6 +19,7 @@ pub fn dispatch(cmd: &str) {
         bridge::with_command_context(target, site.clone(), reply, || {
             let result = (|| -> Result<String, String> {
                 if verb == "GIS_PLAN_GML" {
+                    crate::import::given_system(chosen.as_deref(), site.as_ref())?;
                     let site = site.as_ref().ok_or(crate::lang::tr("Stel eerst GIS_SITE in", "Set GIS_SITE first"))?;
                     if path.is_empty() {
                         return Err(crate::lang::tr("GIS_PLAN_GML <volledig pad naar GML> [EPSG:code]", "GIS_PLAN_GML <full path to the GML> [EPSG:code]").into());

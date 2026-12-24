@@ -93,7 +93,10 @@ fn a_wfs_that_refuses_json_is_read_in_the_gml_it_offers() {
         if target.contains("OUTPUTFORMAT=") && !target.contains("gml") {
             return (400, "<ExceptionReport><ExceptionText>InvalidParameterValue</ExceptionText></ExceptionReport>".into());
         }
-        (200, r#"<w:FeatureCollection numberReturned="1" xmlns:w="w" xmlns:g="http://www.opengis.net/gml/3.2"><w:member><house g:id="h1"><use>school</use><shape><g:LineString><g:posList>5645345 356440 5645327 356442</g:posList></g:LineString></shape></house></w:member></w:FeatureCollection>"#.into())
+        let house = r#"<w:member><house g:id="h1"><use>school</use><shape><g:LineString><g:posList>5645345 356440 5645327 356442</g:posList></g:LineString></shape></house></w:member>"#;
+        let unread = r#"<w:member><house g:id="h2"><shape><g:Solid/></shape></house></w:member>"#;
+        let (next, member) = if target.contains("STARTINDEX=1") { ("", unread) } else { (r#"next="page""#, house) };
+        (200, format!(r#"<w:FeatureCollection numberMatched="unknown" numberReturned="1" {next} xmlns:w="w" xmlns:g="http://www.opengis.net/gml/3.2">{member}</w:FeatureCollection>"#))
     });
     let site = open_infra::gis::site::Site { crs: "EPSG:25832".into(), origin_e: 356450.0, origin_n: 5645350.0, width: 200.0, height: 200.0, ..Default::default() };
     let caps = open_infra::gis::caps::fetch_wfs(&format!("{host}/wfs")).unwrap();
@@ -101,6 +104,7 @@ fn a_wfs_that_refuses_json_is_read_in_the_gml_it_offers() {
     let [house] = got.features.as_slice() else { panic!("{} houses", got.features.len()) };
     assert_eq!(house.lines[0].0, [[356440.0, 5645345.0], [356442.0, 5645327.0]]);
     assert_eq!(house.props["use"], "school");
+    assert!(!got.truncated && got.gaps.len() == 1 && got.gaps[0].contains("Solid"), "{:?}", got.gaps);
 }
 
 fn slope(east: f64) -> f64 {
