@@ -352,7 +352,7 @@ impl Out {
     }
 }
 
-fn exaggeration_said(v: f64) -> String {
+pub(crate) fn exaggeration_said(v: f64) -> String {
     ((v * 100.0).round() / 100.0).to_string()
 }
 
