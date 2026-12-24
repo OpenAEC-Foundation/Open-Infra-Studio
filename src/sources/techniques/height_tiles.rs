@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-
+use crate::gis::http::Fetched;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::form::{Encoding, Rgb24, Scheme};
-use crate::sources::heights::{Coverage, Grids, Lattice, Raw};
+use crate::sources::heights::{Coverage, Grids, Lattice, Raw, Tile, Tiling, Wanted};
 
 pub struct Reader;
 
@@ -12,6 +12,8 @@ pub const HALF: f64 = 20_037_508.342_789_244;
 const KEPT_TILES: usize = 256;
 const TILE: usize = 256;
 const MOST_TILES: usize = 256;
+
+type Place = (u8, u32, u32);
 
 pub fn decode(rgb: &[u8], channels: usize, encoding: &Rgb24) -> Vec<f32> {
     rgb.chunks(channels).map(|p| {
@@ -47,32 +49,78 @@ struct Tiles {
     lowest: u8,
     highest: u8,
     scheme: Scheme,
-    cache: HashMap<(u8, u32, u32), Option<Vec<f32>>>,
+    cache: HashMap<Place, Option<Vec<f32>>>,
+    failed: Option<(Place, Fault)>,
+}
+
+fn tiling_at(z: u8) -> Tiling {
+    Tiling { west: -HALF, north: HALF, side: pixel(z) * TILE as f64, pixel: pixel(z), across: 1 << z }
 }
 
 impl Tiles {
-    fn tile(&mut self, server: &Server, z: u8, x: u32, y: u32) -> Result<Option<Vec<f32>>, Fault> {
-        if let Some(t) = self.cache.get(&(z, x, y)) {
-            return Ok(t.clone());
-        }
-        let tile = match server.get(&url_of(&self.template, z, x, y, self.scheme)) {
-            Ok(f) if f.body.is_empty() => None,
+    fn decoded(&self, answer: Result<Fetched, Fault>) -> Result<Option<Vec<f32>>, Fault> {
+        match answer {
+            Ok(f) if f.body.is_empty() => Ok(None),
             Ok(f) => {
                 let image = image::load_from_memory(&f.body).map_err(|e| Fault::Failed(format!("{} · {e}", tr("geen leesbare hoogtetegel", "no readable height tile"))))?;
                 if image.width() as usize != TILE || image.height() as usize != TILE {
                     return Err(Fault::Failed(format!("{}×{} px · {}", image.width(), image.height(), tr("een hoogtetegel moet 256 × 256 px zijn", "a height tile must be 256 × 256 px"))));
                 }
                 let rgba = image.to_rgba8();
-                Some(decode(rgba.as_raw(), 4, &self.encoding))
+                Ok(Some(decode(rgba.as_raw(), 4, &self.encoding)))
             }
-            Err(Fault::Answered { status, .. }) if (400..500).contains(&status) && !matches!(status, 407 | 429) => None,
-            Err(other) => return Err(other),
-        };
-        if self.cache.len() >= KEPT_TILES {
-            self.cache.clear();
+            Err(Fault::Answered { status, .. }) if (400..500).contains(&status) && !matches!(status, 407 | 429) => Ok(None),
+            Err(other) => Err(other),
         }
-        self.cache.insert((z, x, y), tile.clone());
-        Ok(tile)
+    }
+
+    fn fetch(&mut self, server: &Server, places: &BTreeSet<Place>) -> Result<(), Fault> {
+        let missing: Vec<Place> = places.iter().copied().filter(|place| !self.cache.contains_key(place)).collect();
+        if self.cache.len() + missing.len() > KEPT_TILES {
+            self.cache.retain(|place, _| places.contains(place));
+        }
+        let (template, scheme) = (self.template.clone(), self.scheme);
+        server.get_each(missing, |&(z, x, y)| url_of(&template, z, x, y, scheme), |place, answer| {
+            let tile = self.decoded(answer).inspect_err(|fault| {
+                self.failed = Some((place, fault.clone()));
+            })?;
+            self.cache.insert(place, tile);
+            Ok(())
+        })
+    }
+
+    fn zoom_and_tiles(&self, b: [f64; 4], cell: f64) -> (u8, [i64; 4]) {
+        let mut z = zoom_for(cell, self.lowest, self.highest);
+        let mut range = tiling_at(z).range(b);
+        while ((range[1] - range[0] + 1) * (range[3] - range[2] + 1)) as usize > MOST_TILES && z > self.lowest {
+            z -= 1;
+            range = tiling_at(z).range(b);
+        }
+        (z, range)
+    }
+
+    fn mosaic(&mut self, server: &Server, b: [f64; 4], cell: f64, only: Option<&BTreeSet<Tile>>) -> Result<Vec<Raw>, Fault> {
+        let (z, [c0, c1, r0, r1]) = self.zoom_and_tiles(b, cell);
+        let only = only.filter(|_| z == zoom_for(cell, self.lowest, self.highest));
+        let all = (r0..=r1).flat_map(|row| (c0..=c1).map(move |column| (column, row)));
+        let needed: BTreeSet<Place> = all.filter(|tile| only.is_none_or(|only| only.contains(tile))).map(|(column, row)| (z, column as u32, row as u32)).collect();
+        if let Some((_, fault)) = self.failed.take_if(|(place, _)| needed.contains(place)) {
+            return Err(fault);
+        }
+        self.fetch(server, &needed).inspect_err(|_| self.failed = None)?;
+        let (w, h) = ((c1 - c0 + 1) as usize * TILE, (r1 - r0 + 1) as usize * TILE);
+        let px = pixel(z);
+        let at = Lattice { x0: -HALF + c0 as f64 * TILE as f64 * px, y1: HALF - r0 as f64 * TILE as f64 * px, dx: px, dy: px, w, h };
+        let mut values = vec![f32::NAN; w * h];
+        for place in &needed {
+            let Some(Some(tile)) = self.cache.get(place) else { continue };
+            let (ox, oy) = ((i64::from(place.1) - c0) as usize * TILE, (i64::from(place.2) - r0) as usize * TILE);
+            for row in 0..TILE {
+                let start = (oy + row) * w + ox;
+                values[start..start + TILE].copy_from_slice(&tile[row * TILE..(row + 1) * TILE]);
+            }
+        }
+        Ok(vec![Raw { at, z: values }])
     }
 }
 
@@ -97,39 +145,23 @@ impl Coverage for Tiles {
         Some([-HALF, -HALF, HALF, HALF])
     }
 
+    fn tiling(&self, cell: f64) -> Option<Tiling> {
+        Some(tiling_at(zoom_for(cell, self.lowest, self.highest)))
+    }
+
+    fn fetch_ahead(&mut self, server: &Server, wanted: &[Wanted], cell: f64) {
+        let z = zoom_for(cell, self.lowest, self.highest);
+        let places = wanted.iter().flat_map(|w| &w.tiles).map(|&(column, row)| (z, column as u32, row as u32)).take(KEPT_TILES).collect();
+        self.failed = None;
+        let _ = self.fetch(server, &places);
+    }
+
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
-        let mut z = zoom_for(cell, self.lowest, self.highest);
-        let range = |z: u8| {
-            let span = pixel(z) * TILE as f64;
-            let n = 1i64 << z;
-            let col = |x: f64| (((x + HALF) / span).floor() as i64).clamp(0, n - 1);
-            let row = |y: f64| (((HALF - y) / span).floor() as i64).clamp(0, n - 1);
-            (col(b[0]), col(b[2]), row(b[3]), row(b[1]))
-        };
-        let mut r = range(z);
-        while ((r.1 - r.0 + 1) * (r.3 - r.2 + 1)) as usize > MOST_TILES && z > self.lowest {
-            z -= 1;
-            r = range(z);
-        }
-        let (c0, c1, r0, r1) = r;
-        let (w, h) = ((c1 - c0 + 1) as usize * TILE, (r1 - r0 + 1) as usize * TILE);
-        let px = pixel(z);
-        let at = Lattice { x0: -HALF + c0 as f64 * TILE as f64 * px, y1: HALF - r0 as f64 * TILE as f64 * px, dx: px, dy: px, w, h };
-        let mut values = vec![f32::NAN; w * h];
-        for ty in r0..=r1 {
-            for tx in c0..=c1 {
-                if server.cancelled() {
-                    return Err(Fault::Cancelled);
-                }
-                let Some(tile) = self.tile(server, z, tx as u32, ty as u32)? else { continue };
-                let (ox, oy) = ((tx - c0) as usize * TILE, (ty - r0) as usize * TILE);
-                for row in 0..TILE {
-                    let start = (oy + row) * w + ox;
-                    values[start..start + TILE].copy_from_slice(&tile[row * TILE..(row + 1) * TILE]);
-                }
-            }
-        }
-        Ok(vec![Raw { at, z: values }])
+        self.mosaic(server, b, cell, None)
+    }
+
+    fn read_tiles(&mut self, server: &Server, b: [f64; 4], cell: f64, tiles: &BTreeSet<Tile>) -> Result<Vec<Raw>, Fault> {
+        self.mosaic(server, b, cell, Some(tiles))
     }
 }
 
@@ -150,6 +182,7 @@ impl Grids for Reader {
             highest: tiles.max_zoom.unwrap_or(15),
             scheme: tiles.scheme.unwrap_or(Scheme::Xyz),
             cache: HashMap::new(),
+            failed: None,
         }))
     }
 }
