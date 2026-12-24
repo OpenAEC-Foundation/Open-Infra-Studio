@@ -100,3 +100,8 @@ opt-level = 3
 [profile.ui-test]
 inherits = "release"
 debug = "line-tables-only"
+
+[profile.try]
+inherits = "release"
+incremental = true
+lto = "off"
