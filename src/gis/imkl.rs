@@ -4,7 +4,7 @@ use roxmltree::{Document, Node};
 use serde_json::{json, Map, Value};
 
 use super::crs::XY;
-use super::klic_extra::{child_href, child_text, code, id_of, lines, points, polygons, stated_in_rd};
+use super::klic_extra::{child_href, child_text, code, curve_with_arcs, id_of, lines, points, polygons, stated_in_rd};
 use super::vector::Feature;
 
 const CABLES_AND_PIPES: [&str; 7] = [
@@ -22,6 +22,7 @@ const THEMES: [&str; 15] = [
 pub const REQUEST_AREA_THEME: &str = "graafpolygoon";
 pub const UNKNOWN_THEME: &str = "onbekend";
 pub const ALL_THEMES: &str = "themas";
+pub const DEPTHS_OF_ITS_OWN: &str = "dieptes_in_levering";
 
 pub fn is_on_the_network(kind: &str) -> bool {
     CABLES_AND_PIPES.contains(&kind) || is_container(kind) || kind == "Appurtenance"
@@ -67,6 +68,7 @@ pub struct Contents {
     pub left_out: Vec<LeftOut>,
     pub partly_drawn: Vec<String>,
     pub usual_depths: usize,
+    pub pointing_to_a_missing_depth: Vec<String>,
     pub incomplete: bool,
     pub silent_operators: Vec<String>,
 }
@@ -107,12 +109,12 @@ struct Route {
 
 fn route(n: Node) -> Route {
     let in_rd = positions(n).all(stated_in_rd);
-    let stretches = n.descendants().filter(|d| d.tag_name().name() == "segments").flat_map(|s| s.children()).filter(Node::is_element);
-    let straight = stretches.clone().all(|s| s.tag_name().name() == "LineStringSegment");
+    let straight = |curve: Node| curve.descendants().filter(|d| d.tag_name().name() == "segments").flat_map(|s| s.children()).filter(Node::is_element).all(|s| s.tag_name().name() == "LineStringSegment");
+    let readable = n.descendants().filter(|d| d.tag_name().name() == "Curve").all(|curve| straight(curve) || curve_with_arcs(curve).is_some());
     let all = lines(n);
     let written = n.descendants().filter(|d| matches!(d.tag_name().name(), "LineString" | "Curve")).count();
     let lines: Vec<Vec<XY>> = all.into_iter().filter(|line| line.iter().any(|p| *p != line[0])).collect();
-    Route { whole: straight && lines.len() >= written && !lines.is_empty(), lines, in_rd }
+    Route { whole: readable && lines.len() >= written && !lines.is_empty(), lines, in_rd }
 }
 
 struct Lookup<'a> {
@@ -168,8 +170,8 @@ impl<'a> Lookup<'a> {
         put(&mut props, "type", Some(n.tag_name().name().into()));
         put(&mut props, "netbeheerder", known.clone().or_else(|| owner.filter(looks_official).map(str::to_string)));
         put(&mut props, "diameter", n.children().find(|c| c.tag_name().name() == "pipeDiameter").and_then(|d| {
-            let unit = d.attribute("uom").and_then(|u| u.rsplit([':', '/', '#']).next()).unwrap_or("mm");
-            Some(format!("{} {unit}", d.text()?.trim()))
+            let unit = d.attribute("uom").and_then(|u| u.rsplit([':', '/', '#']).next()).unwrap_or("");
+            Some(format!("{} {unit}", d.text()?.trim()).trim().to_string())
         }));
         put(&mut props, "materiaal", ["buismateriaalType", "pipeMaterialType"].into_iter().find_map(|name| child_href(n, name)).map(code));
         put(&mut props, "melding", Some(meldnummer.into()));
@@ -179,10 +181,7 @@ impl<'a> Lookup<'a> {
         put(&mut source, "appurtenanceType", child_href(n, "appurtenanceType").map(code));
         put(&mut source, "currentStatus", child_href(n, "currentStatus").map(code));
         props.insert("bron".into(), Value::Object(source));
-        let depths: Vec<&str> = hrefs(n, "dieptelegging").filter(|id| self.depths.contains(*id)).collect();
-        if !depths.is_empty() {
-            props.insert("dieptelegging".into(), json!(depths));
-        }
+        props.insert(DEPTHS_OF_ITS_OWN.into(), json!(hrefs(n, "dieptelegging").filter(|id| self.depths.contains(*id)).count()));
         props
     }
 }
@@ -194,6 +193,9 @@ pub fn read(doc: &Document, meldnummer: &str) -> Contents {
     for &n in &members {
         let kind = n.tag_name().name();
         *found.in_file.entry(kind.to_string()).or_default() += 1;
+        if is_on_the_network(kind) && hrefs(n, "dieptelegging").any(|id| !lookup.depths.contains(id)) {
+            found.pointing_to_a_missing_depth.push(id_of(n));
+        }
         let mut leave_out = |why| found.left_out.push(LeftOut { kind: kind.to_string(), id: id_of(n), why });
         if CABLES_AND_PIPES.contains(&kind) || CONTAINERS.contains(&kind) {
             let own = route(n);
@@ -236,6 +238,7 @@ pub fn read(doc: &Document, meldnummer: &str) -> Contents {
             let mut props = lookup.describe(n, meldnummer);
             props.insert("thema".into(), REQUEST_AREA_THEME.into());
             props.remove("netbeheerder");
+            props.remove(DEPTHS_OF_ITS_OWN);
             found.features.push(Feature { lines: rings, props, ..Default::default() });
         } else if MARKED_AREAS.contains(&kind) {
             if polygons(n).is_empty() && points(n).is_empty() && lines(n).is_empty() {
@@ -259,6 +262,7 @@ pub fn read(doc: &Document, meldnummer: &str) -> Contents {
         }
     }
     found.silent_operators.sort();
+    found.left_out.sort_by_key(|left| left.why);
     found
 }
 

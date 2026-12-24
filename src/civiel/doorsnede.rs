@@ -4,6 +4,7 @@ use super::as_profiel::{Outlines, SectionView};
 use super::{Ctx, Maaiveld};
 use crate::datum::Datum;
 use crate::gis::crs::XY;
+use crate::gis::{imkl, klic};
 use crate::lang::{tr, tr_format};
 use crate::nlcs::{self, LayerSpec};
 use crate::things::ground::{datum_of, Ground};
@@ -22,23 +23,59 @@ pub struct Cuttable {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Surface,
-    Utility(f64),
+    Utility(Buried),
     Survey(f64),
 }
 
-fn short_theme(thema: &str) -> &'static str {
-    match thema {
-        "laagspanning" => "LS",
-        "middenspanning" => "MS",
-        "hoogspanning" | "landelijkHoogspanningsnet" => "HS",
-        "datatransport" => "D",
-        "gasLageDruk" => "G-LD",
-        "gasHogeDruk" => "G-HD",
-        "water" => "W",
-        "warmte" => "WA",
-        "rioolVrijverval" | "rioolOnderOverOfOnderdruk" => "R",
-        "petrochemie" | "buisleidingGevaarlijkeInhoud" => "CH",
-        _ => "K",
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Buried {
+    pub depth: f64,
+    pub known_from: DepthFrom,
+    pub casing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DepthFrom {
+    ObjectData,
+    Assumed { delivery_gives_one: Option<bool> },
+    NotBuried { height_unknown: bool },
+}
+
+impl DepthFrom {
+    fn in_words(self) -> &'static str {
+        match self {
+            DepthFrom::ObjectData => "",
+            DepthFrom::Assumed { .. } => tr(" (diepte aangenomen)", " (depth assumed)"),
+            DepthFrom::NotBuried { height_unknown: false } => tr(" (op het maaiveld)", " (on the ground)"),
+            DepthFrom::NotBuried { height_unknown: true } => tr(" (boven de grond, hoogte onbekend)", " (above the ground, height unknown)"),
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        match self {
+            DepthFrom::ObjectData => "leiding",
+            DepthFrom::Assumed { .. } => "leiding, diepte aangenomen",
+            DepthFrom::NotBuried { height_unknown: false } => "leiding, op het maaiveld",
+            DepthFrom::NotBuried { height_unknown: true } => "leiding, boven de grond",
+        }
+    }
+}
+
+pub const AROUND_THE_CABLE: f64 = 1.6;
+
+impl Buried {
+    fn read(data: &std::collections::BTreeMap<String, String>, casing: bool) -> Buried {
+        let number = |key: &str| data.get(key).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
+        let position = klic::Position::stated(data.get("verticalPosition").map(String::as_str));
+        match number("diepte") {
+            Some(depth) => Buried { depth, known_from: DepthFrom::ObjectData, casing },
+            None if position != klic::Position::Underground => Buried { depth: 0.0, known_from: DepthFrom::NotBuried { height_unknown: position == klic::Position::AboveTheGround }, casing },
+            None => {
+                let delivery_gives_one = number(imkl::DEPTHS_OF_ITS_OWN).map(|n| n > 0.0);
+                let themes = data.get(imkl::ALL_THEMES).or(data.get("thema")).map_or("", String::as_str);
+                Buried { depth: super::model3d::usual_klic_depth(themes.split(", ")), known_from: DepthFrom::Assumed { delivery_gives_one }, casing }
+            }
+        }
     }
 }
 
@@ -95,13 +132,10 @@ pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
             out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Surface, pts, label: object });
         } else if source.eq_ignore_ascii_case("KLIC") && !closed && !nlcs::is_klic_detail(&layer, &data) {
             let kind = data.get("type").map(String::as_str).unwrap_or("");
-            if crate::gis::imkl::is_container(kind) || layer.contains("MANTELBUIS") {
-                continue;
-            }
-            let thema = data.get("thema").cloned().unwrap_or_default();
-            let depth = data.get("diepte").and_then(|d| d.replace(',', ".").parse::<f64>().ok()).unwrap_or_else(|| super::model3d::klic_depth(&thema));
-            let label = short_theme(&thema).to_string();
-            out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Utility(depth), pts, label });
+            let casing = imkl::is_container(kind) || layer.contains("MANTELBUIS");
+            let theme = klic::abbreviation(data.get("thema").map_or("", String::as_str));
+            let label = if casing { format!("{} {theme}", klic::kind_label(if kind.is_empty() { "Mantelbuis" } else { kind })) } else { theme.to_string() };
+            out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Utility(Buried::read(&data, casing)), pts, label });
         }
     }
     out
@@ -176,7 +210,7 @@ pub fn cut_by(c: &Cuttable, lines: &[(XY, XY)], near: f64) -> bool {
 fn object_fingerprint(c: &Cuttable) -> String {
     let (kind, value) = match c.kind {
         Kind::Surface => ("vlak", 0.0),
-        Kind::Utility(depth) => ("leiding", depth),
+        Kind::Utility(buried) => (buried.known_from.mark(), buried.depth),
         Kind::Survey(z) => ("meetpunt", z),
     };
     let values: Vec<f64> = std::iter::once(value).chain(c.pts.iter().flatten().copied()).collect();
@@ -205,12 +239,18 @@ pub fn cut_fingerprints<'a>(things: impl IntoIterator<Item = &'a Cuttable>, line
 
 fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
     let g: Vec<(f64, f64)> = v.ground.iter().filter_map(|(o, z)| z.map(|z| (*o, z))).collect();
-    let i = g.iter().position(|p| p.0 >= d)?;
-    if i == 0 {
-        return Some(g[0].1);
+    let i = g.partition_point(|p| p.0 < d);
+    if i == 0 || i == g.len() {
+        return g.get(i.saturating_sub(1)).map(|beside| beside.1);
     }
     let (p, q) = (g[i - 1], g[i]);
     Some(if (q.0 - p.0).abs() < 1e-12 { q.1 } else { p.1 + (q.1 - p.1) * (d - p.0) / (q.0 - p.0) })
+}
+
+fn is_ground_measured_at(v: &SectionView, d: f64) -> bool {
+    let from = v.ground.partition_point(|(o, _)| *o <= d).saturating_sub(1);
+    let to = v.ground.partition_point(|(o, _)| *o < d);
+    v.ground.get(from..=to).is_some_and(|around| around.iter().all(|(_, z)| z.is_some()))
 }
 
 fn meets(s: &Shown, area: [f64; 4]) -> bool {
@@ -321,20 +361,123 @@ pub fn told(traced: usize, not_drawn: &[String]) -> String {
     format!("{drawn}{missing}")
 }
 
-pub type Counts = (usize, usize, usize);
+#[derive(Debug, Default, PartialEq)]
+pub struct Counts {
+    pub surfaces: usize,
+    pub crossings: usize,
+    pub at_an_assumed_depth: usize,
+    pub with_a_depth_in_the_delivery: usize,
+    pub without_a_record_of_depths: usize,
+    pub not_buried: usize,
+    pub on_ground_nearby: usize,
+    pub without_ground: usize,
+    pub survey_points: usize,
+}
 
-pub type Labels = Vec<Vec<(f64, f64, String, bool)>>;
+impl Counts {
+    pub fn told(&self) -> String {
+        let mut told = String::new();
+        if self.surfaces + self.crossings + self.survey_points > 0 {
+            told.push_str(&tr_format!(
+                " Gesneden: {} BGT-vlakdelen, {} kruisingen met kabels, leidingen en mantelbuizen (KLIC), {} meetpunten binnen 1 m.",
+                " Cut: {} BGT surfaces, {} crossings with cables, pipes and casings (KLIC), {} survey points within 1 m.",
+                self.surfaces,
+                self.crossings,
+                self.survey_points
+            ));
+        }
+        if self.at_an_assumed_depth > 0 {
+            told.push_str(&tr_format!(
+                " LET OP, op een AANGENOMEN diepte (de gebruikelijke dekking per thema, bij meer thema's de diepste): {} van de {} kruisingen.",
+                " NOTE, at an ASSUMED depth (the usual cover per theme, the deepest where there are several): {} of the {} crossings.",
+                self.at_an_assumed_depth,
+                self.crossings
+            ));
+            if self.with_a_depth_in_the_delivery > 0 {
+                told.push_str(&tr_format!(
+                    " Daarvan met een eigen diepte in de levering, die hier nog niet is gebruikt: {}.",
+                    " Of those with a depth of their own in the delivery, not used here yet: {}.",
+                    self.with_a_depth_in_the_delivery
+                ));
+            } else if self.without_a_record_of_depths == 0 {
+                told.push_str(tr(" Voor geen daarvan staat een eigen diepte in de levering.", " For none of those is there a depth of its own in the delivery."));
+            }
+            if self.without_a_record_of_depths > 0 {
+                told.push_str(&tr_format!(
+                    " Niet vastgelegd of de levering een eigen diepte geeft: {}; importeer de KLIC-levering opnieuw om dat te weten.",
+                    " Not recorded whether the delivery gives a depth of its own: {}; import the KLIC delivery again to know.",
+                    self.without_a_record_of_depths
+                ));
+            }
+        }
+        if self.not_buried > 0 {
+            told.push_str(&tr_format!(
+                " Volgens de levering op of boven de grond, en op het maaiveld getekend: {} van de {} kruisingen.",
+                " On or above the ground according to the delivery, and drawn on the ground: {} of the {} crossings.",
+                self.not_buried,
+                self.crossings
+            ));
+        }
+        if self.on_ground_nearby > 0 {
+            told.push_str(&tr_format!(
+                " LET OP: maaiveld daar niet gemeten, bijvoorbeeld onder een gebouw, en een gemeten hoogte in de buurt gebruikt: {} van de {} kruisingen.",
+                " NOTE: ground not measured there, under a building for example, and a measured height nearby used: {} of the {} crossings.",
+                self.on_ground_nearby,
+                self.crossings
+            ));
+        }
+        if self.without_ground > 0 {
+            told.push_str(&tr_format!(
+                " NIET getekend, want in dat profiel is geen enkele maaiveldhoogte: {}× een kruising met een kabel, leiding of mantelbuis.",
+                " NOT drawn, because there is no ground height at all in that section: {}× a crossing with a cable, pipe or casing.",
+                self.without_ground
+            ));
+        }
+        told
+    }
+}
 
-pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right: f64, radius: f64, near: f64, label_gap: f64) -> (Outlines, Labels, Counts) {
+struct Named {
+    at: f64,
+    top: f64,
+    label: String,
+    level: &'static str,
+}
+
+fn named_together(mut rings: Vec<Named>, gap: f64) -> Vec<Label> {
+    rings.sort_by(|a, b| a.level.cmp(b.level).then(a.at.total_cmp(&b.at)));
+    rings
+        .chunk_by(|a, b| a.level == b.level && b.at - a.at < gap)
+        .map(|together| {
+            let mut names: Vec<(&str, usize)> = Vec::new();
+            for ring in together {
+                match names.iter_mut().find(|(name, _)| *name == ring.label) {
+                    Some((_, n)) => *n += 1,
+                    None => names.push((&ring.label, 1)),
+                }
+            }
+            let words = names.iter().map(|(name, n)| if *n > 1 { format!("{n}× {name}") } else { name.to_string() }).collect::<Vec<_>>().join(" + ");
+            let middle = (together[0].at + together[together.len() - 1].at) / 2.0;
+            Label { at: [middle, together.iter().map(|ring| ring.top).fold(f64::MIN, f64::max)], words: words + together[0].level }
+        })
+        .collect()
+}
+
+pub struct Labels {
+    pub crossings: Vec<Label>,
+    pub survey_points: Vec<Label>,
+}
+
+pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right: f64, radius: f64, near: f64, label_gap: f64) -> (Outlines, Vec<Labels>, Counts) {
     let mut outlines = Vec::with_capacity(views.len());
     let mut labels = Vec::with_capacity(views.len());
-    let mut counts: Counts = (0, 0, 0);
+    let mut counts = Counts::default();
     for v in views {
         let (a, b) = v.plan;
         let d_of = |t: f64| -left + t * (left + right);
         let mut lines = Vec::new();
-        let mut texts = Vec::new();
-        let mut found = Vec::new();
+        let mut rings = Vec::new();
+        let mut survey_points = Vec::new();
         for c in things {
             match c.kind {
                 Kind::Surface => {
@@ -348,21 +491,33 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
                         pts.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-9);
                         if pts.len() >= 2 {
                             lines.push((c.layer.clone(), pts));
-                            counts.0 += 1;
+                            counts.surfaces += 1;
                         }
                     }
                 }
-                Kind::Utility(depth) => {
+                Kind::Utility(buried) => {
+                    let radius = if buried.casing { radius * AROUND_THE_CABLE } else { radius };
                     for t in crossings(a, b, &c.pts) {
                         let d = d_of(t);
-                        let Some(z) = ground_at(v, d).map(|z| z - depth) else { continue };
+                        let above = if matches!(buried.known_from, DepthFrom::NotBuried { .. }) { radius } else { -buried.depth };
+                        let Some(z) = ground_at(v, d).map(|z| z + above) else {
+                            counts.without_ground += 1;
+                            continue;
+                        };
                         let ring: Vec<(f64, f64)> = (0..=16).map(|k| {
                             let w = k as f64 / 16.0 * std::f64::consts::TAU;
                             (d + radius * w.cos(), z + radius * w.sin())
                         }).collect();
                         lines.push((c.layer.clone(), ring));
-                        texts.push((d, z + radius * 1.5, c.label.clone(), true));
-                        counts.1 += 1;
+                        rings.push(Named { at: d, top: z + radius * 1.5, label: c.label.clone(), level: buried.known_from.in_words() });
+                        counts.crossings += 1;
+                        counts.on_ground_nearby += !is_ground_measured_at(v, d) as usize;
+                        counts.not_buried += matches!(buried.known_from, DepthFrom::NotBuried { .. }) as usize;
+                        if let DepthFrom::Assumed { delivery_gives_one } = buried.known_from {
+                            counts.at_an_assumed_depth += 1;
+                            counts.with_a_depth_in_the_delivery += (delivery_gives_one == Some(true)) as usize;
+                            counts.without_a_record_of_depths += delivery_gives_one.is_none() as usize;
+                        }
                     }
                 }
                 Kind::Survey(z) => {
@@ -371,21 +526,13 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
                     let r = radius * 1.4;
                     lines.push((c.layer.clone(), vec![(d - r, z - r), (d + r, z + r)]));
                     lines.push((c.layer.clone(), vec![(d - r, z + r), (d + r, z - r)]));
-                    found.push((d, z - r * 1.5, c.label.clone(), false));
-                    counts.2 += 1;
+                    survey_points.push(Label { at: [d, z - r * 1.5], words: c.label.clone() });
+                    counts.survey_points += 1;
                 }
             }
         }
-        texts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut kept: Vec<(f64, f64, String, bool)> = Vec::new();
-        for t in texts {
-            if kept.last().is_none_or(|k| t.0 - k.0 >= label_gap) {
-                kept.push(t);
-            }
-        }
-        kept.extend(found);
         outlines.push(lines);
-        labels.push(kept);
+        labels.push(Labels { crossings: named_together(rings, label_gap), survey_points });
     }
     (outlines, labels, counts)
 }
@@ -415,22 +562,22 @@ mod tests {
     fn a_section_through_a_surface_and_across_a_cable() {
         let spec = spec_of("B-XX-VH-GESLOTENVERHARDING_ASFALT-G");
         let road = Cuttable { layer: spec.clone(), kind: Kind::Surface, pts: vec![[-3.0, -50.0], [3.0, -50.0], [3.0, 50.0], [-3.0, 50.0]], label: "Asfalt".into() };
-        let cable = Cuttable { layer: spec_of("B-OI-KL-ET_LS-G"), kind: Kind::Utility(0.6), pts: vec![[5.0, -50.0], [5.0, 50.0]], label: "Laagspanning".into() };
+        let cable = Cuttable { layer: spec_of("B-OI-KL-ET_LS-G"), kind: Kind::Utility(Buried { depth: 0.6, known_from: DepthFrom::Assumed { delivery_gives_one: Some(true) }, casing: false }), pts: vec![[5.0, -50.0], [5.0, 50.0]], label: "Laagspanning".into() };
         let v = view(([-10.0, 0.0], [10.0, 0.0]));
         let found = Cuttable { layer: spec_of("N-XX-MEETPUNT-S"), kind: Kind::Survey(1.25), pts: vec![[5.1, 0.4]], label: "12 KABEL".into() };
         let far = Cuttable { layer: spec_of("N-XX-MEETPUNT-S"), kind: Kind::Survey(1.0), pts: vec![[5.0, 3.0]], label: "13".into() };
         let (o, l, n) = section_cuts(&[road, cable, found, far], &[v], 10.0, 10.0, 0.15, 1.0, 0.7);
-        assert_eq!(n, (1, 1, 1));
+        assert_eq!(n, Counts { surfaces: 1, crossings: 1, at_an_assumed_depth: 1, with_a_depth_in_the_delivery: 1, survey_points: 1, ..Counts::default() });
         assert_eq!(o[0].len(), 4, "band, ring and the cross of the point within 1 m");
-        assert_eq!(l[0].len(), 2);
-        assert_eq!(l[0][1].2, "12 KABEL");
-        assert!((l[0][1].0 - 5.1).abs() < 1e-9);
+        assert_eq!(l[0].survey_points.len(), 1);
+        assert_eq!(l[0].survey_points[0].words, "12 KABEL");
+        assert!((l[0].survey_points[0].at[0] - 5.1).abs() < 1e-9);
         let band = &o[0][0].1;
         assert!((band[0].0 + 3.0).abs() < 1e-9 && (band.last().unwrap().0 - 3.0).abs() < 1e-9, "{band:?}");
         assert!(band.iter().all(|p| (p.1 - 2.05).abs() < 1e-9));
         let ring = &o[0][1].1;
         assert!((ring[0].0 - 5.15).abs() < 1e-9 && (ring[4].1 - (2.0 - 0.6 + 0.15)).abs() < 1e-9, "{ring:?}");
-        assert_eq!(l[0][0].2, "Laagspanning");
+        assert_eq!(l[0].crossings[0].words, tr("Laagspanning (diepte aangenomen)", "Laagspanning (depth assumed)"));
         assert_eq!(o[0][0].0.name, "B-XX-VH-GESLOTENVERHARDING_ASFALT-G");
     }
 

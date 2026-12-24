@@ -15,6 +15,7 @@ pub(crate) enum Service {
 #[derive(Clone, Debug)]
 pub(crate) struct Delivery {
     pub(crate) service: Service,
+    pub(crate) once_named: Option<String>,
     pub(crate) asked: Vec<String>,
     pub(crate) only_labelled: Option<String>,
     pub(crate) complete: bool,
@@ -27,7 +28,7 @@ pub(crate) struct Delivery {
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
     }
 }
 
@@ -391,6 +392,7 @@ fn claim_older_looks(earlier: &mut [Earlier], arriving: &[Piece], delivery: &Del
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Relation {
     Same,
+    SamePerObject,
     Unknown,
     Other,
 }
@@ -450,6 +452,7 @@ fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], 
     };
     let of_record = imports.iter().map(|import| match import.service() {
         Some(known) if known == service => Relation::Same,
+        known if known.is_some() && known == delivery.once_named.as_ref() => Relation::SamePerObject,
         Some(_) => Relation::Other,
         None => Relation::Unknown,
     }).collect();
@@ -544,8 +547,14 @@ struct Rule<'a> {
 
 impl<'a> Rule<'a> {
     fn decide(earlier: &'a mut [Earlier], relations: &Relations, source: &'a str, entities: &'a [EntityType], arriving: &'a [Piece], delivery: &'a Delivery) -> Decision {
+        let delivered: HashSet<&str> = arriving.iter().filter_map(|piece| piece.id.as_deref()).collect();
+        let relation = |old: &Earlier| match relations.of_record[old.record] {
+            Relation::SamePerObject if old.piece.id.as_deref().is_some_and(|id| delivered.contains(id)) => Relation::Same,
+            Relation::SamePerObject => Relation::Other,
+            settled => settled,
+        };
         let mut rule = Rule {
-            relation: earlier.iter().map(|old| relations.of_record[old.record]).collect(),
+            relation: earlier.iter().map(relation).collect(),
             whole: earlier.iter().map(|old| relations.whole[old.record]).collect(),
             old: vec![Old::Open; earlier.len()],
             new: vec![New::Open; arriving.len()],
@@ -916,6 +925,8 @@ impl Refreshed {
                 0 => tr_format!("De onzekere staan op {names}.", "The uncertain ones are on {names}."),
                 more => tr_format!("De onzekere staan op {names} en nog {more} lagen.", "The uncertain ones are on {names} and {more} more layers."),
             });
+            told.push(' ');
+            told.push_str(tr("Staat zo'n laag op slot, ontgrendel hem dan voordat u er iets wist.", "If such a layer is locked, unlock it before you erase anything on it."));
         }
         if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
             told.push(' ');

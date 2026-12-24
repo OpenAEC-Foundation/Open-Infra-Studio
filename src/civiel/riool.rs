@@ -2992,9 +2992,9 @@ struct Kabel {
     d: f64,
 }
 
-fn leading_number(s: &str) -> Option<f64> {
-    let t: String = s.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
-    t.replace(',', ".").parse().ok()
+fn cable_width(stated: &str) -> Option<f64> {
+    let without_unit = || stated.trim().replace(',', ".").parse::<f64>().ok().map(|v| if v > 5.0 { v / 1000.0 } else { v });
+    crate::gis::klic::diameter_m(stated).or_else(without_unit)
 }
 
 fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
@@ -3023,7 +3023,7 @@ fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
             references.add(HeightReference::nap());
         }
         let diepte = ["diepte", "diepte_m", "diepteTovMaaiveld", "diepte_tov_maaiveld", "dekking"].iter().find_map(|k| num(e, k));
-        let d = data_value(e, "diameter").and_then(|s| leading_number(&s)).map(|v| if v > 5.0 { v / 1000.0 } else { v }).unwrap_or(0.0);
+        let d = data_value(e, "diameter").and_then(|s| cable_width(&s)).unwrap_or(0.0);
         let label = match data_value(e, "thema") {
             Some(_) => {
                 let mut l = format!("KLIC {}", data_value(e, "thema").unwrap_or_default());

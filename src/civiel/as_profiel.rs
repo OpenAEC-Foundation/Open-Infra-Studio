@@ -1575,20 +1575,22 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     }
     let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
-    let (mut outlines, mut texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
+    let (mut outlines, cut_labels, cut) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
     let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
     let mut untraced = Vec::new();
     let mut traced = 0;
-    for ((v, outlines), texts) in views.iter().zip(&mut outlines).zip(&mut texts) {
+    let mut texts = Vec::new();
+    for ((v, outlines), cut_labels) in views.iter().zip(&mut outlines).zip(cut_labels) {
         let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: f, levelled: f, alongside: false });
-        let mut labels: Vec<Label> = Vec::new();
+        let mut labels = cut_labels.crossings;
         for t in traces {
             traced += 1;
             outlines.extend(t.lines.into_iter().map(|line| (t.layer.clone(), line.into_iter().map(|p| (p[0] / f - left, p[1])).collect())));
             labels.extend(t.label.map(|(at, words)| Label { at: [at[0] / f - left, at[1]], words }));
         }
         let vertical = f * opt.section_exaggeration.max(1.0);
-        texts.extend(super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true)));
+        let above = super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
+        texts.push(above.chain(cut_labels.survey_points.into_iter().map(|l| (l.at[0], l.at[1], l.words, false))).collect());
         untraced.extend(missing);
     }
     let missing = super::doorsnede::not_drawn(&untraced);
@@ -1610,18 +1612,14 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let title = tr_format!("Dwarsprofielen {}", "Cross sections {}", if al.name.is_empty() { tr("as", "alignment") } else { &al.name });
     super::api::note("dwarsprofielen", views.len());
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
-    super::api::note("gesneden_bgt", surfaces);
-    super::api::note("klic_kruisingen", crossings);
-    super::api::note("meetpunten_in_profiel", measured);
-    let cut = if surfaces + crossings + measured > 0 {
-        tr_format!(
-            " Gesneden: {surfaces} BGT-vlakdelen, {crossings} kabel- en leidingkruisingen (KLIC, op aangenomen diepte), {measured} meetpunten binnen 1 m.",
-            " Cut: {surfaces} BGT surfaces, {crossings} cable and pipe crossings (KLIC, at an assumed depth), {measured} survey points within 1 m."
-        )
-    } else {
-        String::new()
-    };
-    let cut = cut + &super::doorsnede::told(traced, &missing);
+    super::api::note("gesneden_bgt", cut.surfaces);
+    super::api::note("klic_kruisingen", cut.crossings);
+    super::api::note("klic_op_aangenomen_diepte", cut.at_an_assumed_depth);
+    super::api::note("klic_met_eigen_diepte_in_levering", cut.with_a_depth_in_the_delivery);
+    super::api::note("klic_maaiveld_uit_de_buurt", cut.on_ground_nearby);
+    super::api::note("klic_zonder_maaiveld", cut.without_ground);
+    super::api::note("meetpunten_in_profiel", cut.survey_points);
+    let cut = cut.told() + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
     Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
