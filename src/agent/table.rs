@@ -320,7 +320,7 @@ const SOIL_MIN: Arg = k("min_layer", "MINLAAG", Ty::Num, "Thinnest layer kept (m
 const CORRIDOR_ARGS: &[Arg] = &[
     AXIS,
     k("assembly", "SJABLOON", Ty::Choice(&["weg", "fietspad", "snelweg", "dijk"]), "Preset assembly; for any assembly (own JSON) use assembly_name"),
-    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them)"),
+    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them); without it a corridor that already lies there is drawn again with the arguments it had"),
     k("from_station", "VAN", Ty::Num, "Start station (m), e.g. a junction's mouth"),
     k("to_station", "TOT", Ty::Num, "End station (m)"),
     k("targets", "DOELEN", Ty::Targets, "Named lines for width or level targets: name → handle"),

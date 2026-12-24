@@ -537,7 +537,7 @@ fn locaties_online() {
             let path = pointcloud::write_rcs(&std::env::temp_dir(), &format!("open-infra-{}", l.id), &c.xyz, &pointcloud::colours(&c, pointcloud::Colouring::Classification), &c.intensity)?;
             let grootte = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let _ = std::fs::remove_file(&path);
-            let terugval = if c.fallback_tiles > 0 { format!(", {} tegel(s) uit AHN4", c.fallback_tiles) } else { String::new() };
+            let terugval = format!(", {}", c.editions.name());
             Ok((c.xyz.len(), format!("klassen {klassen:?}, .rcs {} kB{terugval}", grootte / 1024)))
         });
 

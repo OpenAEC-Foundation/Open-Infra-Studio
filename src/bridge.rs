@@ -99,7 +99,7 @@ impl PluginRequestSender for DrawingSender {
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
-        self.sender.post(req)
+        self.asking.post(&*self.sender, req)
     }
 }
 
@@ -1031,7 +1031,7 @@ pub fn info(msg: &str) {
     reply(true, msg);
 }
 
-pub(crate) fn push_info(msg: &str) {
+pub fn push_info(msg: &str) {
     let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
 }
 
