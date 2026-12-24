@@ -347,6 +347,15 @@ only the date of its file), `leverdatum`, `later`, `gekozen` or `volgorde`),
 and the command that changes it. A city model's relief is one delivery per
 file (`Reliëf <file>`), placed and reported like any other.
 
+A LandXML file is converted from the coordinate system it states, and one
+that states none is read as the project's own. When the file is wrong or
+silent, say the system yourself; the project's own code takes the numbers
+as they stand:
+
+```
+CIV_LANDXML r1.xml EPSG:28992
+```
+
 Say where a new delivery goes when you read it:
 
 ```
@@ -456,6 +465,14 @@ the order or a survey that gives another height at one of those places
 makes the profile out of date (`CIV_PROFILES_UPDATE CONTROLE`); a survey
 that gives none of them does not, and neither does one of another height
 reference beside it.
+
+The check also names every corridor, junction, roundabout, sewer, mass haul
+diagram, earthwork volume and sheet set that is out of date, with the reason.
+For a sewer it compares the ground at the manholes and above each pipe that
+lies on a terrain in the drawing over its whole length.
+These you draw again with their own command. What an earlier version drew has
+no record of its sources: the check compares it with the design profile where it
+can, and otherwise says that it was not recorded.
 
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
 the same place, all of them in one step: when a layer one of them draws on

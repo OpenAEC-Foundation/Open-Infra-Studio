@@ -521,8 +521,6 @@ pub fn selected_line(handles: &[ocs_plugin_api::host::codec::Handle]) -> Result<
 }
 
 pub fn project_points(text: &str) -> Result<Vec<[f64; 2]>, String> {
-    let u = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-    let site = bridge::site();
     text.split(';')
         .filter(|t| !t.trim().is_empty())
         .map(|t| {
@@ -530,10 +528,7 @@ pub fn project_points(text: &str) -> Result<Vec<[f64; 2]>, String> {
             if v.len() < 2 {
                 return Err(t!("geen punt x,y: '{t}'", "not a point x,y: '{t}'"));
             }
-            Ok(match &site {
-                Some(s) => s.to_drawing([v[0], v[1]], u),
-                None => [v[0] * u, v[1] * u],
-            })
+            Ok(bridge::to_drawing([v[0], v[1]]))
         })
         .collect()
 }

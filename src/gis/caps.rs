@@ -41,7 +41,7 @@ impl WmsCaps {
             self.layers.iter().find(|l| l.name == name)
                 .ok_or_else(|| crate::lang::tr_format!("WMS-laag '{name}' ontbreekt bij deze dienst.", "This service has no WMS layer named '{name}'."))
         };
-        let mut parts = names.split(',').map(str::trim);
+        let mut parts = self.names(names).into_iter();
         let mut layer = find(parts.next().unwrap())?.clone();
         for name in parts {
             let next = find(name)?;
@@ -67,8 +67,23 @@ impl WmsCaps {
         Ok(layer)
     }
 
+    pub fn names<'a>(&self, joined: &'a str) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        let mut rest = joined.trim();
+        loop {
+            let ends = rest.match_indices(',').map(|(at, _)| at).chain([rest.len()]);
+            let known = ends.rev().find(|&end| self.layers.iter().any(|l| l.name == rest[..end].trim()));
+            let end = known.or_else(|| rest.find(',')).unwrap_or(rest.len());
+            names.push(rest[..end].trim());
+            match rest.get(end + 1..) {
+                Some(more) => rest = more.trim_start(),
+                None => return names,
+            }
+        }
+    }
+
     pub fn scale_range(&self, layer: &str) -> [f64; 2] {
-        layer.split(',').map(str::trim).fold([0.0, f64::INFINITY], |[lo, hi], name| {
+        self.names(layer).into_iter().fold([0.0, f64::INFINITY], |[lo, hi], name| {
             match self.scales.iter().find(|(n, _)| n == name) {
                 Some((_, [min, max])) => [lo.max(*min), hi.min(*max)],
                 None => [lo, hi],
@@ -150,7 +165,7 @@ fn parse(xml: &str) -> Result<Document<'_>, String> {
     if let Some(e) = http::service_error(xml) {
         return Err(e);
     }
-    crate::xmldoc::parse(xml, true).map_err(|e| format!("ongeldig antwoord van de server: {e}"))
+    crate::xmldoc::parse(xml, true).map_err(|e| crate::lang::tr_format!("ongeldig antwoord van de server: {e}", "invalid answer from the server: {e}"))
 }
 
 fn href(n: Node) -> Option<String> {
@@ -214,7 +229,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
     let doc = parse(xml)?;
     let root = doc.root_element();
     let version = root.attribute("version").unwrap_or("1.3.0").to_string();
-    let capability = child(root, "Capability").ok_or("geen WMS-capabilities gevonden")?;
+    let capability = child(root, "Capability").ok_or(crate::lang::tr("geen WMS-capabilities gevonden", "no WMS capabilities found"))?;
     let formats = child(capability, "Request")
         .and_then(|r| child(r, "GetMap"))
         .map(|g| children(g, "Format").filter_map(|f| f.text()).map(|t| t.trim().to_string()).collect())
@@ -225,7 +240,7 @@ pub fn parse_wms(url: &str, xml: &str) -> Result<WmsCaps, String> {
     type Out<'a> = (&'a mut Vec<WmsLayer>, &'a mut Vec<(String, [f64; 2])>);
     fn walk(n: Node, inherited: &[String], parent_bbox: Option<[f64; 4]>, parent_scale: [f64; 2], depth: usize, out: &mut Out) -> Result<(), String> {
         if depth > 64 {
-            return Err("WMS-lagen te diep genest".into());
+            return Err(crate::lang::tr("WMS-lagen te diep genest", "WMS layers nested too deep").into());
         }
         let mut crs: Vec<String> = inherited.to_vec();
         let bbox = wgs84_bbox(n).or(parent_bbox);
@@ -321,26 +336,9 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
     })
 }
 
-pub fn pick_geojson_format(formats: &[String]) -> String {
-    let lower: Vec<String> = formats.iter().map(|f| f.to_ascii_lowercase()).collect();
-    for want in ["application/json", "geojson", "json"] {
-        if let Some(i) = lower.iter().position(|f| f == want || (want != "application/json" && f.contains(want))) {
-            return formats[i].clone();
-        }
-    }
-    "application/json".into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn geojson_format_preference() {
-        let f = vec!["text/xml; subtype=gml/3.2".to_string(), "application/json; subtype=geojson".to_string(), "application/json".to_string()];
-        assert_eq!(pick_geojson_format(&f), "application/json");
-        assert_eq!(pick_geojson_format(&["GML2".into(), "geojson".into()]), "geojson");
-    }
 
     #[test]
     fn wms_layer_extents_and_inheritance() {

@@ -95,7 +95,7 @@ pub(crate) fn reread_in(path: &Path, layer: Option<&str>, data: &FileData, crs: 
 
 pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     if data.format == "IMRO" {
-        if opt.clip { return Err("IMRO-vlakken worden met volledige binnenringen ingelezen; zet bijsnijden uit.".into()); }
+        if opt.clip { return Err(crate::lang::tr("IMRO-vlakken worden met volledige binnenringen ingelezen; zet bijsnijden uit.", "IMRO areas are read with complete inner rings; turn clipping off.").into()); }
         let mut plans = crate::gis::planning::Data::from_file_data(data).map_err(|e| data.report(e))?;
         plans.crs = opt.crs.clone();
         let group = bridge::file_source(Path::new(source));

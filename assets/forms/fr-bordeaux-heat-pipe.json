@@ -1,0 +1,126 @@
+{
+  "attribution": "Bordeaux Métropole, canalisation des réseaux de chaleur urbain (Licence Ouverte)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west30",
+    "checked": "2026-12-22T20:27:17.635547726+01:00",
+    "digest": "695332a2f9fcd77d",
+    "expect": {
+      "values": [
+        {
+          "equals": "-0.5531975 44.862244",
+          "id": "3410",
+          "property": "position",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "-0.5581661 44.8625043",
+          "id": "3418",
+          "property": "position",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "47 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        -0.56,
+        44.855,
+        -0.55,
+        44.866
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -0.87,
+      44.72,
+      -0.4,
+      45.07
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bordeaux-heat-pipe",
+  "label": {
+    "en": "Heating pipes (Bordeaux)",
+    "nl": "Warmteleidingen (Bordeaux)"
+  },
+  "layers": [
+    {
+      "name": "eg_reseau_chaleur_l"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
+        "says": "Clé primaire"
+      },
+      "kind": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
+        "says": "les canalisations des réseaux de chaleur urbain sur le territoire métropolitain"
+      },
+      "status": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
+        "says": "les canalisations des réseaux de chaleur urbain sur le territoire métropolitain"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "heat_pipe",
+    "position": null,
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "District heating pipes of Bordeaux Métropole",
+    "fr": "Canalisations des réseaux de chaleur urbain de Bordeaux Métropole"
+  },
+  "provider": "Bordeaux Métropole",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
+        "says": "Licence Ouverte"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Reproduire, copier, publier et transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Diffuser et redistribuer"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-1.0"
+    ]
+  },
+  "url": "https://opendata.bordeaux-metropole.fr"
+}

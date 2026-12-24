@@ -1,3 +1,4 @@
+pub mod apart;
 pub mod beyond;
 pub mod draft;
 pub mod fetch;
@@ -12,6 +13,8 @@ pub mod meaning;
 pub mod portals;
 pub mod propose;
 pub mod recognise;
+pub mod sheets;
 pub mod store;
+mod strict;
 pub mod techniques;
 pub mod update;

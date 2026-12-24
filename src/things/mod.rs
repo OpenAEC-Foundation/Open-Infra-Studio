@@ -1,8 +1,10 @@
+pub mod behind;
 pub mod change;
 pub mod check;
 mod border;
 pub mod copies;
 pub mod follow;
+pub mod geodata;
 pub mod ground;
 pub mod issue;
 pub mod journal;
@@ -97,11 +99,14 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     let a = Args::parse(text);
     let verb = verb.to_ascii_uppercase();
     let Some(target) = bridge::target() else {
-        bridge::error("geen tekening actief");
+        bridge::error(crate::lang::tr("geen tekening actief", "no active drawing"));
         return;
     };
     let site = bridge::site();
     let reply = bridge::take_reply_id();
+    if let Err(refused) = crate::sources::store::no_key_in(&a) {
+        return bridge::with_command_context(target, site, reply, || bridge::error(&refused));
+    }
     if verb == "GIS_SOURCE" && text.split_whitespace().any(|w| w.eq_ignore_ascii_case("STOP")) {
         return stop(target, site, reply);
     }
@@ -193,7 +198,7 @@ fn answer(outcome: Result<(Json, String), String>) {
     }
 }
 
-fn yes(a: &Args, key: &str) -> bool {
+pub(crate) fn yes(a: &Args, key: &str) -> bool {
     a.str(key).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"))
 }
 
@@ -227,7 +232,8 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     } else {
         let kinds = copies::kinds()?;
         let form = match copies::form_here(named, &kinds)? {
-            Some(form) => form,
+            Some(form) if named.contains('@') => form,
+            Some(form) => copies::newer_in_program(&form).unwrap_or(form),
             None => match crate::sources::store::open(named)? {
                 (form, true) => form,
                 (_, false) => return Err(crate::sources::store::unfinished()),
@@ -242,7 +248,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, key: a.str("KEY").map(str::to_string), incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
@@ -413,7 +419,7 @@ pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
 fn inspect(a: &Args) -> Result<Json, String> {
     let t0 = Instant::now();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
-    let doc = bridge::view().ok_or("de gedeelde weergave van de tekening is niet beschikbaar")?;
+    let doc = bridge::view().ok_or(crate::lang::tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared view of the drawing is not available"))?;
     let view_ms = t0.elapsed().as_millis() as u64;
     let j = read_journal()?;
     let kinds = copies::kinds()?;
@@ -462,7 +468,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let originals_wanted = yes(a, "ORIGINALS");
         let mut rows: HashMap<(Uuid, u32), Vec<XRecordEntry>> = HashMap::new();
         let source = a.str("SOURCE");
-        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).is_some_and(|o| o.source.as_deref() == Some(s)));
+        let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {
@@ -490,16 +496,20 @@ fn listed(a: &Args, key: &str) -> Vec<String> {
     a.str(key).map(|v| v.split(';').map(str::trim).filter(|k| !k.is_empty()).map(str::to_string).collect()).unwrap_or_default()
 }
 
+fn drawn(a: &Args, key: &str) -> Result<Option<Vec<crate::gis::crs::XY>>, String> {
+    Ok(a.points(key)?.map(|points| points.into_iter().map(bridge::to_drawing).collect()))
+}
+
 fn section(a: &Args) -> Result<Json, String> {
-    let unit_factor = bridge::target().ok_or("geen tekening actief")?.unit_factor;
-    let line = a.points("LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in tekeningcoördinaten", "LINE missing: the cut line as x,y;x,y in drawing coordinates").to_string())?;
+    let unit_factor = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let line = drawn(a, "LINE")?.ok_or_else(|| tr("LINE ontbreekt: de snijlijn als x,y;x,y in projectcoördinaten", "LINE missing: the cut line as x,y;x,y in project coordinates").to_string())?;
     let spec = views::section::Spec {
         name: a.str("NAME").unwrap_or("").to_string(),
         line,
         width: a.f64("WIDTH")?.unwrap_or(2.0) * unit_factor,
         kinds: listed(a, "KINDS"),
         scale: a.f64("SCALE")?.unwrap_or(200.0),
-        at: a.points("AT")?.and_then(|p| p.first().copied()),
+        at: drawn(a, "AT")?.and_then(|p| p.first().copied()),
         datum: a.str("DATUM").and_then(crate::sources::form::epsg),
     };
     views::section::Spec::of(&spec.json())?;
@@ -524,8 +534,9 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
             self.first = Some([pt[0], pt[1]]);
             return ocs_plugin_api::host::CommandStep::NeedPoint;
         };
+        let line = [a, [pt[0], pt[1]]].map(bridge::from_drawing).map(|p| format!("{},{}", p[0], p[1])).join(";");
         let mut pairs: Vec<(&str, String)> = ["NAME", "WIDTH", "KINDS", "SCALE", "AT", "DATUM"].into_iter().filter_map(|k| self.args.str(k).map(|v| (k, v.to_string()))).collect();
-        pairs.push(("LINE", format!("{},{};{},{}", a[0], a[1], pt[0], pt[1])));
+        pairs.push(("LINE", line));
         let args = Args::of(&pairs);
         bridge::spawn_command(move || match bridge::as_one_step(tr("Open Infra: doorsnede", "Open Infra: section"), || section(&args)) {
             Ok(v) => {
@@ -541,7 +552,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     says.push(' ');
                     says.push_str(tr(
                         "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
-                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil design → Create TIN, or LandXML) puts them at their real level.",
                     ));
                 }
                 api::note("things", v);
@@ -564,7 +575,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
 }
 
 fn quantities(a: &Args) -> Result<Json, String> {
-    let at = a.points("AT")?.and_then(|p| p.first().copied());
+    let at = drawn(a, "AT")?.and_then(|p| p.first().copied());
     views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or(crate::basisdata::NlcsOptions::default().scale), a.str("CSV").map(std::path::PathBuf::from))
 }
 
@@ -574,10 +585,8 @@ fn view(a: &Args) -> Result<Json, String> {
         (Some(id), Some(_)) => {
             let frozen = yes(a, "FROZEN");
             let mut out = views::freeze(id, frozen)?;
-            match (frozen, views::is_plan(id)) {
-                (true, _) => {}
-                (false, true) => follow::thaw(),
-                (false, false) => out["redrawn"] = json!(views::redraw(Some(id))?),
+            if !frozen && !views::is_plan(id) {
+                out["redrawn"] = json!(views::redraw(Some(id))?);
             }
             Ok(out)
         }

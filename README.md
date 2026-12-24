@@ -17,7 +17,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 **Worldwide:**
 
 - **GIS workbench**, modelled on the FreeCAD GIS(2BIM) workbench. Set the project location anywhere in the world, in any EPSG or ESRI coordinate system, all built in. Then pull aerial photos, WMS/WFS/XYZ layers and OpenStreetMap straight into the DWG.
-- **Civil design (second ribbon tab "Civiel")**, after Hakan Seven's FreeCAD Road workbench. It covers:
+- **Civil design (second ribbon tab "Civil design", in Dutch "Civiel")**, after Hakan Seven's FreeCAD Road workbench. It covers:
   - survey points and LandXML;
   - terrain (TIN, contours, height analysis);
   - alignments with stationing;
@@ -136,7 +136,7 @@ See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](do
 ### Language and Dutch modules
 
 - **Language:** English or Dutch. Open Infra Studio follows Open CAD Studio's interface language (`language` in its `settings.json`; with "system" the system locale, as the host does) and falls back to English. A choice made in the workbench (NL / EN in the navigation column) overrides that.
-- **Dutch modules on/off:** next to the language choice. Off removes the Netherlands group from the GIS ribbon and the Dutch 3D menu from the Civiel ribbon, for users elsewhere. Both are stored in `<config>/OpenCADStudio/open-infra/settings.json` (`language`, `netherlands`) and take effect after a restart.
+- **Dutch modules on/off:** next to the language choice. Off removes the Netherlands group from the GIS ribbon and the Dutch 3D menu from the Civil design ribbon, for users elsewhere. Both are stored in `<config>/OpenCADStudio/open-infra/settings.json` (`language`, `netherlands`) and take effect after a restart.
 - **Icons:** the workbench windows have their own icon in the taskbar (a map pin for GIS, a profile for Civiel).
 
 ## Service browser: WMS, WFS and tiles worldwide
@@ -179,9 +179,9 @@ Combined WMS maps have a short code at the end of their drawing layer and group 
 
 You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
 
-## The Civiel tab (civil design)
+## The Civil design tab
 
-A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Open Infra — Civiel"**. It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
+A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Civil design"** (in Dutch "Civiel"). It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
 
 | Group | Tools | What they do |
 |---|---|---|
@@ -252,7 +252,7 @@ The BRO (Basisregistratie Ondergrond, the successor of DINOloket) holds the Dutc
 
 | | |
 |---|---|
-| **Sonderingen 3D** (`CIV_CPT3D`, Civiel → 3D-model) | Every CPT and borehole in the project area becomes a vertical column from its surface level (m NAP) down: 12 sides for a CPT, 8 for a borehole, radius 0.4 m. Each soil layer is its own mesh in a conventional colour: sand yellow, silty sand pale yellow, silt/loam grey-green, clay green, peat brown, gravel orange, made ground grey. Beside each CPT, qc (red, east, 0.1 m per MPa) and Rf (blue, west, 0.25 m per %) are drawn as 3D lines. A plan symbol with the BRO id, surface level and end depth goes with each column. |
+| **Sonderingen 3D** (`CIV_CPT3D`, Civil design → 3D model) | Every CPT and borehole in the project area becomes a vertical column from its surface level (m NAP) down: 12 sides for a CPT, 8 for a borehole, radius 0.4 m. Each soil layer is its own mesh in a conventional colour: sand yellow, silty sand pale yellow, silt/loam grey-green, clay green, peat brown, gravel orange, made ground grey. Beside each CPT, qc (red, east, 0.1 m per MPa) and Rf (blue, west, 0.25 m per %) are drawn as 3D lines. A plan symbol with the BRO id, surface level and end depth goes with each column. |
 | **Sonderingen en boringen (BRO)** (`GIS_Q_CPT`, GIS → BGT · BRK · KLIC) | Only the plan symbols and labels, without fetching the measurements: a quick overview of what has been tested. |
 
 - **Soil type from a CPT:** each sample is classified with Robertson's (2010) soil behaviour type index, Isbt = √((3.47 − log₁₀(qc/pa))² + (log₁₀ Rf + 1.22)²), with pa = 0.1 MPa:
@@ -401,7 +401,7 @@ GIS_SHEET Situatie bestaand - BGT, kadaster en kabels en leidingen
 
 ## IFC 4.3 export
 
-**GIS → Output → IFC 4x3**, **Civiel → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
+**GIS → Output → IFC 4x3**, **Civil design → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
 
 | In the drawing | In IFC 4.3 |
 |---|---|
@@ -486,7 +486,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
 | **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
-| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids | the most accurate datum transformation where it needs a grid |
+| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids, triangle files (JSON) of Norway and Finland | the most accurate datum transformation where it needs a grid |
 
 ### Not yet
 
@@ -508,7 +508,7 @@ For the command line, scripts and automation:
 | AHN | `GIS_AHN` (page), `GIS_SPOT_HEIGHTS`, `GIS_CONTOURS`, `GIS_PROFILE`, `GIS_POINT_CLOUD` |
 | NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
 | IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee]` |
-| Civiel tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
+| Civil design tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
 | Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew. `GIS_IMPORT_REMOVE FOLDERS` takes the folder names of a PC out of an older drawing |
 | Help | `GIS_HELP`, `CIV_HELP` |
 
@@ -583,7 +583,7 @@ civiel/           the Civiel plugin: its ribbon tab and CIV_ commands, on the sh
 mcp/              MCP server for AI agents
 ```
 
-The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them.
+The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them. To try a change in Open CAD Studio, `scripts/install.sh try` builds and installs plugins that run close to release speed and build again much sooner after an edit. Releases and speed measurements use the release profile.
 
 Open CAD Studio runs plugins out-of-process and has no dialog API for plugins, so the plugin opens its own window. Network work runs on worker threads, so the CAD window stays responsive and the plugin call timeout is never reached.
 
@@ -593,7 +593,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.52 (API 81) | [v2026.52.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.0) |
+| v2026.52 (API 81) | [v2026.52.2](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.2) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
 | v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |
@@ -654,7 +654,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 
 ## Data sources and licences
 
-- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. Credit the source; the title block does this for the imports.
+- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. The outlines of France, Great Britain, Belgium, Switzerland with Liechtenstein, and Germany with Denmark come from Natural Earth (1:10m, public domain), simplified to 200 m and widened by 0.1 degree over sea, no further than the nearest coast is theirs. Credit the source; the title block does this for the imports.
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).

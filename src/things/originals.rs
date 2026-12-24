@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::journal::Named;
 use super::record::{Layer, Reason, Record, Value};
 use super::store::Store;
+use crate::bridge;
 use crate::lang::tr;
 
 pub const ROWS: usize = 5000;
@@ -31,6 +32,7 @@ pub struct Header {
     pub crs: String,
     pub quality: Vec<String>,
     pub position: String,
+    pub routes_without_grid: Vec<String>,
     pub updated: String,
     pub said: Vec<Said>,
     pub layer: String,
@@ -77,6 +79,7 @@ pub fn header(h: &Header) -> Named {
     if !h.position.is_empty() {
         e.push(XRecordEntry::string(3, h.position.clone()));
     }
+    e.extend(h.routes_without_grid.iter().map(|route| XRecordEntry::string(306, route.clone())));
     if !h.updated.is_empty() {
         e.push(XRecordEntry::string(303, h.updated.clone()));
     }
@@ -102,6 +105,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         crs: entries[8..].iter().find(|e| e.code == 2).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         quality: entries[8..].iter().filter(|e| e.code == 302).filter_map(|e| e.value.as_string().map(str::to_string)).collect(),
         position: entries[8..].iter().find(|e| e.code == 3).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
+        routes_without_grid: entries[8..].iter().filter(|e| e.code == 306).filter_map(|e| e.value.as_string().map(str::to_string)).collect(),
         updated: entries[8..].iter().find(|e| e.code == 303).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         said: entries[8..]
@@ -149,6 +153,20 @@ pub fn row(row: u32, objects: &[(Option<String>, String)]) -> Result<Named, Stri
 
 pub fn row_of(at: u32) -> u32 {
     at / ROWS as u32
+}
+
+pub fn features<T>(delivery: &Uuid, wanted: impl IntoIterator<Item = (T, u32)>) -> Result<Vec<(T, String)>, String> {
+    let mut by_row: BTreeMap<u32, Vec<(T, u32)>> = BTreeMap::new();
+    for (what, at) in wanted {
+        by_row.entry(row_of(at)).or_default().push((what, at));
+    }
+    let mut out = Vec::new();
+    for (row, wanted) in by_row {
+        let Some((_, entries)) = bridge::xrecords_read(&path(delivery), &[&row_name(row)])?.into_iter().next() else { continue };
+        let rows = read_row(&entries)?;
+        out.extend(wanted.into_iter().filter_map(|(what, at)| Some((what, rows.get(at as usize % ROWS)?.1.clone()))));
+    }
+    Ok(out)
 }
 
 pub fn read_row(entries: &[XRecordEntry]) -> Result<Vec<(Option<String>, String)>, String> {

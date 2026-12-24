@@ -177,7 +177,7 @@ impl FilesPage {
                     self.message = None;
                 }
                 ui.separator();
-                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civiel"));
+                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civil design"));
                 match &fitting {
                     Ok(choices) if choices.is_empty() => {
                         ui.weak(tr("Geen beschrijving past bij dit bestand. Kies een eigen beschrijving.",
@@ -557,7 +557,7 @@ mod tests {
             GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") },
         ];
         let path = std::env::temp_dir().join(format!("oi-gpkg-mode-{}.gpkg", std::process::id()));
-        geoexport::geopackage(&feats, &site, &path, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&feats, &[], &site, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         page.open(path.clone(), None);
         wait(&mut page);
@@ -583,8 +583,8 @@ mod tests {
         let line = GeoFeature { geom: Geom::Line(vec![[104885.0, 425330.0, 0.0], [104895.0, 425330.0, 0.0]]), props: props("lijn") };
         let dir = std::env::temp_dir();
         let (first, second) = (dir.join(format!("oi-gpkg-a-{}.gpkg", std::process::id())), dir.join(format!("oi-gpkg-b-{}.gpkg", std::process::id())));
-        geoexport::geopackage(&[point.clone(), line], &site, &first, &geoexport::Styles::default()).unwrap();
-        geoexport::geopackage(&[point], &site, &second, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&[point.clone(), line], &[], &site, &first, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&[point], &[], &site, &second, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         page.open(first.clone(), None);
         wait(&mut page);
@@ -618,7 +618,7 @@ mod tests {
         ].map(|(k, v)| (k.to_string(), v.to_string())));
         let point = GeoFeature { geom: Geom::Point([614468.949, 5741666.226, 0.3048]), props };
         let path = std::env::temp_dir().join(format!("oi-gpkg-refused-{}.gpkg", std::process::id()));
-        geoexport::geopackage(&[point], &utm, &path, &geoexport::Styles::default()).unwrap();
+        geoexport::geopackage(&[point], &[], &utm, &path, &geoexport::Styles::default()).unwrap();
         let mut page = FilesPage::default();
         bridge::with_workbench_document(None, Some(Site::default()), || {
             page.open(path.clone(), None);
@@ -864,7 +864,7 @@ mod tests {
             } else {
                 assert!(page.data.is_none());
                 assert!(page.opt.is_none());
-                assert_eq!(page.message, Some((false, format!("Geen IMRO-planobjecten met geometrie gevonden\n{warnings}"))));
+                assert_eq!(page.message, Some((false, format!("{}\n{warnings}", tr("Geen IMRO-planobjecten met geometrie gevonden", "No IMRO plan objects with geometry found")))));
             }
         } else {
             assert!(case.starts_with("command-"));
@@ -892,7 +892,7 @@ mod tests {
             } else {
                 assert!(drawing.entities.lock().unwrap().is_empty());
                 assert!(drawing.undo.lock().unwrap().is_empty());
-                assert_eq!(result.unwrap_err(), format!("Geen IMRO-planobjecten met geometrie gevonden\n{warnings}"));
+                assert_eq!(result.unwrap_err(), format!("{}\n{warnings}", tr("Geen IMRO-planobjecten met geometrie gevonden", "No IMRO plan objects with geometry found")));
             }
         }
     }

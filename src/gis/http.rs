@@ -32,11 +32,18 @@ fn default_agent() -> &'static Agent {
     AGENT.get_or_init(|| agent(120))
 }
 
+#[derive(Clone)]
 pub struct Fetched {
     pub content_type: String,
     pub content_crs: Option<String>,
     pub body: Vec<u8>,
     pub url: String,
+}
+
+pub struct Standing {
+    pub size: Option<u64>,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
 }
 
 fn host_of(url: &str) -> &str {
@@ -61,8 +68,8 @@ impl Error {
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
         let says = |detail: String| match detail.trim() {
-            "" => format!("HTTP {status} van {}", host_of(url)),
-            detail => format!("HTTP {status} van {} — {detail}", host_of(url)),
+            "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
+            detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
         };
         let start = |text: &str| text.chars().take(160).collect::<String>();
         let explained = service_error(body);
@@ -258,7 +265,7 @@ impl Caller {
 
     fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
         if self.credential.is_none() {
-            return heard(|| request(url).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
+            return heard(|| request(&sendable(url)).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
         }
         self.follow(url, |at, key| carrying(request(at), key).call())
     }
@@ -345,6 +352,15 @@ impl Caller {
         self.finish(url, response)
     }
 
+    pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
+        let (address, query) = url.split_once('?').unwrap_or((url, ""));
+        let response = self.follow(address, |at, key| {
+            let request = default_agent().post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
+            carrying(headers.iter().fold(request, |r, (name, value)| r.header(*name, *value)), key).send(query)
+        })?;
+        self.finish(address, response)
+    }
+
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
         let response = self.call(url, |at| {
             let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
@@ -359,7 +375,7 @@ impl Caller {
 
     pub fn get_json(&self, url: &str) -> Result<serde_json::Value, Error> {
         let text = self.get_text(url)?;
-        serde_json::from_str(&text).map_err(|e| self.cleaned(service_error(&text).map_or_else(|| Error::unanswered(url, format_args!("ongeldige JSON ({e})")), Error::from)))
+        serde_json::from_str(&text).map_err(|e| self.cleaned(service_error(&text).map_or_else(|| Error::unanswered(url, format_args!("{} ({e})", crate::lang::tr("ongeldige JSON", "invalid JSON"))), Error::from)))
     }
 
     pub fn get_image(&self, url: &str) -> Result<Vec<u8>, Error> {
@@ -367,8 +383,30 @@ impl Caller {
         if f.content_type.starts_with("image/") {
             return Ok(f.body);
         }
-        let said = service_error(&String::from_utf8_lossy(&f.body)).unwrap_or_else(|| format!("server gaf geen afbeelding terug ({})", if f.content_type.is_empty() { "onbekend type" } else { &f.content_type }));
+        let said = service_error(&String::from_utf8_lossy(&f.body)).unwrap_or_else(|| crate::lang::tr_format!("server gaf geen afbeelding terug ({})", "the server returned no image ({})", if f.content_type.is_empty() { crate::lang::tr("onbekend type", "unknown type") } else { &f.content_type }));
         Err(self.cleaned(said.into()))
+    }
+
+    pub fn standing(&self, url: &str) -> Result<Standing, Error> {
+        let response = self.opened(url, self.call(url, |at| default_agent().head(at).header("Accept-Encoding", "identity"))?)?;
+        Ok(Standing {
+            size: said_in(&response, "content-length").and_then(|v| v.parse().ok()),
+            etag: said_in(&response, "etag"),
+            modified: said_in(&response, "last-modified"),
+        })
+    }
+
+    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+        let range = format!("bytes={start}-{end}");
+        let response = self.call(url, |at| default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity"))?;
+        if response.status().as_u16() == 200 {
+            return Err(self.cleaned(Error::from(format!("{} · {}", host_of(url), tr("deze server geeft alleen het hele bestand, geen delen", "this server gives only the whole file, not parts of it")))));
+        }
+        let body = self.finish(url, response)?.body;
+        if body.len() as u64 != end - start + 1 {
+            return Err(self.cleaned(Error::unanswered(url, tr("minder ontvangen dan gevraagd", "received less than asked"))));
+        }
+        Ok(body)
     }
 
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
@@ -387,7 +425,7 @@ impl Caller {
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
         let response = self.opened(url, self.call(url, |at| default_agent().head(at))?)?;
-        said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, "geen bestandsgrootte")))
+        said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
     pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
@@ -488,6 +526,10 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
     Some(to.into())
 }
 
+fn sendable(url: &str) -> String {
+    joined(url, "").unwrap_or_else(|| url.to_owned())
+}
+
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
     static AGENT: OnceLock<Agent> = OnceLock::new();
     let agent = AGENT.get_or_init(|| {
@@ -503,7 +545,7 @@ pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<
     let mut resp = agent.get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status} van {}", host_of(url)));
+        return Err(crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)));
     }
     let total = resp.body().content_length();
     let mut reader = resp.body_mut().with_config().limit(MAX_BODY).reader();

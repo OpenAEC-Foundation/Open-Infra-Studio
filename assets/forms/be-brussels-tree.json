@@ -1,0 +1,162 @@
+{
+  "attribution": "Bruxelles Mobilité (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west26",
+    "checked": "2026-12-22T20:15:54.409926584+01:00",
+    "digest": "e5cdeee638c02440",
+    "expect": {
+      "values": [
+        {
+          "equals": "Aesculus hippocastanum",
+          "id": "56000",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Aesculus hippocastanum",
+          "id": "55999",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "128 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        148100,
+        167700,
+        148500,
+        168000
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      4.24,
+      50.76,
+      4.49,
+      50.92
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-brussels-tree",
+  "label": {
+    "en": "Trees along regional roads (Brussels)",
+    "nl": "Bomen langs gewestwegen (Brussel)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "en vie",
+            "mort",
+            "chandelle",
+            "enlevé"
+          ]
+        }
+      ],
+      "name": "bm_public_space:trees"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.mobility.brussels/en/info/trees/",
+        "says": "Inventaire georéférencé des arbres d'alignement situés le long des voiries régionales"
+      },
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://data.mobility.brussels/en/info/trees/",
+        "says": "Inventaire georéférencé des arbres d'alignement situés le long des voiries régionales"
+      },
+      "properties.species": {
+        "at": "field essence",
+        "says": "essence"
+      },
+      "status": {
+        "at": "field status",
+        "says": "en vie"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "essence"
+      }
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "chandelle": "existing",
+        "en vie": "existing",
+        "enlevé": "removed",
+        "mort": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Trees along regional roads, Brussels",
+    "fr": "Arbres d'alignement des voiries régionales, Bruxelles",
+    "nl": "Laanbomen langs gewestwegen, Brussel"
+  },
+  "provider": "Bruxelles Mobilité",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.mobility.brussels/en/info/trees/",
+        "says": "CC0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.mobility.brussels/en/info/trees/",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode"
+    ]
+  },
+  "url": "https://data.mobility.brussels/geoserver/bm_public_space/wfs?service=WFS"
+}

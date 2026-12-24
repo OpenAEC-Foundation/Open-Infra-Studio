@@ -1,0 +1,1900 @@
+{
+  "attribution": "© State of Queensland (Department of Natural Resources and Mines, Manufacturing, and Regional and Rural Development), CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-eight",
+    "checked": "2026-12-22T20:41:02.648121436+01:00",
+    "digest": "e10084e8234d137d",
+    "expect": {
+      "count": [
+        45,
+        69
+      ],
+      "values": [
+        {
+          "datum": "EPSG:5711",
+          "equals": 36.63,
+          "id": "2867385",
+          "property": "ground_level",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 39.817,
+          "id": "2867385",
+          "property": "roof_level",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 35.87,
+          "id": "2867089",
+          "property": "ground_level",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 42.453,
+          "id": "2867089",
+          "property": "roof_level",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 38.92,
+          "id": "2867107",
+          "property": "ground_level",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 45.844,
+          "id": "2867107",
+          "property": "roof_level",
+          "tolerance": 0.0005
+        }
+      ]
+    },
+    "result": "57 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        503000,
+        6955000,
+        503200,
+        6955200
+      ],
+      "crs": "EPSG:7856"
+    }
+  },
+  "coverage": {
+    "box": [
+      137.9,
+      -29.2,
+      153.6,
+      -9.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-qld-building",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "=",
+          "value": "Current"
+        }
+      ],
+      "name": "11"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objectid",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "automatically generated buildings, equal or greater than 10m2"
+      },
+      "properties.ground_level": {
+        "at": "field dtm_centre",
+        "says": "Ground Elevation at Building Centroid (m)"
+      },
+      "properties.ground_level.datum": {
+        "measured": {
+          "accuracy": 2,
+          "first": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's national 5 m LiDAR model (metres, Australian Height Datum) minus dtm_centre lies within -1.5 to 1.5 m for 40 of 40, median -0.04 m",
+            "rows": [
+              {
+                "id": "2854228",
+                "reference": 39.499,
+                "value": 39.53
+              },
+              {
+                "id": "2849902",
+                "reference": 22.201,
+                "value": 21.82
+              },
+              {
+                "id": "2866737",
+                "reference": 27.52,
+                "value": 27.57
+              },
+              {
+                "id": "2869580",
+                "reference": 56.352,
+                "value": 56.81
+              },
+              {
+                "id": "2855347",
+                "reference": 46.567,
+                "value": 46.6
+              },
+              {
+                "id": "3542469",
+                "reference": 46.965,
+                "value": 45.87
+              },
+              {
+                "id": "2856946",
+                "reference": 40.4,
+                "value": 40.44
+              },
+              {
+                "id": "2854888",
+                "reference": 24.457,
+                "value": 24.34
+              },
+              {
+                "id": "2864219",
+                "reference": 53.474,
+                "value": 53.27
+              },
+              {
+                "id": "2860148",
+                "reference": 31.406,
+                "value": 31.81
+              },
+              {
+                "id": "2869563",
+                "reference": 41.899,
+                "value": 42.08
+              },
+              {
+                "id": "2856331",
+                "reference": 38.836,
+                "value": 38.49
+              },
+              {
+                "id": "2857441",
+                "reference": 50.14,
+                "value": 50.51
+              },
+              {
+                "id": "2860991",
+                "reference": 57.053,
+                "value": 56.92
+              },
+              {
+                "id": "3050876",
+                "reference": 32.728,
+                "value": 31.27
+              },
+              {
+                "id": "2849568",
+                "reference": 17.84,
+                "value": 17.79
+              },
+              {
+                "id": "3035641",
+                "reference": 33.965,
+                "value": 34.19
+              },
+              {
+                "id": "2864816",
+                "reference": 45.638,
+                "value": 45.15
+              },
+              {
+                "id": "2852218",
+                "reference": 29.401,
+                "value": 29.84
+              },
+              {
+                "id": "3534224",
+                "reference": 19.264,
+                "value": 19.33
+              },
+              {
+                "id": "2865615",
+                "reference": 49.303,
+                "value": 49.59
+              },
+              {
+                "id": "2853257",
+                "reference": 26.41,
+                "value": 27.18
+              },
+              {
+                "id": "3050718",
+                "reference": 31.927,
+                "value": 32.07
+              },
+              {
+                "id": "2866317",
+                "reference": 56.269,
+                "value": 56.4
+              },
+              {
+                "id": "2857355",
+                "reference": 39.828,
+                "value": 40.13
+              },
+              {
+                "id": "2855816",
+                "reference": 41.472,
+                "value": 40.91
+              },
+              {
+                "id": "2863844",
+                "reference": 37.559,
+                "value": 37.42
+              },
+              {
+                "id": "2846792",
+                "reference": 35.87,
+                "value": 35.88
+              },
+              {
+                "id": "3012880",
+                "reference": 22.467,
+                "value": 22.31
+              },
+              {
+                "id": "2861535",
+                "reference": 40.977,
+                "value": 40.76
+              },
+              {
+                "id": "2864149",
+                "reference": 53.76,
+                "value": 54.13
+              },
+              {
+                "id": "2864164",
+                "reference": 39.237,
+                "value": 39.65
+              },
+              {
+                "id": "2858872",
+                "reference": 50.281,
+                "value": 50.37
+              },
+              {
+                "id": "2849225",
+                "reference": 22.871,
+                "value": 22.78
+              },
+              {
+                "id": "2859166",
+                "reference": 45.314,
+                "value": 45.61
+              },
+              {
+                "id": "2868775",
+                "reference": 45.583,
+                "value": 45.69
+              },
+              {
+                "id": "2851763",
+                "reference": 48.065,
+                "value": 47.6
+              },
+              {
+                "id": "3018521",
+                "reference": 38.348,
+                "value": 38.33
+              },
+              {
+                "id": "2869685",
+                "reference": 30.671,
+                "value": 30.73
+              },
+              {
+                "id": "2850413",
+                "reference": 32.094,
+                "value": 31.82
+              }
+            ],
+            "sample": {
+              "area": [
+                503000,
+                6955000,
+                504500,
+                6956500
+              ],
+              "crs": "EPSG:7856"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "checker-bo-two",
+            "expect": [
+              -1.5,
+              1.5
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's 5 m LiDAR model at the centroid of the outline, at Warwick, minus dtm_centre lies within 1.5 m for 40 of 40, median 0.02 m",
+            "rows": [
+              {
+                "id": "72153",
+                "reference": 452.912,
+                "value": 452.89
+              },
+              {
+                "id": "62783",
+                "reference": 461.955,
+                "value": 462.01
+              },
+              {
+                "id": "83302",
+                "reference": 454.959,
+                "value": 454.75
+              },
+              {
+                "id": "84911",
+                "reference": 460.132,
+                "value": 460.1
+              },
+              {
+                "id": "62076",
+                "reference": 456.879,
+                "value": 457.03
+              },
+              {
+                "id": "62251",
+                "reference": 456.694,
+                "value": 456.84
+              },
+              {
+                "id": "86300",
+                "reference": 469.112,
+                "value": 468.96
+              },
+              {
+                "id": "84210",
+                "reference": 458.887,
+                "value": 459.06
+              },
+              {
+                "id": "62388",
+                "reference": 453.29,
+                "value": 453.19
+              },
+              {
+                "id": "82977",
+                "reference": 453.687,
+                "value": 453.89
+              },
+              {
+                "id": "84469",
+                "reference": 457.954,
+                "value": 457.95
+              },
+              {
+                "id": "62143",
+                "reference": 454.442,
+                "value": 454.44
+              },
+              {
+                "id": "84051",
+                "reference": 452.903,
+                "value": 452.8
+              },
+              {
+                "id": "63306",
+                "reference": 457.189,
+                "value": 457.22
+              },
+              {
+                "id": "61986",
+                "reference": 453.905,
+                "value": 453.91
+              },
+              {
+                "id": "62348",
+                "reference": 457.676,
+                "value": 457.71
+              },
+              {
+                "id": "83592",
+                "reference": 453.928,
+                "value": 453.84
+              },
+              {
+                "id": "83479",
+                "reference": 452.769,
+                "value": 452.81
+              },
+              {
+                "id": "62236",
+                "reference": 456.381,
+                "value": 456.34
+              },
+              {
+                "id": "63598",
+                "reference": 465.095,
+                "value": 465.06
+              },
+              {
+                "id": "62368",
+                "reference": 457.402,
+                "value": 457.18
+              },
+              {
+                "id": "84279",
+                "reference": 459.657,
+                "value": 459.67
+              },
+              {
+                "id": "83528",
+                "reference": 456.998,
+                "value": 457.15
+              },
+              {
+                "id": "62156",
+                "reference": 451.924,
+                "value": 451.7
+              },
+              {
+                "id": "86343",
+                "reference": 470.232,
+                "value": 470.08
+              },
+              {
+                "id": "84377",
+                "reference": 461.152,
+                "value": 461.15
+              },
+              {
+                "id": "62573",
+                "reference": 459.399,
+                "value": 459.42
+              },
+              {
+                "id": "63398",
+                "reference": 464.529,
+                "value": 464.5
+              },
+              {
+                "id": "84741",
+                "reference": 460.587,
+                "value": 460.41
+              },
+              {
+                "id": "84714",
+                "reference": 460.535,
+                "value": 460.59
+              },
+              {
+                "id": "62168",
+                "reference": 454.622,
+                "value": 454.68
+              },
+              {
+                "id": "84442",
+                "reference": 453.032,
+                "value": 453.02
+              },
+              {
+                "id": "84485",
+                "reference": 456.03,
+                "value": 455.86
+              },
+              {
+                "id": "83319",
+                "reference": 451.036,
+                "value": 451.12
+              },
+              {
+                "id": "62086",
+                "reference": 454.458,
+                "value": 454.46
+              },
+              {
+                "id": "63368",
+                "reference": 464.945,
+                "value": 464.91
+              },
+              {
+                "id": "62061",
+                "reference": 451.891,
+                "value": 451.12
+              },
+              {
+                "id": "84316",
+                "reference": 461.071,
+                "value": 461.02
+              },
+              {
+                "id": "95378",
+                "reference": 456.09,
+                "value": 455.99
+              },
+              {
+                "id": "62629",
+                "reference": 460.971,
+                "value": 460.89
+              }
+            ],
+            "sample": {
+              "area": [
+                404000,
+                6878000,
+                405500,
+                6879500
+              ],
+              "crs": "EPSG:7856"
+            }
+          }
+        }
+      },
+      "properties.ground_level.unit": {
+        "at": "field dtm_centre",
+        "says": "Ground Elevation at Building Centroid (m)"
+      },
+      "properties.roof_level": {
+        "at": "field bsm_max",
+        "says": "Maximum Building Elevation (m)"
+      },
+      "properties.roof_level.datum": {
+        "measured": {
+          "accuracy": 20,
+          "first": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -20,
+              -1
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's national 5 m LiDAR model (metres, Australian Height Datum) minus bsm_max lies within -20 to -1 m for 40 of 40, median -7.33 m",
+            "rows": [
+              {
+                "id": "2852097",
+                "reference": 37.445,
+                "value": 40.731
+              },
+              {
+                "id": "3042801",
+                "reference": 44.47,
+                "value": 53.065
+              },
+              {
+                "id": "2848407",
+                "reference": 22.612,
+                "value": 31.596
+              },
+              {
+                "id": "2856491",
+                "reference": 40.298,
+                "value": 45.919
+              },
+              {
+                "id": "3046388",
+                "reference": 41.526,
+                "value": 50.235
+              },
+              {
+                "id": "2850692",
+                "reference": 31.538,
+                "value": 38.209
+              },
+              {
+                "id": "2854577",
+                "reference": 26.648,
+                "value": 29.542
+              },
+              {
+                "id": "2854096",
+                "reference": 22.47,
+                "value": 29.953
+              },
+              {
+                "id": "2597598",
+                "reference": 50.178,
+                "value": 57.17
+              },
+              {
+                "id": "2859322",
+                "reference": 41.66,
+                "value": 48.587
+              },
+              {
+                "id": "2865006",
+                "reference": 48.804,
+                "value": 54.913
+              },
+              {
+                "id": "2866961",
+                "reference": 71.399,
+                "value": 78.119
+              },
+              {
+                "id": "2851787",
+                "reference": 37.128,
+                "value": 40.275
+              },
+              {
+                "id": "2855209",
+                "reference": 43.313,
+                "value": 51.777
+              },
+              {
+                "id": "2865169",
+                "reference": 28.867,
+                "value": 36.018
+              },
+              {
+                "id": "2864476",
+                "reference": 36.931,
+                "value": 45.55
+              },
+              {
+                "id": "2847830",
+                "reference": 22.79,
+                "value": 28.536
+              },
+              {
+                "id": "3050748",
+                "reference": 42.913,
+                "value": 50.58
+              },
+              {
+                "id": "3028497",
+                "reference": 19.385,
+                "value": 29.408
+              },
+              {
+                "id": "2868248",
+                "reference": 53.158,
+                "value": 55.802
+              },
+              {
+                "id": "3046322",
+                "reference": 45.263,
+                "value": 53.089
+              },
+              {
+                "id": "3050564",
+                "reference": 39.632,
+                "value": 46.977
+              },
+              {
+                "id": "2852720",
+                "reference": 22.769,
+                "value": 30.862
+              },
+              {
+                "id": "2860012",
+                "reference": 54.549,
+                "value": 64.097
+              },
+              {
+                "id": "2852642",
+                "reference": 20.517,
+                "value": 29.713
+              },
+              {
+                "id": "2846944",
+                "reference": 21.271,
+                "value": 28.587
+              },
+              {
+                "id": "3041612",
+                "reference": 36.774,
+                "value": 43.558
+              },
+              {
+                "id": "3033003",
+                "reference": 29.208,
+                "value": 33.228
+              },
+              {
+                "id": "2856643",
+                "reference": 41.448,
+                "value": 50.882
+              },
+              {
+                "id": "2849946",
+                "reference": 28.204,
+                "value": 34.28
+              },
+              {
+                "id": "2853224",
+                "reference": 50.942,
+                "value": 59.391
+              },
+              {
+                "id": "2867321",
+                "reference": 36.888,
+                "value": 43.314
+              },
+              {
+                "id": "2858034",
+                "reference": 37.849,
+                "value": 44.701
+              },
+              {
+                "id": "2868286",
+                "reference": 38.378,
+                "value": 46.094
+              },
+              {
+                "id": "2860067",
+                "reference": 39.015,
+                "value": 47.266
+              },
+              {
+                "id": "2858224",
+                "reference": 50.432,
+                "value": 52.822
+              },
+              {
+                "id": "2861159",
+                "reference": 36.961,
+                "value": 42.878
+              },
+              {
+                "id": "2857433",
+                "reference": 35.97,
+                "value": 44.352
+              },
+              {
+                "id": "2860622",
+                "reference": 47.77,
+                "value": 57.539
+              },
+              {
+                "id": "2851123",
+                "reference": 18.06,
+                "value": 26.535
+              }
+            ],
+            "sample": {
+              "area": [
+                503000,
+                6955000,
+                504500,
+                6956500
+              ],
+              "crs": "EPSG:7856"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "checker-bo-two",
+            "expect": [
+              -20,
+              -1
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's 5 m LiDAR model at the centroid of the outline, at Warwick, minus bsm_max lies within -20 to -1 m for 40 of 40, median -3.6 m",
+            "rows": [
+              {
+                "id": "72153",
+                "reference": 452.912,
+                "value": 463.345
+              },
+              {
+                "id": "62783",
+                "reference": 461.955,
+                "value": 464.994
+              },
+              {
+                "id": "83302",
+                "reference": 454.959,
+                "value": 464.735
+              },
+              {
+                "id": "84911",
+                "reference": 460.132,
+                "value": 467.947
+              },
+              {
+                "id": "62076",
+                "reference": 456.879,
+                "value": 459.601
+              },
+              {
+                "id": "62251",
+                "reference": 456.694,
+                "value": 460.676
+              },
+              {
+                "id": "86300",
+                "reference": 469.112,
+                "value": 474.016
+              },
+              {
+                "id": "84210",
+                "reference": 458.887,
+                "value": 464.38
+              },
+              {
+                "id": "62388",
+                "reference": 453.29,
+                "value": 455.387
+              },
+              {
+                "id": "82977",
+                "reference": 453.687,
+                "value": 458.624
+              },
+              {
+                "id": "84469",
+                "reference": 457.954,
+                "value": 462.751
+              },
+              {
+                "id": "62143",
+                "reference": 454.442,
+                "value": 458.046
+              },
+              {
+                "id": "84051",
+                "reference": 452.903,
+                "value": 459.427
+              },
+              {
+                "id": "63306",
+                "reference": 457.189,
+                "value": 459.78
+              },
+              {
+                "id": "61986",
+                "reference": 453.905,
+                "value": 456.114
+              },
+              {
+                "id": "62348",
+                "reference": 457.676,
+                "value": 460.771
+              },
+              {
+                "id": "83592",
+                "reference": 453.928,
+                "value": 459.89
+              },
+              {
+                "id": "83479",
+                "reference": 452.769,
+                "value": 458.262
+              },
+              {
+                "id": "62236",
+                "reference": 456.381,
+                "value": 459.816
+              },
+              {
+                "id": "63598",
+                "reference": 465.095,
+                "value": 467.351
+              },
+              {
+                "id": "62368",
+                "reference": 457.402,
+                "value": 459.936
+              },
+              {
+                "id": "84279",
+                "reference": 459.657,
+                "value": 463.14
+              },
+              {
+                "id": "83528",
+                "reference": 456.998,
+                "value": 460.721
+              },
+              {
+                "id": "62156",
+                "reference": 451.924,
+                "value": 454.458
+              },
+              {
+                "id": "86343",
+                "reference": 470.232,
+                "value": 476.69
+              },
+              {
+                "id": "84377",
+                "reference": 461.152,
+                "value": 468.255
+              },
+              {
+                "id": "62573",
+                "reference": 459.399,
+                "value": 461.643
+              },
+              {
+                "id": "63398",
+                "reference": 464.529,
+                "value": 466.791
+              },
+              {
+                "id": "84741",
+                "reference": 460.587,
+                "value": 468.705
+              },
+              {
+                "id": "84714",
+                "reference": 460.535,
+                "value": 466.644
+              },
+              {
+                "id": "62168",
+                "reference": 454.622,
+                "value": 456.773
+              },
+              {
+                "id": "84442",
+                "reference": 453.032,
+                "value": 458.702
+              },
+              {
+                "id": "84485",
+                "reference": 456.03,
+                "value": 462.192
+              },
+              {
+                "id": "83319",
+                "reference": 451.036,
+                "value": 456.755
+              },
+              {
+                "id": "62086",
+                "reference": 454.458,
+                "value": 457.063
+              },
+              {
+                "id": "63368",
+                "reference": 464.945,
+                "value": 468.29
+              },
+              {
+                "id": "62061",
+                "reference": 451.891,
+                "value": 453.962
+              },
+              {
+                "id": "84316",
+                "reference": 461.071,
+                "value": 464.088
+              },
+              {
+                "id": "95378",
+                "reference": 456.09,
+                "value": 461.96
+              },
+              {
+                "id": "62629",
+                "reference": 460.971,
+                "value": 464.203
+              }
+            ],
+            "sample": {
+              "area": [
+                404000,
+                6878000,
+                405500,
+                6879500
+              ],
+              "crs": "EPSG:7856"
+            }
+          }
+        }
+      },
+      "properties.roof_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -30,
+              0
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's national 5 m LiDAR model minus bsm_max: a roof stands 0 to 30 m above the ground for 30 of 30 buildings with another value and for 0 of 30 buildings whose bsm_max is 0, all with a dtm_centre above 5 m; 940 current outlines carry the 0",
+            "rows": [
+              {
+                "id": "1512549",
+                "reference": 13.634,
+                "value": 0.0
+              },
+              {
+                "id": "3034571",
+                "reference": 16.959,
+                "value": 0.0
+              },
+              {
+                "id": "2388559",
+                "reference": 9.283,
+                "value": 0.0
+              },
+              {
+                "id": "3009091",
+                "reference": 89.971,
+                "value": 0.0
+              },
+              {
+                "id": "3036109",
+                "reference": 19.296,
+                "value": 0.0
+              },
+              {
+                "id": "1791596",
+                "reference": 27.793,
+                "value": 0.0
+              },
+              {
+                "id": "3535984",
+                "reference": 18.972,
+                "value": 0.0
+              },
+              {
+                "id": "1024562",
+                "reference": 28.315,
+                "value": 0.0
+              },
+              {
+                "id": "3537035",
+                "reference": 7.344,
+                "value": 0.0
+              },
+              {
+                "id": "3537382",
+                "reference": 44.619,
+                "value": 0.0
+              },
+              {
+                "id": "1617457",
+                "reference": 41.936,
+                "value": 0.0
+              },
+              {
+                "id": "3034169",
+                "reference": 53.942,
+                "value": 0.0
+              },
+              {
+                "id": "3534835",
+                "reference": 4.126,
+                "value": 0.0
+              },
+              {
+                "id": "1024734",
+                "reference": 76.781,
+                "value": 0.0
+              },
+              {
+                "id": "1791603",
+                "reference": 23.573,
+                "value": 0.0
+              },
+              {
+                "id": "3038549",
+                "reference": 14.154,
+                "value": 0.0
+              },
+              {
+                "id": "3009438",
+                "reference": 18.667,
+                "value": 0.0
+              },
+              {
+                "id": "3027251",
+                "reference": 45.941,
+                "value": 0.0
+              },
+              {
+                "id": "1791543",
+                "reference": 27.66,
+                "value": 0.0
+              },
+              {
+                "id": "1224607",
+                "reference": 36.272,
+                "value": 0.0
+              },
+              {
+                "id": "3537037",
+                "reference": 9.333,
+                "value": 0.0
+              },
+              {
+                "id": "1617467",
+                "reference": 47.992,
+                "value": 0.0
+              },
+              {
+                "id": "3036732",
+                "reference": 6.189,
+                "value": 0.0
+              },
+              {
+                "id": "1510329",
+                "reference": 53.109,
+                "value": 0.0
+              },
+              {
+                "id": "2389556",
+                "reference": 69.877,
+                "value": 0.0
+              },
+              {
+                "id": "1788517",
+                "reference": 32.934,
+                "value": 0.0
+              },
+              {
+                "id": "1225932",
+                "reference": 42.172,
+                "value": 0.0
+              },
+              {
+                "id": "2390322",
+                "reference": 7.543,
+                "value": 0.0
+              },
+              {
+                "id": "3542414",
+                "reference": 7.106,
+                "value": 0.0
+              },
+              {
+                "id": "2390369",
+                "reference": 151.501,
+                "value": 0.0
+              },
+              {
+                "id": "2867013",
+                "reference": 53.391,
+                "value": 60.008
+              },
+              {
+                "id": "2861586",
+                "reference": 46.459,
+                "value": 52.557
+              },
+              {
+                "id": "2852866",
+                "reference": 21.717,
+                "value": 28.291
+              },
+              {
+                "id": "2852262",
+                "reference": 25.81,
+                "value": 34.137
+              },
+              {
+                "id": "2862653",
+                "reference": 36.827,
+                "value": 40.357
+              },
+              {
+                "id": "2856329",
+                "reference": 39.148,
+                "value": 50.169
+              },
+              {
+                "id": "2851693",
+                "reference": 32.852,
+                "value": 41.867
+              },
+              {
+                "id": "2866264",
+                "reference": 41.796,
+                "value": 49.168
+              },
+              {
+                "id": "2860458",
+                "reference": 40.748,
+                "value": 50.543
+              },
+              {
+                "id": "3035646",
+                "reference": 38.542,
+                "value": 47.41
+              },
+              {
+                "id": "3028497",
+                "reference": 19.385,
+                "value": 29.408
+              },
+              {
+                "id": "2846552",
+                "reference": 19.594,
+                "value": 27.491
+              },
+              {
+                "id": "2862314",
+                "reference": 48.759,
+                "value": 55.167
+              },
+              {
+                "id": "2852946",
+                "reference": 38.903,
+                "value": 42.155
+              },
+              {
+                "id": "2860053",
+                "reference": 33.968,
+                "value": 39.56
+              },
+              {
+                "id": "2860622",
+                "reference": 47.77,
+                "value": 57.539
+              },
+              {
+                "id": "3028173",
+                "reference": 35.677,
+                "value": 42.723
+              },
+              {
+                "id": "3033001",
+                "reference": 29.272,
+                "value": 34.894
+              },
+              {
+                "id": "2867493",
+                "reference": 63.801,
+                "value": 69.46
+              },
+              {
+                "id": "2850906",
+                "reference": 37.538,
+                "value": 45.483
+              },
+              {
+                "id": "2848664",
+                "reference": 29.465,
+                "value": 31.92
+              },
+              {
+                "id": "2846846",
+                "reference": 21.305,
+                "value": 28.75
+              },
+              {
+                "id": "2850485",
+                "reference": 26.127,
+                "value": 34.415
+              },
+              {
+                "id": "2852780",
+                "reference": 33.799,
+                "value": 40.01
+              },
+              {
+                "id": "3050588",
+                "reference": 28.187,
+                "value": 31.85
+              },
+              {
+                "id": "2857684",
+                "reference": 34.821,
+                "value": 37.846
+              },
+              {
+                "id": "2849875",
+                "reference": 28.27,
+                "value": 30.704
+              },
+              {
+                "id": "2862852",
+                "reference": 30.698,
+                "value": 36.934
+              },
+              {
+                "id": "2849807",
+                "reference": 29.564,
+                "value": 32.973
+              },
+              {
+                "id": "2854629",
+                "reference": 29.093,
+                "value": 35.378
+              }
+            ],
+            "sample": {
+              "area": [
+                450000,
+                6900000,
+                560000,
+                7100000
+              ],
+              "crs": "EPSG:7856"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services.ga.gov.au/gis/rest/services/DEM_LiDAR_5m_2025/MapServer",
+              "datum": "EPSG:5711",
+              "unit": "m"
+            },
+            "by": "checker-bo-two",
+            "expect": [
+              -30,
+              0
+            ],
+            "objects": 85,
+            "on": "2026-12-22",
+            "result": "ground of Geoscience Australia's 5 m LiDAR model minus bsm_max lies within -30 to 0 m for 39 of 39 buildings with another value and for 0 of 46 buildings whose bsm_max is 0, all with a dtm_centre above 5 m, north of the first area",
+            "rows": [
+              {
+                "id": "269951",
+                "reference": 20.523,
+                "value": 24.25
+              },
+              {
+                "id": "264519",
+                "reference": 8.272,
+                "value": 10.79
+              },
+              {
+                "id": "316996",
+                "reference": 11.075,
+                "value": 18.15
+              },
+              {
+                "id": "344932",
+                "reference": 83.841,
+                "value": 88.47
+              },
+              {
+                "id": "357542",
+                "reference": 136.396,
+                "value": 139.83
+              },
+              {
+                "id": "332807",
+                "reference": 18.889,
+                "value": 24.09
+              },
+              {
+                "id": "326890",
+                "reference": 18.782,
+                "value": 23.3
+              },
+              {
+                "id": "259378",
+                "reference": 8.046,
+                "value": 10.65
+              },
+              {
+                "id": "322719",
+                "reference": 12.276,
+                "value": 16.17
+              },
+              {
+                "id": "301282",
+                "reference": 26.121,
+                "value": 30.39
+              },
+              {
+                "id": "420980",
+                "reference": 72.434,
+                "value": 74.84
+              },
+              {
+                "id": "308460",
+                "reference": 5.421,
+                "value": 11.74
+              },
+              {
+                "id": "328830",
+                "reference": 19.419,
+                "value": 21.75
+              },
+              {
+                "id": "337366",
+                "reference": 30.478,
+                "value": 33.91
+              },
+              {
+                "id": "324950",
+                "reference": 11.454,
+                "value": 15.77
+              },
+              {
+                "id": "328442",
+                "reference": 23.019,
+                "value": 29.08
+              },
+              {
+                "id": "271503",
+                "reference": 24.066,
+                "value": 27.83
+              },
+              {
+                "id": "325726",
+                "reference": 14.312,
+                "value": 17.71
+              },
+              {
+                "id": "255595",
+                "reference": 20.361,
+                "value": 24.1
+              },
+              {
+                "id": "348424",
+                "reference": 32.825,
+                "value": 39.28
+              },
+              {
+                "id": "316026",
+                "reference": 14.507,
+                "value": 19.67
+              },
+              {
+                "id": "261706",
+                "reference": 9.105,
+                "value": 11.62
+              },
+              {
+                "id": "261318",
+                "reference": 7.815,
+                "value": 10.18
+              },
+              {
+                "id": "258699",
+                "reference": 28.289,
+                "value": 31.03
+              },
+              {
+                "id": "274704",
+                "reference": 20.598,
+                "value": 23.39
+              },
+              {
+                "id": "356475",
+                "reference": 69.581,
+                "value": 73.62
+              },
+              {
+                "id": "280330",
+                "reference": 32.808,
+                "value": 36.23
+              },
+              {
+                "id": "323204",
+                "reference": 15.577,
+                "value": 20.15
+              },
+              {
+                "id": "257729",
+                "reference": 7.479,
+                "value": 9.53
+              },
+              {
+                "id": "341537",
+                "reference": 36.751,
+                "value": 41.65
+              },
+              {
+                "id": "309624",
+                "reference": 12.861,
+                "value": 18.25
+              },
+              {
+                "id": "306908",
+                "reference": 45.783,
+                "value": 49.96
+              },
+              {
+                "id": "322331",
+                "reference": 11.111,
+                "value": 16.65
+              },
+              {
+                "id": "351722",
+                "reference": 58.134,
+                "value": 62.32
+              },
+              {
+                "id": "275286",
+                "reference": 18.569,
+                "value": 21.52
+              },
+              {
+                "id": "315056",
+                "reference": 6.644,
+                "value": 14.13
+              },
+              {
+                "id": "279457",
+                "reference": 60.371,
+                "value": 62.64
+              },
+              {
+                "id": "327472",
+                "reference": 24.564,
+                "value": 31.97
+              },
+              {
+                "id": "288187",
+                "reference": 64.055,
+                "value": 66.04
+              },
+              {
+                "id": "840828",
+                "reference": 7.619,
+                "value": 0.0
+              },
+              {
+                "id": "2490097",
+                "reference": 11.94,
+                "value": 0.0
+              },
+              {
+                "id": "2490098",
+                "reference": 11.647,
+                "value": 0.0
+              },
+              {
+                "id": "2490278",
+                "reference": 24.313,
+                "value": 0.0
+              },
+              {
+                "id": "2490099",
+                "reference": 11.555,
+                "value": 0.0
+              },
+              {
+                "id": "2454544",
+                "reference": 28.363,
+                "value": 0.0
+              },
+              {
+                "id": "2490279",
+                "reference": 24.277,
+                "value": 0.0
+              },
+              {
+                "id": "840586",
+                "reference": 11.099,
+                "value": 0.0
+              },
+              {
+                "id": "840827",
+                "reference": 5.976,
+                "value": 0.0
+              },
+              {
+                "id": "840606",
+                "reference": 39.099,
+                "value": 0.0
+              },
+              {
+                "id": "840780",
+                "reference": 15.58,
+                "value": 0.0
+              },
+              {
+                "id": "2454538",
+                "reference": 28.431,
+                "value": 0.0
+              },
+              {
+                "id": "840588",
+                "reference": 19.948,
+                "value": 0.0
+              },
+              {
+                "id": "840825",
+                "reference": 6.99,
+                "value": 0.0
+              },
+              {
+                "id": "840621",
+                "reference": 9.08,
+                "value": 0.0
+              },
+              {
+                "id": "840594",
+                "reference": 30.614,
+                "value": 0.0
+              },
+              {
+                "id": "2490184",
+                "reference": 24.719,
+                "value": 0.0
+              },
+              {
+                "id": "3537015",
+                "reference": 9.44,
+                "value": 0.0
+              },
+              {
+                "id": "2391164",
+                "reference": 15.47,
+                "value": 0.0
+              },
+              {
+                "id": "3009475",
+                "reference": 30.042,
+                "value": 0.0
+              },
+              {
+                "id": "3543688",
+                "reference": 66.188,
+                "value": 0.0
+              },
+              {
+                "id": "3539688",
+                "reference": 44.469,
+                "value": 0.0
+              },
+              {
+                "id": "3040697",
+                "reference": 14.43,
+                "value": 0.0
+              },
+              {
+                "id": "1224638",
+                "reference": 84.591,
+                "value": 0.0
+              },
+              {
+                "id": "3030512",
+                "reference": 4.954,
+                "value": 0.0
+              },
+              {
+                "id": "2390343",
+                "reference": 48.236,
+                "value": 0.0
+              },
+              {
+                "id": "3537320",
+                "reference": 46.271,
+                "value": 0.0
+              },
+              {
+                "id": "1225648",
+                "reference": 42.731,
+                "value": 0.0
+              },
+              {
+                "id": "1788528",
+                "reference": 22.876,
+                "value": 0.0
+              },
+              {
+                "id": "1511395",
+                "reference": 20.423,
+                "value": 0.0
+              },
+              {
+                "id": "3009961",
+                "reference": 17.967,
+                "value": 0.0
+              },
+              {
+                "id": "3032114",
+                "reference": 20.278,
+                "value": 0.0
+              },
+              {
+                "id": "2390319",
+                "reference": 6.187,
+                "value": 0.0
+              },
+              {
+                "id": "3010155",
+                "reference": 57.06,
+                "value": 0.0
+              },
+              {
+                "id": "3041195",
+                "reference": 9.163,
+                "value": 0.0
+              },
+              {
+                "id": "1510543",
+                "reference": 46.726,
+                "value": 0.0
+              },
+              {
+                "id": "3534832",
+                "reference": 3.489,
+                "value": 0.0
+              },
+              {
+                "id": "1023824",
+                "reference": 19.228,
+                "value": 0.0
+              },
+              {
+                "id": "3015212",
+                "reference": 45.417,
+                "value": 0.0
+              },
+              {
+                "id": "3008631",
+                "reference": 5.901,
+                "value": 0.0
+              },
+              {
+                "id": "1791578",
+                "reference": 24.682,
+                "value": 0.0
+              },
+              {
+                "id": "3011372",
+                "reference": 60.304,
+                "value": 0.0
+              },
+              {
+                "id": "1789347",
+                "reference": 15.222,
+                "value": 0.0
+              },
+              {
+                "id": "1226353",
+                "reference": 8.892,
+                "value": 0.0
+              },
+              {
+                "id": "1617458",
+                "reference": 43.491,
+                "value": 0.0
+              },
+              {
+                "id": "3536779",
+                "reference": 5.585,
+                "value": 0.0
+              }
+            ],
+            "sample": {
+              "area": [
+                300000,
+                6860000,
+                560000,
+                8000000
+              ],
+              "crs": "EPSG:7856"
+            }
+          }
+        }
+      },
+      "properties.roof_level.unit": {
+        "at": "field bsm_max",
+        "says": "Maximum Building Elevation (m)"
+      },
+      "status": {
+        "at": "layer",
+        "says": "Items marked as current in the status is the latest available data."
+      }
+    },
+    "identifier": [
+      "objectid"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "featuresourcetype",
+      "featuresourceproject",
+      "captureenddate",
+      "status",
+      "bsm_min",
+      "bsm_max",
+      "bsm_edge",
+      "dtm_centre"
+    ],
+    "kind": "building",
+    "properties": {
+      "ground_level": {
+        "datum": "EPSG:5711",
+        "from": "dtm_centre",
+        "unit": "m"
+      },
+      "roof_level": {
+        "datum": "EPSG:5711",
+        "from": "bsm_max",
+        "missing": [
+          0
+        ],
+        "unit": "m"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "layer",
+          "says": "Emphasis has been placed on identifying presence or absence of building structures rather than high accuracy of outline geometry."
+        }
+      ]
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Building outlines of Queensland from LiDAR (Queensland Government)"
+  },
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.qld.gov.au/api/3/action/package_show?id=buildings-queensland-series",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.qld.gov.au/api/3/action/package_show?id=buildings-queensland-series",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Structure/BuildingsAndSettlements/MapServer"
+}

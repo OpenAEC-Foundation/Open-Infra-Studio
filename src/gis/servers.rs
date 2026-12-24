@@ -1,6 +1,4 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +19,7 @@ impl ServerKind {
         match self {
             ServerKind::Wms => "WMS",
             ServerKind::Wfs => "WFS",
-            ServerKind::Xyz => "XYZ-tegels",
+            ServerKind::Xyz => crate::lang::tr("XYZ-tegels", "XYZ tiles"),
         }
     }
 }
@@ -214,11 +212,7 @@ fn read_user(path: &Path) -> Result<Vec<MapServer>, String> {
 
 pub fn update_user<T>(change: impl FnOnce(&mut Vec<MapServer>) -> T) -> Result<T, String> {
     let path = user_file();
-    let dir = path.parent().unwrap();
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-        .open(dir.join("servers.json.lock")).map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
+    let _lock = crate::settings::hold(&path)?;
     let mut servers = read_user(&path)?;
     let result = change(&mut servers);
     distinguish_presets(&mut servers);
@@ -231,37 +225,8 @@ pub fn save_user(servers: &[MapServer]) -> Result<(), String> {
 }
 
 fn write_user(path: &Path, servers: &[MapServer]) -> Result<(), String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = path.parent().unwrap();
     let json = serde_json::to_string_pretty(servers).map_err(|e| e.to_string())?;
-    let (tmp, mut file) = loop {
-        let tmp = dir.join(format!(".servers-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&tmp) {
-            Ok(file) => break (tmp, file),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    };
-    let result = (|| -> std::io::Result<()> {
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        std::fs::File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result.map_err(|e| e.to_string())
+    crate::settings::write_private(path, json.as_bytes())
 }
 
 pub fn all() -> Vec<MapServer> {

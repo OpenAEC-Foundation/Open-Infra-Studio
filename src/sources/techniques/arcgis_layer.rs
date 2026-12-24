@@ -5,7 +5,7 @@ use serde_json::{json, Value as Json};
 
 use crate::gis::{crs, http};
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Technique, askable, condition, may_be_cut_off};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Tally, Technique, askable, condition, may_be_cut_off};
 use crate::sources::form::{self, Filter};
 use crate::sources::meaning::text;
 
@@ -65,6 +65,24 @@ impl Domains {
         lines.into_iter().collect::<Vec<_>>().join("\n")
     }
 
+    fn labels(&self, field: &str) -> Coded {
+        let coded = self.shared.get(field).into_iter().chain(self.subtypes.values().filter_map(|(_, domains)| domains.get(field)));
+        let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (code, name) in coded.flatten() {
+            names.entry(code.clone()).or_default().insert(name.clone());
+        }
+        if self.subtype_field.as_ref().is_some_and(|f| f.eq_ignore_ascii_case(field)) {
+            for (code, (name, _)) in &self.subtypes {
+                names.entry(code.clone()).or_default().insert(name.clone());
+            }
+        }
+        names.into_iter().map(|(code, names)| (code, names.into_iter().collect::<Vec<_>>().join(" / "))).collect()
+    }
+
+    fn told_by_code(&self, field: &str) -> bool {
+        self.subtype_field.is_none() || self.subtypes.values().all(|(_, domains)| !domains.contains_key(field))
+    }
+
     fn fields(&self) -> Vec<Field> {
         let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (field, coded) in self.shared.iter().chain(self.subtypes.values().flat_map(|(_, domains)| domains.iter())) {
@@ -94,6 +112,7 @@ struct Layer<'a> {
     page: u64,
     paging: bool,
     ordered: bool,
+    counts_by_value: bool,
     z: bool,
     condition: Option<String>,
     wants_a_condition: Cell<Option<bool>>,
@@ -101,7 +120,7 @@ struct Layer<'a> {
 }
 
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
-    let json = server.json(url)?;
+    let json = server.json_at_any_length(url)?;
     match json.get("error") {
         Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
         Some(error) => Err(Fault::Refused(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
@@ -142,10 +161,10 @@ fn wkid_of(layer: &Json) -> Option<u32> {
 
 const LONLAT: u64 = 4326;
 
-fn lonlat_extent(layer: &Json) -> Option<[f64; 4]> {
-    let e = &layer["extent"];
+pub fn lonlat_extent(service: &Json, named: &str) -> Option<[f64; 4]> {
+    let e = &service[named];
     let b = [e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?];
-    let wkid = [&e["spatialReference"], &layer["spatialReference"]].into_iter()
+    let wkid = [&e["spatialReference"], &service["spatialReference"]].into_iter()
         .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))
         .map(|w| if matches!(w, 102100 | 102113) { 3857 } else { w })?;
     lonlat(b, &format!("EPSG:{wkid}"))
@@ -213,6 +232,7 @@ impl Technique for Reader {
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
         let layer = answer(server, &http::with_params(&at, &[("f", "json".into())]))?;
         let storage = wkid_of(&layer).map(|w| format!("EPSG:{w}"));
+        let domains = Domains::of(&layer);
         let mut fields: Vec<Field> = layer["fields"].as_array().into_iter().flatten()
             .filter(|f| f["type"] != "esriFieldTypeGeometry")
             .filter_map(|f| {
@@ -223,10 +243,10 @@ impl Technique for Reader {
                     number: numeric(f["type"].as_str().unwrap_or_default()),
                     date: f["type"] == "esriFieldTypeDate",
                     values: f["domain"]["codedValues"].as_array().into_iter().flatten().filter_map(|c| crate::sources::meaning::text(&c["code"])).collect(),
+                    labels: domains.labels(&name),
                     name,
                 })
             }).collect();
-        let domains = Domains::of(&layer);
         fields.extend(domains.fields());
         Ok(Offered {
             name: server.layer.name.clone(),
@@ -234,7 +254,7 @@ impl Technique for Reader {
             description: layer["description"].as_str().unwrap_or_default().to_owned(),
             crs: storage.iter().cloned().collect(),
             storage,
-            extent: lonlat_extent(&layer),
+            extent: lonlat_extent(&layer, "extent"),
             fields,
             identifier: layer["objectIdField"].as_str().map(str::to_owned),
             count: None,
@@ -294,6 +314,7 @@ impl Technique for Reader {
             page: server.page(layer["maxRecordCount"].as_u64()),
             paging: abilities["supportsPagination"] == true,
             ordered: abilities["supportsOrderBy"] == true,
+            counts_by_value: abilities["supportsStatistics"] == true || layer["supportsStatistics"] == true,
             z: layer["hasZ"] == true,
             condition: condition(&filters),
             wants_a_condition: Cell::new(None),
@@ -438,6 +459,10 @@ impl Session for Layer<'_> {
         &self.crs
     }
 
+    fn stored(&self) -> Option<&str> {
+        Some(&self.area)
+    }
+
     fn area_crs(&self) -> &str {
         &self.area
     }
@@ -451,11 +476,42 @@ impl Session for Layer<'_> {
     }
 
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
-        self.ask_where(Some(&condition(filters)?), bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
+        self.ask_where(Some(&condition(filters).unwrap_or_else(|| "1=1".into())), bbox, &[("returnCountOnly", "true".into())]).ok()?["count"].as_u64()
     }
 
     fn updated(&self) -> Option<String> {
         self.updated.clone()
+    }
+
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        const COUNTED: &str = "ois_n";
+        let plain: Vec<&str> = fields.iter().map(|f| f.strip_suffix(NAMED).unwrap_or(f)).collect();
+        if !self.counts_by_value || !self.ordered || filters.iter().any(|f| f.field.ends_with(NAMED)) || fields.iter().zip(&plain).any(|(f, p)| f != p && !self.domains.told_by_code(p)) {
+            return None;
+        }
+        let statistics = json!([{"statisticType": "count", "onStatisticField": self.oid, "outStatisticFieldName": COUNTED}]);
+        let mut params = vec![
+            ("f", "json".to_owned()),
+            ("orderByFields", format!("{COUNTED} DESC")),
+            ("where", condition(filters).unwrap_or_else(|| "1=1".into())),
+            ("outStatistics", statistics.to_string()),
+            ("groupByFieldsForStatistics", plain.join(",")),
+            ("returnGeometry", "false".into()),
+        ];
+        if self.paging {
+            params.push(("resultRecordCount", most.to_string()));
+        }
+        Some(answer(self.server, &http::with_params(&self.query, &params)).and_then(|page| {
+            let groups = page["features"].as_array().ok_or_else(|| Fault::Failed(tr("antwoord zonder features", "answer without features").into()))?;
+            let rows: Vec<_> = groups.iter().filter_map(|g| g["attributes"].as_object()).map(|given| {
+                let of = |name: &str| given.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone()).unwrap_or_default();
+                let mut row: serde_json::Map<String, Json> = plain.iter().map(|f| ((*f).to_owned(), of(f))).collect();
+                self.domains.name(&mut row);
+                (row, of(COUNTED).as_u64())
+            }).collect();
+            let whole = !exceeded(&page) && (rows.len() as u64) < most;
+            Ok(Tally { rows, whole })
+        }))
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
@@ -485,24 +541,30 @@ impl Session for Layer<'_> {
             out.push(("orderByFields", self.oid.clone()));
         }
         let mut seen = BTreeSet::new();
+        let (mut from, mut used_up) = (0, 0);
         loop {
-            let got = part.features.len() as u64;
-            let size = self.page.min(room.saturating_sub(got)).max(1);
+            let size = self.page.min(room.saturating_sub(part.features.len() as u64)).max(1);
             let mut ask = out.clone();
-            ask.extend([("resultOffset", got.to_string()), ("resultRecordCount", size.to_string())]);
+            ask.extend([("resultOffset", from.to_string()), ("resultRecordCount", size.to_string())]);
             let page = match self.ask(bbox, &ask) {
                 Ok(page) => page,
                 Err(fault) => return Part { end: fault.into(), ..part },
             };
             let features: Vec<Json> = page["features"].as_array().into_iter().flatten().map(|f| feature(f, &self.oid, &self.domains)).collect();
+            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
+            if fresh == 0 && from < used_up {
+                from = used_up;
+                continue;
+            }
             if features.is_empty() {
                 return part;
             }
-            let fresh = features.iter().filter(|f| seen.insert(Server::told_by(f))).count();
             if fresh == 0 {
                 return Part { end: End::Repeated, ..part };
             }
             let cut_off = exceeded(&page) || count.is_none() && may_be_cut_off(features.len() as u64, size);
+            used_up = used_up.max(from + size);
+            from += features.len() as u64;
             part.features.extend(features);
             if !cut_off {
                 return part;

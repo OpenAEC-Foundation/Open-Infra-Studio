@@ -22,6 +22,7 @@ struct Collection<'a> {
     items: String,
     answer: Frame,
     area: Frame,
+    stored: Option<String>,
     filters: Vec<&'a Filter>,
     page: u64,
 }
@@ -190,6 +191,7 @@ impl Technique for Reader {
                 number: matches!(p["type"].as_str(), Some("number" | "integer")),
                 date: matches!(p["format"].as_str(), Some("date" | "date-time")),
                 values: p["enum"].as_array().into_iter().flatten().filter_map(meaning::text).collect(),
+                labels: p["oneOf"].as_array().into_iter().flatten().filter_map(|o| Some((meaning::text(&o["const"])?, o["title"].as_str()?.to_owned()))).collect(),
             }).collect();
         }
         Ok(offered)
@@ -210,6 +212,7 @@ impl Technique for Reader {
             None => storage.as_ref().map(|s| Frame { code: s.code.clone(), uri: s.uri.clone(), north_first: false }).unwrap_or_else(plain),
         };
         let stated = server.form.axis_order != AxisOrder::Auto;
+        let stored = storage.as_ref().map(|s| s.code.clone());
         let mut area = match storage {
             Some(storage) if !stated => storage,
             _ => Frame { code: answer.code.clone(), uri: answer.uri.clone(), north_first: false },
@@ -223,13 +226,14 @@ impl Technique for Reader {
         let probed = probe(server, &items, &mut answer, &mut area);
         if stated {
             let said = server.north_first(false);
-            if probed == Ok(true) && (answer.north_first != said || area.north_first != said) {
+            if probed == Ok(true) && area.north_first != said {
                 let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
-                return Err(Fault::Axes(format!("axis_order {} · {} {} ({}), {} {} ({})", order(said),
-                    tr("de server antwoordt", "the server answers"), order(answer.north_first), answer.code,
-                    tr("en leest het gebied", "and reads the area"), order(area.north_first), area.code)));
+                return Err(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said),
+                    tr("de server leest het gebied", "the server reads the area"), order(area.north_first), area.code)));
             }
-            answer.north_first = said;
+            if probed != Ok(true) {
+                answer.north_first = said;
+            }
             area.north_first = said;
         } else {
             probed?;
@@ -244,7 +248,7 @@ impl Technique for Reader {
             let filters_there = can("/conf/features-filter") && can("/conf/cql2-text");
             askable(&filters).into_iter().filter(|f| filters_there && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
         };
-        Ok(Box::new(Collection { server, items, answer, area, filters, page: server.page(None) }))
+        Ok(Box::new(Collection { server, items, answer, area, stored, filters, page: server.page(None) }))
     }
 }
 
@@ -268,6 +272,10 @@ impl Collection<'_> {
 impl Session for Collection<'_> {
     fn crs(&self) -> &str {
         &self.answer.code
+    }
+
+    fn stored(&self) -> Option<&str> {
+        self.stored.as_deref()
     }
 
     fn area_crs(&self) -> &str {

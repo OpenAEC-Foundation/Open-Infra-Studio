@@ -3,8 +3,9 @@ use std::collections::HashMap;
 use ocs_plugin_api::host::codec::entities::{Polyline3D, TextHorizontalAlignment, TextVerticalAlignment, Vertex3DPolyline};
 use ocs_plugin_api::host::codec::{EntityType, Handle, Line};
 
+use super::afgeleid;
 use super::as_profiel::Seg;
-use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, minus_triangle, Plane, Tin, P3};
+use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, m3, minus_triangle, Plane, Tin, P3};
 use super::{api, record, v3, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -28,12 +29,6 @@ pub fn dec(v: f64, d: usize) -> String {
 pub fn lvl(z: f64) -> String {
     let s = format!("{z:+.2}");
     if dutch_ui() { s.replace('.', ",") } else { s }
-}
-
-pub fn whole(v: f64) -> String {
-    let s = terrein::m3(v.abs());
-    let s = if dutch_ui() { s } else { s.replace('.', ",") };
-    if v < -0.5 { format!("-{s}") } else { s }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -930,7 +925,9 @@ fn zs_m(pts: &[P3], f: f64) -> (f64, f64) {
     pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[2] / f), a.1.max(p[2] / f)))
 }
 
-fn feature_data(name: &str, source: &str, pts: &[P3], closed: bool, f: f64) -> ocs_plugin_api::host::ExtendedDataRecord {
+const UNRECORDED_GROUND: [(&str, String); 2] = [(super::GROUND_RECORD, String::new()), (super::GROUND_PLACE_RECORD, String::new())];
+
+fn feature_data(name: &str, source: &str, [ground_source, ground_place]: [(&'static str, String); 2], pts: &[P3], closed: bool, f: f64) -> ocs_plugin_api::host::ExtendedDataRecord {
     let s = cumulative(pts);
     let mut len = s[s.len() - 1];
     if closed {
@@ -946,6 +943,8 @@ fn feature_data(name: &str, source: &str, pts: &[P3], closed: bool, f: f64) -> o
         ("z_min", format!("{lo:.3}")),
         ("z_max", format!("{hi:.3}")),
         ("hellingen", g.join(";")),
+        ground_source,
+        ground_place,
     ])
 }
 
@@ -1012,6 +1011,8 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     let f = ctx.f;
     let (line, _) = read_source(&ctx, &req.source, req.closed)?;
     let n = line.pts.len();
+    let name = name_or(req.name, "kantlijn", "Kantlijn");
+    let (mut laid_on, mut other_ground) = (UNRECORDED_GROUND, None);
     let (pts, source): (Vec<P3>, String) = match &req.heights {
         Heights::Surface(c) => {
             progress(tr("Hoogtes van het oppervlak…", "Heights from the surface…").into());
@@ -1021,7 +1022,9 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| tin.height(p))?;
                 (pts, tr("ontwerpoppervlak (N)", "design surface (N)").into())
             } else {
-                let mut ground = Maaiveld::find(&ctx, &doc)?;
+                let was = super::LaidOn::indexed("kantlijn", &name)?;
+                let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+                (laid_on, other_ground) = (ground.recorded(), was.other_ground(&ground));
                 let label = ground.label();
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
                 ground.confirm()?;
@@ -1044,10 +1047,9 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             (line.pts.clone(), tr("eigen hoogtes", "own heights").into())
         }
     };
-    let name = name_or(req.name, "kantlijn", "Kantlijn");
     let spec = ctx.layer("OG", "BREUKLIJN", Element::G)?;
     let spec_t = ctx.layer("OG", "BREUKLIJN", Element::T)?;
-    let data = feature_data(&name, &source, &pts, line.closed, f);
+    let data = feature_data(&name, &source, laid_on, &pts, line.closed, f);
     let mut out = Out::default();
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
@@ -1082,7 +1084,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     api::note("hoogtes", pts.iter().map(|p| p[2] / f).collect::<Vec<_>>());
     api::note("hellingen_pct", grades(&pts, line.closed));
     api::note("laag", spec.name.clone());
-    Ok(tf!("{name}: {} punten, {} m, {} tot {} m ({source}) — op {}.", "{name}: {} points, {} m, {} to {} m ({source}) — on {}.", pts.len(), dec(len, 1), lvl(lo), lvl(hi), spec.name))
+    Ok(tf!("{name}: {} punten, {} m, {} tot {} m ({source}) — op {}.", "{name}: {} points, {} m, {} to {} m ({source}) — on {}.", pts.len(), dec(len, 1), lvl(lo), lvl(hi), spec.name) + &other_ground.unwrap_or_default())
 }
 
 #[derive(Clone, Debug)]
@@ -1160,9 +1162,10 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     let old_pairs = data_pairs(&ent);
     let name = old_pairs.iter().find(|(k, _)| k == "kantlijn").map(|(_, v)| v.clone()).unwrap_or_else(|| "Kantlijn".into());
     let source = old_pairs.iter().find(|(k, _)| k == "bron").map(|(_, v)| v.clone()).unwrap_or_default();
-    let mut rec = feature_data(&name, &source, &pts, line.closed, f);
+    let laid_on = UNRECORDED_GROUND.map(|(key, _)| (key, old_pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()));
+    let mut rec = feature_data(&name, &source, laid_on, &pts, line.closed, f);
     for (k, v) in &old_pairs {
-        if !["kantlijn", "bron", "punten", "lengte_m", "z_min", "z_max", "hellingen", "bewerkt"].contains(&k.as_str()) {
+        if !["kantlijn", "bron", super::GROUND_RECORD, super::GROUND_PLACE_RECORD, "punten", "lengte_m", "z_min", "z_max", "hellingen", "bewerkt"].contains(&k.as_str()) {
             rec.add_value(ocs_plugin_api::host::XDataValue::String(format!("{k}={v}")));
         }
     }
@@ -1576,7 +1579,9 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     progress(tr("Maaiveld rond het plateau…", "Ground around the plateau…").into());
     let doc = super::document(&["tin"], &req.source.handle())?;
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let name = name_or(req.name, "grading", "Plateau");
+    let was = super::LaidOn::indexed("grading", &name)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
     let side = if area > 0.0 { 1.0 } else { -1.0 };
     let target = Target::Ground { cut: req.cut, fill: req.fill, reach: req.reach * f };
     progress(tr("Taluds naar het maaiveld…", "Slopes to the ground…").into());
@@ -1584,8 +1589,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     if g.rays.iter().all(|r| r.end == End::NoGround) {
         return Err(ground.error().unwrap_or_else(|| tf!("geen maaiveld rond het plateau ({})", "no ground around the plateau ({})", ground.label())));
     }
-    let name = name_or(req.name, "grading", "Plateau");
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
+    let [ground_source, ground_place] = ground.recorded();
     let data = record(&[
         ("grading", name.clone()),
         ("soort", "plateau".into()),
@@ -1594,6 +1599,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         ("afschot_richting", req.fall.map(|v| bearing_name(v.1)).unwrap_or_default()),
         ("talud_af", format!("1:{}", req.cut)),
         ("talud_op", format!("1:{}", req.fill)),
+        ground_source,
+        ground_place,
     ]);
     let mut out = Out::default();
     let daylight = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], true)), &data, &mut out)?;
@@ -1652,11 +1659,7 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         tris,
         gradings,
         unknown.unwrap_or_default()
-    ))
-}
-
-fn m3(v: f64) -> String {
-    whole(v)
+    ) + &was.other_ground(&ground).unwrap_or_default())
 }
 
 fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
@@ -1718,7 +1721,9 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let (line, e) = read_source(&ctx, &req.source, None)?;
     let from_feature = e.as_ref().and_then(|e| super::data_value(e, "kantlijn"));
     let doc = super::document(&["tin"], &req.source.handle())?;
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let name = name_or(req.name, "grading", "Talud");
+    let was = super::LaidOn::indexed("grading", &name)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
     let mut edge = line.pts.clone();
     let how = if line.has_z {
         tr("hoogtes van de lijn", "heights of the line").to_string()
@@ -1744,12 +1749,14 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
             _ => tr("het talud heeft geen breedte: ligt de rand al op dat peil?", "the slope has no width: is the edge already at that level?").into(),
         });
     }
-    let name = name_or(req.name, "grading", "Talud");
+    let [ground_source, ground_place] = ground.recorded();
     let data = record(&[
         ("grading", name.clone()),
         ("soort", "talud".into()),
         ("zijde", if req.side > 0.0 { "rechts" } else { "links" }.into()),
         ("naar", what.clone()),
+        ground_source,
+        ground_place,
     ]);
     let mut out = Out::default();
     let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
@@ -1783,7 +1790,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
         unknown.unwrap_or_default(),
-    ))
+    ) + &was.other_ground(&ground).unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1813,16 +1820,23 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin"], req.ground.as_slice())?;
+    let mut graded = None;
     let (against, bouwrijp) = match req.design {
         DesignPick::Auto => (terrein::Against::Selection, None),
         DesignPick::Level => (terrein::Against::Level, None),
         DesignPick::Bouwrijp => {
-            let (tris, _, names) = read_bouwrijp()?;
+            let (tris, faces, names) = read_bouwrijp()?;
             let design = tin_of(&tris).ok_or(tr("geen ontwerpoppervlak gevonden", "no design surface found"))?;
+            graded = Some(faces);
             (terrein::Against::Surface(design), Some(tf!("bouwrijp ontwerp ({})", "site grading design ({})", names.join(", "))))
         }
     };
-    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = terrein::volume_surfaces(&doc, against, req.ground)?;
+    let mut compared = terrein::volume_surfaces(&doc, against, req.ground)?;
+    if graded.is_some() {
+        compared.design_faces = graded;
+    }
+    let sources = afgeleid::sources(&doc, &compared.sources());
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = compared;
     let side = if order.is_some() { 'B' } else { 'N' };
     let (design_key, mut tag) = match (&design, req.design, &design_faces) {
         (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
@@ -2003,7 +2017,11 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         left_before.set(before.len());
         Ok(Vec::new())
     };
-    let n = super::rerun::replace(label, Some(&run), earlier, || out.write_handles(label))?.1.len();
+    let draw = || {
+        let handles = out.write_handles(label)?;
+        afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)
+    };
+    let n = super::rerun::replace(label, Some(&run), earlier, draw)?.1.len();
     let left_before = left_before.get();
     if left_before > 0 {
         api::note("eerdere_niet_herkend", left_before);
@@ -2053,7 +2071,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     })
 }
 
-const VOLUME_TOOL: &str = "grondverzet-tin";
+pub(super) const VOLUME_TOOL: &str = "grondverzet-tin";
 
 fn volume_drawn_before(text_layer: &str, k: f64) -> Result<Vec<Handle>, String> {
     let mut found = super::rerun::drawn(&super::rerun::key(VOLUME_TOOL, ""));

@@ -74,7 +74,7 @@ fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missin
     Ok(Fit { share: 1.0 - sentinels, median: off[off.len() / 2], resolution: 0.0, alike: None })
 }
 
-fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result<Fit, String> {
+fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>, stated_accuracy: Option<f64>) -> Result<Fit, String> {
     same_datum(m, claimed_datum)?;
     if m.rows.len() < 20 {
         return Err(format!("{} {}; {}", m.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
@@ -85,7 +85,12 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result
     if claimed < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]", tr("maar", "only"), percent(claimed), tr("van de rijen valt binnen", "of the rows fall within")));
     }
-    for unit in LENGTHS.into_iter().filter(|u| (u.to_si() - factor).abs() > 1e-12) {
+    let farthest = m.rows.iter().map(|r| r.value.abs()).fold(0.0, f64::max);
+    let makes_a_difference = |unit: &Unit| {
+        let apart = (unit.to_si() - factor).abs();
+        apart > 1e-12 && stated_accuracy.is_none_or(|accuracy| farthest * apart >= accuracy)
+    };
+    for unit in LENGTHS.into_iter().filter(makes_a_difference) {
         let other = share(unit.to_si(), 0.0);
         if other > claimed * RULED_OUT {
             return Err(format!("{} {} {} ({} {})", tr("de eenheid", "the unit"), unit_name(unit), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
@@ -264,6 +269,9 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
             };
             match fit {
                 Ok(fit) => {
+                    if let Some(within) = measured.accuracy.filter(|within| claim == "position" && *within < fit.resolution) {
+                        return fail(format!("{part}: {} {within} m, {} {} m", tr("het formulier zegt", "the form says"), tr("de punten onderscheiden maar", "the points resolve only"), fit.resolution));
+                    }
                     let alike = fit.alike.map(|other| format!("; {} {other}", tr("binnen deze meting niet te onderscheiden van:", "within this measurement not to be told apart from:"))).unwrap_or_default();
                     said.push(format!("{part}: {} {}, {} {:.3} m{alike}", percent(fit.share), tr("past", "fits"), tr("mediaan", "median"), fit.median));
                     recomputed = true;
@@ -291,7 +299,7 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
                     None => fit_missing(m, factor, datum, &|v| missing.contains(&v)),
                 },
                 (_, true, Some(convention)) => fit_angles(m, convention),
-                _ => fit_rows(m, factor, datum),
+                _ => fit_rows(m, factor, datum, measured.accuracy.filter(|_| part != "unit")),
             };
             match fit {
                 Ok(fit) if part == "missing" => said.push(format!("{which}: {} {}, {} {:.2} m", percent(fit.share), tr("van de als ontbrekend genomen waarden valt buiten de vergelijking met de verwijzing waar de andere binnen vallen", "of the values taken as missing fail the comparison with the reference that the others pass"), tr("mediaan ernaast", "median off"), fit.median)),

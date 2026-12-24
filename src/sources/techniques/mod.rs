@@ -3,12 +3,12 @@ use crate::sources::fetch::Technique;
 
 macro_rules! techniques {
     ($($name:ident),+) => {
-        $(mod $name;)+
+        $(pub(crate) mod $name;)+
         const ALL: &[(&str, &dyn Technique)] = &[$((stringify!($name), &$name::Reader)),+];
     };
 }
 
-techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, overpass, file);
+techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, parquet, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, overpass, file);
 
 mod arcgis;
 pub(crate) mod geotiff;

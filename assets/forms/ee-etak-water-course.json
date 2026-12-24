@@ -1,0 +1,189 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east21",
+    "checked": "2026-12-22T20:59:29.921633847+01:00",
+    "digest": "b0c48fa1c0f80d85",
+    "expect": {
+      "values": [
+        {
+          "equals": "Ihaste kraav",
+          "id": "2328462",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "2328462",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Ihaste kraav",
+          "id": "2328456",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "2328456",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "663142.990 6470294.980",
+          "id": "2328462",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "6 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        663080,
+        6470233,
+        663209,
+        6470359
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-water-course",
+  "label": {
+    "nl": "Waterlopen aan de oppervlakte (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "telje_tyyp",
+          "op": "=",
+          "value": 10
+        },
+        {
+          "field": "laius",
+          "op": "in",
+          "value": [
+            10,
+            20,
+            30,
+            40,
+            50,
+            997
+          ]
+        }
+      ],
+      "name": "etak:e_203_vooluveekogu_j"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "kood: 203 watercourse"
+      },
+      "properties.name": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "nimetus – name of the object"
+      },
+      "properties.water_type": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "40 – main ditch"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "kood: 203 watercourse"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "nimetus"
+      },
+      "water_type": {
+        "from": "tyyp",
+        "map": {
+          "10": "river",
+          "20": "canal",
+          "30": "stream",
+          "40": "ditch",
+          "50": "ditch"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Watercourses at the surface (Estonia, ETAK)",
+    "et": "Maapealsed vooluveekogud (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

@@ -1,0 +1,185 @@
+{
+  "attribution": "Los Angeles County Public Works, Road Maintenance Division",
+  "axis_order": "auto",
+  "check": {
+    "by": "check-forms",
+    "checked": "2026-12-22T23:10:59.463213099+01:00",
+    "digest": "6edd218344e9013e",
+    "expect": {
+      "count": [
+        66,
+        66
+      ],
+      "values": [
+        {
+          "equals": "FERN PINE",
+          "id": "fba52f9e-02d6-4190-ac84-ce457bfc84a1",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "LEMON",
+          "id": "7a8a6e6b-e78d-4a85-b670-eb3ee8c1259a",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "CRAPE MYRTLE (INCLUDING HYBRIDS)",
+          "id": "0b61edc4-a0f7-46b0-b249-de4c29b9e686",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "372743.218 3754552.821",
+          "id": "41bee318-6794-4f10-a3b5-9dbfadd8366b",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "372748.525 3754615.137",
+          "id": "4ba5fe5a-6036-46c8-81f1-56021634423f",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "66 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        372502,
+        3754501,
+        372802,
+        3754801
+      ],
+      "crs": "EPSG:26911"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -118.95,
+      33.3,
+      -117.64,
+      34.83
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-los-angeles-county-tree",
+  "label": {
+    "en": "Street trees (Los Angeles County)",
+    "nl": "Straatbomen (Los Angeles County)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "Status",
+          "op": "=",
+          "value": "Active"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "STUMP"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "STUMP WITH NO PLANTING PLAN"
+        },
+        {
+          "field": "COMMON_editable",
+          "op": "!=",
+          "value": "VACANT PLANTING SITE"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GlobalID",
+        "says": "GlobalID"
+      },
+      "kind": {
+        "at": "page https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Public_Works_Road_Maintenance_Division_Tree_Inventory_(Public_View)/FeatureServer/0",
+        "says": "ArborPro_Tree_Inventory"
+      },
+      "properties.species": {
+        "at": "field COMMON_editable",
+        "says": "Common"
+      },
+      "properties.species.missing": {
+        "at": "field COMMON_editable",
+        "says": "UNKNOWN SPECIES"
+      }
+    },
+    "identifier": [
+      "GlobalID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "SCIENTIFIC_NAME",
+      "EXACT_DBH",
+      "EXACT_HEIG",
+      "CROWN"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "COMMON_editable",
+        "missing": [
+          " ",
+          "OTHER TREE",
+          "UNKNOWN SPECIES"
+        ]
+      }
+    }
+  },
+  "name": {
+    "en": "Street trees of the county roads, Los Angeles County"
+  },
+  "provider": "Los Angeles County Public Works, Road Maintenance Division",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/90ca65f15f8242cb9467d1dd85afb327?f=json",
+        "says": "All users of the maps and data presented on"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      },
+      "copies": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      },
+      "public_sample": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json",
+        "says": "you are granted a license to copy, publish, distribute and/or transmit the Data, to adapt the Data and to exploit the Data for commercial and/or personal use"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/90ca65f15f8242cb9467d1dd85afb327?f=json",
+      "https://www.arcgis.com/sharing/rest/content/items/799d631faeae4703949b0061cef7a611/data?f=json"
+    ]
+  },
+  "url": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Public_Works_Road_Maintenance_Division_Tree_Inventory_(Public_View)/FeatureServer"
+}

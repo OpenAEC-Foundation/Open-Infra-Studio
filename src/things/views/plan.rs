@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{Looks, Standard, View};
+use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::things::kinds::{Footprint, Kind, Plan, Unit};
@@ -69,11 +69,16 @@ fn angle(value: Value) -> Option<f64> {
     }
 }
 
-fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
-    let mut words = text(kind, template, value, looks.language);
+pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> String {
+    let words = text(kind, template, value, language);
     if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
-        words = format!("{words} ({})", looks.status_word(status)).trim().to_string();
+        return format!("{words} ({})", status_word(status, language)).trim().to_string();
     }
+    words
+}
+
+fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
+    let words = label_words(kind, template, value, status, looks.language);
     if words.is_empty() {
         return None;
     }
@@ -112,20 +117,21 @@ pub fn spot(e: &EntityType) -> Option<XY> {
     }
 }
 
-pub fn placed_of(parts: &[(u32, Option<Ring>, EntityType)]) -> Option<Placed> {
+pub fn placed_of<E: std::borrow::Borrow<EntityType>>(parts: &[(u32, Option<Ring>, E)]) -> Option<Placed> {
     let points = |e: &EntityType| match e {
         EntityType::LwPolyline(p) => Some(p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect::<Vec<XY>>()),
         EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
         _ => None,
     };
-    match parts.first()? {
-        (_, _, EntityType::Circle(c)) => Some(Placed::Point { at: [c.center.x, c.center.y], radius: c.radius }),
-        (_, _, EntityType::Point(p)) => Some(Placed::Point { at: [p.location.x, p.location.y], radius: 0.0 }),
-        (_, None, _) => Some(Placed::Lines(parts.iter().filter_map(|(_, _, e)| points(e)).collect())),
-        (_, Some(_), _) => {
-            let mut polygons: Vec<(u32, Vec<Vec<XY>>)> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).filter_map(|(part, _, e)| Some((*part, vec![points(e)?]))).collect();
+    let (_, ring, first) = parts.first()?;
+    match (ring, first.borrow()) {
+        (_, EntityType::Circle(c)) => Some(Placed::Point { at: [c.center.x, c.center.y], radius: c.radius }),
+        (_, EntityType::Point(p)) => Some(Placed::Point { at: [p.location.x, p.location.y], radius: 0.0 }),
+        (None, _) => Some(Placed::Lines(parts.iter().filter_map(|(_, _, e)| points(e.borrow())).collect())),
+        (Some(_), _) => {
+            let mut polygons: Vec<(u32, Vec<Vec<XY>>)> = parts.iter().filter(|(_, ring, _)| *ring == Some(Ring::Outer)).filter_map(|(part, _, e)| Some((*part, vec![points(e.borrow())?]))).collect();
             for (_, ring, e) in parts {
-                if let (Some(Ring::Hole(of)), Some(pts)) = (ring, points(e)) {
+                if let (Some(Ring::Hole(of)), Some(pts)) = (ring, points(e.borrow())) {
                     if let Some((_, rings)) = polygons.iter_mut().find(|(part, _)| part == of) {
                         rings.push(pts);
                     }
@@ -315,10 +321,51 @@ pub fn went_with(view: &EntityType, placed: &Placed) -> bool {
     }
 }
 
+const HARDLY: f64 = 1e-3;
+
+pub fn left_behind(view: &EntityType, placed: &Placed) -> bool {
+    let apart = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) > HARDLY;
+    match view {
+        EntityType::Text(_) => crate::identity::marks_of(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(a, m.of)),
+        EntityType::Hatch(h) => {
+            let Placed::Areas(polygons) = placed else { return true };
+            let drawn: Vec<Vec<XY>> = h.paths.iter().map(|p| match p.edges.first() {
+                Some(BoundaryEdge::Polyline(line)) => line.vertices.iter().map(|v| [v.x, v.y]).collect(),
+                _ => Vec::new(),
+            }).collect();
+            let same = |a: &Vec<XY>, b: &Vec<XY>| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| !apart(*p, *q));
+            !polygons.iter().any(|rings| rings.len() == drawn.len() && rings.iter().zip(&drawn).all(|(a, b)| same(a, b)))
+        }
+        _ => {
+            let middle = match view {
+                EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+                EntityType::LwPolyline(p) if !p.vertices.is_empty() => {
+                    let n = p.vertices.len() as f64;
+                    Some([p.vertices.iter().map(|v| v.location.x).sum::<f64>() / n, p.vertices.iter().map(|v| v.location.y).sum::<f64>() / n])
+                }
+                _ => None,
+            };
+            middle.zip(anchor(placed)).is_some_and(|(m, a)| apart(m, a))
+        }
+    }
+}
+
 pub fn twin(view: &EntityType, shown: &[EntityType], placed: &Placed) -> bool {
     let (EntityType::Text(_), Some(m), Some(p), Some(a)) = (view, crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
     let record = crate::identity::view_record_of(view);
     near(a, m.of) && near(p, m.at) && shown.iter().any(|o| o.common().handle.value() < view.common().handle.value() && crate::identity::view_record_of(o) == record && spot(o).is_some_and(|q| near(p, q)))
+}
+
+pub fn put_by_hand(view: &EntityType, placed: &Placed) -> Option<EntityType> {
+    let (thing, _) = crate::identity::view_of(view)?;
+    let (marks, at) = crate::identity::marks_of(view).zip(spot(view))?;
+    if near(at, marks.at) {
+        return None;
+    }
+    let record = crate::identity::view_record_of(view).unwrap_or_default();
+    let mut n = view.clone();
+    n.common_mut().extended_data.upsert_record(crate::identity::label_view(thing, record, &Marks { at, of: anchor(placed)?, hand: true }));
+    Some(n)
 }
 
 pub fn handed_over(view: &EntityType, to: Uuid, placed: &Placed) -> EntityType {

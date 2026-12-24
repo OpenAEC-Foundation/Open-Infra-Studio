@@ -15,8 +15,8 @@ pub enum Severity {
 impl Severity {
     pub fn label(self) -> &'static str {
         match self {
-            Severity::Fout => "fout",
-            Severity::Waarschuwing => "waarschuwing",
+            Severity::Fout => tr("fout", "error"),
+            Severity::Waarschuwing => tr("waarschuwing", "warning"),
             Severity::Info => "info",
         }
     }
@@ -57,18 +57,18 @@ impl Rule {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Rule::LayerName => "Laagnaam niet volgens NLCS",
-            Rule::LayerObject => "Object bestaat niet in de hoofdgroep",
-            Rule::LayerElement => "Elementtype niet toegestaan voor het object",
-            Rule::LayerColor => "Laagkleur wijkt af van NLCS",
-            Rule::LayerLineweight => "Laaglijndikte wijkt af van NLCS",
-            Rule::LayerLinetype => "Laaglijntype wijkt af van NLCS",
-            Rule::EntityColor => "Kleur van elementen niet DuLaag (ByLayer)",
-            Rule::EntityLineweight => "Lijndikte van elementen niet DuLaag (ByLayer)",
-            Rule::EntityLinetype => "Lijntype van elementen niet DuLaag (ByLayer)",
-            Rule::LayerZero => "Elementen op laag 0",
-            Rule::TextHeight => "Teksthoogte geen NLCS-tekstklasse",
-            Rule::EmptyLayer => "Lege NLCS-laag",
+            Rule::LayerName => crate::lang::tr("Laagnaam niet volgens NLCS", "Layer name does not follow NLCS"),
+            Rule::LayerObject => crate::lang::tr("Object bestaat niet in de hoofdgroep", "Object does not exist in the main group"),
+            Rule::LayerElement => crate::lang::tr("Elementtype niet toegestaan voor het object", "Element type is not allowed for the object"),
+            Rule::LayerColor => crate::lang::tr("Laagkleur wijkt af van NLCS", "Layer colour differs from NLCS"),
+            Rule::LayerLineweight => crate::lang::tr("Laaglijndikte wijkt af van NLCS", "Layer lineweight differs from NLCS"),
+            Rule::LayerLinetype => crate::lang::tr("Laaglijntype wijkt af van NLCS", "Layer linetype differs from NLCS"),
+            Rule::EntityColor => crate::lang::tr("Kleur van elementen niet DuLaag (ByLayer)", "Entity colour is not ByLayer"),
+            Rule::EntityLineweight => crate::lang::tr("Lijndikte van elementen niet DuLaag (ByLayer)", "Entity lineweight is not ByLayer"),
+            Rule::EntityLinetype => crate::lang::tr("Lijntype van elementen niet DuLaag (ByLayer)", "Entity linetype is not ByLayer"),
+            Rule::LayerZero => crate::lang::tr("Elementen op laag 0", "Entities on layer 0"),
+            Rule::TextHeight => crate::lang::tr("Teksthoogte geen NLCS-tekstklasse", "Text height does not match an NLCS text class"),
+            Rule::EmptyLayer => crate::lang::tr("Lege NLCS-laag", "Empty NLCS layer"),
         }
     }
     pub fn severity(self) -> Severity {
@@ -133,7 +133,7 @@ pub fn counted(n: usize, one: &str, many: &str) -> String {
 
 impl Report {
     pub fn left_out(&self) -> Option<String> {
-        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Niet meegeteld, want een beeld heeft geen NLCS-laag", "Left out, as a picture has no NLCS layer"), self.pictures.join(", ")))
+        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Beelden met hun bijschrift niet meegeteld, want die hebben geen NLCS-laag", "Pictures and their captions left out, as they have no NLCS layer"), self.pictures.join(", ")))
     }
 
     pub fn count(&self, s: Severity) -> usize {
@@ -188,7 +188,23 @@ fn text_height(e: &EntityType) -> Option<f64> {
     }
 }
 
-const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
+fn leave_pictures_out(doc: &CadDocument, per_layer: &mut HashMap<String, Vec<&EntityType>>, report: &mut Report) {
+    let captions = crate::bridge::picture_captions(doc);
+    let is_picture = |e: &EntityType| matches!(e, EntityType::RasterImage(_)) || captions.contains(&e.common().handle);
+    for (layer, elements) in per_layer.iter_mut().filter(|(layer, _)| *layer != "0") {
+        let before = elements.len();
+        if nlcs::parse_layer(layer).is_err() || elements.iter().all(|e| is_picture(e)) {
+            elements.retain(|e| !is_picture(e));
+        }
+        if elements.len() < before {
+            report.entities -= before - elements.len();
+            report.pictures.push(layer.clone());
+        }
+    }
+    report.pictures.sort();
+}
+
+pub(crate) const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     let mut report = Report { layers: doc.layers.iter().count(), ..Default::default() };
@@ -200,6 +216,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         per_layer.entry(e.common().layer.clone()).or_default().push(e);
         report.entities += 1;
     }
+    leave_pictures_out(doc, &mut per_layer, &mut report);
     let mut layers: Vec<_> = doc.layers.iter().collect();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
     let paper = opt.scale / 1000.0 * opt.unit_factor;
@@ -210,13 +227,11 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         let handles = || elements.iter().map(|e| e.common().handle).collect::<Vec<_>>();
         if name == "0" {
             if !elements.is_empty() {
-                report.findings.push(Finding { rule: Rule::LayerZero, layer: name, message: format!("{} element(en) op laag 0", elements.len()), handles: handles(), repair: None });
+                report.findings.push(Finding { rule: Rule::LayerZero, layer: name, message: crate::lang::tr_format!("{} element(en) op laag 0", "{} element(s) on layer 0", elements.len()), handles: handles(), repair: None });
             }
             continue;
         }
-        if !elements.is_empty() && elements.iter().all(|e| matches!(e, EntityType::RasterImage(_))) {
-            report.pictures.push(name);
-            report.entities -= elements.len();
+        if elements.is_empty() && report.pictures.contains(&name) {
             continue;
         }
         if exempt(&name) || layer.flags.xref_dependent {
@@ -226,7 +241,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         let parsed = match nlcs::parse_layer(&name) {
             Ok(p) => p,
             Err(why) => {
-                report.findings.push(Finding { rule: Rule::LayerName, layer: name, message: format!("{why} — {} element(en)", elements.len()), handles: handles(), repair: None });
+                report.findings.push(Finding { rule: Rule::LayerName, layer: name, message: crate::lang::tr_format!("{why} — {} element(en)", "{why} — {} element(s)", elements.len()), handles: handles(), repair: None });
                 continue;
             }
         };
@@ -234,7 +249,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerObject,
                 layer: name,
-                message: format!("object '{}' staat niet in hoofdgroep {} ({})", parsed.object, parsed.group, nlcs::group_name(&parsed.group)),
+                message: crate::lang::tr_format!("object '{}' staat niet in hoofdgroep {} ({})", "object '{}' is not in main group {} ({})", parsed.object, parsed.group, nlcs::group_name(&parsed.group)),
                 handles: handles(),
                 repair: None,
             });
@@ -247,7 +262,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerElement,
                 layer: name.clone(),
-                message: format!("element '{}' niet toegestaan; {} kent {} (en T, M, L)", parsed.element, obj.name, if obj.element.is_empty() { "G" } else { obj.element.as_str() }),
+                message: crate::lang::tr_format!("element '{}' niet toegestaan; {} kent {} (en T, M, L)", "element '{}' not allowed; {} has {} (and T, M, L)", parsed.element, obj.name, if obj.element.is_empty() { "G" } else { obj.element.as_str() }),
                 handles: handles(),
                 repair: None,
             });
@@ -259,7 +274,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerColor,
                 layer: name.clone(),
-                message: format!("kleur {} — NLCS {}", describe_color(&layer.color), spec.color),
+                message: crate::lang::tr_format!("kleur {} — NLCS {}", "colour {} — NLCS {}", describe_color(&layer.color), spec.color),
                 handles: Vec::new(),
                 repair: None,
             });
@@ -270,7 +285,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 report.findings.push(Finding {
                     rule: Rule::LayerLineweight,
                     layer: name.clone(),
-                    message: format!("lijndikte {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
+                    message: crate::lang::tr_format!("lijndikte {} — NLCS {:.2} mm", "lineweight {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
                     handles: Vec::new(),
                     repair: None,
                 });
@@ -281,7 +296,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::LayerLinetype,
                 layer: name.clone(),
-                message: format!("lijntype {} — NLCS {}", layer.line_type, spec.linetype),
+                message: crate::lang::tr_format!("lijntype {} — NLCS {}", "linetype {} — NLCS {}", layer.line_type, spec.linetype),
                 handles: Vec::new(),
                 repair: None,
             });
@@ -333,7 +348,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 report.findings.push(Finding {
                     rule,
                     layer: name.clone(),
-                    message: format!("{} van {} element(en)", list.len(), elements.len()),
+                    message: crate::lang::tr_format!("{} van {} element(en)", "{} of {} element(s)", list.len(), elements.len()),
                     handles: list.clone(),
                     repair: Some(Repair::ByLayer(list.clone())),
                 });
@@ -346,13 +361,13 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.findings.push(Finding {
                 rule: Rule::TextHeight,
                 layer: name.clone(),
-                message: format!("{} tekst(en) van {} mm op papier bij 1:{} (klassen 1,8 · 2,5 · 3,5 · 5 · 7 mm)", heights.len(), sizes.join(" / "), opt.scale),
+                message: crate::lang::tr_format!("{} tekst(en) van {} mm op papier bij 1:{} (klassen 1,8 · 2,5 · 3,5 · 5 · 7 mm)", "{} text(s) of {} mm on paper at 1:{} (classes 1.8 · 2.5 · 3.5 · 5 · 7 mm)", heights.len(), sizes.join(" / "), opt.scale),
                 handles: heights.iter().map(|(h, _)| *h).collect(),
                 repair: None,
             });
         }
         if elements.is_empty() && opt.empty_layers {
-            report.findings.push(Finding { rule: Rule::EmptyLayer, layer: name.clone(), message: "geen elementen".into(), handles: Vec::new(), repair: None });
+            report.findings.push(Finding { rule: Rule::EmptyLayer, layer: name.clone(), message: crate::lang::tr("geen elementen", "no elements").into(), handles: Vec::new(), repair: None });
         }
         if layer_ok {
             report.conform_entities += elements.len() - entity_bad;
@@ -366,18 +381,18 @@ fn describe_color(c: &Color) -> String {
     match c {
         Color::Index(i) => i.to_string(),
         Color::Rgb { r, g, b } => format!("RGB {r},{g},{b}"),
-        Color::ByLayer => "DuLaag".into(),
-        Color::ByBlock => "DuBlok".into(),
-        Color::None => "geen".into(),
+        Color::ByLayer => tr("DuLaag", "ByLayer").into(),
+        Color::ByBlock => tr("DuBlok", "ByBlock").into(),
+        Color::None => tr("geen", "none").into(),
     }
 }
 
 fn describe_lineweight(l: &LineWeight) -> String {
     match l {
         LineWeight::Value(v) => format!("{:.2} mm", *v as f64 / 100.0),
-        LineWeight::ByLayer => "DuLaag".into(),
-        LineWeight::ByBlock => "DuBlok".into(),
-        LineWeight::Default => "standaard".into(),
+        LineWeight::ByLayer => tr("DuLaag", "ByLayer").into(),
+        LineWeight::ByBlock => tr("DuBlok", "ByBlock").into(),
+        LineWeight::Default => tr("standaard", "default").into(),
     }
 }
 
@@ -404,8 +419,8 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
             changed.push(e);
         }
     }
-    let n = crate::bridge::update_entities("NLCS: elementen DuLaag", changed)?;
-    Ok(format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag."))
+    let n = crate::bridge::update_entities(crate::lang::tr("NLCS: elementen DuLaag", "NLCS: elements ByLayer"), changed)?;
+    Ok(crate::lang::tr_format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag.", "NLCS repaired: {layers} layer(s) got the NLCS colour, line weight and line type; {n} element(s) are ByLayer now."))
 }
 
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
@@ -485,7 +500,7 @@ mod tests {
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(s) if s.name == "B-XX-VH-OPENVERHARDING-G")));
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
         assert!(r.score() < 100.0 && r.score() > 0.0);
-        assert!(markdown(&r, "test.dwg", &Options::default()).contains("L4 Laagkleur"));
+        assert!(markdown(&r, "test.dwg", &Options::default()).contains(crate::lang::tr("L4 Laagkleur", "L4 Layer colour")));
     }
 
     #[test]

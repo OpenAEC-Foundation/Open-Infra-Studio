@@ -1,0 +1,138 @@
+{
+  "attribution": "Bordeaux Métropole, bordure de chaussée (Licence Ouverte)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west32",
+    "checked": "2026-12-22T20:27:09.249539885+01:00",
+    "digest": "87476b691eb26833",
+    "expect": {
+      "values": [
+        {
+          "equals": "-0.5789077 44.8384494",
+          "id": "49995",
+          "property": "position",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "-0.5789077 44.8384494",
+          "id": "49996",
+          "property": "position",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "125 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -0.579,
+        44.838,
+        -0.576,
+        44.84
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -0.87,
+      44.72,
+      -0.4,
+      45.07
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bordeaux-road-edge",
+  "label": {
+    "en": "Carriageway edges (Bordeaux)",
+    "nl": "Rand van de rijbaan (Bordeaux)"
+  },
+  "layers": [
+    {
+      "name": "to_bord_l"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
+      },
+      "identifier": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "Clé primaire"
+      },
+      "kind": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
+      },
+      "properties.edge": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
+      },
+      "status": {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "road_edge",
+    "position": null,
+    "properties": {
+      "edge": {
+        "value": "carriageway"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Carriageway edges of Bordeaux Métropole",
+    "fr": "Bordures de chaussée de Bordeaux Métropole"
+  },
+  "provider": "Bordeaux Métropole",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+        "says": "Licence Ouverte"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Reproduire, copier, publier et transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-1.0",
+        "says": "Diffuser et redistribuer"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-1.0"
+    ]
+  },
+  "url": "https://opendata.bordeaux-metropole.fr"
+}

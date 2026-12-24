@@ -2,6 +2,9 @@ pub mod commands;
 pub mod connect;
 pub mod geometry;
 pub mod host;
+mod words;
+
+pub use words::in_words;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -80,10 +83,10 @@ impl Item {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
         {
-            return Err("instantie-ID: maximaal 128 letters, cijfers, - of _".into());
+            return Err(crate::lang::tr("instantie-ID: maximaal 128 letters, cijfers, - of _", "instance ID: at most 128 letters, digits, - or _").into());
         }
         if !p.path.is_empty() && !matches!(self.kind.as_str(), "line" | "area") {
-            return Err("PATH is alleen toegestaan voor lijnen en vlakken".into());
+            return Err(crate::lang::tr("PATH is alleen toegestaan voor lijnen en vlakken", "PATH is allowed for lines and areas only").into());
         }
         if !p
             .at
@@ -94,29 +97,26 @@ impl Item {
             || p.scale <= 0.0
             || p.scale > 100000.0
         {
-            return Err("coördinaten, rotatie en schaal moeten eindig zijn; schaal > 0".into());
+            return Err(crate::lang::tr("coördinaten, rotatie en schaal moeten eindig zijn; schaal > 0", "coordinates, rotation and scale must be finite; scale > 0").into());
         }
         for (key, value) in &p.values {
             let spec = self
                 .parameters
                 .iter()
                 .find(|x| &x.key == key)
-                .ok_or_else(|| format!("onbekende parameter {key}"))?;
+                .ok_or_else(|| crate::lang::tr_format!("onbekende parameter {key}", "unknown parameter {key}"))?;
             if !value.is_finite() || *value < spec.min || *value > spec.max {
-                return Err(format!(
-                    "{key}: {} t/m {} {}",
-                    spec.min, spec.max, spec.unit
-                ));
+                return Err(crate::lang::tr_format!("{key}: {} t/m {} {}", "{key}: {} to {} {}", spec.min, spec.max, spec.unit));
             }
         }
         if crate::nlcs::Status::from_code(&p.status).is_none() {
-            return Err("status: B, N, T of V".into());
+            return Err(crate::lang::tr("status: B, N, T of V", "status: B, N, T or V").into());
         }
         if !crate::nlcs::disciplines()
             .iter()
             .any(|(c, _)| *c == p.discipline)
         {
-            return Err("onbekende discipline".into());
+            return Err(crate::lang::tr("onbekende discipline", "unknown discipline").into());
         }
         Ok(())
     }
@@ -202,18 +202,18 @@ pub fn catalog() -> Result<&'static [Item], String> {
                 .contains(&i.shape.as_str())
                 || !["m", "m2", "st"].contains(&i.quantity_unit.as_str())
             {
-                return Err(format!("{}: onbekende soort, vorm of meetregel", i.id));
+                return Err(crate::lang::tr_format!("{}: onbekende soort, vorm of meetregel", "{}: unknown kind, shape or measurement rule", i.id));
             }
             if !ids.insert(i.id.clone()) {
-                return Err(format!("dubbel ID {}", i.id));
+                return Err(crate::lang::tr_format!("dubbel ID {}", "duplicate ID {}", i.id));
             }
             let obj = crate::nlcs::object(i.object_id)
-                .ok_or_else(|| format!("{}: onbekend NLCS-object", i.id))?;
+                .ok_or_else(|| crate::lang::tr_format!("{}: onbekend NLCS-object", "{}: unknown NLCS object", i.id))?;
             if i.nlcs_version != "5.0.2"
                 || !crate::nlcs::element_allowed(obj, &i.element)
                 || i.sources.is_empty()
             {
-                return Err(format!("{}: ongeldige mapping of bron", i.id));
+                return Err(crate::lang::tr_format!("{}: ongeldige mapping of bron", "{}: invalid mapping or source", i.id));
             }
             let mut keys = HashSet::new();
             for component in i.components.iter().chain(&i.layers) {
@@ -221,7 +221,7 @@ pub fn catalog() -> Result<&'static [Item], String> {
                     || !component.thickness.is_finite()
                     || component.thickness <= 0.0
                 {
-                    return Err(format!("{}: ongeldige materiaalcomponent", i.id));
+                    return Err(crate::lang::tr_format!("{}: ongeldige materiaalcomponent", "{}: invalid material component", i.id));
                 }
             }
             for p in &i.parameters {
@@ -230,7 +230,7 @@ pub fn catalog() -> Result<&'static [Item], String> {
                     || p.min > p.default
                     || p.default > p.max
                 {
-                    return Err(format!("{}: ongeldige parameter {}", i.id, p.key));
+                    return Err(crate::lang::tr_format!("{}: ongeldige parameter {}", "{}: invalid parameter {}", i.id, p.key));
                 }
             }
         }
@@ -244,7 +244,7 @@ pub fn find(id: &str) -> Result<&'static Item, String> {
     catalog()?
         .iter()
         .find(|i| i.id.eq_ignore_ascii_case(id))
-        .ok_or_else(|| format!("onbekend infra-object {id}"))
+        .ok_or_else(|| crate::lang::tr_format!("onbekend infra-object {id}", "unknown infra object {id}"))
 }
 pub fn search(query: &str, category: &str) -> Result<Vec<&'static Item>, String> {
     let q = query.to_lowercase();
@@ -253,11 +253,13 @@ pub fn search(query: &str, category: &str) -> Result<Vec<&'static Item>, String>
         .filter(|i| category.is_empty() || i.category == category)
         .filter(|i| {
             let s = format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {} {} {}",
                 i.id,
                 i.name_nl,
                 i.name_en,
                 i.material,
+                in_words(&i.material),
+                in_words(&i.category),
                 i.keywords.join(" ")
             )
             .to_lowercase();

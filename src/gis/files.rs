@@ -135,7 +135,7 @@ fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
     name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
 }
 
-fn epsg_from_name(name: &str) -> Option<String> {
+pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
     if last == "CRS84" || name == "CRS:84" {
@@ -166,15 +166,23 @@ pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
 
+fn prj_text(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path.with_extension("prj"))?;
+    let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
+    Ok(wkt.trim_start_matches('\u{feff}').to_owned())
+}
+
 pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
-    let bytes = match std::fs::read(path.with_extension("prj")) {
-        Ok(bytes) => bytes,
+    let wkt = match prj_text(path) {
+        Ok(wkt) => wkt,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(path.with_extension("prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
     };
-    let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
-    let wkt = wkt.trim_start_matches('\u{feff}');
-    crs_from_wkt(wkt).map(Some).ok_or_else(|| wkt_name(wkt))
+    crs_from_wkt(&wkt).map(Some).ok_or_else(|| wkt_name(&wkt))
+}
+
+pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {
+    super::wkt::height_unit(&prj_text(path).ok()?)
 }
 
 pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
