@@ -326,15 +326,6 @@ fn status_word(status: Status, language: &str) -> &'static str {
     if language == "nl" { nl } else { en }
 }
 
-pub fn datum_name(epsg: u32) -> String {
-    include_str!("../../../assets/kinds/datums.tsv")
-        .lines()
-        .skip(1)
-        .filter_map(|l| l.split_once('\t'))
-        .find(|(code, _)| code.parse() == Ok(epsg))
-        .map_or_else(|| format!("EPSG:{epsg}"), |(_, name)| name.trim().to_string())
-}
-
 pub fn fixed(value: f64, decimals: usize, language: &str) -> String {
     let text = format!("{:.decimals$}", value.abs());
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
@@ -390,6 +381,17 @@ pub struct Shown {
     pub geometry: Geometry,
     pub length: f64,
     pub area: f64,
+}
+
+impl Shown {
+    pub fn point(&self) -> XY {
+        let first = match &self.geometry {
+            Geometry::Point(p) => Some([p[0], p[1]]),
+            Geometry::Lines(lines) => lines.iter().flatten().next().map(|p| [p[0], p[1]]),
+            Geometry::Areas(polygons) => polygons.iter().flatten().flatten().next().copied(),
+        };
+        first.unwrap_or_default()
+    }
 }
 
 pub fn things(doc: &CadDocument) -> Vec<Shown> {

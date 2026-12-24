@@ -413,6 +413,9 @@ pub trait Technique: Sync {
     fn request_crs(&self, _offered: &Offered, _here: &Area) -> Option<String> {
         None
     }
+    fn answered(&self, _server: &Server, _address: &str) -> Result<Option<form::AnswerParts>, Fault> {
+        Ok(None)
+    }
     fn owner_says(&self, _form: &Form, _caller: &http::Caller) -> OwnerSays {
         OwnerSays::default()
     }
@@ -696,7 +699,11 @@ impl<'a> Server<'a> {
     }
 
     pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
-        self.asked(&format!("{url}#bytes={start}-{end}"), ATTEMPTS, broke_off, || self.caller.part(url, start, end))
+        self.part_at(url, url, start, end)
+    }
+
+    pub fn part_at(&self, address: &str, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
+        self.asked(&format!("{url}#bytes={start}-{end}"), ATTEMPTS, broke_off, || self.caller.part(address, start, end))
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
@@ -808,6 +815,7 @@ impl<'a> Server<'a> {
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
+            ("answer", form.answer.is_some() && form.technique != techniques::AREA_IN_ADDRESS),
             ("cell", form.cell.is_some()),
             ("limits.max_pixels", form.limits.max_pixels.is_some()),
         ];
@@ -1876,7 +1884,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     let layer = server.layer;
     let mut session = server.open()?;
     let crs = form.crs.clone().unwrap_or_else(|| session.crs().to_owned());
-    let area_crs = form.crs.clone().unwrap_or_else(|| session.area_crs().to_owned());
+    let area_crs = form.crs.clone().filter(|_| form.request_crs.is_none()).unwrap_or_else(|| session.area_crs().to_owned());
     let stored = session.stored().map(str::to_owned);
     let served = crs::Served { crs: &crs, stored: stored.as_deref() };
     let reach = reach(&request, served);

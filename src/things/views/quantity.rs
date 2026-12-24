@@ -178,13 +178,13 @@ fn label(kind: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -
         match shown.record.value(kind, property) {
             Value::Term(t) => kind.property(property).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, looks.language)),
             Value::Text(t) if !t.trim().is_empty() => t,
-            Value::Number(n) => {
-                let unit = label_unit(kind, property).filter(|_| kind.property(property).and_then(|p| p.quantity) != Some(Quantity::Number));
-                match unit {
-                    Some(u) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
-                    None => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
-                }
+            Value::Number(n) if kind.property(property).and_then(|p| p.quantity) == Some(Quantity::Number) => {
+                format!("{} {}", kind.property_name(property, looks.language), number(n, looks.language))
             }
+            Value::Number(n) => match label_unit(kind, property) {
+                Some(u) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
+                None => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            },
             Value::Elevation(e) => level(e.metres(), looks.language),
             _ => format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend", "unknown")),
         }

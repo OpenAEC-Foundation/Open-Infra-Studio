@@ -35,13 +35,13 @@ pub struct Kept {
 impl Kept {
     fn of(form: &Form, finished: bool, own: bool) -> Kept {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-        let provider = form.provider.clone().unwrap_or_else(|| form.attribution.clone());
+        let provider = form.provider.clone().unwrap_or_else(|| form.credit());
         Kept {
             name: form.called(language).to_owned(),
             words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
             delivery: form.delivery,
-            subject: form.subject,
+            subject: form.about(crate::sources::forms::kinds()),
             coverage: form.coverage.as_ref().map(|c| c.bbox),
             key: form.key.as_ref().map(|k| k.name.clone()),
             terms: form.terms_note(),
