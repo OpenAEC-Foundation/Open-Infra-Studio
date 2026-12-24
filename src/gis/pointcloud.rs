@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use super::units::Stated;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Edition {
     Ahn4,
     #[default]
@@ -34,6 +34,30 @@ impl Edition {
     pub fn tile_url(self, x: i64, y: i64) -> String {
         let v = self.short();
         format!("{BASE}/{v}_KM/01_LAZ/{v}_C_{x:06}_{y:06}.COPC.LAZ")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Editions(BTreeSet<Edition>);
+
+impl Editions {
+    pub fn extend(&mut self, editions: impl IntoIterator<Item = Edition>) {
+        self.0.extend(editions);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn name(&self) -> String {
+        self.0.iter().map(|edition| edition.short()).collect::<Vec<_>>().join("+")
+    }
+
+    pub fn older_than(&self, asked: Edition) -> Option<&'static str> {
+        (asked == Edition::Ahn5 && self.0.contains(&Edition::Ahn4)).then(|| match self.0.contains(&Edition::Ahn5) {
+            true => crate::lang::tr("AHN5 is hier nog niet overal: waar het ontbreekt zijn de punten uit AHN4.", "AHN5 does not cover all of this area yet: where it is missing the points are from AHN4."),
+            false => crate::lang::tr("AHN5 is hier nog niet: de punten zijn uit AHN4.", "AHN5 does not cover this area yet: the points are from AHN4."),
+        })
     }
 }
 
@@ -93,7 +117,7 @@ impl Options {
 }
 
 pub struct Cloud {
-    pub fallback_tiles: usize,
+    pub editions: Editions,
     pub xyz: Vec<[f64; 3]>,
     pub class: Vec<u8>,
     pub intensity: Vec<u16>,
@@ -197,24 +221,23 @@ pub struct Sample {
 pub struct Pass {
     pub read: u64,
     pub tiles: usize,
-    pub fallback_tiles: usize,
     pub missing_tiles: usize,
     pub bytes: u64,
     pub stopped: bool,
 }
 
-pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
     let tiles = ahn_tiles(bbox, max_tiles)?;
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
-        let Some((copc, fallback)) = open_tile(edition, *tx, *ty, &fetched)? else {
+        let Some(tile) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
         };
-        stream_tile(OpenTile { copc, fallback }, (k, n), bbox, edition, spacing, &fetched, progress, visit, &mut pass)?;
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", tile.edition.short(), k + 1, n, tx, ty));
+        stream_tile(tile, (k, n), bbox, spacing, &fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
@@ -225,7 +248,7 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
 
 struct OpenTile {
     copc: CopcReader<RangeReader>,
-    fallback: bool,
+    edition: Edition,
 }
 
 fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, usize), String> {
@@ -233,9 +256,9 @@ fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<st
     let mut open = Vec::new();
     let mut missing = 0;
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
+        progress(crate::lang::tr_format!("AHN index tegel {}/{}…", "AHN index tile {}/{}…", k + 1, tiles.len()));
         match open_tile(edition, *tx, *ty, fetched)? {
-            Some((copc, fallback)) => open.push(OpenTile { copc, fallback }),
+            Some(tile) => open.push(tile),
             None => missing += 1,
         }
     }
@@ -243,12 +266,12 @@ fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<st
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
     let n = tiles.len();
     let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
-        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", edition.short(), k + 1, n));
-        stream_tile(tile, (k, n), bbox, edition, spacing, fetched, progress, visit, &mut pass)?;
+        progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", tile.edition.short(), k + 1, n));
+        stream_tile(tile, (k, n), bbox, spacing, fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
         }
@@ -258,26 +281,23 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], edition: Ed
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: Edition, spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
+fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
     pass.tiles += 1;
-    if tile.fallback {
-        pass.fallback_tiles += 1;
-    }
     let lod = if spacing > 0.0 { LodSelection::Resolution(spacing.max(0.05)) } else { LodSelection::All };
-    let points = tile.copc.points(lod, BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", edition.short()))?;
+    let points = tile.copc.points(lod, BoundsSelection::Within(ahn_bounds(bbox))).map_err(|e| format!("{}: {e}", tile.edition.short()))?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         for p in points {
             let p = p.map_err(|e| e.to_string())?;
             pass.read += 1;
             let s = Sample { xyz: [p.x, p.y, p.z], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity };
-            if !visit(&s) {
+            if !visit(tile.edition, &s) {
                 pass.stopped = true;
                 break;
             }
             if pass.read.is_multiple_of(250_000) {
                 progress(crate::lang::tr_format!(
                     "{} tegel {}/{}: {} punten, {:.1} MB opgehaald…", "{} tile {}/{}: {} points, {:.1} MB fetched…",
-                    edition.short(),
+                    tile.edition.short(),
                     at.0 + 1,
                     at.1,
                     pass.read,
@@ -289,8 +309,8 @@ fn stream_tile(mut tile: OpenTile, at: (usize, usize), bbox: [f64; 4], edition: 
     }));
     match result {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(format!("{}: {}: {e}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
-        Err(_) => Err(format!("{}: {}", edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
+        Ok(Err(e)) => Err(format!("{}: {}: {e}", tile.edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read"))),
+        Err(_) => Err(format!("{}: {}", tile.edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen (netwerk?)", "the point cloud could not be read (network?)"))),
     }
 }
 
@@ -309,16 +329,16 @@ fn ahn_bounds(bbox: [f64; 4]) -> copc_rs::Bounds {
     copc_rs::Bounds { min: Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
 }
 
-fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<(CopcReader<RangeReader>, bool)>, String> {
+fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<OpenTile>, String> {
     let mut editions = vec![edition];
     if edition == Edition::Ahn5 {
         editions.push(Edition::Ahn4);
     }
-    for (i, ed) in editions.iter().enumerate() {
-        match RangeReader::open(&ed.tile_url(tx, ty), fetched.clone()) {
+    for edition in editions {
+        match RangeReader::open(&edition.tile_url(tx, ty), fetched.clone()) {
             Ok(r) => {
                 let copc = CopcReader::new(r).map_err(|e| format!("{}: {e}", edition.short()))?;
-                return Ok(Some((copc, i > 0)));
+                return Ok(Some(OpenTile { copc, edition }));
             }
             Err(e) if matches!(e.status, Some(403 | 404)) => continue,
             Err(e) => return Err(e.into()),
@@ -351,7 +371,7 @@ const MAX_LEVEL: i32 = 24;
 pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (mut tiles, missing) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
-    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, edition)).collect::<Result<Vec<_>, _>>()?;
+    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, t.edition)).collect::<Result<Vec<_>, _>>()?;
     ahn_index(levels, missing)
 }
 
@@ -422,23 +442,28 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
     }
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (mut tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
-    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, opt.edition)).collect::<Result<Vec<_>, _>>()?;
+    let levels = tiles.iter_mut().map(|t| levels_of(&mut t.copc, bbox, t.edition)).collect::<Result<Vec<_>, _>>()?;
     let index = ahn_index(levels, missing)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
-    let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, opt.edition, p.spacing, &fetched, progress, visit))?;
+    let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
+    let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
+    if cloud.xyz.is_empty() {
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", read.name()));
+    }
     cloud.spacing = p.spacing;
     Ok(cloud)
 }
 
-fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
-    let mut cloud = Cloud { fallback_tiles: 0, xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
+fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
+    let mut cloud = Cloud { editions: Editions::default(), xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
     let mut rgb: Vec<[u8; 3]> = Vec::new();
     let mut any_rgb = false;
-    let pass = stream(&mut |s| {
+    let pass = stream(&mut |edition, s| {
         let class = s.class.unwrap_or(0);
         if !opt.keeps_class(class) {
             return true;
         }
+        cloud.editions.extend([edition]);
         cloud.xyz.push(s.xyz);
         cloud.class.push(class);
         cloud.intensity.push(s.intensity);
@@ -453,12 +478,8 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(&Sample) -> bool) ->
     })?;
     cloud.tiles = pass.tiles;
     cloud.missing_tiles = pass.missing_tiles;
-    cloud.fallback_tiles = pass.fallback_tiles;
     if any_rgb {
         cloud.rgb = Some(rgb);
-    }
-    if cloud.xyz.is_empty() {
-        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }
@@ -894,13 +915,13 @@ mod tests {
             for i in 0..10 {
                 pass.read += 1;
                 let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0 };
-                if !visit(&s) {
+                if !visit(Edition::Ahn5, &s) {
                     pass.stopped = true;
                     break;
                 }
             }
             let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0 };
-            assert!(visit(&other), "a skipped class must not stop the stream");
+            assert!(visit(Edition::Ahn4, &other), "a skipped class must not stop the stream");
             Ok(pass)
         })
         .unwrap();
@@ -1142,7 +1163,7 @@ mod tests {
         let b = [104880.0, 425300.0, 104920.0, 425340.0];
         let tiles = tile_levels(b, Edition::Ahn5, &|m| println!("{m}")).unwrap();
         let estimate = count_at(&tiles.tiles, 1.0);
-        let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_| true).unwrap();
+        let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_, _| true).unwrap();
         println!("index {estimate}, streamed {}", pass.read);
         assert!(pass.read > 100 && pass.read <= estimate);
     }
