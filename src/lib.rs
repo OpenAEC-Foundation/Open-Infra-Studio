@@ -533,7 +533,7 @@ impl InteractiveCommand for TableCmd {
 fn quantities_table(at: [f64; 2]) -> Result<String, String> {
     let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
-    let sel: std::collections::HashSet<_> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: std::collections::HashSet<_> = bridge::selection()?.into_iter().collect();
     let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) });
     let rows = hoeveelheden::per_object(&q);
     if rows.is_empty() {
@@ -1482,16 +1482,7 @@ impl BuiltinPlugin for OpenInfra {
     }
 
     fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: HostNotification) {
-        let elsewhere = |tab: &u64| bridge::target().is_none_or(|t| t.tab_id != *tab);
-        match &notification {
-            HostNotification::TabActivated { .. } => bridge::front(host),
-            HostNotification::DocumentChangedDelta { tab_id, .. } if elsewhere(tab_id) => bridge::front(host),
-            _ => {}
-        }
-        notice(&notification);
-        if matches!(notification, HostNotification::DocumentOpened { .. }) {
-            bridge::front(host);
-        }
+        bridge::follow(host, &notification, notice);
         panel::notify(host, &notification);
         answer_held(host);
     }

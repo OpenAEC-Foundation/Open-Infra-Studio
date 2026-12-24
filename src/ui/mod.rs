@@ -98,7 +98,7 @@ pub fn send(msg: UiMsg) -> bool {
     sent
 }
 
-pub(super) fn repaint() {
+pub(crate) fn repaint() {
     request_repaint(&HANDLE.lock().unwrap());
 }
 
@@ -279,6 +279,7 @@ impl eframe::App for Window<'_> {
         if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        crate::bridge::read_what_changed();
         let opening = self.question.take();
         for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
             msg.fallback = None;

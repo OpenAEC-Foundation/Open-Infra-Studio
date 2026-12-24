@@ -390,7 +390,7 @@ pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["punten"], &[])?;
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
     let mut points = collect(&doc, &ctx, &sel);
     let height_unit = height_unit(&ctx);
     points.iter_mut().filter_map(|p| p.z.as_mut()).for_each(|z| *z /= height_unit.metres);
@@ -1241,7 +1241,7 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let ctx = Ctx::new(opt)?;
     let table = CodeTable::load(codes.table.as_deref())?;
     let doc = super::document(&["punten"], &[])?;
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
     let mut found = Vec::new();
     for e in doc.model_space_entities() {
         let h = e.common().handle;

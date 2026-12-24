@@ -255,7 +255,7 @@ fn place_key(s: &Supplied) -> String {
 }
 
 fn content_key(s: &Supplied) -> String {
-    let mut out = format!("{}|{:?}", without_revision(&s.kind), s.status);
+    let mut out = without_revision(&s.kind).to_string();
     for (name, v) in &s.properties {
         if nothing(Some(v)) {
             continue;
@@ -271,6 +271,10 @@ fn content_key(s: &Supplied) -> String {
     out
 }
 
+fn content_and_status_key(s: &Supplied) -> String {
+    format!("{:?}|{}", s.status, content_key(s))
+}
+
 fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, Option<usize>> {
     let mut by: HashMap<String, Option<usize>> = HashMap::new();
     for (i, key) in items {
@@ -280,6 +284,15 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
 }
 
 const NEAR: f64 = 10.0;
+
+fn near(a: &Supplied, b: &Supplied) -> bool {
+    let (p, q) = (anchor(&a.shape), anchor(&b.shape));
+    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
+}
+
+fn near_with_a_status_not_stated(a: &Supplied, b: &Supplied) -> bool {
+    near(a, b) && [a, b].iter().any(|s| s.status == Status::Unknown)
+}
 
 pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64) -> Comparison {
     let mut c = Comparison::default();
@@ -315,18 +328,18 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
             if lasting(n, &count).is_some() { c.added.push(j) } else { new_left.push(j) }
         }
     }
-    let stages: [&dyn Fn(&Supplied) -> String; 3] = [&|s| format!("{}#{}", place_key(s), content_key(s)), &place_key, &content_key];
-    for (stage, key) in stages.iter().enumerate() {
+    let same_place = |content: fn(&Supplied) -> String| move |s: &Supplied| format!("{}#{}", place_key(s), content(s));
+    type Joins = fn(&Supplied, &Supplied) -> bool;
+    let same_key: Joins = |_, _| true;
+    let stages: [(&dyn Fn(&Supplied) -> String, Joins); 5] =
+        [(&same_place(content_and_status_key), same_key), (&same_place(content_key), same_key), (&place_key, same_key), (&content_and_status_key, near), (&content_key, near_with_a_status_not_stated)];
+    for (key, joins) in stages {
         let a = unique(old_left.iter().map(|&i| (i, key(&old[i]))));
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
         let mut matched = Vec::new();
         for (k, i) in &a {
             if let (Some(i), Some(Some(j))) = (i, b.get(k)) {
-                let near = stage < 2 || {
-                    let (p, q) = (anchor(&old[*i].shape), anchor(&new[*j].shape));
-                    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-                };
-                if near {
+                if joins(&old[*i], &new[*j]) {
                     matched.push((*i, *j));
                 }
             }
@@ -338,11 +351,7 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         }
     }
     for &j in &new_left {
-        let q = anchor(&new[j].shape);
-        let contested = old_left.iter().any(|&i| {
-            let p = anchor(&old[i].shape);
-            without_revision(&old[i].kind) == without_revision(&new[j].kind) && (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-        });
+        let contested = old_left.iter().any(|&i| without_revision(&old[i].kind) == without_revision(&new[j].kind) && near(&old[i], &new[j]));
         if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
     }
     c.unmatched_old = old_left;

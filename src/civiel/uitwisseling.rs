@@ -208,7 +208,7 @@ fn unique(name: &str, taken: &mut HashSet<String>) -> String {
 pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, String> {
     progress(tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = super::document(&["tin", "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"], &[])?;
-    let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection().unwrap_or_default().into_iter().collect() };
+    let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection()?.into_iter().collect() };
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
     let mut ground_warning = None;
@@ -324,7 +324,8 @@ pub fn gather_from(
             },
         });
         surface_handles.push(handles.clone());
-        surface_axes.push(data_value(first, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()));
+        let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
+        surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
     }
 
     let mut taken = HashSet::new();
