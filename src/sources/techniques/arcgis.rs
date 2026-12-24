@@ -14,7 +14,7 @@ fn json_at(caller: &Caller, url: &str) -> Option<Json> {
 pub(super) fn described(server: &Server, at: &str, answer: fn(&Server, &str) -> Result<Json, Fault>) -> Result<Json, Fault> {
     let written = |format: &str| answer(server, &http::with_params(at, &[("f", format.to_owned())]));
     match written("json") {
-        Err(Fault::Failed(_) | Fault::Refused(_)) => written(NOT_KEPT_ON_THE_WAY),
+        Err(Fault::Failed(_) | Fault::Refused(_) | Fault::Page(_)) => written(NOT_KEPT_ON_THE_WAY),
         settled => settled,
     }
 }
