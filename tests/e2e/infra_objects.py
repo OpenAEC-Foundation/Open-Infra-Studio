@@ -695,6 +695,12 @@ def updated_sewer_keeps_its_ids(root):
         redone = sewer_objects(send)
         assert redone == after_enlarge, ("redo", after_enlarge, redone)
         assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
+        send("run", cmd="CIV_SEWER PUNTEN=5,15;35,15 ID=at-once")
+        command("CIV_SEWER PUNTEN=5,25;35,25", "at-once-too", part=None)
+        drawn = sewer_objects(send)
+        assert len(drawn) == len(NETWORK) + 6, ("two at once share a number", drawn)
+        command("CIV_SEWER PUNTEN=5,28;143723,440774", "far", success=False, part=None)
+        assert sewer_objects(send) == drawn
 
 
 def inserted_manhole(root):

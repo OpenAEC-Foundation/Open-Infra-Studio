@@ -4806,33 +4806,6 @@ mod tests {
     }
 
     #[test]
-    fn a_manhole_far_away_is_refused_and_two_sewer_commands_run_one_after_the_other() {
-        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
-        let drawing = std::sync::Arc::new(bridge::replacement_test_host::Drawing::new(CadDocument::new(), false));
-        let target = bridge::Target { sender: drawing.clone(), tab_id: 13660, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        bridge::with_command_context(target.clone(), None, None, || {
-            let opt = super::super::CivielOptions::default();
-            assert!(next_manhole(&opt, &[], [143_723.0, 440_774.0]).is_ok());
-            assert!(next_manhole(&opt, &[[0.0, 0.0]], [600.0, 0.0]).is_ok());
-            assert!(next_manhole(&opt, &[[0.0, 0.0]], [143_723.0, 440_774.0]).is_err());
-            let line = Invoer::Punten(vec![[0.0, 0.0], [143_723.0, 440_774.0], [60.0, 0.0]]);
-            assert!(input_points(&Ctx::new(&opt).unwrap(), &CadDocument::new(), line).is_err());
-        });
-        let busy = AtomicU32::new(0);
-        std::thread::scope(|threads| {
-            for _ in 0..3 {
-                threads.spawn(|| bridge::with_command_context(target.clone(), None, None, || {
-                    let _turn = Turn::wait("Riooltoets");
-                    assert_eq!(busy.fetch_add(1, SeqCst), 0);
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    busy.fetch_sub(1, SeqCst);
-                }));
-            }
-        });
-        assert_eq!(drawing.info.lock().unwrap().iter().filter(|said| said.matches("Riooltoets").count() == 2).count(), 2);
-    }
-
-    #[test]
     fn an_update_keeps_the_saved_inverts_it_does_not_reach_and_names_those_it_moves() {
         use crate::bridge::replacement_test_host::Drawing;
         use std::sync::Arc;
