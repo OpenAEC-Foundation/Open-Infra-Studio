@@ -430,12 +430,12 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     let (mut bytes, mut in_a_row) = (0u64, 0usize);
     let (mut refused, mut ahead, mut unread) = (BTreeMap::<String, usize>::new(), 0, 0);
     let mut stopped = None;
-    let ended = server.get_each(jobs, |(_, _, address)| address.clone(), |(row, part, _), answer| {
-        let read = match answer {
+    let mut settle = |(row, part, _): (usize, usize, String), answer: Result<http::Fetched, Fault>| {
+        let read = match answer.and_then(|fetched| server.data(fetched)) {
             Err(Fault::Cancelled) => return Err(Fault::Cancelled),
             Err(fault) => {
                 in_a_row += usize::from(matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 500.., .. }));
-                let hopeless = matches!(fault, Fault::Locked | Fault::Withheld(_) | Fault::Answered { status: 429, .. }) || in_a_row >= FAILURES_IN_A_ROW;
+                let hopeless = fault.ends_the_asking() || in_a_row >= FAILURES_IN_A_ROW;
                 if hopeless {
                     stopped = Some(fault.says());
                     return Err(fault);
@@ -474,7 +474,10 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
             }
         }
         Ok(())
-    });
+    };
+    let address = |(_, _, address): &(usize, usize, String)| address.clone();
+    let after_the_first = jobs.split_off(jobs.len().min(1));
+    let ended = server.get_each(jobs, address, &mut settle).and_then(|()| server.get_each(after_the_first, address, &mut settle));
     if (request.cancelled)() {
         return Err(Fault::Cancelled);
     }

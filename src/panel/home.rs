@@ -323,6 +323,7 @@ pub fn place_now(host: &mut dyn HostApi) {
     };
     let cancel = begin(host, format!("{}: {}", words.name, tr("beginnen…", "starting…")));
     std::thread::spawn(move || {
+        things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
         let cancelled = move || stop.load(Ordering::SeqCst) || things::stopped();
         let said = progress(cancel.clone());

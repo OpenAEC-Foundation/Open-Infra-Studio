@@ -1208,17 +1208,18 @@ fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
     Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn needs_key(spot: Option<&recognise::Spot>) -> Failed {
+fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
+    let technique = spot.as_ref().map(|s| s.technique);
     Failed {
-        message: Found::NeedsKey(None).says(),
-        data: json!({"found": "needs_key", "technique": spot.map(|s| s.technique), "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
+        message: Found::NeedsKey { spot, refusal }.says(),
+        data: json!({"found": "needs_key", "technique": technique, "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
     }
 }
 
 fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
     let saved = store::key_at(&spot.url);
     let answer = ask(form, saved.as_deref());
-    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked)) {
+    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
         return answer;
     }
     let keyed = Form { key: Some(keyed_as(spot)?), ..form.clone() };
@@ -1229,23 +1230,24 @@ fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl
 
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
-    let locked = delivery.short.iter().any(|short| matches!(short, fetch::Short::Failed { error: Fault::Locked }));
-    if locked { Err(Fault::Locked) } else { Ok(delivery) }
+    let locked = delivery.short.iter().find_map(|short| match short {
+        fetch::Short::Failed { error: error @ Fault::Locked(_) } => Some(error.clone()),
+        _ => None,
+    });
+    locked.map_or(Ok(delivery), Err)
 }
 
 fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    if fault != Fault::Locked {
-        return failed(fault);
-    }
+    let Fault::Locked(says) = fault else { return failed(fault) };
     store::ask_for_key(&spot.url);
-    needs_key(Some(spot))
+    needs_key(Some(spot.clone()), Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
     let found = recognise::recognise(address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey(spot) => return Err(needs_key(spot.as_ref())),
+        Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }

@@ -770,3 +770,34 @@ fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good
     assert_eq!(results(3), [const { Json::Null }; 6]);
     assert!(gathered.missing.len() == 1 && gathered.missing[0].contains("lost"), "{:?}", gathered.missing);
 }
+
+fn refusing(status: u16, page: &'static str) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            request_in(&mut stream);
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+        }
+    });
+    (host, asked)
+}
+
+#[test]
+fn a_server_that_refuses_is_asked_once() {
+    const FIREWALL: &str = "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 1</body></html>";
+    for (status, page) in [(401, "no"), (403, "no"), (407, "no"), (429, "no"), (200, FIREWALL)] {
+        let (host, asked) = refusing(status, page);
+        for source in ["lyon-trees", "nyc-buildings"] {
+            let form = form(source, &host);
+            let area = Area { crs: "EPSG:4326".into(), bbox: [4.825, 45.725, 4.835, 45.735] };
+            let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} });
+            assert!(!answer.is_ok_and(|delivery| delivery.complete), "{status}");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}");
+    }
+}
