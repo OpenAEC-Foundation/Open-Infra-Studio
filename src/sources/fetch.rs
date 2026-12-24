@@ -544,6 +544,7 @@ pub struct Server<'a> {
     pub area: Option<Area>,
     together: Option<&'a Together>,
     kept: Option<&'a Kept>,
+    read_by_name: BTreeSet<String>,
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     progress: Option<&'a dyn Fn(String)>,
@@ -577,6 +578,7 @@ impl<'a> Server<'a> {
             area: None,
             together: None,
             kept: None,
+            read_by_name: form.meaning(&layer.name).map(|m| m.fields_read()).into_iter().flatten().chain(form.filter.iter().chain(&layer.filter).map(|f| f.field.clone())).collect(),
             caller: caller(form, key),
             cancelled,
             progress: None,
@@ -590,6 +592,10 @@ impl<'a> Server<'a> {
     pub fn shape(&self) -> Option<Shape> {
         let kinds = form::possible_kinds(self.form.meaning(&self.layer.name)?, crate::sources::forms::kinds()).ok()?;
         kinds.first().map(|kind| kind.shape)
+    }
+
+    pub fn flat(&self, properties: Map<String, Json>) -> Map<String, Json> {
+        flat(properties, &self.read_by_name)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -1224,12 +1230,19 @@ fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
     Ok((boxes, approximate))
 }
 
-pub fn flat(properties: Map<String, Json>) -> Map<String, Json> {
+pub fn flat(properties: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
+    fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
+        flat(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name)
+    }
     let mut out = Map::new();
     for (name, value) in properties {
         match value {
+            Json::Object(whole) if read_by_name.contains(&name) => {
+                out.extend(inside(&name, whole.clone(), read_by_name).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
+                out.insert(name, Json::Object(whole));
+            }
             Json::Object(geometry) if geometry.contains_key("coordinates") => {}
-            Json::Object(nested) => out.extend(flat(nested).into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value))),
+            Json::Object(nested) => out.extend(inside(&name, nested, read_by_name)),
             value => {
                 out.insert(name, value);
             }
@@ -1325,7 +1338,7 @@ impl Run<'_> {
     fn read(&self, mut feature: Json) -> Json {
         self.server.without_key_in_addresses(&mut feature);
         if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
-            *properties = flat(std::mem::take(properties));
+            *properties = self.server.flat(std::mem::take(properties));
         }
         if self.north_first {
             if let Some(coordinates) = feature.get_mut("geometry").and_then(|g| g.get_mut("coordinates")) {

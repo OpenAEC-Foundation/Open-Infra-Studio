@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -816,7 +816,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
 fn fields(sample: &[Json]) -> Vec<Field> {
     let mut fields: Vec<Field> = Vec::new();
     for feature in sample {
-        for (name, value) in flat(feature["properties"].as_object().cloned().unwrap_or_default()) {
+        for (name, value) in flat(feature["properties"].as_object().cloned().unwrap_or_default(), &BTreeSet::new()) {
             let at = match fields.iter().position(|f| f.name == name) {
                 Some(at) => at,
                 None => {
@@ -1097,7 +1097,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 impl Download<'_> {
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
         read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
-            let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+            let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
             }
@@ -1124,7 +1124,7 @@ impl Session for Download<'_> {
         let (mut features, mut matched) = (Vec::new(), 0u64);
         let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |mut feature| {
             if !filters.is_empty() {
-                let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+                let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                     return true;
                 }

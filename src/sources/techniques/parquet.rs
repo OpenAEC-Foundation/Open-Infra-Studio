@@ -268,7 +268,7 @@ impl Leaf {
 fn leaves(root: &Type) -> Vec<Leaf> {
     fn is_list(node: &Type) -> bool {
         let info = node.get_basic_info();
-        matches!(info.logical_type_ref(), Some(LogicalType::List)) || info.converted_type() == ConvertedType::LIST
+        matches!(info.logical_type_ref(), Some(LogicalType::List | LogicalType::Map)) || matches!(info.converted_type(), ConvertedType::LIST | ConvertedType::MAP | ConvertedType::MAP_KEY_VALUE)
     }
     fn walk(node: &Type, named: bool, mut steps: Vec<Step>, mut defined: i16, out: &mut Vec<Leaf>) {
         if named {
@@ -954,7 +954,8 @@ impl Extract<'_> {
         let mut count = 0;
         for (at, file) in self.files.iter().enumerate() {
             let groups = file.groups_near(bbox);
-            let tested = filters.iter().map(|f| Ok((*f, file.wanted(&f.field).ok_or_else(|| file.without(&f.field))?))).collect::<Result<Vec<(&Filter, Wanted)>, Fault>>()?;
+            let asked_of_the_file = filters.iter().filter(|f| !f.field.starts_with('@'));
+            let tested = asked_of_the_file.map(|f| Ok((*f, file.wanted(&f.field).ok_or_else(|| file.without(&f.field))?))).collect::<Result<Vec<(&Filter, Wanted)>, Fault>>()?;
             let columns: BTreeSet<usize> = tested.iter().flat_map(|(_, w)| w.leaves.iter().copied()).collect();
             let sides: Vec<Span> = groups.iter().flat_map(|g| file.around.into_iter().flatten().map(|c| file.chunk(*g, c))).collect();
             file.remote.get(&sides)?;

@@ -752,6 +752,10 @@ impl Look<'_> {
         let mut form = self.form.clone();
         form.filter.clear();
         form.layers.iter_mut().for_each(|l| l.filter.clear());
+        let judged_by: Vec<String> = self.filters().map(|f| f.field.clone()).filter(|field| !field.starts_with('@')).collect();
+        for meaning in form.meaning.iter_mut().chain(form.layers.iter_mut().filter_map(|l| l.meaning.as_mut())) {
+            meaning.keep.get_or_insert_default().extend(judged_by.iter().cloned());
+        }
         let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.stop, progress: &|_| {} }).map_err(|fault| self.why(&fault))?;
         match read.short.iter().find(|short| matches!(short, Short::Cancelled | Short::Failed { .. })) {
             Some(Short::Cancelled) => Err(self.why(&Fault::Cancelled)),
