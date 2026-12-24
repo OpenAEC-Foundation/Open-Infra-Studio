@@ -12,7 +12,7 @@ use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Status};
 use crate::things::views::quantity::{rules, Rule};
 use crate::things::views::{fixed, Looks};
-use crate::{identity, library::infra::host, nlcs};
+use crate::{areas, identity, library::infra::host, nlcs};
 
 #[derive(Clone, Debug, Default)]
 pub struct Row {
@@ -24,6 +24,7 @@ pub struct Row {
     pub object: String,
     pub element: String,
     pub material: String,
+    pub unstated: String,
     pub count: usize,
     pub length: f64,
     pub area: f64,
@@ -61,7 +62,7 @@ impl Row {
         } else {
             self.layer.clone()
         };
-        if self.material.is_empty() { object } else { format!("{object} – {}", self.material) }
+        [object.as_str(), &self.unstated, &self.material].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -109,6 +110,7 @@ pub struct Quantities {
     pub from_selection: bool,
     pub duplicates: Vec<(String, Handle, Handle)>,
     pub past_edge: usize,
+    pub on_another: usize,
     pub overlapping_junctions: Vec<(String, String)>,
 }
 
@@ -143,7 +145,7 @@ impl Quantities {
                 a, b
             )
         });
-        let notes: Vec<String> = self.duplicates_note().into_iter().chain(past_edge).chain(overlaps).collect();
+        let notes: Vec<String> = self.duplicates_note().into_iter().chain(on_another_note(self.on_another, &self.looks())).chain(past_edge).chain(overlaps).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
     }
 
@@ -169,6 +171,14 @@ impl Quantities {
     }
 }
 
+pub(crate) fn on_another_note(objects: usize, looks: &Looks) -> Option<String> {
+    match objects {
+        0 => None,
+        1 => Some(looks.words("1 object ligt op de omtrek van een ander; hun oppervlakte telt één keer", "1 object lies on the outline of another; their area counts once").to_string()),
+        n => Some(looks.words("{} objecten liggen op de omtrek van een ander; hun oppervlakte telt één keer", "{} objects lie on the outline of another; their area counts once").replace("{}", &n.to_string())),
+    }
+}
+
 pub(crate) fn millimetres(v: f64, f: f64) -> i64 {
     ((v / f * 1e8).round() / 1e5).round() as i64
 }
@@ -186,9 +196,9 @@ fn poly(tag: i64, pts: Vec<[i64; 4]>, closed: bool) -> Vec<i64> {
     if closed && n > 0 {
         options = options
             .into_iter()
-            .map(|v| {
-                let start = (0..n).min_by_key(|&i| (v[i][0], v[i][1], v[i][2])).unwrap_or(0);
-                v[start..].iter().chain(v[..start].iter()).copied().collect()
+            .filter_map(|v| {
+                let first = v.iter().map(|p| &p[..3]).min()?;
+                (0..n).filter(|i| &v[*i][..3] == first).map(|start| [&v[start..], &v[..start]].concat()).min()
             })
             .collect();
     }
@@ -644,6 +654,7 @@ fn hatch_area(h: &Hatch) -> f64 {
 struct Things {
     rows: Vec<Row>,
     past_edge: usize,
+    on_another: usize,
     drawn: HashSet<Handle>,
 }
 
@@ -655,7 +666,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
     let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && record::carried_by(e)).collect();
     if recorded.is_empty() {
-        return Things { rows: Vec::new(), past_edge: 0, drawn };
+        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn };
     }
     let kinds = crate::things::copies::kinds_or_shipped();
     let ids = identity::Identities::read(doc, Uuid::nil());
@@ -669,7 +680,8 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     }
     let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
     let area = crate::bridge::site().map(|s| s.drawing_rect(f));
-    let mut past_edge = 0;
+    let (mut past_edge, mut on_another) = (0, 0);
+    let mut counted = areas::Counted::default();
     for s in crate::things::views::things(doc) {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
         let role = nlcs::parse_layer(layer).ok();
@@ -679,7 +691,8 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             _ => looks.status_word(stated),
         }.to_string();
         let rules = rules(kind);
-        let row = rows.entry((layer.to_string(), kind.kind.clone(), status.clone())).or_insert_with(|| Row {
+        let row_key = (layer.to_string(), kind.kind.clone(), status.clone());
+        let row = rows.entry(row_key.clone()).or_insert_with(|| Row {
             layer: layer.to_string(),
             status,
             discipline: role.as_ref().map(|r| r.discipline.clone()).unwrap_or_default(),
@@ -701,11 +714,15 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             row.length += s.length / f;
         }
         if rules.contains(&Rule::Area) {
-            row.area += s.area / (f * f);
             row.closed += 1;
+            if counted.before(row_key, areas::outline(&s.geometry, f), s.area) {
+                on_another += 1;
+            } else {
+                row.area += s.area / (f * f);
+            }
         }
     }
-    Things { rows: rows.into_values().collect(), past_edge, drawn }
+    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn }
 }
 
 type Ring = Vec<([f64; 2], f64)>;
@@ -730,8 +747,10 @@ fn hash_of_data(e: &EntityType) -> u64 {
 fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
     let area = |h: Handle| doc.get_entity(h).map_or(0.0, |e| measure(e).1);
     let filled: HashSet<Handle> = found.net.keys().copied().collect();
-    for hole in crate::areas::holes(doc, entities, f) {
+    for hole in areas::holes(doc, entities, f) {
         if !filled.contains(&hole.outline) {
+            let ring = doc.get_entity(hole.handle).and_then(closed_ring).unwrap_or_default();
+            found.leave_out(hole.outline, &ring, f);
             *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
         }
         found.holes.insert(hole.handle);
@@ -740,8 +759,16 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
 
 struct Fills {
     net: HashMap<Handle, f64>,
+    left_out: HashMap<Handle, u64>,
     drawn_twice: HashSet<Handle>,
     holes: HashSet<Handle>,
+}
+
+impl Fills {
+    fn leave_out(&mut self, outline: Handle, hole: &Ring, f: f64) {
+        let holes = self.left_out.entry(outline).or_default();
+        *holes = holes.wrapping_add(areas::hashed(&ring_key(hole, f)));
+    }
 }
 
 fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
@@ -756,7 +783,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
             outlines.entry((o, ring_key(&ring, f))).or_default().push(e.common().handle);
         }
     }
-    let mut found = Fills { net: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new() };
     let mut taken: HashSet<Handle> = HashSet::new();
     let mut inner = Vec::new();
     for (handle, o, h) in &hatches {
@@ -772,6 +799,9 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
         found.drawn_twice.insert(*handle);
         found.net.extend(outer.iter().flatten().map(|h| (*h, 0.0)));
         found.net.insert(first, hatch_area(h));
+        for ((ring, _), _) in paths.iter().zip(&drawn).filter(|(_, (outer, _))| !outer) {
+            found.leave_out(first, ring, f);
+        }
         taken.extend(outer.into_iter().flatten());
         inner.extend(drawn.into_iter().filter(|(outer, _)| !outer).map(|(_, on)| on));
     }
@@ -839,6 +869,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut fills = fills(loose(), f);
     take_off_holes(doc, loose(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
+    let mut counted_areas = areas::Counted::default();
+    let mut on_another = things.on_another;
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
     for e in loose() {
@@ -877,10 +909,11 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             Some(Road::Junction { name, .. }) => name.clone(),
             _ => String::new(),
         };
-        let row_key = (layer.clone(), klic_detail, library_key, material.clone());
-        let row = rows.entry(row_key).or_insert_with(|| {
+        let unstated = crate::gis::gwsw::Unstated::by_source(&layer, |k| fields.get(k).cloned()).words().join(", ");
+        let row_key = (layer.clone(), klic_detail, library_key, material.clone(), unstated.clone());
+        let row = rows.entry(row_key.clone()).or_insert_with(|| {
             let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&layer).ok());
-            let mut r = Row { layer, material, klic_detail, ..Default::default() };
+            let mut r = Row { layer, material, unstated, klic_detail, ..Default::default() };
             if let Some(p) = role {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -921,8 +954,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             EntityType::Insert(i) => Some(block_key(i, f)),
             _ => shape_key(e, f),
         };
-        if let Some(key) = key {
-            match seen.entry((c.layer.clone(), key, hash_of_data(e))) {
+        if let Some(key) = &key {
+            match seen.entry((c.layer.clone(), key.clone(), hash_of_data(e))) {
                 std::collections::hash_map::Entry::Occupied(first) => {
                     row.duplicates += 1;
                     row.duplicate_length += len / f;
@@ -953,21 +986,26 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         row.count += 1;
-        row.area += area / (f * f);
         if closed {
             row.closed += 1;
         }
+        if key.or_else(|| shape_key(e, f)).is_some_and(|key| counted_areas.before(row_key, areas::hashed(&(key, fills.left_out.get(&c.handle))), area)) {
+            on_another += 1;
+        } else {
+            row.area += area / (f * f);
+        }
     }
     q.past_edge = things.past_edge;
+    q.on_another = on_another;
     q.rows = rows.into_values().chain(things.rows).collect();
-    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material)));
+    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
     q
 }
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
     for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
-        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone())).or_insert_with(|| Row {
+        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
             rules: r.rules.clone(),
@@ -976,6 +1014,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             group: r.group.clone(),
             object: r.object.clone(),
             material: r.material.clone(),
+            unstated: r.unstated.clone(),
             element: String::new(),
             ..Default::default()
         });
