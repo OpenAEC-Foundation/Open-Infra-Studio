@@ -3535,8 +3535,19 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
     }
     let nets: Vec<&Net> = chosen.iter().map(|g| &g.net).collect();
     let abroad = abroad(&ctx, &nets)?;
-    let formaat = formaat.unwrap_or(if abroad.is_some() { Formaat::Csv } else { Formaat::Gwsw });
+    let project_abroad = abroad.as_ref().is_some_and(|site| !crate::gis::crs::in_netherlands(site.lon, site.lat));
+    let formaat = formaat.unwrap_or(if project_abroad { Formaat::Csv } else { Formaat::Gwsw });
     if let Some(site) = abroad.as_ref().filter(|_| formaat != Formaat::Csv) {
+        if let Some(put) = nets.iter().flat_map(|net| &net.putten).next().filter(|_| !project_abroad) {
+            let [x, y] = site.coordinates(put.xy);
+            return Err(t!(
+                "De projectlocatie ({}) ligt in Nederland, maar put {} ligt op X {x:.2}, Y {y:.2} in {}, en dat is erbuiten. GWSW en HydX hebben de echte plaats in RD nodig. Is het riool vanaf 0,0 getekend, kies dan bij Projectlocatie \"Relatief — basispunt = 0,0\", of verplaats het riool naar zijn coördinaten.",
+                "The project location ({}) is in the Netherlands, but manhole {} is at X {x:.2}, Y {y:.2} in {}, which is outside it. GWSW and HydX need the real place in RD. If the sewer was drawn from 0,0, choose \"Relative — origin = 0,0\" under Project location, or move the sewer to its coordinates.",
+                site.label,
+                put.naam,
+                site.crs
+            ));
+        }
         return Err(t!(
             "GWSW en HydX zijn Nederlandse uitwisselformaten in RD en NAP; dit riool ligt buiten Nederland. Gebruik CIV_SEWER_EXPORT FORMAAT=CSV: dat geeft de coördinaten in {}.",
             "GWSW and HydX are Dutch exchange formats in RD and NAP; this sewer lies outside the Netherlands. Use CIV_SEWER_EXPORT FORMAAT=CSV: that gives the coordinates in {}.",
