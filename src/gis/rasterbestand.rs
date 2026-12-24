@@ -183,7 +183,7 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
             });
             Ok(Raster::Image { img, bbox, crs })
         }
-        (ColorType::GrayA(8) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8), DecodingResult::U8(v)) => {
+        (ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8), DecodingResult::U8(v)) => {
             let (bands, pixels) = (usize::from(color.num_samples()), w as usize * h as usize);
             if v.len() < bands * pixels {
                 return Err(unsupported_layout(format!("{color:?}")));
@@ -192,7 +192,6 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
                 let pixel = y as usize * w as usize + x as usize;
                 let part = |band: usize| v[pixel * bands + band];
                 match color {
-                    ColorType::GrayA(_) => Rgba([part(0), part(0), part(0), part(1)]),
                     ColorType::RGBA(_) => Rgba([0, 1, 2, 3].map(part)),
                     ColorType::YCbCr(_) => {
                         let [r, g, b] = rgb_of([0, 1, 2].map(part));
