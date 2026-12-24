@@ -1117,7 +1117,7 @@ fn edit_units(ctx: &Ctx, e: &EditArgs) -> Result<Edit, String> {
     })
 }
 
-fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
+pub(super) fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
     let Some(r) = e.common().extended_data.get_record(bridge::XDATA_APP) else { return Vec::new() };
     r.values
         .iter()

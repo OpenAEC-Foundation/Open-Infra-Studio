@@ -3,6 +3,7 @@ use std::f64::consts::PI;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::ExtendedDataRecord;
 use serde::Deserialize;
 
 use super::as_profiel::{self, Alignment, AxisInput, Seg};
@@ -408,11 +409,15 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
+    let own_line = earlier.as_ref().filter(|_| along.is_some()).map(|(_, e)| e.clone());
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
         let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
         if let (Some(line), Some(h), None) = (line, laid.axis, along) {
             super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
+        }
+        if let (Some(h), Some(e)) = (along, own_line.filter(|e| super::data_value(e, "as").as_ref() != Some(&al.name))) {
+            crate::bridge::register_object_data(h, named_track(&e, &al, &data));
         }
         let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
         let mut band = Out::default();
@@ -479,6 +484,14 @@ fn rail_axes(doc: &CadDocument, axis: &LayerSpec) -> Vec<Drawn> {
         .filter(|e| e.common().layer == axis.name)
         .filter_map(|e| Some(((e.common().handle, Alignment::from_entity(e)?), e.clone())))
         .collect()
+}
+
+fn named_track(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> ExtendedDataRecord {
+    let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
+    pairs.extend(data.iter().cloned());
+    let before = super::grading::data_pairs(line);
+    pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
+    record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())
 }
 
 fn made_from(tool: &str, line: Handle, name: &str) -> String {
