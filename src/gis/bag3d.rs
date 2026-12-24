@@ -229,6 +229,7 @@ mod tests {
         assert_eq!((b.len(), matched, next), (1, 7, true));
         assert_eq!(b[0].id, "NL.IMBAG.Pand.1");
         assert_eq!(b[0].year, Some(1930));
+        assert_eq!((b[0].ground, b[0].roof), (Some(0.5), Some(6.0)));
         let kinds: Vec<Kind> = b[0].surfaces.iter().map(|s| s.0).collect();
         assert_eq!(kinds, [Kind::Ground, Kind::Roof, Kind::Wall]);
         assert_eq!(b[0].surfaces[1].1[0][0], [100000.0, 400000.0, 6.0]);
