@@ -498,6 +498,11 @@ impl Sheets {
         Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string())]) }
     }
 
+    fn on_ground(set: &str, ground: &Maaiveld) -> Sheets {
+        let [source, place] = ground.recorded();
+        Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string()), source, place]) }
+    }
+
     fn put(&mut self, spec: &LayerSpec, e: impl IntoIterator<Item = EntityType>) {
         let mark = &self.mark;
         self.out.put(
@@ -531,7 +536,7 @@ struct View {
 pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut opt = opt.clone();
     opt.nlcs.scale = req.scale;
-    let ctx = Ctx::new(&opt)?;
+    let mut ctx = Ctx::new(&opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
@@ -556,7 +561,11 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         return Err(crate::lang::tr_format!("{n} bladen is te veel: kies een kleinere schaal of een groter formaat", "{n} sheets is too many: choose a smaller scale or a larger paper size"));
     }
     progress(crate::lang::tr_format!("{name}: {n} bladen {} 1:{}; hoogtes langs de as …", "{name}: {n} sheets {} 1:{}; heights along the alignment …", req.paper.name, req.scale));
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let set = format!("{name} {}", req.paper.name);
+    ctx.opt.grond = ctx.opt.grond.or_else(|| super::graaf::ahn_asked_for_long_section(axis));
+    let replaced = super::LaidOn::indexed("bladen", &set)?;
+    let along = super::graaf::laid_along(axis)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &along.or(replaced.clone()))?;
     let samples = sample(&al, &mut ground, opt.step.max(0.25) * f, f);
     if samples.z.iter().all(Option::is_none) {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
@@ -574,9 +583,12 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let source = tekenblad::legend_source();
     bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
-    let sources = afgeleid::sources(&doc, &[Source::Axis(axis), Source::Profile(axis), Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 }]);
-    let set = format!("{name} {}", req.paper.name);
-    let mut out = Sheets::new(&set);
+    let mut drawn_from = vec![Source::Axis(axis), Source::Profile(axis)];
+    if ctx.opt.grond != Some(super::GivenGround::Ahn) {
+        drawn_from.push(Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 });
+    }
+    let sources = afgeleid::sources(&doc, &drawn_from);
+    let mut out = Sheets::on_ground(&set, &ground);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;
     let grens_t = ctx.layer("AL", "TEKENBLADGRENS", Element::T)?;
@@ -706,8 +718,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
+    let was = if replaced.is_unknown() { &along } else { &replaced };
+    msg.push_str(&was.other_ground(&ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {
-        let (a, b) = (req.exaggeration, vert.v);
+        let (a, b) = (super::exaggeration_said(req.exaggeration).with_decimal_mark(), super::exaggeration_said(vert.v).with_decimal_mark());
         msg.push_str(&crate::lang::tr_format!(" Overhoging {a}× verlaagd naar {b}× zodat het profiel op het blad past.", " Vertical exaggeration {a}× lowered to {b}× so the profile fits the sheet."));
     }
     if !vert.fits {
@@ -935,7 +949,7 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     let t = ctx.text([x0, y1 + 9.0 * k], title, 2.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let (hs, vs) = (ctx.opt.nlcs.scale, (ctx.opt.nlcs.scale / v).round());
-    let sub = crate::lang::tr_format!("horizontaal 1:{hs} · verticaal 1:{vs} (overhoging {v}×)", "horizontal 1:{hs} · vertical 1:{vs} (exaggeration {v}×)");
+    let sub = crate::lang::tr_format!("horizontaal 1:{hs} · verticaal 1:{vs} (overhoging {}×)", "horizontal 1:{hs} · vertical 1:{vs} (exaggeration {}×)", super::exaggeration_said(v));
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     Ok(())

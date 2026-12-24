@@ -32,11 +32,18 @@ fn default_agent() -> &'static Agent {
     AGENT.get_or_init(|| agent(120))
 }
 
+#[derive(Clone)]
 pub struct Fetched {
     pub content_type: String,
     pub content_crs: Option<String>,
     pub body: Vec<u8>,
     pub url: String,
+}
+
+pub struct Standing {
+    pub size: Option<u64>,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
 }
 
 fn host_of(url: &str) -> &str {
@@ -378,6 +385,28 @@ impl Caller {
         }
         let said = service_error(&String::from_utf8_lossy(&f.body)).unwrap_or_else(|| crate::lang::tr_format!("server gaf geen afbeelding terug ({})", "the server returned no image ({})", if f.content_type.is_empty() { crate::lang::tr("onbekend type", "unknown type") } else { &f.content_type }));
         Err(self.cleaned(said.into()))
+    }
+
+    pub fn standing(&self, url: &str) -> Result<Standing, Error> {
+        let response = self.opened(url, self.call(url, |at| default_agent().head(at).header("Accept-Encoding", "identity"))?)?;
+        Ok(Standing {
+            size: said_in(&response, "content-length").and_then(|v| v.parse().ok()),
+            etag: said_in(&response, "etag"),
+            modified: said_in(&response, "last-modified"),
+        })
+    }
+
+    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+        let range = format!("bytes={start}-{end}");
+        let response = self.call(url, |at| default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity"))?;
+        if response.status().as_u16() == 200 {
+            return Err(self.cleaned(Error::from(format!("{} · {}", host_of(url), tr("deze server geeft alleen het hele bestand, geen delen", "this server gives only the whole file, not parts of it")))));
+        }
+        let body = self.finish(url, response)?.body;
+        if body.len() as u64 != end - start + 1 {
+            return Err(self.cleaned(Error::unanswered(url, tr("minder ontvangen dan gevraagd", "received less than asked"))));
+        }
+        Ok(body)
     }
 
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {

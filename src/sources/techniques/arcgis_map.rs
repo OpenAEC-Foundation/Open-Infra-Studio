@@ -10,6 +10,7 @@ use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
 use crate::sources::form::Form;
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
+use super::arcgis_layer;
 
 pub struct Reader;
 
@@ -92,9 +93,7 @@ pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &
             image::imageops::overlay(&mut canvas, &img, i64::from(x0), i64::from(y0));
         }
     }
-    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let path = raster::save(&canvas, &out_dir.join(format!("arcgis_export_{stamp:x}.png")), false)?;
+    let path = raster::save_unless_there(&canvas, out_dir, "arcgis_export", false)?;
     let extent = ["xmin", "ymin", "xmax", "ymax"].map(|side| json["fullExtent"][side].as_f64().unwrap_or(f64::NAN));
     let reference = &json["fullExtent"]["spatialReference"];
     let wkid = reference["latestWkid"].as_u64().or_else(|| reference["wkid"].as_u64());
@@ -160,6 +159,7 @@ impl Technique for Reader {
         Ok(Offered {
             name: server.layer.name.clone(),
             title,
+            extent: arcgis_layer::lonlat_extent(&json, "fullExtent"),
             description: json["serviceDescription"].as_str().or(json["description"].as_str()).unwrap_or_default().to_owned(),
             said: [json["copyrightText"].as_str(), json["documentInfo"]["Title"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
             ..Offered::default()

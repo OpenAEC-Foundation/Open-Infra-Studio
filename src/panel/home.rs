@@ -12,7 +12,7 @@ use crate::sources::forms::kinds;
 use crate::bridge::{self, Target};
 use crate::gis::site::Site;
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Request};
+use crate::sources::fetch::{self, Area, Counted, Request};
 use crate::sources::form::{Delivery, Form, Op};
 use crate::sources::store::{self, Kept};
 use crate::sources::{heights, image};
@@ -206,24 +206,28 @@ pub fn count_now(host: &mut dyn HostApi) {
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
         let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total: Option<fetch::Counted> = None;
+            let mut total: Option<Counted> = None;
             let mut failed = None;
             let layers = layers_of(&form);
             let together = fetch::Together::of(&layers);
             for layer in &layers {
-                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled }) {
+                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled, progress: &|_| {} }) {
                     Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
                     Err(e) => failed = Some(e.message()),
                 }
             }
-            (total, failed)
+            (total.unwrap_or_default(), failed, layers.len() > 1)
         });
         Box::new(move |panel: &mut Panel| {
+            let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
             panel.counted = Some(match counted {
-                Ok((_, Some(e))) | Err(e) => (TextStyle::Warning, e),
-                Ok((Some(fetch::Counted { objects: Some(n), before_filter }), None)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
+                Ok((_, Some(e), ..)) | Err(e) => (TextStyle::Warning, e),
+                Ok((Counted { objects: Some(n), bytes: Some(whole), coming: Some(coming), .. }, None, several)) => (TextStyle::Normal, format!("{n} {} {}. {} {}{}, {} {}.", tr("objecten in", "objects in"), area_name(at),
+                    tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
+                Ok((Counted { objects: Some(n), before_filter, .. }, None, _)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
                     if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
-                Ok((_, None)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
+                Ok((Counted { objects: None, bytes: Some(whole), coming: Some(coming), .. }, None, _)) => (TextStyle::Muted, format!("{only_when_fetched} {} {} {} {}.", tr("Daarvoor is minstens", "That takes at least"), fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
+                Ok((Counted { objects: None, .. }, None, ..)) => (TextStyle::Muted, only_when_fetched.into()),
             });
         }) as Apply
     });
@@ -284,11 +288,15 @@ pub fn place_now(host: &mut dyn HostApi) {
     };
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return fail(host, no_site()) };
     if kept.delivery != Delivery::Objects {
-        let resolution = PANEL.lock().unwrap().resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+        let choices = {
+            let panel = PANEL.lock().unwrap();
+            let resolution = panel.resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+            format!("{resolution}{}", if panel.legend { " LEGEND=yes" } else { "" })
+        };
         let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
         return match asked {
             Ok(Area { crs, bbox: [w, s, e, n] }) => {
-                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}", kept.id));
+                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{choices}", kept.id));
                 PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));
                 redraw(Some(host));
             }
@@ -303,8 +311,7 @@ pub fn place_now(host: &mut dyn HostApi) {
         }
         let layers = layers_of(&form);
         let words = words(&form);
-        let key = store::key_for(&form).released();
-        let request = place::Request { form, kinds: copies::kinds()?, layers, area, key, incomplete: true, again: false };
+        let request = place::Request { form, kinds: copies::kinds()?, layers, area, incomplete: true, again: false };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {

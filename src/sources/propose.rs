@@ -9,7 +9,7 @@ use crate::sources::meaning;
 use crate::things::kinds::{tokens, Kind, Property, Unit};
 
 fn units() -> impl Iterator<Item = (&'static str, Unit)> {
-    const LENGTHS: [Unit; 6] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot];
+    const LENGTHS: [Unit; 7] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot];
     crate::gis::units::LENGTHS.iter().filter_map(|(word, metres)| Some((*word, LENGTHS.into_iter().find(|u| u.to_si() == *metres)?)))
 }
 
@@ -213,14 +213,16 @@ pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Opt
     })
 }
 
-pub fn term(value: &str, property: &Property) -> Option<String> {
+pub fn words_naming(value: &str, property: &Property, term: &str, whole: bool) -> Option<usize> {
     let parts = tokens(value);
-    let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (w.len() >= 4 && p.starts_with(w.as_str()))));
-    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| {
-        let named = property.names.values().filter_map(|n| n.get(t)).map(|n| tokens(n));
-        let spelled = std::iter::once(t.split('_').map(str::to_owned).collect::<Vec<_>>());
-        spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max().map(|n| (n, t))
-    }).collect();
+    let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (!whole && w.len() >= 4 && p.starts_with(w.as_str()))));
+    let named = property.names.values().filter_map(|n| n.get(term)).map(|n| tokens(n));
+    let spelled = std::iter::once(term.split('_').map(str::to_owned).collect::<Vec<_>>());
+    spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max()
+}
+
+pub fn term(value: &str, property: &Property) -> Option<String> {
+    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| words_naming(value, property, t, false).map(|n| (n, t))).collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0));
     match ranked.as_slice() {
         [(n, _), (m, _), ..] if n == m => None,

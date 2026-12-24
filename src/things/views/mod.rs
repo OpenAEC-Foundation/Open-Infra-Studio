@@ -18,6 +18,7 @@ use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
 use crate::things::copies;
 use crate::things::ground::Ground;
+use crate::things::journal::Named;
 use crate::things::kinds::{self, Kinds};
 use crate::things::place::VIEW_PATH;
 use crate::things::record::{self, Read, Record, Status, Value};
@@ -300,16 +301,7 @@ impl Looks {
     }
 
     pub fn status_word(&self, status: Status) -> &'static str {
-        let (nl, en) = match status {
-            Status::Existing => ("bestaand", "existing"),
-            Status::Planned => ("nieuw", "planned"),
-            Status::UnderConstruction => ("in aanbouw", "under construction"),
-            Status::Removed => ("te verwijderen", "to be removed"),
-            Status::Disused => ("buiten gebruik", "out of use"),
-            Status::Temporary => ("tijdelijk", "temporary"),
-            Status::Unknown => ("status onbekend", "status unknown"),
-        };
-        if self.language == "nl" { nl } else { en }
+        status_word(status, self.language)
     }
 
     pub fn words(&self, nl: &'static str, en: &'static str) -> &'static str {
@@ -319,6 +311,19 @@ impl Looks {
     pub fn kind_name(&self, kind: &crate::things::kinds::Kind) -> String {
         kind.name.get(self.language).or_else(|| kind.name.get("en")).cloned().unwrap_or_else(|| kind.kind.clone())
     }
+}
+
+fn status_word(status: Status, language: &str) -> &'static str {
+    let (nl, en) = match status {
+        Status::Existing => ("bestaand", "existing"),
+        Status::Planned => ("nieuw", "planned"),
+        Status::UnderConstruction => ("in aanbouw", "under construction"),
+        Status::Removed => ("te verwijderen", "to be removed"),
+        Status::Disused => ("buiten gebruik", "out of use"),
+        Status::Temporary => ("tijdelijk", "temporary"),
+        Status::Unknown => ("status onbekend", "status unknown"),
+    };
+    if language == "nl" { nl } else { en }
 }
 
 pub fn datum_name(epsg: u32) -> String {
@@ -732,6 +737,22 @@ fn clear_area(shown: &[Shown], also: &[XY]) -> [f64; 4] {
     if area[0].is_finite() { area } else { [0.0; 4] }
 }
 
+fn crosses_nothing(shown: &[Shown], ground: Option<&Ground>) -> String {
+    let nothing = if ground.is_some_and(|g| g.datum.is_none()) {
+        tr("De snijlijn raakt geen object, en het maaiveld in de tekening noemt geen peil.", "The cut line crosses no thing, and the ground in the drawing names no height datum.")
+    } else {
+        tr("De snijlijn raakt geen object en geen maaiveld.", "The cut line crosses no thing and no ground.")
+    };
+    let Some([x0, y0, x1, y1]) = extent(shown) else { return nothing.into() };
+    let ([x0, y0], [x1, y1]) = (bridge::from_drawing([x0, y0]), bridge::from_drawing([x1, y1]));
+    let there = crate::lang::tr_format!(
+        "De objecten liggen in {} tussen X {:.1} en {:.1} en tussen Y {:.1} en {:.1}.",
+        "The things lie in {} between X {:.1} and {:.1} and between Y {:.1} and {:.1}.",
+        bridge::site().map_or_else(|| tr("de tekening", "the drawing").into(), |s| s.crs), x0, x1, y0, y1
+    );
+    format!("{nothing} {there}")
+}
+
 pub fn create_section(mut spec: section::Spec, fit: bool) -> Result<Json, String> {
     let existing = stored()?;
     if spec.name.is_empty() {
@@ -765,6 +786,9 @@ pub fn create_section(mut spec: section::Spec, fit: bool) -> Result<Json, String
     }
     let view = Stored { id, what: section::WHAT.into(), frozen: false, spec: spec.json() };
     let drawn = section::draw(&view, &shown, &kinds, ground)?;
+    if ["/drawn", "/listed", "/ground/runs"].iter().all(|part| drawn.report.pointer(part).and_then(Json::as_array).is_none_or(Vec::is_empty)) {
+        return Err(crosses_nothing(&shown, ground));
+    }
     view.store()?;
     let mut report = put(id, &doc, drawn, tr("Open Infra: doorsnede", "Open Infra: section"))?;
     report["name"] = view.spec["name"].clone();
@@ -825,16 +849,31 @@ pub fn redraw(which: Option<&str>) -> Result<Vec<Json>, String> {
     Ok(out)
 }
 
+pub fn with_frozen((name, mut entries): Named, frozen: bool) -> Named {
+    if let Some(e) = entries.get_mut(1) {
+        e.value = XRecordValue::Bool(frozen);
+    }
+    (name, entries)
+}
+
+pub fn set_frozen(views: Vec<Named>, frozen: bool) -> Result<(), String> {
+    let path: Vec<String> = VIEW_PATH.iter().map(|s| s.to_string()).collect();
+    bridge::xrecords_write(&path, views.into_iter().map(|v| with_frozen(v, frozen)).collect())?;
+    if frozen {
+        crate::things::follow::forget_here();
+    } else {
+        crate::things::follow::thaw();
+    }
+    Ok(())
+}
+
 fn freeze_plan(frozen: bool) -> Result<Json, String> {
     let path: Vec<String> = VIEW_PATH.iter().map(|s| s.to_string()).collect();
-    for (name, mut entries) in bridge::xrecords_list(&path)? {
+    for (name, entries) in bridge::xrecords_list(&path)? {
         if entries.first().and_then(|e| e.value.as_string()) != Some("plan") {
             continue;
         }
-        if let Some(e) = entries.get_mut(1) {
-            *e = XRecordEntry::new(290, XRecordValue::Bool(frozen));
-        }
-        bridge::xrecords_write(&path, vec![(name.clone(), entries)])?;
+        set_frozen(vec![(name.clone(), entries)], frozen)?;
         return Ok(json!({"view": name, "name": "plan", "frozen": frozen}));
     }
     Err(tr("deze tekening heeft nog geen plattegrond van objecten", "this drawing has no plan of things yet").into())
@@ -848,8 +887,7 @@ pub fn freeze(id: &str, frozen: bool) -> Result<Json, String> {
     if is_plan(id) {
         return freeze_plan(frozen);
     }
-    let mut view = find(id)?;
-    view.frozen = frozen;
-    view.store()?;
+    let view = find(id)?;
+    set_frozen(vec![(view.name(), view.entries())], frozen)?;
     Ok(json!({"view": view.name(), "name": view.spec["name"], "frozen": frozen}))
 }

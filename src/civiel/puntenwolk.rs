@@ -167,9 +167,10 @@ impl Bron {
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
+                let given = ctx.given_system()?;
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, None)?;
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given)?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc })
@@ -184,16 +185,19 @@ impl Bron {
         self.copc
     }
 
-    fn to_drawing(&self, s: [f64; 3]) -> Option<P3> {
-        let q = match &self.to_site {
-            Some(t) => t.apply([s[0], s[1]]).ok()?,
-            None => [s[0], s[1]],
-        };
-        let d = match &self.site {
-            Some(site) => site.to_drawing(q, self.f),
-            None => [q[0] * self.f, q[1] * self.f],
-        };
-        Some([d[0], d[1], s[2] * self.f])
+    fn placing(&self) -> impl Fn([f64; 3]) -> Option<P3> + '_ {
+        let place = self.site.as_ref().map(|site| site.placing(self.f));
+        move |s| {
+            let q = match &self.to_site {
+                Some(t) => t.apply([s[0], s[1]]).ok()?,
+                None => [s[0], s[1]],
+            };
+            let d = match &place {
+                Some(place) => place(q),
+                None => [q[0] * self.f, q[1] * self.f],
+            };
+            Some([d[0], d[1], s[2] * self.f])
+        }
     }
 
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
@@ -209,9 +213,10 @@ impl Bron {
 
     pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
+        let place = self.placing();
         let mut read_any = false;
         let mut v = |s: &Sample| -> bool {
-            let Some(d) = self.to_drawing(s.xyz) else { return true };
+            let Some(d) = place(s.xyz) else { return true };
             if let Some(r) = rect {
                 if d[0] < r[0] || d[0] > r[2] || d[1] < r[1] || d[1] > r[3] {
                     return true;
@@ -236,6 +241,14 @@ impl Bron {
 
     pub fn crs_label(&self) -> String {
         if self.crs.is_empty() { tr("zonder projectlocatie", "without a project location").into() } else { format!("{} ({})", self.crs, crs_source(self.crs_from)) }
+    }
+
+    pub fn way_out_after(&self, said: String, command: &str) -> String {
+        let way_out = match (&self.invoer, &self.site) {
+            (Invoer::Bestand(_), Some(site)) if self.crs_from != "opdracht" => crate::import::way_out(command, &self.crs, site),
+            _ => String::new(),
+        };
+        crate::import::followed_by(said, &way_out)
     }
 
     pub fn attribution(&self) -> Option<String> {
@@ -386,6 +399,8 @@ pub fn ground_points(
     Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass })
 }
 
+const COMMAND: &str = "CIV_TIN BESTAND=";
+
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -403,13 +418,13 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
     let g = ground_points(&bron, rect, polygon.as_deref(), &v.klassen, cel, &v.smrf, 64, progress)?;
     if g.points.len() < 3 {
-        return Err(trf!(
+        return Err(bron.way_out_after(trf!(
             "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO)",
             "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO)",
             g.points.len(),
             v.klassen.points(g.filtered),
             bron.label()
-        ));
+        ), COMMAND));
     }
     progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", g.points.len(), v.klassen.points(g.filtered)));
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
@@ -466,7 +481,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     } else {
         String::new()
     };
-    Ok(trf!(
+    Ok(bron.way_out_after(trf!(
         "{}: {} van {} {}, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
         "{}: {} of {} {}, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
         name,
@@ -484,7 +499,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         capped,
         written,
         faces_l.name
-    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]))
+    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]), COMMAND))
 }
 
 
@@ -628,8 +643,12 @@ impl Strook {
         self.bron.attribution()
     }
 
+    pub fn unread(&self) -> Option<String> {
+        self.err.clone()
+    }
+
     pub fn error(&self) -> Option<String> {
-        self.err.clone().or_else(|| (self.points == 0).then(|| trf!("geen {} van {} langs de as", "no {} of {} along the alignment", self.g.klassen.points(self.filtered), self.bron.label())))
+        self.unread().or_else(|| (self.points == 0).then(|| trf!("geen {} van {} langs de as", "no {} of {} along the alignment", self.g.klassen.points(self.filtered), self.bron.label())))
     }
 }
 

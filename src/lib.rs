@@ -19,6 +19,7 @@ pub mod import;
 pub mod basisdata;
 pub mod bestand;
 mod survey;
+mod cores;
 pub mod plannen;
 pub mod bijwerken;
 pub mod lang;
@@ -340,7 +341,7 @@ impl InteractiveCommand for AreaCmd {
             site.set_size_in_metres(w, h);
             bridge::save_site(&site)
         }) {
-            Ok(()) => {
+            Ok(site) => {
                 bridge::info(&crate::lang::tr_format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", "Import area {} × {} m around X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
             }
@@ -905,10 +906,10 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
-        Some((path, code)) if ["EPSG:", "ESRI:"].iter().any(|a| code.to_ascii_uppercase().starts_with(a)) => (path.trim().trim_matches('"'), Some(code.to_string())),
+        Some((path, code)) if gis::crs::is_code(code) => (path.trim().trim_matches('"'), Some(code.to_string())),
         _ => (rest.trim_matches('"'), None),
     }
 }
@@ -921,6 +922,16 @@ fn require_site(host: &mut dyn HostApi) -> Option<Site> {
         let _ = ui::open(ui::Tab::Location);
     }
     s
+}
+
+fn require_site_to_read_in(host: &mut dyn HostApi, given: Option<&str>) -> Option<Site> {
+    if let Err(e) = import::given_system(given, bridge::site().as_ref()) {
+        host.push_error(&format!("[Open Infra] {e}"));
+        bridge::reply(false, &e);
+        let _ = ui::open(ui::Tab::Location);
+        return None;
+    }
+    require_site(host)
 }
 
 fn open(host: &mut dyn HostApi, tab: ui::Tab) {
@@ -1042,7 +1053,7 @@ fn say_with_caution(site: &Site, stored: String) {
 
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
-        Ok(()) => {
+        Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
             say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
@@ -1126,7 +1137,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
 }
 
 fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
-    let Some(site) = require_site(host) else { return };
+    let Some(site) = require_site_to_read_in(host, crs.as_deref()) else { return };
     if path.is_empty() {
         host.push_error(lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
         return;
@@ -1628,7 +1639,7 @@ impl OpenInfra {
             "GIS_RASTER_IMPORT" => {
                 let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
                 let arg = arg.to_string();
-                let Some(site) = require_site(host) else { return true };
+                let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                 if arg.is_empty() {
                     host.push_error(&lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
                     bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
@@ -1655,7 +1666,7 @@ impl OpenInfra {
                 let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
                 let kind = gis::files::kind(std::path::Path::new(arg));
                 if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
-                    let Some(site) = require_site(host) else { return true };
+                    let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                     let path = std::path::PathBuf::from(arg);
                     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
                     bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {

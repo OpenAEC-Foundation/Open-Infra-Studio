@@ -1,7 +1,8 @@
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Point};
 use open_infra::{
     bridge,
-    civiel::{doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
+    gis::site::DrawingScale,
+    civiel::{api::Args, doorsnede, landmeten, landxml, terrein, uitwisseling, CivielOptions, Ctx},
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -50,6 +51,58 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
     assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
+}
+
+#[test]
+fn a_landxml_in_another_system_lands_where_proj_puts_it() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-utm-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="26918"/>
+        <CgPoints><CgPoint name="1">4511200 584900 5</CgPoint></CgPoints>
+        <Alignments><Alignment name="axis"><CoordGeom><Curve rot="ccw"><Start>4511200 584900</Start><Center>4511300 584900</Center><End>4511300 585000</End></Curve></CoordGeom></Alignment></Alignments></LandXML>"#).unwrap();
+    let true_scale = open_infra::gis::site::Site { crs: "EPSG:2263".into(), origin_e: 985800.0, origin_n: 211500.0, ..Default::default() };
+    let drawn_as_metres = open_infra::gis::site::Site { drawing_scale: Some(DrawingScale::Legacy("EPSG:2263".into())), ..true_scale.clone() };
+    for (site, metres_per_foot) in [(true_scale, 1200.0 / 3937.0), (drawn_as_metres, 1.0)] {
+        let drawing = Arc::new(Drawing::default());
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 73008, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let options = CivielOptions { point_labels: false, ..Default::default() };
+        let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        assert!(said.contains("EPSG:26918 → EPSG:2263"), "{said}");
+        let near = |drawn: [f64; 2], proj_feet: [f64; 2]| {
+            let proj = proj_feet.map(|feet| feet * metres_per_foot);
+            assert!((drawn[0] - proj[0]).hypot(drawn[1] - proj[1]) < 0.001, "{drawn:?} is not {proj:?}");
+        };
+        let entities = drawing.entities.lock().unwrap();
+        let point = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some(p.location) } else { None }).unwrap();
+        near([point.x, point.y], [985817.2914839016, 211564.68592815165]);
+        let axis = entities.iter().find_map(|e| if let EntityType::LwPolyline(p) = e { Some(&p.vertices) } else { None }).unwrap();
+        near([axis[0].location.x, axis[0].location.y], [985817.2914839016, 211564.68592815165]);
+        let end = axis.last().unwrap().location;
+        near([end.x, end.y], [986149.1933599461, 211889.110063317]);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_landxml_that_states_the_wrong_system_is_read_in_the_one_the_user_gives() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-overruled-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="31370"/>
+        <CgPoints><CgPoint name="1">425000 105000 5</CgPoint></CgPoints></LandXML>"#).unwrap();
+    let site = open_infra::gis::site::Site { crs: "EPSG:28992".into(), origin_e: 105000.0, origin_n: 425000.0, ..Default::default() };
+    let base = CivielOptions { point_labels: false, ..Default::default() };
+    let import = |typed: &str| {
+        let drawing = Arc::new(Drawing::default());
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 73009, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let options = Args::parse(typed).apply(&base, &[]).unwrap();
+        let said = bridge::with_command_context(target, Some(site.clone()), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        let entities = drawing.entities.lock().unwrap();
+        let at = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some([p.location.x, p.location.y]) } else { None }).unwrap();
+        (at, said)
+    };
+    let (stated, says_how_to_overrule) = import("overruled.xml");
+    let (given, _) = import("overruled.xml EPSG:28992");
+    std::fs::remove_file(&path).unwrap();
+    assert!(stated != [105000.0, 425000.0] && says_how_to_overrule.contains(open_infra::lang::tr("CIV_LANDXML <bestand> EPSG:code", "CIV_LANDXML <file> EPSG:code")), "{stated:?} {says_how_to_overrule}");
+    assert_eq!(given, [105000.0, 425000.0]);
 }
 
 #[test]
@@ -176,7 +229,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     unrelated.common.layer = "Survey".into();
     unrelated.common.extended_data.add_record(bridge::object_data([("puntnummer", "X".into())]));
     doc.add_entity(EntityType::Point(unrelated)).unwrap();
-    let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+    let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
     let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut ground, &|_| {}).unwrap();
     let file = landxml::write(&model, &landxml::Stamp::now());
     let points = landxml::parse(&file).unwrap().points;
@@ -295,7 +348,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let doc = dwg::reopen(doc);
     let mut ctx = Ctx { f: 1000., k: 100., site: Some(Default::default()), opt: options.clone() };
     let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
-        let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+        let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
         let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
         landxml::write(&model, &landxml::Stamp::now())
     };
