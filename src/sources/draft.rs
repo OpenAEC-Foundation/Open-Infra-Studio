@@ -54,6 +54,7 @@ pub fn start(spot: &Spot) -> Form {
         label: BTreeMap::new(),
         finest: None,
         provider: None,
+        derived: None,
         subject: None,
         group: None,
         coverage: None,
