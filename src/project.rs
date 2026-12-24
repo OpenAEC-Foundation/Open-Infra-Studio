@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter, EntityType, Handle};
 use ocs_plugin_api::host::TableOperation;
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use uuid::Uuid;
@@ -194,5 +194,8 @@ pub fn on_screen() -> Result<CadDocument, String> {
         .map(|e| e.handle)
         .collect();
     doc.remove_entities(of_another_drawing);
+    if doc.version < DxfVersion::AC1012 {
+        doc.version = DxfVersion::AC1032;
+    }
     Ok(doc)
 }
