@@ -208,11 +208,10 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
 
 fn legends(caller: &Caller, urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
     urls.iter()
-        .enumerate()
-        .filter_map(|(at, url)| {
+        .filter_map(|url| {
             let bytes = caller.get_image(url).ok()?;
             let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
-            let path = crate::gis::raster::save_unless_there(&img, out_dir, &format!("legend_{at}"), false).ok()?;
+            let path = crate::gis::raster::save_unless_there(&img, out_dir, "legend", false).ok()?;
             Some((path, [img.width(), img.height()]))
         })
         .collect()

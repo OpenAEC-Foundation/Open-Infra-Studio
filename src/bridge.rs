@@ -3021,6 +3021,21 @@ pub(crate) struct Removal {
     pub(crate) refused: Vec<Handle>,
 }
 
+pub(crate) fn picture_captions(doc: &ocs_plugin_api::host::codec::CadDocument) -> HashSet<Handle> {
+    let mut placed: HashMap<String, Vec<&EntityType>> = HashMap::new();
+    for import in ImportRecord::all() {
+        let elements = import.handles().into_iter().filter_map(|handle| doc.get_entity(handle));
+        placed.entry(import.source.clone()).or_default().extend(elements);
+    }
+    placed.into_values().flat_map(|elements| {
+        let pictured: HashSet<&str> = elements.iter().filter(|e| matches!(e, EntityType::RasterImage(_))).map(|e| e.common().layer.as_str()).collect();
+        elements.into_iter()
+            .filter(|e| matches!(e, EntityType::Text(_) | EntityType::MText(_)) && pictured.contains(e.common().layer.as_str()))
+            .map(|e| e.common().handle)
+            .collect::<Vec<_>>()
+    }).collect()
+}
+
 pub(crate) fn folders_still_inside() -> Option<String> {
     let imports = ImportRecord::all();
     let first: Vec<(Handle, usize)> = imports.iter().filter_map(|import| import.elements().first().map(|(handle, print)| (*handle, print.map_or(UNKNOWN_SIZE, |(_, size)| size)))).collect();

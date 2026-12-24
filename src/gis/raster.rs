@@ -171,17 +171,12 @@ pub(crate) fn save_unless_there(img: &RgbaImage, out_dir: &Path, family: &str, j
     }
     let path = out_dir.join(format!("{family}_{}.{ext}", stamp()));
     let mut out = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if let Err(e) = std::io::Write::write_all(&mut out, &bytes) {
-        if out.abandon() {
-            let _ = std::fs::remove_file(&path);
-        }
-        return Err(format!("{}: {e}", path.display()));
-    }
+    std::io::Write::write_all(&mut out, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     out.finish()
 }
 
 fn same_picture(dir: &Path, family: &str, ext: &str, bytes: &[u8]) -> Option<PathBuf> {
-    let of_family = |path: &Path| path.extension().is_some_and(|e| e == ext) && path.file_stem().and_then(|n| n.to_str()?.rsplit_once('_')).is_some_and(|(name, _)| name == family);
+    let of_family = |path: &Path| path.extension().is_some_and(|e| e == ext) && path.file_stem().and_then(|n| n.to_str()?.strip_prefix(family)).is_some_and(|rest| rest.starts_with('_'));
     let as_long = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
     std::fs::read_dir(dir).ok()?.flatten().map(|entry| entry.path()).find(|path| of_family(path) && as_long(path) && std::fs::read(path).is_ok_and(|there| there == bytes))
 }

@@ -363,16 +363,19 @@ fn origin_layers(site: &Site) -> Option<[crate::nlcs::LayerSpec; 2]> {
     Some([Element::G, Element::T].map(|element| nlcs::layer(point, opt.status, &opt.discipline, element)))
 }
 
-pub fn geo_origin(site: &Site) -> Result<String, String> {
+pub fn geo_origin(site: &Site, scale: f64) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, EntityType, Line, Text, Vector3};
     let t = target()?;
     let f = t.unit_factor;
     let p = site.to_drawing([site.origin_e, site.origin_n], f);
     let [width, height] = site.drawing_size_in_metres();
-    let r = (width.max(height) / 100.0).clamp(0.5, 25.0) * f;
+    const LABEL_TO_RADIUS: f64 = 0.6;
+    let fitting_height = LABEL_TO_RADIUS * (width.max(height) / 100.0).clamp(0.5, 25.0) * f;
     let nlcs = origin_layers(site);
-    let text_mm = 2.5;
-    let text_height = if nlcs.is_some() { text_mm * crate::basisdata::NlcsOptions::default().scale / 1000.0 * f } else { 0.6 * r };
+    let paper = scale / 1000.0 * f;
+    let text_mm = crate::nlcs_check::TEXT_CLASSES.iter().copied().min_by(|a, b| (a * paper - fitting_height).abs().total_cmp(&(b * paper - fitting_height).abs())).unwrap_or(2.5);
+    let text_height = if nlcs.is_some() { text_mm * paper } else { fitting_height };
+    let r = text_height / LABEL_TO_RADIUS;
     let mut ents = vec![
         EntityType::Line(Line::from_points(Vector3::new(p[0] - 2.0 * r, p[1], 0.0), Vector3::new(p[0] + 2.0 * r, p[1], 0.0))),
         EntityType::Line(Line::from_points(Vector3::new(p[0], p[1] - 2.0 * r, 0.0), Vector3::new(p[0], p[1] + 2.0 * r, 0.0))),
@@ -501,8 +504,8 @@ fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsIm
     PreparedDataset::Map { images: vec![result.image], destination, label, summary }
 }
 
-pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: Vec<PreparedDataset>) -> Result<Vec<String>, String> {
-    if !origin && datasets.is_empty() {
+pub(crate) fn place_datasets(site: &Site, label: &str, origin_scale: Option<f64>, datasets: Vec<PreparedDataset>) -> Result<Vec<String>, String> {
+    if origin_scale.is_none() && datasets.is_empty() {
         return Ok(Vec::new());
     }
     let messages = bridge::with_import_layers(label, None, |layers| {
@@ -511,8 +514,8 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin: bool, datasets: V
         for dataset in datasets {
             messages.push(dataset.write(site, layers, &mut rasters)?);
         }
-        if origin {
-            messages.push(geo_origin(site)?);
+        if let Some(scale) = origin_scale {
+            messages.push(geo_origin(site, scale)?);
         }
         bridge::image_to_back(&rasters, layers)?;
         Ok(messages)
@@ -528,7 +531,7 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
         PreparedDataset::Map { label, .. } => label.clone(),
         PreparedDataset::Vector { feature_type, .. } => format!("GIS WFS {}", feature_type.title),
     };
-    Ok(place_datasets(site, &label, false, vec![dataset])?.join(" "))
+    Ok(place_datasets(site, &label, None, vec![dataset])?.join(" "))
 }
 
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -777,7 +780,7 @@ mod import_layer_tests {
             let target = Target { sender: drawing.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
                 let site = Site::default();
-                geo_origin(&site).unwrap();
+                geo_origin(&site, 500.0).unwrap();
                 {
                     let mut doc = drawing.0.lock().unwrap();
                     assert_eq!(doc.model_space_entities().count(), 4);
@@ -785,10 +788,33 @@ mod import_layer_tests {
                     assert!(!layer.is_locked(), "a new origin marker must be editable");
                     layer.flags.locked = true;
                 }
-                geo_origin(&site).unwrap();
+                geo_origin(&site, 500.0).unwrap();
                 let doc = drawing.0.lock().unwrap();
                 assert_eq!(doc.model_space_entities().count(), 8);
                 assert!(doc.layers.get("B-XX-AL-COORDINAATPUNT-G").unwrap().is_locked());
+            });
+        });
+    }
+
+    #[test]
+    fn the_check_leaves_out_a_picture_with_its_own_caption_and_no_other_text() {
+        use crate::bridge::replacement_test_host::Drawing as Host;
+        use crate::nlcs_check::{check, Options, Rule};
+        crate::settings::with_test_file(|| {
+            let host = Arc::new(Host::new(CadDocument::new(), false));
+            let target = Target { sender: host.clone(), tab_id: 143_105, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            bridge::with_command_context(target, None, None, || {
+                let form = crate::sources::image::forms().into_iter().next().unwrap();
+                let image = raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
+                form_map(&Site::default(), &form, &[image], &[], 0, &crs::Placement::default()).unwrap();
+                let placed = check(&host.doc.lock().unwrap().clone(), &Options::default());
+                assert_eq!((placed.entities, placed.pictures.len(), placed.findings.len()), (0, 1, 0), "{:?}", placed.findings);
+                let layer = placed.pictures[0].clone();
+                let own = emit::text([5.0, 5.0], "own note", 1.25, 0.0, &layer, None);
+                let own = host.doc.lock().unwrap().add_entity(own).unwrap();
+                let noted = check(&host.doc.lock().unwrap().clone(), &Options::default());
+                assert_eq!((noted.entities, noted.conform_entities), (1, 0));
+                assert!(noted.findings.iter().any(|f| f.rule == Rule::LayerName && f.layer == layer && f.handles == [own]), "{:?}", noted.findings);
             });
         });
     }

@@ -2541,7 +2541,7 @@ impl App {
     fn apply_location(&mut self) {
         let mut site = self.draft.clone();
         let placed = self.placed;
-        let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
+        let (origin_scale, aerial) = (self.loc.geo_origin.then_some(self.nlcs.scale), self.loc.aerial);
         self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
             if placed {
                 site.use_crs(&site.crs.clone())?;
@@ -2551,9 +2551,9 @@ impl App {
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
             out.extend(site.outside_caution());
             out.extend(site.position_caution(&crs::Placement::current()));
-            if origin || aerial {
+            if origin_scale.is_some() || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);
+                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?);
             }
             Ok(out.join(" "))
         }));
@@ -2716,7 +2716,7 @@ impl App {
                             Err(e) => done.push(tr_format!("{} (mislukt: {e})", "{} (failed: {e})", label)),
                         }
                     }
-                    import::place_datasets(&s, tr("PDOK-gegevens importeren", "Import PDOK data"), false, datasets)?;
+                    import::place_datasets(&s, tr("PDOK-gegevens importeren", "Import PDOK data"), None, datasets)?;
                     Ok(tr_format!("PDOK geïmporteerd: {}.", "PDOK data imported: {}.", done.join("; ")))
                 }));
             }
@@ -3536,7 +3536,7 @@ impl App {
                     for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
                         let cell = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if one_kind { shown(rule, total) } else { "–".into() }).strong())).inner;
                         if !one_kind {
-                            cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Kies Per object voor een totaal per soort.", "Different kinds can lie on top of each other. Choose By object for a total per kind."));
+                            cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Filter op één soort, bijvoorbeeld op de laagnaam, voor het totaal daarvan.", "Different kinds can lie on top of each other. Filter on one kind, for example by its layer name, to see its total."));
                         }
                     }
                     ui.end_row();
