@@ -110,6 +110,7 @@ pub struct Quantities {
     pub duplicates: Vec<(String, Handle, Handle)>,
     pub past_edge: usize,
     pub overlapping_junctions: Vec<(String, String)>,
+    pub also_in_3d: usize,
 }
 
 impl Quantities {
@@ -136,6 +137,13 @@ impl Quantities {
                 self.past_edge
             )
         });
+        let also_in_3d = (self.also_in_3d > 0).then(|| {
+            crate::lang::tr_format!(
+                "{} objecten staan ook in 3D in de tekening en tellen één keer",
+                "{} objects are also in the drawing in 3D and count once",
+                self.also_in_3d
+            )
+        });
         let overlaps = self.overlapping_junctions.iter().map(|(a, b)| {
             crate::lang::tr_format!(
                 "{} en {} overlappen: de verharding en de banden waar ze over elkaar liggen tellen dubbel",
@@ -143,7 +151,7 @@ impl Quantities {
                 a, b
             )
         });
-        let notes: Vec<String> = self.duplicates_note().into_iter().chain(past_edge).chain(overlaps).collect();
+        let notes: Vec<String> = self.duplicates_note().into_iter().chain(past_edge).chain(also_in_3d).chain(overlaps).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
     }
 
@@ -820,6 +828,38 @@ impl Symbols {
     }
 }
 
+fn object_ids(e: &EntityType) -> impl Iterator<Item = &str> {
+    ["identificatie", "bag_pnd", "lokaal_id"]
+        .into_iter()
+        .filter_map(|field| crate::object_data::value(e, field))
+        .map(|id| id.trim_start_matches("NL.IMBAG.Pand."))
+        .filter(|id| !id.is_empty())
+}
+
+#[derive(Default)]
+struct Bodies<'a> {
+    drawn_flat: HashSet<&'a str>,
+    also_flat: HashSet<&'a str>,
+    counted: HashSet<&'a str>,
+}
+
+impl<'a> Bodies<'a> {
+    fn of(entities: impl Iterator<Item = &'a EntityType>) -> Self {
+        let flat = entities.filter(|e| !matches!(e, EntityType::Mesh(_) | EntityType::Text(_) | EntityType::MText(_)));
+        Bodies { drawn_flat: flat.flat_map(object_ids).collect(), ..Default::default() }
+    }
+
+    fn already_counts(&mut self, e: &'a EntityType) -> bool {
+        let EntityType::Mesh(_) = e else { return false };
+        let Some(id) = object_ids(e).next() else { return false };
+        if self.drawn_flat.contains(id) {
+            self.also_flat.insert(id);
+            return true;
+        }
+        !self.counted.insert(id)
+    }
+}
+
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
     let mut rows = BTreeMap::new();
     let f = unit_factor.max(1e-9);
@@ -841,6 +881,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
+    let mut bodies = Bodies::of(loose());
     for e in loose() {
         let c = e.common();
         if fills.drawn_twice.contains(&c.handle) {
@@ -858,6 +899,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             },
             None => None,
         };
+        if part.is_none() && primary.is_none() && bodies.already_counts(e) {
+            continue;
+        }
         if primary.is_none() && labels_an_object(e, &nlcs::parse_layer(&c.layer).map_or(String::new(), |p| p.element)) {
             continue;
         }
@@ -959,6 +1003,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
     }
     q.past_edge = things.past_edge;
+    q.also_in_3d = bodies.also_flat.len();
     q.rows = rows.into_values().chain(things.rows).collect();
     q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material)));
     q
@@ -1185,6 +1230,30 @@ mod tests {
         assert!(!q.rows[1].nlcs());
         assert!(csv(&q).lines().nth(1).unwrap().starts_with(crate::lang::tr("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;", "N-WE-VH-GESLOTENVERHARDING_ASFALT-G,N,WE,VH,Geslotenverharding asfalt,G,2,2,")));
         assert_eq!(per_object(&q).len(), 1);
+    }
+
+    #[test]
+    fn a_building_with_its_body_in_3d_is_one_building() {
+        let building = |mut e: EntityType, layer: &str, field: &str, id: &str| {
+            e.common_mut().layer = layer.into();
+            e.common_mut().extended_data.add_record(crate::bridge::object_data([(field, id.to_string())]));
+            e
+        };
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::Mesh::new());
+        let (roofs, walls) = ("B-WE-OG-BEBOUWING-G", "B-WE-OG-BEBOUWING_HOOFDGEBOUW-G");
+        let mut doc = CadDocument::new();
+        for id in ["0505100000000001", "0505100000000002"] {
+            for layer in [roofs, walls, walls] {
+                let _ = doc.add_entity(building(body(), layer, "identificatie", &format!("NL.IMBAG.Pand.{id}")));
+            }
+        }
+        let counted = |doc: &CadDocument| compute(doc, 1.0, None).rows.iter().map(|r| (r.layer.clone(), r.count)).collect::<Vec<_>>();
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2)]);
+        let _ = doc.add_entity(building(square(0.0), roofs, "bag_pnd", "0505100000000001"));
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2)]);
+        assert!((compute(&doc, 1.0, None).rows[0].area - 100.0).abs() < 1e-9);
+        let _ = doc.add_entity(building(square(0.0), "GIS-PAND", "identificatie", "0505100000000001"));
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2), ("GIS-PAND".to_string(), 1)]);
     }
 
     #[test]
