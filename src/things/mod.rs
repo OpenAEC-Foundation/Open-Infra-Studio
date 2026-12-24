@@ -207,7 +207,7 @@ pub(crate) fn yes(a: &Args, key: &str) -> bool {
 }
 
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
-    let here = Area { crs: site.crs.clone(), bbox: site.bbox() };
+    let here = update::project_area(site);
     match a.str("AREA") {
         Some(text) => Area::given(text, Some(&here)),
         None => Ok(here),

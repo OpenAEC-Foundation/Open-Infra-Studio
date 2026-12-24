@@ -162,7 +162,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
         originals::Said { property: "planted".into(), field: "dateplantation".into(), unit: String::new() },
         originals::Said { property: "roots".into(), field: "hauteurtotale_m".into(), unit: "m".into() },
         originals::Said { property: "guard".into(), field: "naturerevetement".into(), unit: String::new() },
-    ], layer: "0".into(), for_the_site: true };
+    ], layer: "0".into(), project_area: r#"{"crs":"EPSG:28992","bbox":[0.1,0.2,100.3,100.4]}"#.into() };
     let store: Vec<String> = originals::path(&delivery);
     let store: Vec<&str> = store.iter().map(String::as_str).collect();
     journal::put_in(doc, &store, vec![originals::header(&header), originals::row(0, &rows).unwrap()]).unwrap();
