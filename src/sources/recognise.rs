@@ -19,7 +19,7 @@ pub enum Found {
     Recognised(Spot),
     Choose(Vec<Spot>),
     Dataset(Listing),
-    NeedsKey(Option<Spot>),
+    NeedsKey { spot: Option<Spot>, refusal: Option<String> },
     BrowserOnly,
     NotRecognised(String),
     Unreachable(String),
@@ -36,7 +36,8 @@ impl Found {
             Found::Recognised(_) => tr("Herkend.", "Recognised.").into(),
             Found::Choose(spots) => format!("{} {}", spots.len(), tr("diensten gevonden; kies er één.", "services found; choose one.")),
             Found::Dataset(listing) => format!("{} {}", tr("Dit is een dataset in een portaal; GIS_FORM_FIND noemt wat ze aanbiedt:", "This is a dataset in a portal; GIS_FORM_FIND names what it offers:"), listing.entries.len()),
-            Found::NeedsKey(_) => tr("Deze bron vraagt een sleutel. De gebruiker vult hem zelf in op het paneel Bronnen; hij komt niet in het formulier en niet in een opdracht.", "This source needs a key. The person fills it in on the Sources panel; it goes neither into the form nor into a command.").into(),
+            Found::NeedsKey { refusal: Some(refusal), .. } => format!("{} {refusal}", Found::NeedsKey { spot: None, refusal: None }.says()),
+            Found::NeedsKey { .. } => tr("Deze bron vraagt een sleutel. De gebruiker vult hem zelf in op het paneel Bronnen; hij komt niet in het formulier en niet in een opdracht.", "This source needs a key. The person fills it in on the Sources panel; it goes neither into the form nor into a command.").into(),
             Found::BrowserOnly => tr("Dit adres werkt alleen in een browser (inloggen of een cookie). Zoek bij de leverancier het adres van de dienst zelf.", "This address only works in a browser (a login or a cookie). Ask the supplier for the address of the service itself.").into(),
             Found::NotRecognised(got) => format!("{} {got}", tr("Niet herkend: dit adres geeft geen kaartdienst of bestand dat we kunnen lezen. Er kwam:", "Not recognised: this address gives no map service or file we can read. What came back:")),
             Found::Unreachable(error) => format!("{} {error}", tr("Het adres gaf geen antwoord. Controleer het adres en de verbinding:", "The address did not answer. Check the address and the connection:")),
@@ -162,15 +163,15 @@ fn known(address: &str, answer: Option<&Answer>) -> Option<Spot> {
 }
 
 fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
-    let mut locked = false;
+    let mut refusal = None;
     let spot = techniques::recognisers().into_iter().find_map(|(name, technique)| {
         let asked = http::with_params(address, &[("SERVICE", technique.capabilities()?.into()), ("REQUEST", "GetCapabilities".into())]);
-        let fetched = caller.get(&asked, &[]).inspect_err(|error| locked |= asks_for_a_key(error)).ok()?;
+        let fetched = caller.get(&asked, &[]).map_err(|error| if asks_for_a_key(&error) { refusal.get_or_insert(error.in_plain_words()); }).ok()?;
         let text = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
         let (url, layer) = technique.recognise(address, Some(&Answer { json: &Json::Null, text: &text }))?;
         Some(Spot { technique: name, url, layer })
     });
-    spot.map(Found::Recognised).or(locked.then_some(Found::NeedsKey(None)))
+    spot.map(Found::Recognised).or(refusal.map(|refusal| Found::NeedsKey { spot: None, refusal: Some(refusal) }))
 }
 
 fn asks_for_a_key(error: &http::Error) -> bool {
@@ -198,12 +199,12 @@ pub fn recognise(text: &str) -> Found {
     }
     let address = &addresses[0];
     let without = asked(address, None);
-    let saved = matches!(without, Found::NeedsKey(_)).then(|| store::key_at(address)).flatten();
+    let saved = matches!(without, Found::NeedsKey { .. }).then(|| store::key_at(address)).flatten();
     match saved.map_or(without, |key| asked(address, Some(&key))) {
         Found::Recognised(spot) => Found::Recognised(with_layer(spot)),
-        Found::NeedsKey(spot) => {
+        Found::NeedsKey { spot, refusal } => {
             store::ask_for_key(address);
-            Found::NeedsKey(spot.map(with_layer))
+            Found::NeedsKey { spot: spot.map(with_layer), refusal }
         }
         found => found,
     }
@@ -223,7 +224,7 @@ fn asked(address: &str, key: Option<&str>) -> Found {
     };
     let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
         Ok(fetched) => fetched,
-        Err(error) if asks_for_a_key(&error) => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" }))),
+        Err(error) if asks_for_a_key(&error) => return Found::NeedsKey { spot: known(address, Some(&Answer { json: &Json::Null, text: "" })), refusal: Some(error.in_plain_words()) },
         Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
             return by_capabilities(&caller, address).unwrap_or_else(|| refused(error));
         }
@@ -231,7 +232,7 @@ fn asked(address: &str, key: Option<&str>) -> Found {
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();
     if matches!(json.as_ref().and_then(|j| j["error"]["code"].as_i64()), Some(401 | 403 | 498 | 499)) {
-        return Found::NeedsKey(None);
+        return Found::NeedsKey { spot: None, refusal: None };
     }
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
