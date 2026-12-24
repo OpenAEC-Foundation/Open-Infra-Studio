@@ -1556,7 +1556,7 @@ impl App {
         let draft = site.clone().unwrap_or_else(||Site::for_region(crate::localisation::current()));
         Self {
             widget_scope: NEXT_WIDGET_SCOPE.fetch_add(1, Ordering::Relaxed),
-            tab: Tab::Location,
+            tab: if super::product() == Product::Civiel { Tab::Civiel } else { Tab::Location },
             has_site: site.is_some(),
             map: MapView::new([draft.lon, draft.lat], 15.0),
             draft,

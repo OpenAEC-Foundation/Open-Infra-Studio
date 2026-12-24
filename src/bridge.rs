@@ -504,6 +504,7 @@ struct Shared {
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
+    changed: bool,
     told_of_scale: HashSet<PathBuf>,
 }
 
@@ -592,7 +593,41 @@ pub fn attach(host: &mut dyn HostApi) {
     }
 }
 
-pub fn front(host: &mut dyn HostApi) {
+pub fn follow(host: &mut dyn HostApi, notification: &HostNotification, notice: fn(&HostNotification)) {
+    let elsewhere = |tab: &u64| target().is_none_or(|t| t.tab_id != *tab);
+    match notification {
+        HostNotification::TabActivated { .. } => front(host),
+        HostNotification::DocumentChangedDelta { tab_id, .. } if elsewhere(tab_id) => front(host),
+        _ => {}
+    }
+    notice(notification);
+    if matches!(notification, HostNotification::DocumentOpened { .. }) {
+        front(host);
+    }
+    if matches!(notification, HostNotification::TabActivated { .. } | HostNotification::DocumentOpened { .. } | HostNotification::DocumentChangedDelta { .. } | HostNotification::DocumentTabClosed { .. }) {
+        shared().lock().unwrap().changed = true;
+        crate::ui::repaint();
+    }
+}
+
+pub(crate) fn read_what_changed() {
+    static READING: AtomicBool = AtomicBool::new(false);
+    let changed = || std::mem::take(&mut shared().lock().unwrap().changed);
+    if !shared().lock().unwrap().changed || READING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while changed() {
+            if let Some(t) = target() {
+                read_in_front(t);
+            }
+        }
+        READING.store(false, Ordering::Release);
+        crate::ui::repaint();
+    });
+}
+
+fn front(host: &mut dyn HostApi) {
     asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
@@ -617,34 +652,35 @@ pub fn settle() {
 fn settle_tab(tab: u64) {
     let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
     let (sender, doc_path) = (t.sender.clone(), t.doc_path.clone());
+    let Some(site) = read_in_front(t) else { return };
+    let notice = shared().lock().unwrap().scale_to_tell(site.as_ref(), doc_path);
+    if let Some(notice) = notice {
+        let _ = sender.post(PluginRequest::PushInfo(format!("[Open Infra] {notice}")));
+    }
+}
+
+fn read_in_front(t: Target) -> Option<Option<Site>> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let tab = t.tab_id;
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).into_iter().flatten().collect();
+        let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
         let site = records.remove(SITE_RECORD).and_then(stored_site);
         crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
         let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
             Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
             _ => None,
         };
-        (site, unit_factor)
-    });
-    let scale_notice = {
-        let mut s = shared().lock().unwrap();
-        if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
-            return;
-        }
-        if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
-            t.unit_factor = f;
-        }
-        let notice = s.scale_to_tell(site.as_ref(), doc_path);
-        if site.is_some() {
-            s.site = site;
-        }
-        notice
-    };
-    if let Some(notice) = scale_notice {
-        let _ = sender.post(PluginRequest::PushInfo(format!("[Open Infra] {notice}")));
+        Some((site, unit_factor))
+    })?;
+    let mut s = shared().lock().unwrap();
+    let front = s.target.as_mut().filter(|t| t.tab_id == tab)?;
+    front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
+    if site.is_some() {
+        s.site.clone_from(&site);
     }
+    Some(site)
 }
 
 static LISTENER: OnceLock<fn(&HostNotification)> = OnceLock::new();

@@ -1265,6 +1265,10 @@ impl BuiltinPlugin for OpenInfraCiviel {
         bridge::handle_document_notification(&notification);
     }
 
+    fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
+        bridge::follow(host, &notification, bridge::handle_document_notification);
+    }
+
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if let Err(e) = open_infra::agent::Mode::from_env() {
             host.push_error(&format!("[Open Infra] {e}"));
