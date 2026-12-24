@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::journal::Named;
 use super::record::{Layer, Reason, Record, Value};
 use super::store::Store;
+use crate::bridge;
 use crate::lang::tr;
 
 pub const ROWS: usize = 5000;
@@ -152,6 +153,20 @@ pub fn row(row: u32, objects: &[(Option<String>, String)]) -> Result<Named, Stri
 
 pub fn row_of(at: u32) -> u32 {
     at / ROWS as u32
+}
+
+pub fn features<T>(delivery: &Uuid, wanted: impl IntoIterator<Item = (T, u32)>) -> Result<Vec<(T, String)>, String> {
+    let mut by_row: BTreeMap<u32, Vec<(T, u32)>> = BTreeMap::new();
+    for (what, at) in wanted {
+        by_row.entry(row_of(at)).or_default().push((what, at));
+    }
+    let mut out = Vec::new();
+    for (row, wanted) in by_row {
+        let Some((_, entries)) = bridge::xrecords_read(&path(delivery), &[&row_name(row)])?.into_iter().next() else { continue };
+        let rows = read_row(&entries)?;
+        out.extend(wanted.into_iter().filter_map(|(what, at)| Some((what, rows.get(at as usize % ROWS)?.1.clone()))));
+    }
+    Ok(out)
 }
 
 pub fn read_row(entries: &[XRecordEntry]) -> Result<Vec<(Option<String>, String)>, String> {
