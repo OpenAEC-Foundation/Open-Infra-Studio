@@ -225,7 +225,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     unrelated.common.layer = "Survey".into();
     unrelated.common.extended_data.add_record(bridge::object_data([("puntnummer", "X".into())]));
     doc.add_entity(EntityType::Point(unrelated)).unwrap();
-    let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+    let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
     let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut ground, &|_| {}).unwrap();
     let file = landxml::write(&model, &landxml::Stamp::now());
     let points = landxml::parse(&file).unwrap().points;
@@ -344,7 +344,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let doc = dwg::reopen(doc);
     let mut ctx = Ctx { f: 1000., k: 100., site: Some(Default::default()), opt: options.clone() };
     let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
-        let mut ground = uitwisseling::Ground::new(Box::new(|| None));
+        let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
         let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
         landxml::write(&model, &landxml::Stamp::now())
     };

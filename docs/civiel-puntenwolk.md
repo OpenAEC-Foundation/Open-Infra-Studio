@@ -103,7 +103,7 @@ It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/ci
 
 | Format | Reader | CRS |
 |---|---|---|
-| LAS, LAZ, COPC | `las`, `copc-rs` | GeoKeys/WKT in the file (`las-crs`) |
+| LAS, LAZ, COPC | `las`, `laz` | GeoKeys/WKT in the file (`las-crs`) |
 | E57 | Open Pointcloud Studio (`pointcloud-core`) over the `e57` crate | the file's coordinate metadata (EPSG code or WKT) |
 | PLY (ASCII, binary little endian) | `pointcloud-core` | — |
 | PTS, XYZ, TXT with bare coordinates | `pointcloud-core` | — |
@@ -116,8 +116,7 @@ It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/ci
 
 Crates and licences:
 - `e57` (MIT);
-- `pointcloud-core` from OpenAEC's [Open Pointcloud Studio](https://github.com/OpenAEC-Foundation/open-pointcloud-studio) (LGPL-3.0-or-later, compatible with GPL-3.0), pinned to commit `b273590`, without its network feature;
-- `copc-rs` (MIT/Apache-2.0), taken from git at commit `1cff2a6`. The released 0.5 does not build against `las` 0.9.11 and `laz` 0.12, which `pointcloud-core` needs; upstream has fixed this but not released it yet.
+- `pointcloud-core` from OpenAEC's [Open Pointcloud Studio](https://github.com/OpenAEC-Foundation/open-pointcloud-studio) (LGPL-3.0-or-later, compatible with GPL-3.0), pinned to commit `b273590`, without its network feature.
 
 ## 3D mesh
 

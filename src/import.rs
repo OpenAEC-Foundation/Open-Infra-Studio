@@ -130,17 +130,22 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     Ok(with_note(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)), &placement, site))
 }
 
+const ROWS_BETWEEN_LEGENDS: u32 = 12;
+
 pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
     let t = target()?;
     let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
     let name = form.lasting_name().to_owned();
     let span = images.iter().fold(first.bbox, |b, i| [b[0].min(i.bbox[0]), b[1].min(i.bbox[1]), b[2].max(i.bbox[2]), b[3].max(i.bbox[3])]);
     let pixel = ((first.bbox[2] - first.bbox[0]) / f64::from(first.px[0])).max(site.height / 800.0);
+    let rows_between = u32::try_from(legends.len().saturating_sub(1)).unwrap_or(u32::MAX).saturating_mul(ROWS_BETWEEN_LEGENDS);
+    let legend_rows = legends.iter().map(|(_, px)| px[1]).fold(rows_between, u32::saturating_add);
+    let legend_pixel = pixel.min((span[3] - span[1]) / f64::from(legend_rows.max(1)));
     let gap = (span[2] - span[0]) * 0.02;
     let mut top = span[3];
     let legend_images: Vec<raster::PlacedImage> = legends.iter().map(|(path, px)| {
-        let bbox = [span[2] + gap, top - f64::from(px[1]) * pixel, span[2] + gap + f64::from(px[0]) * pixel, top];
-        top = bbox[1] - gap;
+        let bbox = [span[2] + gap, top - f64::from(px[1]) * legend_pixel, span[2] + gap + f64::from(px[0]) * legend_pixel, top];
+        top = bbox[1] - f64::from(ROWS_BETWEEN_LEGENDS) * legend_pixel;
         raster::PlacedImage { path: path.clone(), bbox, px: *px, blank: false }
     }).collect();
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
