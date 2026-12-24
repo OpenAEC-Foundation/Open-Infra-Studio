@@ -549,7 +549,7 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin_scale: Option<f64>
         if let Some(scale) = origin_scale {
             messages.push(geo_origin(site, scale)?);
         }
-        bridge::image_to_back(&rasters, layers)?;
+        bridge::image_to_back(&rasters)?;
         Ok(messages)
     })?;
     bridge::zoom_extents();

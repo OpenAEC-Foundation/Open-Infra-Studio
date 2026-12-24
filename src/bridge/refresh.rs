@@ -1132,7 +1132,7 @@ pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, d
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
         let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
         let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
-        image_to_back(&pictures, layers)?;
+        image_to_back(&pictures)?;
         Ok(refreshed)
     })
 }
