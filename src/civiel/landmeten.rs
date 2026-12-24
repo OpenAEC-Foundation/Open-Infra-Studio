@@ -1136,26 +1136,45 @@ fn apply_codes_from(
             Before::Replaced(_) => crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect(),
             Before::Compared { .. } => Vec::new(),
         };
-        let mut index = Vec::new();
-        for (source, out) in out {
-            let label = format!("Codes {source}");
-            index.extend(match before {
-                Before::Compared { complete } => {
-                    let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true) };
-                    crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?.placed
-                }
-                Before::Replaced(_) if out.is_empty() => Vec::new(),
-                Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
-            });
-        }
+        let leaving = crate::identity::Retiring::of(&crate::bridge::entities_together(&old)?.into_iter().flatten().collect::<Vec<_>>());
+        leaving.announce_same_only();
+        let write = || {
+            let mut index = Vec::new();
+            for (source, out) in out {
+                let label = format!("Codes {source}");
+                index.extend(match before {
+                    Before::Compared { complete } => {
+                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true) };
+                        crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?.placed
+                    }
+                    Before::Replaced(_) if out.is_empty() => Vec::new(),
+                    Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
+                });
+            }
+            Ok::<_, String>(index)
+        };
+        let mut index = match write() {
+            Ok(index) => index,
+            Err(e) => {
+                leaving.done(None);
+                return Err(e);
+            }
+        };
         super::api::note("elementen", index.len());
         let replaced = match before {
             Before::Replaced(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
             Before::Compared { .. } => Ok(crate::bridge::Replaced::default()),
         };
         match &replaced {
-            Ok(replaced) => index.extend(replaced.kept.iter().chain(&replaced.unsure)),
-            Err(_) => index.extend(&old),
+            Ok(replaced) => {
+                let stays: HashSet<Handle> = replaced.kept.iter().chain(&replaced.unsure).chain(&replaced.changed).copied().collect();
+                leaving.done(old.iter().copied().filter(|h| !stays.contains(h)));
+                index.extend(replaced.kept.iter().chain(&replaced.unsure));
+            }
+            Err(_) => {
+                leaving.done(None);
+                index.extend(&old);
+            }
         }
         crate::bridge::index_add("codes", "", &index, matches!(before, Before::Replaced(_)));
         replaced.map(|replaced| (n, replaced))

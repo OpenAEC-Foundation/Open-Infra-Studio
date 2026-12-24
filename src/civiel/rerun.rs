@@ -35,37 +35,52 @@ pub fn replace<R>(
 ) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
     bridge::with_import_undo(label, || {
         let earlier = earlier(key.map(drawn).unwrap_or_default())?;
-        let (r, drawn) = bridge::collect_drawn(draw);
-        let undo = |e: String| -> String {
-            match bridge::take_back_drawn(label, &drawn) {
-                Ok(()) => e,
-                Err(more) => format!("{e}\n{more}"),
-            }
-        };
-        let r = r.map_err(undo)?;
-        let new: std::collections::HashSet<Handle> = drawn.iter().copied().collect();
-        let mut seen = std::collections::HashSet::new();
-        let old: Vec<Handle> = earlier.into_iter().filter(|h| !new.contains(h) && seen.insert(*h)).collect();
-        let old = (|| {
-            let mut fetched = Vec::with_capacity(old.len());
-            for part in old.chunks(10_000) {
-                fetched.extend(bridge::entities(part)?.into_iter().flatten());
-            }
-            super::levering::carry(label, &fetched, &drawn)?;
-            Ok(fetched)
-        })()
-        .map_err(undo)?;
-        let present: Vec<(Handle, String)> = old.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
-        let removed = bridge::remove_drawn(label, &present)?;
-        let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();
-        bridge::index_forget(&removed_set);
-        let left: Vec<Handle> = present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)).collect();
-        if let Some(key) = key {
-            keep(key, &[drawn.as_slice(), left.as_slice()].concat());
+        let leaving = crate::identity::Retiring::of(&standing(&earlier)?);
+        leaving.announce_same_only();
+        let replaced = replace_earlier(label, key, earlier, draw);
+        if replaced.is_err() {
+            leaving.done(None);
         }
-        super::api::note("vervangen", removed.len());
-        Ok((r, drawn, left))
+        replaced
     })
+}
+
+fn standing(handles: &[Handle]) -> Result<Vec<EntityType>, String> {
+    let mut found = Vec::with_capacity(handles.len());
+    for part in handles.chunks(10_000) {
+        found.extend(bridge::entities(part)?.into_iter().flatten());
+    }
+    Ok(found)
+}
+
+fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+    let (r, drawn) = bridge::collect_drawn(draw);
+    let undo = |e: String| -> String {
+        match bridge::take_back_drawn(label, &drawn) {
+            Ok(()) => e,
+            Err(more) => format!("{e}\n{more}"),
+        }
+    };
+    let r = r.map_err(undo)?;
+    let new: std::collections::HashSet<Handle> = drawn.iter().copied().collect();
+    let mut seen = std::collections::HashSet::new();
+    let old: Vec<Handle> = earlier.into_iter().filter(|h| !new.contains(h) && seen.insert(*h)).collect();
+    let old = (|| {
+        let fetched = standing(&old)?;
+        super::levering::carry(label, &fetched, &drawn)?;
+        Ok(fetched)
+    })()
+    .map_err(undo)?;
+    let present: Vec<(Handle, String)> = old.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+    let removed = bridge::remove_drawn(label, &present)?;
+    let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();
+    bridge::index_forget(&removed_set);
+    let left: Vec<Handle> = present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)).collect();
+    if let Some(key) = key {
+        keep(key, &[drawn.as_slice(), left.as_slice()].concat());
+    }
+    super::api::note("vervangen", removed.len());
+    Ok((r, drawn, left))
 }
 
 pub fn place_of(key: &str, layer: &str, head: f64) -> Result<Option<XY>, String> {

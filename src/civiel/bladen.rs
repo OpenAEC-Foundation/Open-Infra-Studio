@@ -466,10 +466,7 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
     bridge::with_writes_held(|| {
         table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
-            let mut originals = Vec::new();
-            for chunk in indexed(set).chunks(500) {
-                originals.extend(bridge::entities(chunk)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())));
-            }
+            let originals: Vec<(Handle, String)> = bridge::entities_together(&indexed(set))?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
             let elsewhere = tr(
                 "OCS zette de bladen niet in de modelruimte, waar de as staat (wordt er een blok bewerkt?). Sluit de blokbewerker en probeer het opnieuw.",
                 "OCS did not put the sheets in model space, where the alignment is (is a block being edited?). Close the block editor and try again.",
@@ -658,6 +655,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
+    let sources = match bridge::sources() {
+        none if none.is_empty() => "—".to_string(),
+        some => some.join(" · "),
+    };
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
@@ -676,7 +677,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
                 ..SheetInfo::default()
             };
             let mut paper = Sheets::new(&set);
-            let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &mut paper)?;
+            let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &sources, &mut paper)?;
             if shown < total {
                 overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
             }
@@ -990,7 +991,7 @@ fn legend_x(col: &Rect) -> (f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], out: &mut Sheets) -> Result<(usize, usize), String> {
+fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], sources: &str, out: &mut Sheets) -> Result<(usize, usize), String> {
     let (f, k) = (ctx.f, ctx.k);
     let n = spans.len();
     let sp = &spans[i];
@@ -1000,9 +1001,8 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
     let mut info = info.clone();
-    let sources = bridge::sources().join(" · ");
     let max_chars = ((col.w() - 4.0) / 1.25) as usize;
-    info.sources = if sources.chars().count() > max_chars { format!("{}…", sources.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { sources };
+    info.sources = if sources.chars().count() > max_chars { format!("{}…", sources.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { sources.to_owned() };
     parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
@@ -1076,6 +1076,34 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     Ok(counts)
 }
 
+fn ends_as_pdf(path: &std::path::Path, size: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut tail = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(size.saturating_sub(32)))?;
+            file.read_to_end(&mut tail)
+        })
+        .is_ok_and(|_| tail.windows(5).any(|w| w == b"%%EOF"))
+}
+
+fn written(path: &std::path::Path, limit: std::time::Duration) -> bool {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let (mut last, mut since) = (0, start);
+    while start.elapsed() <= limit {
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if size != last {
+            (last, since) = (size, Instant::now());
+        }
+        if size > 0 && (ends_as_pdf(path, size) || since.elapsed() >= Duration::from_millis(400)) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
 pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
     let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
     if sheets.is_empty() {
@@ -1101,19 +1129,9 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
         let _ = std::fs::remove_file(&path);
         let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {} N Y", path.display());
         bridge::execute(&line)?;
-        let t0 = std::time::Instant::now();
-        let mut last = 0;
-        loop {
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            if size > 0 && size == last {
-                break;
-            }
-            last = size;
-            if t0.elapsed() > std::time::Duration::from_secs(90) {
-                let p = path.display();
-                return Err(crate::lang::tr_format!("{layout}: Open CAD Studio schreef geen PDF ({p})", "{layout}: Open CAD Studio wrote no PDF ({p})"));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(400));
+        if !written(&path, std::time::Duration::from_secs(90)) {
+            let p = path.display();
+            return Err(crate::lang::tr_format!("{layout}: Open CAD Studio schreef geen PDF ({p})", "{layout}: Open CAD Studio wrote no PDF ({p})"));
         }
         done.push(path.display().to_string());
     }

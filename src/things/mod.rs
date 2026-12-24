@@ -3,6 +3,7 @@ pub mod change;
 pub mod check;
 mod border;
 pub mod copies;
+pub mod datums;
 pub mod follow;
 pub mod geodata;
 pub mod ground;
@@ -104,6 +105,9 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     };
     let site = bridge::site();
     let reply = bridge::take_reply_id();
+    if let Err(refused) = crate::sources::store::no_key_in(&a) {
+        return bridge::with_command_context(target, site, reply, || bridge::error(&refused));
+    }
     if verb == "GIS_SOURCE" && text.split_whitespace().any(|w| w.eq_ignore_ascii_case("STOP")) {
         return stop(target, site, reply);
     }
@@ -245,7 +249,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, key: a.str("KEY").map(str::to_string), incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
@@ -345,7 +349,7 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
         let request = request(a, &site)?;
         let mut setting = setting(&target, &site)?;
         if let Some(d) = a.str("DATUM") {
-            setting.datum = crate::sources::form::epsg(d);
+            setting.datum = crate::datum::Datum::declared(d);
         }
         Ok::<_, String>((request, setting))
     });
@@ -507,7 +511,7 @@ fn section(a: &Args) -> Result<Json, String> {
         kinds: listed(a, "KINDS"),
         scale: a.f64("SCALE")?.unwrap_or(200.0),
         at: drawn(a, "AT")?.and_then(|p| p.first().copied()),
-        datum: a.str("DATUM").and_then(crate::sources::form::epsg),
+        datum: a.str("DATUM").and_then(crate::datum::Datum::declared),
     };
     views::section::Spec::of(&spec.json())?;
     views::create_section(spec, a.f64("SCALE")?.is_none())
@@ -544,12 +548,15 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     n => format!("{n} {}", tr("objecten gesneden.", "objects cut.")),
                 };
                 let mut says = format!("{} {} {}; {what}", tr("Doorsnede", "Section"), v["name"].as_str().unwrap_or_default(), tr("getekend onder de kaart", "drawn below the map"));
+                for sentence in v["datums_said"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
+                    says.push_str(&format!(" {sentence}."));
+                }
                 let unknown_ground = v["relative"] == true && cut > 0;
                 if unknown_ground {
                     says.push(' ');
                     says.push_str(tr(
                         "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
-                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil design → Create TIN, or LandXML) puts them at their real level.",
                     ));
                 }
                 api::note("things", v);

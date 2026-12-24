@@ -996,6 +996,11 @@ fn without_material(r: &Row) -> String {
     Row { material: String::new(), ..r.clone() }.object_label()
 }
 
+pub fn measured_together(rows: &[Row]) -> bool {
+    let kind = |r: &Row| (r.object_label(), r.status.clone());
+    rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
+}
+
 pub fn csv(q: &Quantities) -> String {
     let looks = q.looks();
     let dutch = looks.language == "nl";
