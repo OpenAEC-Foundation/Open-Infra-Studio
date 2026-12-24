@@ -336,26 +336,9 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
     })
 }
 
-pub fn pick_geojson_format(formats: &[String]) -> String {
-    let lower: Vec<String> = formats.iter().map(|f| f.to_ascii_lowercase()).collect();
-    for want in ["application/json", "geojson", "json"] {
-        if let Some(i) = lower.iter().position(|f| f == want || (want != "application/json" && f.contains(want))) {
-            return formats[i].clone();
-        }
-    }
-    "application/json".into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn geojson_format_preference() {
-        let f = vec!["text/xml; subtype=gml/3.2".to_string(), "application/json; subtype=geojson".to_string(), "application/json".to_string()];
-        assert_eq!(pick_geojson_format(&f), "application/json");
-        assert_eq!(pick_geojson_format(&["GML2".into(), "geojson".into()]), "geojson");
-    }
 
     #[test]
     fn wms_layer_extents_and_inheritance() {

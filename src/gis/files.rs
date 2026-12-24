@@ -135,7 +135,7 @@ fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
     name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
 }
 
-fn epsg_from_name(name: &str) -> Option<String> {
+pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
     if last == "CRS84" || name == "CRS:84" {
@@ -1158,7 +1158,7 @@ impl Wkt<'_> {
     }
 }
 
-fn wkt(text: &str, f: &mut Feature) -> bool {
+pub(crate) fn wkt(text: &str, f: &mut Feature) -> bool {
     let text = text.trim();
     let text = text.split_once(';').filter(|(srid, _)| srid.to_ascii_uppercase().starts_with("SRID=")).map_or(text, |(_, rest)| rest);
     let mut reader = Wkt { text: text.as_bytes(), at: 0 };

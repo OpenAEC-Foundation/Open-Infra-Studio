@@ -189,16 +189,19 @@ fn content(text: &str) -> u64 {
 struct Here {
     ids: HashMap<(String, String, String), Uuid>,
     contents: HashMap<(String, String, u64), Uuid>,
+    renumbered: HashMap<(String, String, String), Uuid>,
 }
 
 impl Here {
     fn delivered(&self, t: &Ready) -> Option<Uuid> {
         let o = t.record.origin.as_ref()?;
         let kind = without_revision(&t.kind).to_string();
-        match (&o.source, t.stable) {
-            (Some(source), true) => self.ids.get(&(kind, o.layer.clone(), source.clone())).copied(),
-            _ => self.contents.get(&(kind, o.layer.clone(), o.content)).copied(),
-        }
+        let numbered = o.source.as_ref().map(|source| (kind.clone(), o.layer.clone(), source.clone()));
+        let found = match &numbered {
+            Some(number) if t.stable => self.ids.get(number),
+            _ => self.contents.get(&(kind, o.layer.clone(), o.content)),
+        };
+        found.or_else(|| self.renumbered.get(numbered.as_ref()?)).copied()
     }
 }
 
@@ -529,7 +532,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             time: delivery.at.clone(),
             count: things.len() as u32,
             licence: request.form.licence_said(),
-            attribution: request.form.attribution.clone(),
+            attribution: request.form.credit_at(&delivery.at),
             complete: delivery.complete,
             fields: Vec::new(),
             crs: delivery.crs.clone(),
@@ -573,15 +576,19 @@ fn earlier_deliveries() -> Result<HashMap<Uuid, originals::Header>, String> {
     Ok(out)
 }
 
-fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Header>) -> Here {
+fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Header>) -> Result<Here, String> {
     let ours = supplier(&form.url);
     let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(|h| supplier(&h.address) == ours);
     let mut found = Here::default();
+    let mut by_another_revision: BTreeMap<Uuid, BTreeSet<(String, String, u32)>> = BTreeMap::new();
     for e in doc.entities() {
         let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
         if let Read::Thing(r) = Record::decode(data) {
             let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
+                if another_revision(&o.form, form) {
+                    by_another_revision.entry(o.delivery).or_default().insert((kind.clone(), o.layer.clone(), o.row));
+                }
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
                 if let Some(source) = o.source {
                     found.ids.insert((kind, o.layer, source), o.delivery);
@@ -589,7 +596,18 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
             }
         }
     }
-    found
+    for (delivery, things) in by_another_revision {
+        for ((kind, layer), feature) in originals::features(&delivery, things.into_iter().map(|(kind, layer, row)| ((kind, layer), row)))? {
+            if let Some(number) = meaning::identifier_of(form, &layer, &serde_json::from_str(&feature).unwrap_or_default()) {
+                found.renumbered.insert((kind, layer, number), delivery);
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn another_revision(used: &str, form: &Form) -> bool {
+    used.split_once('@').is_some_and(|(id, revision)| id == form.id && revision != form.revision.to_string())
 }
 
 fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals::Header>) -> Json {
@@ -608,7 +626,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let t0 = Instant::now();
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let here = here(&doc, &p.form, &earlier);
+    let here = here(&doc, &p.form, &earlier)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
@@ -652,6 +670,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "already": already,
         "already_from": already_from(found, &earlier),
         "again": again,
+        "earlier_revisions": earlier.values().map(|h| h.form.as_str()).filter(|used| another_revision(used, &p.form)).collect::<BTreeSet<_>>(),
         "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
@@ -878,6 +897,10 @@ pub fn says(report: &Json) -> String {
             tr("stonden er al en zijn niet nog eens geplaatst; AGAIN=ja plaatst ze toch", "were already there and were not placed again; AGAIN=yes places them anyway")
         };
         parts.push(format!("{} {what} ({})", n("already"), from.join(", ")));
+    }
+    let earlier: Vec<&str> = report["earlier_revisions"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
+    if !earlier.is_empty() {
+        parts.push(format!("{} {}", tr("in deze tekening staan ook objecten uit een andere uitgave van dit formulier:", "this drawing also holds objects from another revision of this form:"), earlier.join(", ")));
     }
     if n("refused") > 0 {
         parts.push(format!("{} {}", n("refused"), tr("geweigerd", "refused")));

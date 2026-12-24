@@ -191,7 +191,7 @@ def lyon_updated_from_the_source(root):
         ifc, _ = ifc_things(root / "lyon.ifc")
         sources = {s for f_, s in ifc}
         assert "999999" in sources and picks["c"] not in sources and picks["h"] in sources and len(ifc) == reopened["count"], (len(ifc), reopened["count"])
-        v = lambda s_: ifc[("lyon-trees@9", s_)]["values"]
+        v = lambda s_: ifc[("lyon-trees@1009", s_)]["values"]
         assert (v(picks["a"])["height"], v(picks["j"])["height"], v(picks["i"])["species"], v("999999")["height"], v(picks["h"])["species"]) == (14, hj + 4, "Celtis australis", 11, "Tilia"), [v(picks[k]) for k in "aj"]
         print("lyon: plan, section, quantities and IFC agree after reopening")
     finally:
@@ -254,7 +254,7 @@ def buildings_updated_from_the_source(root):
             ifc, _ = ifc_things(root / "buildings.ifc")
             sources = {s_ for _, s_ in ifc}
             assert gone not in sources and outline in sources and "500304" in sources and unreadable in sources and len(ifc) == placed["placed"] - 1, len(ifc)
-            assert ifc[("invented-buildings@1", "500304")]["body"]["voids"] >= 1
+            assert ifc[("invented-buildings@1001", "500304")]["body"]["voids"] >= 1
             replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"][1:])
             capped = json.loads(path.read_text())
             capped["limits"] = {**capped.get("limits", {}), "max_objects": 10}

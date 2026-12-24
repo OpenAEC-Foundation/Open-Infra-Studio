@@ -389,6 +389,7 @@ const LISTED_KINDS: Arg = k("kinds", "KINDS", Ty::Text, "Only these kinds of thi
 
 const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection");
 
+const FILE_CRS: Arg = w("crs", Ty::Text, "EPSG:code of the file, when what the file states is missing or wrong; the project's own code takes the numbers as they stand");
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
 
 pub static COMMANDS: &[Cmd] = &[
@@ -497,19 +498,19 @@ pub static COMMANDS: &[Cmd] = &[
         name: "GIS_THINGS_SECTION",
         doc: "Draw a section through the placed objects along a cut line, below the map; it follows the objects.",
         args: &[
-            req(k("line", "LINE", Ty::Points, "The cut line in drawing coordinates")),
+            req(k("line", "LINE", Ty::Points, "The cut line (project coordinates)")),
             k("name", "NAME", Ty::Text, "Name of the section"),
             k("width", "WIDTH", Ty::Num, "Width of the strip looked at (m), default 2"),
             LISTED_KINDS,
             k("scale", "SCALE", Ty::Num, "Plot scale 1:scale, default 200"),
-            k("at", "AT", Ty::Point, "Where to draw it; default below the map"),
+            k("at", "AT", Ty::Point, "Where to draw it (project coordinates); default below the map"),
             k("datum", "DATUM", Ty::Text, "Vertical datum of the section as EPSG:code"),
         ],
     },
     Cmd {
         name: "GIS_THINGS_QUANTITIES",
         doc: "Draw a quantity table of the placed objects; it follows the objects.",
-        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
+        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it (project coordinates)"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
     },
     Cmd {
         name: "GIS_THINGS_VIEW",
@@ -590,7 +591,7 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Download a legacy IMRO/TAM plan (id from GIS_PLAN_SEARCH) as editable styled geometry. Needs OPENINFRA_RP_API_KEY and a project location.",
         args: &[req(k("plan", "PLAN", Ty::Text, "Plan id"))],
     },
-    Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file"))] },
+    Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file")), FILE_CRS] },
     Cmd { name: "GIS_NLCS_REPORT", doc: "NLCS 5.0.2 check of the drawing, with a report beside the drawing.", args: &[] },
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
     Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
@@ -651,7 +652,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_LANDXML",
         doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
-        args: &[req(w("path", Ty::Path, "LandXML file")), REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
+        args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
     Cmd {
@@ -781,7 +782,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_CITYGML",
         doc: "Import a CityGML (2.0/3.0, also IMGeo/BGT GML) or CityJSON (1.x/2.0, also .jsonl) file as 3D meshes in the project area, transformed to the project CRS.",
-        args: &[req(w("path", Ty::Path, "CityGML or CityJSON file")), k("style", "STIJL", STYLE, "Look")],
+        args: &[req(w("path", Ty::Path, "CityGML or CityJSON file")), FILE_CRS, k("style", "STIJL", STYLE, "Look")],
     },
     Cmd { name: "CIV_SOIL_UNITS", doc: "The soil units of NEN 9997-1 table 2.b with their codes and parameters (γ, γsat, c', φ', Koppejan C'p/C's, Cc/(1+e0), Csw/(1+e0), Cα; cv is an estimate). Use the codes in layers and overrides.", args: &[] },
     Cmd { name: "CIV_SOIL_PROFILE", doc: "Soil profile along a line or axis from the BRO CPTs and boreholes within radius m: NEN 9997-1 soil units, layer boundaries interpolated between columns, drawn as a profile view and kept as a soil model for CIV_SLOPE_STABILITY and CIV_SETTLEMENT. Netherlands only.", args: SOIL_PROFILE_ARGS },

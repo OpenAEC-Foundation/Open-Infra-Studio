@@ -208,12 +208,10 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
 
 fn legends(caller: &Caller, urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
     urls.iter()
-        .enumerate()
-        .filter_map(|(at, url)| {
+        .filter_map(|url| {
             let bytes = caller.get_image(url).ok()?;
             let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
-            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-            let path = crate::gis::raster::save(&img, &out_dir.join(format!("legend_{stamp:x}_{at}.png")), false).ok()?;
+            let path = crate::gis::raster::save_unless_there(&img, out_dir, "legend", false).ok()?;
             Some((path, [img.width(), img.height()]))
         })
         .collect()
@@ -236,7 +234,7 @@ pub fn covering(lonlat: [f64; 4]) -> Vec<Offer> {
             covers: f.coverage.as_ref().is_some_and(|c| c.bbox[0] <= lonlat[0] && c.bbox[1] <= lonlat[1] && c.bbox[2] >= lonlat[2] && c.bbox[3] >= lonlat[3]),
             name: f.called("en").to_owned(),
             subject: f.subject.map(|s| serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
-            attribution: f.attribution.clone(),
+            attribution: f.credit(),
             form: f.id,
         })
         .collect();

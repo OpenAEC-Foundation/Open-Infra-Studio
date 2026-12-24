@@ -329,7 +329,7 @@ fn read(handles: &[Handle]) -> Result<Option<Chosen>, String> {
         if let ([id], [r]) = (ids.as_slice(), list.as_slice()) {
             let (shown, _) = change::show_in(&d, *id)?;
             let form = r.origin.as_ref().map(|o| o.form.split('@').next().unwrap_or_default().to_string()).unwrap_or_default();
-            let here = copies::form_here(&form, kinds).ok().flatten();
+            let here = r.origin.as_ref().and_then(|o| copies::form_here(&o.form, kinds).ok().flatten());
             let meaning = here.as_ref().zip(r.origin.as_ref()).and_then(|(f, o)| f.meaning(&o.layer));
             let mut rows = rows_of(k, list, &|p| meaning.is_none_or(|m| m.properties.contains_key(p)));
             let known = PANEL.lock().unwrap().present.iter().find(|p| p.form == form).map(|p| p.name.clone());

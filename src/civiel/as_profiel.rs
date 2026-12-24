@@ -1506,7 +1506,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
+    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     super::api::note("objecten_getekend", traces.len());
@@ -1758,11 +1758,12 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let t = ctx.text([at[0], at[1] + 6.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let sub = tr_format!(
-        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {vex}×)",
-        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {vex}×)",
+        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {}×)",
+        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {}×)",
         opt.section_every,
         opt.nlcs.scale,
         (opt.nlcs.scale / vex).round(),
+        super::exaggeration_said(vex),
     );
     let t = ctx.text([at[0], at[1] + 2.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);

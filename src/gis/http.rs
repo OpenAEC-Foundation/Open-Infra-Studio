@@ -51,6 +51,7 @@ impl Fetched {
 }
 
 pub struct Standing {
+    pub address: String,
     pub size: Option<u64>,
     pub etag: Option<String>,
     pub modified: Option<String>,
@@ -467,12 +468,23 @@ impl Caller {
     }
 
     pub fn standing(&self, url: &str) -> Result<Standing, Error> {
-        let response = self.opened(url, self.call(url, |at| default_agent().head(at).header("Accept-Encoding", "identity"))?)?;
-        Ok(Standing {
-            size: said_in(&response, "content-length").and_then(|v| v.parse().ok()),
-            etag: said_in(&response, "etag"),
-            modified: said_in(&response, "last-modified"),
-        })
+        let about = |response: &Response, size: Option<u64>| Standing {
+            address: self.reached(response),
+            size,
+            etag: said_in(response, "etag"),
+            modified: said_in(response, "last-modified"),
+        };
+        let length = |response: &Response| said_in(response, "content-length").and_then(|v| v.parse().ok());
+        let headers_only = self.call(url, |at| default_agent().head(at).header("Accept-Encoding", "identity")).and_then(|response| self.opened(url, response));
+        if let Some((response, size)) = headers_only.ok().and_then(|response| length(&response).filter(|size| *size > 0).map(|size| (response, size))) {
+            return Ok(about(&response, Some(size)));
+        }
+        let one_byte = self.opened(url, self.call(url, |at| default_agent().get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity"))?)?;
+        let size = match said_in(&one_byte, "content-range") {
+            Some(range) => range.rsplit('/').next().and_then(|whole| whole.trim().parse().ok()),
+            None => length(&one_byte),
+        };
+        Ok(about(&one_byte, size))
     }
 
     pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {

@@ -497,8 +497,16 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
     let long_filter: fn(&mut Form) = |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect();
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let none = |_: &mut Form| {};
+    let in_the_address: fn(&mut Form) = |f| {
+        f.technique = "area_in_address".into();
+        f.url += "/collections/trees/items?bbox={west},{south},{east},{north}&limit={limit}&startIndex={offset}";
+        f.request_crs = None;
+        f.answer = Some(serde_json::from_value(json!({"total": "numberMatched"})).unwrap());
+    };
     let cases = [
         Case { name: "ogc pages", source: "lyon-trees", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area and page in the address", source: "lyon-trees", quirks: paged, change: in_the_address, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area in the address, page ignored", source: "lyon-trees", quirks: Quirks { ignore_offset: true, ..paged }, change: in_the_address, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "arcgis pages", source: "invented-buildings", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
         Case { name: "page limit splits the area", source: "invented-sewer-pipes", quirks: Quirks { cap: 20, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "silent cap with a count", source: "lyon-trees", quirks: Quirks { cap: 20, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },

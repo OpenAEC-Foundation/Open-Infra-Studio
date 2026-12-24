@@ -311,8 +311,8 @@ impl Ground {
         form_name(&self.form)
     }
 
-    pub fn attribution(&self) -> &str {
-        &self.form.attribution
+    pub fn attribution(&self) -> String {
+        self.form.credit()
     }
 
     pub fn datum_name(&self) -> Option<String> {

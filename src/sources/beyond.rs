@@ -487,7 +487,7 @@ impl Look<'_> {
                     let drawn = self.filters().filter(|f| f.field == question.field).all(|f| fetch::passes(f, raw));
                     return Some(if drawn { tr("getekend", "drawn") } else { tr("weggelaten", "left out") }.to_owned());
                 }
-                question.becomes.iter().find(|(word, _)| question.knows(&json!(word), raw) || meaning::text(raw).as_ref() == Some(*word)).map(|(_, to)| to.clone())
+                question.becomes.iter().find(|(word, _)| question.knows(&json!(word), raw) || meaning::text(raw).is_some_and(|said| meaning::same_text(&said, word))).map(|(_, to)| to.clone())
             };
             let tallied = self.tally(&[&question.field], question.past_the_filter.then_some(&question.field), MOST_VALUES).and_then(Result::ok);
             let codes: Vec<Code> = match &tallied {

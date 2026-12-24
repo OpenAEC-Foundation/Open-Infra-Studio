@@ -23,7 +23,7 @@ fn map_server(server: &Server) -> MapServer {
         name: form.lasting_name().to_owned(),
         region: String::new(),
         url: form.url.clone(),
-        attribution: form.attribution.clone(),
+        attribution: form.credit(),
         default_layer: String::new(),
         exact_layer: false,
         max_zoom: tiles.and_then(|t| t.max_zoom).map(u32::from),
