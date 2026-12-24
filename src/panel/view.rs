@@ -334,10 +334,10 @@ fn home(panel: &Panel, out: &mut Out) {
             "Kies een bron en zet hem in de tekening. Elk object krijgt mee wat de leverancier erover zegt; wat hij niet aantoonbaar zegt, blijft onbekend.",
             "Choose a source and put it in the drawing. Each object takes along what the supplier says about it; what it does not demonstrably say stays unknown.")));
     }
-    if let Some(supplier) = store::asked_for_key() {
+    for supplier in store::asked_for_keys() {
         out.controls.push(said(TextStyle::Warning, format!("{supplier} {}", tr("vraagt een sleutel. Je krijgt hem bij de leverancier. Hij blijft op deze computer, alleen voor jou leesbaar.", "asks for a key. You get it from the supplier. It stays on this computer, readable only by you."))));
-        out.controls.push(DialogControl::Password { id: "supplier_key".into(), label: tr("Sleutel", "Key").into(), default: String::new() });
-        out.controls.push(button("supplier_key_save", tr("Sleutel bewaren", "Keep the key"), true));
+        out.controls.push(DialogControl::Password { id: format!("key:{supplier}"), label: tr("Sleutel", "Key").into(), default: String::new() });
+        out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
     }
     if mine.len() > 1 {
         filters(panel, out);
@@ -367,8 +367,8 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor een deel van de adressen van deze bron, niet voor alle. Typ hem opnieuw.", "You saved a key for some of the addresses of this source, not for all. Type it again.")));
             }
             out.controls.push(said(TextStyle::Warning, format!("{} «{}». {}", tr("De leverancier vraagt een sleutel:", "The supplier asks for a key:"), kept.key.clone().unwrap_or_default(), tr("Je krijgt hem bij de leverancier. Hij blijft op deze computer en komt niet in het formulier.", "You get it from the supplier. It stays on this computer and does not go into the form."))));
-            out.controls.push(DialogControl::Password { id: "key".into(), label: tr("Sleutel", "Key").into(), default: String::new() });
-            out.controls.push(button("key_save", tr("Sleutel bewaren", "Keep the key"), true));
+            out.controls.push(DialogControl::Password { id: format!("key:{}", kept.id), label: tr("Sleutel", "Key").into(), default: String::new() });
+            out.controls.push(button(&format!("key_save:{}", kept.id), tr("Sleutel bewaren", "Keep the key"), true));
         } else {
             let options: Vec<String> = (0..home::areas(panel)).map(|i| capital(home::area_name(i))).collect();
             out.controls.push(choice("area", tr("Gebied", "Area"), options, panel.area));
@@ -414,8 +414,8 @@ fn home(panel: &Panel, out: &mut Out) {
         }
         if kept.finished && kept.key.is_some() && saved_key.is_none() {
             out.controls.push(row(vec![
-                DialogControl::Password { id: "key".into(), label: tr("Andere sleutel", "Another key").into(), default: String::new() },
-                button("key_save", tr("Sleutel vervangen", "Replace the key"), false),
+                DialogControl::Password { id: format!("key:{}", kept.id), label: tr("Andere sleutel", "Another key").into(), default: String::new() },
+                button(&format!("key_save:{}", kept.id), tr("Sleutel vervangen", "Replace the key"), false),
             ]));
         }
         if kept.own {
