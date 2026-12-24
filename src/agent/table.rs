@@ -501,19 +501,19 @@ pub static COMMANDS: &[Cmd] = &[
         name: "GIS_THINGS_SECTION",
         doc: "Draw a section through the placed objects along a cut line, below the map; it follows the objects.",
         args: &[
-            req(k("line", "LINE", Ty::Points, "The cut line in drawing coordinates")),
+            req(k("line", "LINE", Ty::Points, "The cut line (project coordinates)")),
             k("name", "NAME", Ty::Text, "Name of the section"),
             k("width", "WIDTH", Ty::Num, "Width of the strip looked at (m), default 2"),
             LISTED_KINDS,
             k("scale", "SCALE", Ty::Num, "Plot scale 1:scale, default 200"),
-            k("at", "AT", Ty::Point, "Where to draw it; default below the map"),
+            k("at", "AT", Ty::Point, "Where to draw it (project coordinates); default below the map"),
             k("datum", "DATUM", Ty::Text, "Vertical datum of the section as EPSG:code"),
         ],
     },
     Cmd {
         name: "GIS_THINGS_QUANTITIES",
         doc: "Draw a quantity table of the placed objects; it follows the objects.",
-        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
+        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it (project coordinates)"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
     },
     Cmd {
         name: "GIS_THINGS_VIEW",

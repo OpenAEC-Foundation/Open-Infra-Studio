@@ -2767,7 +2767,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         ground.label(),
         opt.nlcs.scale,
         (opt.nlcs.scale / v).round(),
-        v,
+        super::exaggeration_said(v).with_decimal_mark(),
         dec(len, 1)
     );
     let t = ctx.text([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, tag);
