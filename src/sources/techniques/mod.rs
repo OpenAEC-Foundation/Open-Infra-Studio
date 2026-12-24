@@ -8,10 +8,13 @@ macro_rules! techniques {
     };
 }
 
-techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, parquet, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, overpass, file);
+techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, parquet, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, area_in_address, overpass, file);
+
+pub const AREA_IN_ADDRESS: &str = "area_in_address";
 
 mod arcgis;
 pub(crate) mod geotiff;
+mod zipped;
 
 pub fn names() -> Vec<&'static str> {
     ALL.iter().map(|(name, _)| *name).collect()
@@ -25,6 +28,10 @@ pub fn find(name: &str) -> Result<&'static dyn Technique, String> {
 pub fn reading(format: &str) -> Option<&'static str> {
     let said = format.trim().trim_start_matches('.').to_ascii_lowercase();
     ALL.iter().find(|(_, technique)| technique.formats().contains(&said.as_str())).map(|(name, _)| *name)
+}
+
+pub fn takes_the_whole_address(address: &str) -> bool {
+    recognisers().into_iter().find(|(_, technique)| technique.recognise(address, None).is_some()).is_some_and(|(name, _)| name == AREA_IN_ADDRESS)
 }
 
 pub fn recognisers() -> Vec<(&'static str, &'static dyn Technique)> {

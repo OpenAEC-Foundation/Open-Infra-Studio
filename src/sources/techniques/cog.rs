@@ -21,7 +21,7 @@ const ITEMS: usize = 400;
 
 enum Locator {
     File(String),
-    Pattern { template: String, span: f64, index: Option<Index> },
+    Pattern { template: String, span: f64, origin: [f64; 2], index: Option<Index> },
     Stac { items: String },
     Catalogue { collection: String, items: Option<Vec<Item>> },
     Sheets { asked: form::Sheets, index: sheets::Index },
@@ -93,13 +93,17 @@ fn cut(raw: &Raw, b: [f64; 4]) -> Raw {
     Raw { at, z: rows.flat_map(|r| &raw.z[r * l.w + columns.start..r * l.w + columns.end]).copied().collect() }
 }
 
+pub(super) fn point(line: &str) -> Option<[f64; 3]> {
+    let mut numbers = line.split(|c: char| c.is_whitespace() || c == ';' || c == ',').filter(|n| !n.is_empty()).map_while(|n| n.parse().ok());
+    Some([numbers.next()?, numbers.next()?, numbers.next()?])
+}
+
 fn points_as_grid(text: &str) -> Result<Raw, String> {
     const MOST_CELLS: f64 = 1e8;
     let mut points: Vec<[f64; 3]> = Vec::new();
     for (at, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
-        let numbers: Vec<f64> = line.split(|c: char| c.is_whitespace() || c == ';' || c == ',').filter(|n| !n.is_empty()).map_while(|n| n.parse().ok()).collect();
-        match numbers[..] {
-            [x, y, z, ..] => points.push([x, y, z]),
+        match point(line) {
+            Some(place) => points.push(place),
             _ if at == 0 => {}
             _ => return Err(format!("{} {}: «{line}»", tr("regel", "line"), at + 1)),
         }
@@ -303,8 +307,9 @@ impl Files {
                 self.sheets.extend(links.iter().map(|link| (link.url.clone(), link.clone())));
                 Ok(links.into_iter().map(|link| link.url).collect())
             }
-            Locator::Pattern { template, span, index } => {
-                let span = *span;
+            Locator::Pattern { template, span, origin, index } => {
+                let (span, [x0, y0]) = (*span, *origin);
+                let b = [b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0];
                 let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
                 let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
                 if (i1 - i0 + 1) * (j1 - j0 + 1) > ITEMS as i64 {
@@ -313,7 +318,7 @@ impl Files {
                 let mut urls = Vec::new();
                 for j in j0..=j1 {
                     for i in i0..=i1 {
-                        let url = fill(template, i as f64 * span, j as f64 * span, span);
+                        let url = fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
                         match index {
                             Some(index) => urls.extend(index.find(server, &url)?),
                             None => urls.push(url),
@@ -375,7 +380,10 @@ impl Files {
             let grids = if is_file(url) {
                 Cog::open(server.caller(), url).map(|cog| vec![Grid::Cog(Box::new(cog))]).map_err(|e| if e.is_missing() { None } else { Some(Fault::from(e)) })
             } else {
-                let kept = file::grids(server, url).and_then(|files| files.iter().map(Grid::on_disk).collect());
+                let kept = file::grids(server, url).and_then(|files| {
+                    let grids = files.iter().map(Grid::on_disk).collect::<Result<Vec<_>, _>>()?;
+                    beside_each_other(&files, &grids).map(|()| grids)
+                });
                 kept.map_err(|e| Some(e).filter(|e| !matches!(e, Fault::Answered { status: 404 | 410, .. })))
             };
             match grids {
@@ -455,6 +463,20 @@ impl Coverage for Files {
     }
 }
 
+fn beside_each_other(files: &[file::GridFile], grids: &[Grid]) -> Result<(), Fault> {
+    let size = |b: [f64; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+    for (n, one) in grids.iter().enumerate() {
+        for (m, other) in grids.iter().enumerate().skip(n + 1) {
+            let (a, b) = (one.extent(), other.extent());
+            if file::overlap(a, b).is_some_and(|shared| size(shared) > size(a).min(size(b)) / 2.0) {
+                return Err(Fault::Failed(format!("{}, {} · {}", files[n].name, files[m].name,
+                    tr("deze hoogtes liggen op dezelfde plek; zeg in layers[].name welk bestand het is, zoals *_dtm.tif", "these heights lie on the same place; say in layers[].name which file it is, such as *_dtm.tif"))));
+            }
+        }
+    }
+    Ok(())
+}
+
 struct Turned {
     its: String,
     to_sheet: Transformer,
@@ -511,7 +533,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
             return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
         }
         let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
-        files.locator = Locator::Pattern { template: url, span, index };
+        let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
+        files.locator = Locator::Pattern { template: url, span, origin, index };
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
