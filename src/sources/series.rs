@@ -109,7 +109,7 @@ fn step<'a>(from: &'a Json, path: &str) -> Option<&'a Json> {
 fn each_csv_row(rows: &Rows, body: &str, needed: &BTreeSet<&String>, take: &mut dyn FnMut(Option<&dyn Fn(&str) -> Json>)) -> Result<(), String> {
     let mut records = files::csv_records(body, rows.separator.unwrap_or(','), &mut Vec::new()).into_iter().map(|(_, fields)| fields);
     let columns = if rows.columns.is_empty() { records.next().unwrap_or_default() } else { rows.columns.clone() };
-    if let Some(missing) = needed.iter().find(|name| !columns.iter().any(|column| column == *name)) {
+    if let Some(missing) = needed.iter().find(|name| !columns.iter().any(|column| column == **name)) {
         return Err(unusable(&format!("{} «{missing}»", tr("geen kolom", "no column"))));
     }
     let places: HashMap<&str, usize> = columns.iter().enumerate().map(|(at, name)| (name.as_str(), at)).collect();
