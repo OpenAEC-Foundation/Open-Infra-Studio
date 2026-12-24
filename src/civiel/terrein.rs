@@ -487,7 +487,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
-        TinSource::Auto | TinSource::Selection => crate::bridge::selection().unwrap_or_default().into_iter().collect(),
+        TinSource::Auto | TinSource::Selection => crate::bridge::selection()?.into_iter().collect(),
         TinSource::Ahn | TinSource::Form(_) | TinSource::Puntenwolk(_) => HashSet::new(),
         TinSource::Points => doc
             .model_space_entities()
@@ -642,12 +642,13 @@ pub(crate) fn terrain_status(e: &EntityType) -> Option<char> {
     if prefix.len() == 1 && layer.contains(TRIANGULATION) { prefix.chars().next() } else { None }
 }
 
-fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    doc.model_space_entities()
+fn selected_faces(doc: &CadDocument) -> Result<HashSet<Handle>, String> {
+    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
+    Ok(doc
+        .model_space_entities()
         .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
         .map(|e| e.common().handle)
-        .collect()
+        .collect())
 }
 
 pub(super) struct Subject {
@@ -695,7 +696,7 @@ pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(T
         Ok(Some((c.tin, said, subject)))
     };
     let design = || -> Result<Option<(Tin, String, Subject)>, String> { Ok(Tin::design(doc)?.map(|t| (t, String::new(), Subject::of('N', [])))) };
-    let faces = selected_faces(doc);
+    let faces = selected_faces(doc)?;
     match which {
         Surface::Status('N') => design(),
         Surface::Status(c) => {
@@ -985,7 +986,7 @@ impl Comparison {
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
     use crate::lang::tr;
     let auto = matches!(against, Against::Selection);
-    let picked = if auto { selected_faces(doc) } else { HashSet::new() };
+    let picked = if auto { selected_faces(doc)? } else { HashSet::new() };
     let groups = TerrainGroups::new(doc);
     let face = |e: &&EntityType| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_));
     let delivery = |e: &EntityType| crate::object_data::value(e, TERRAIN_ID).map(|_| groups.key(e));

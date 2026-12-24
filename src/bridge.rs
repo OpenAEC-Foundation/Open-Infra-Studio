@@ -1909,10 +1909,16 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 }
 
 pub fn selection() -> Result<Vec<Handle>, String> {
-    match selected_at_the_start() {
-        Some(selected) => Ok(selected),
-        None => selection_now(),
+    let Some(selected) = selected_at_the_start() else { return selection_now() };
+    if selected.is_empty() {
+        return Ok(selected);
     }
+    for some in selected.chunks(500) {
+        if entities(some)?.iter().any(Option::is_some) {
+            return Ok(selected);
+        }
+    }
+    Err(crate::lang::tr("wat je geselecteerd had, staat niet meer in de tekening: selecteer het opnieuw", "what you had selected is no longer in the drawing: select it again").into())
 }
 
 fn selection_now() -> Result<Vec<Handle>, String> {

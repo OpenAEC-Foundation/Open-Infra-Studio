@@ -2576,23 +2576,25 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     Ok(done)
 }
 
-fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelezen>, String> {
+fn meant(ctx: &Ctx, naam: Option<String>) -> Result<Vec<String>, String> {
+    if naam.is_some() || bridge::selection()?.is_empty() {
+        return Ok(naam.into_iter().collect());
+    }
+    let nets = lees(&super::document(&["riool"], &[])?, ctx);
+    let selected: HashSet<Handle> = bridge::selection()?.into_iter().collect();
+    Ok(nets.into_iter().filter(|g| g.handles.iter().any(|h| selected.contains(h))).map(|g| g.net.naam).collect())
+}
+
+fn choose(nets: Vec<Gelezen>, names: &[String], all: bool) -> Result<Vec<Gelezen>, String> {
     if nets.is_empty() {
         return Err(tr("geen riool in de tekening: ontwerp er een met CIV_SEWER", "no sewer in the drawing: design one with CIV_SEWER").into());
     }
-    if let Some(n) = naam {
-        let found: Vec<Gelezen> = nets.into_iter().filter(|g| g.net.naam.eq_ignore_ascii_case(n)).collect();
-        if found.is_empty() {
-            return Err(t!("geen riool {} in de tekening", "no sewer {} in the drawing", n));
-        }
-        return Ok(found);
+    let called = |g: &Gelezen, name: &String| g.net.naam.eq_ignore_ascii_case(name);
+    if let Some(gone) = names.iter().find(|name| !nets.iter().any(|g| called(g, name))) {
+        return Err(t!("geen riool {} in de tekening", "no sewer {} in the drawing", gone));
     }
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
-    if !sel.is_empty() {
-        let picked: Vec<usize> = nets.iter().enumerate().filter(|(_, g)| g.handles.iter().any(|h| sel.contains(h))).map(|(i, _)| i).collect();
-        if !picked.is_empty() {
-            return Ok(nets.into_iter().enumerate().filter(|(i, _)| picked.contains(i)).map(|(_, g)| g).collect());
-        }
+    if !names.is_empty() {
+        return Ok(nets.into_iter().filter(|g| names.iter().any(|name| called(g, name))).collect());
     }
     if nets.len() == 1 || all {
         return Ok(nets);
@@ -2603,10 +2605,11 @@ fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelez
 
 pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let targeted = naam.is_some() || !w.is_empty();
+    let names = meant(&ctx, naam)?;
     let _turn = Turn::wait(tr("Riool bijwerken", "Update sewer"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
-    let targeted = naam.is_some() || !w.is_empty();
-    let chosen = choose(lees(&doc, &ctx), naam.as_deref(), !targeted)?;
+    let chosen = choose(lees(&doc, &ctx), &names, !targeted)?;
     if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
         return Err(tr("PUTNR= en LEIDING= gelden voor één riool: geef RIOOL=<naam>", "PUTNR= and LEIDING= apply to one sewer: give RIOOL=<name>").into());
     }
@@ -2955,9 +2958,10 @@ fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFra
 
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let names = meant(&ctx, naam)?;
     let _turn = Turn::wait(tr("Lengteprofiel riool", "Sewer length profile"));
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
-    let mut chosen = choose(lees(&doc, &ctx), naam.as_deref(), false)?;
+    let mut chosen = choose(lees(&doc, &ctx), &names, false)?;
     let g = chosen.remove(0);
     if !g.changes.is_empty() {
         return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
@@ -3161,11 +3165,12 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
 
 pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let names = meant(&ctx, naam)?;
     let _turn = Turn::wait(tr("Riooltoets", "Sewer check"));
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["riool", "riooltoets", "tin"], &[])?;
     let all = lees(&doc, &ctx);
-    let names: Vec<String> = choose(lees(&doc, &ctx), naam.as_deref(), true)?.into_iter().map(|g| g.net.naam).collect();
+    let names: Vec<String> = choose(lees(&doc, &ctx), &names, true)?.into_iter().map(|g| g.net.naam).collect();
     let cables = klic_cables(&doc, &ctx);
     let gwsw = HeightReference::nap().into();
     let flow = t.debiet();
@@ -3646,9 +3651,10 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
 
 pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<Formaat>, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let names = meant(&ctx, naam)?;
     let _turn = Turn::wait(tr("Riool exporteren", "Export sewer"));
     let doc = super::document(&["riool"], &[])?;
-    let chosen = choose(lees(&doc, &ctx), naam.as_deref(), true)?;
+    let chosen = choose(lees(&doc, &ctx), &names, true)?;
     if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
         return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
     }
@@ -3981,7 +3987,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let ctx = Ctx::new(opt)?;
     let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = bridge::selection()?.into_iter().collect();
     let gwsw_entity = |e: &EntityType| data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-");
     let mut pipe_ents: Vec<&EntityType> = doc
         .model_space_entities()
