@@ -309,7 +309,7 @@ pub struct RailRequest {
     pub v: f64,
     pub vmin: Option<f64>,
     pub cant: Vec<f64>,
-    pub tracks: usize,
+    pub tracks: Option<usize>,
     pub distance: Option<f64>,
     pub diagram: Option<XY>,
 }
@@ -339,7 +339,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     }
     let (f, k) = (ctx.f, ctx.k);
     let plan = cant_plan(&al, f, req.v, req.vmin, &req.cant, &table);
-    let distance = req.distance.unwrap_or(table.spoorafstand.v);
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
     let track_name = |e: &EntityType| super::data_value(e, "spoor").filter(|_| super::data_value(e, "verschuiving_m").is_none());
@@ -361,6 +360,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
             earlier
         }
     };
+    let beside: Vec<EntityType> = match &earlier {
+        Some(((h, _), _)) => crate::bridge::entities(&super::rerun::drawn(&as_profiel::axis_run(*h)))?.into_iter().flatten().filter(|e| super::data_value(e, "verschuiving_m").is_some()).collect(),
+        None => Vec::new(),
+    };
+    let tracks = req.tracks.unwrap_or(1 + beside.len());
+    let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).reduce(f64::min);
+    let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
     let data = vec![
@@ -381,7 +387,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [ctx.text(at, &label, 1.8, crate::emit::readable(dir), &axis_t, None)]);
     }
     let mut parallel = 0;
-    for n in 1..req.tracks.max(1) {
+    for n in 1..tracks {
         let d = distance * n as f64;
         let Some(lw) = al.offset_polyline(d * f) else { continue };
         let pd = record(&[("spoor", format!("{} {}", al.name, n + 1)), ("as", al.name.clone()), ("verschuiving_m", format!("{d:.3}"))]);

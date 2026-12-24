@@ -83,7 +83,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let (plan, where_) = plan_points(&ctx, &doc, &req.place, 0.25)?;
     let along = match &req.place {
         Place::Line(h) => api::handle_text(as_profiel::axis(&doc, *h)?.1),
-        Place::Axis { axis, station, .. } => format!("{} {station:.3}", api::handle_text(as_profiel::axis(&doc, *axis)?.1)),
+        Place::Axis { axis, station, left, right } => format!("{} {station:.3} {left:.3} {right:.3}", api::handle_text(as_profiel::axis(&doc, *axis)?.1)),
     };
     let design = if req.surface == Surface::Existing { None } else { Tin::design(&doc)? };
     if req.surface == Surface::Design && design.is_none() {
@@ -181,7 +181,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         }
     };
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
-    let own = rerun::key("stabiliteit", &format!("{along} {}", req.name.as_deref().unwrap_or_default()));
+    let own = rerun::key("stabiliteit", &format!("{along} {}", rerun::question((&req.name, &req.phreatic, &req.load, req.method, req.surface, &req.soil, req.min_depth))));
     let at = req.at.or(rerun::place_of(&own, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", size, area, 30.0 * k);
         [spot[0] + head, spot[1]]

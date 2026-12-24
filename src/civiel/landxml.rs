@@ -430,7 +430,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 .collect();
             let delivery = crate::bridge::Delivery {
                 apart: |e| [super::terrein::TERRAIN_ID, "as"].iter().any(|key| crate::object_data::value(e, key).is_some()),
-                ..super::landmeten::from_a_file(true, ctx.opt.point_labels)
+                ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels)
             };
             let refreshed = out.refresh(&label, "LandXML", &delivery)?;
             let handles = &refreshed.placed;

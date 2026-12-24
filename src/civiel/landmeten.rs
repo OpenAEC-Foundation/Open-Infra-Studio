@@ -295,8 +295,8 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
-pub(super) fn from_a_file(complete: bool, labels: bool) -> crate::bridge::Delivery {
-    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles, complete, labels, ..Default::default() }
+pub(super) fn from_a_file(name: &str, complete: bool, labels: bool) -> crate::bridge::Delivery {
+    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..Default::default() }
 }
 
 fn from_codes(e: &EntityType) -> bool {
@@ -342,7 +342,7 @@ pub fn import_referenced(
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (refreshed, coded) = crate::bridge::with_import_undo(&label, || {
-        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(parsed.every_line_read, ctx.opt.point_labels) };
+        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels) };
         let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
         let points = index_points(&refreshed.placed, n);
         let coded = match &table {
@@ -1131,7 +1131,7 @@ fn apply_codes_from(
         };
         let mut index = match before {
             Before::Compared { complete } => {
-                let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(complete, true) };
+                let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(source, complete, true) };
                 let refreshed = crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?;
                 super::api::note("elementen", refreshed.in_drawing());
                 refreshed.placed

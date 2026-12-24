@@ -2136,7 +2136,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 v,
                 vmin: args.f64("VMIN")?,
                 cant: args.list("VERKANTING")?.unwrap_or_default(),
-                tracks: args.f64("SPOREN")?.map(|n| n.clamp(1.0, 8.0) as usize).unwrap_or(1),
+                tracks: args.f64("SPOREN")?.map(|n| n.clamp(1.0, 8.0) as usize),
                 distance: args.f64("SPOORAFSTAND")?,
                 diagram: place_arg(args)?,
             };

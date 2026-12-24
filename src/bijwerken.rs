@@ -54,9 +54,11 @@ struct Drawn {
 
 impl Drawn {
     fn judge(&mut self, imported: &Imported) {
-        self.by_hand = self.pieces.iter().any(|e| {
-            let handle = e.common().handle;
-            imported.as_drawn(handle).map_or_else(|| imported.made_by_hand(handle), |was| was.reshaped || was.relayered && !is_retired(e))
+        let records: Vec<_> = self.pieces.iter().map(|e| imported.as_drawn(e.common().handle)).collect();
+        let beside_an_import = records.iter().any(Option::is_some);
+        self.by_hand = self.pieces.iter().zip(&records).any(|(e, was)| match was {
+            Some(was) => was.reshaped || was.relayered && !is_retired(e),
+            None => beside_an_import || imported.made_by_hand(e.common().handle),
         });
         if !self.retired() {
             self.pieces.retain(|e| !is_retired(e));

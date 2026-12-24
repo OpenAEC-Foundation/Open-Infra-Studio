@@ -9,7 +9,7 @@ pub(crate) enum Service {
     Only,
     Named(String),
     File,
-    OneOfFiles,
+    OneOfFiles(String),
 }
 
 #[derive(Clone, Debug)]
@@ -440,7 +440,7 @@ fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], 
             service: None,
         },
         Service::Named(service) => service,
-        Service::File | Service::OneOfFiles => return file_relations(imports, earlier, arriving, delivery),
+        Service::File | Service::OneOfFiles(_) => return file_relations(imports, earlier, arriving, delivery),
     };
     let of_record = imports.iter().map(|import| match import.service() {
         Some(known) if known == service => Relation::Same,
@@ -455,11 +455,16 @@ fn file_relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Pie
     let prints: HashSet<u64> = arriving.iter().map(|piece| piece.print).collect();
     let shapes: HashSet<u64> = arriving.iter().map(|piece| piece.shape).collect();
     let objects: HashSet<(&Option<String>, &str)> = arriving.iter().filter_map(|piece| Some((&piece.kind, piece.id.as_deref()?))).collect();
-    let among_files = matches!(delivery.service, Service::OneOfFiles);
+    let file = match &delivery.service {
+        Service::OneOfFiles(name) => Some(name.as_str()),
+        _ => None,
+    };
+    let among_files = file.is_some();
+    let of_this_file: Vec<bool> = imports.iter().map(|import| file.is_none_or(|name| import.label.split_once(' ').is_some_and(|(_, of)| of == name))).collect();
     let numbered: HashSet<usize> = earlier.iter().filter(|old| among_files && old.piece.id.is_some()).map(|old| old.record).collect();
     let mut found: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for old in earlier {
-        if numbered.contains(&old.record) && old.piece.id.is_none() {
+        if !of_this_file[old.record] || numbered.contains(&old.record) && old.piece.id.is_none() {
             continue;
         }
         if delivery.area.filter(|_| delivery.clipped).is_some_and(|area| reach(&old.now, area) != Reach::Inside) {
@@ -475,7 +480,7 @@ fn file_relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Pie
     }
     found.retain(|_, (again, all)| 2 * *again >= *all);
     Relations {
-        of_record: imports.iter().map(|import| match found.contains_key(&known(import)) {
+        of_record: imports.iter().zip(&of_this_file).map(|(import, own)| match *own && found.contains_key(&known(import)) {
             true => Relation::Same,
             false if among_files => Relation::Other,
             false => Relation::Unknown,
@@ -772,7 +777,7 @@ impl<'a> Rule<'a> {
         let asked = old.was_asked(&self.delivery.asked);
         let answered = self.relation[at] == Relation::Same && match (asked, &self.delivery.service) {
             (Some(true), Service::Only) => !self.delivery.asked.is_empty(),
-            (Some(true), _) | (None, Service::File | Service::OneOfFiles) => true,
+            (Some(true), _) | (None, Service::File | Service::OneOfFiles(_)) => true,
             _ => false,
         };
         asked != Some(false) && !self.silent_label(at) && (answered || self.varieties.iter().any(|(form, kind, layer)| {
@@ -816,13 +821,15 @@ impl<'a> Rule<'a> {
 }
 
 fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
+    let mut arriving = arriving.clone();
+    crate::civiel::heights::keep_declared(now, &mut arriving);
     let differs = |app: &str| {
         let values = arriving.common().extended_data.get_record(app)?;
         let present = now.common().extended_data.get_record(app);
         present.is_none_or(|present| present.values != values.values).then(|| values.clone())
     };
     let new_values: Vec<_> = [XDATA_APP, PART_APP].into_iter().filter_map(differs).collect();
-    let new_look = !Look::of(now).matches(&Look::of(arriving));
+    let new_look = !Look::of(now).matches(&Look::of(&arriving));
     if new_values.is_empty() && !new_look {
         return None;
     }
@@ -831,7 +838,7 @@ fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityT
         updated.common_mut().extended_data.upsert_record(values);
     }
     if new_look {
-        Look::put_on(&mut updated, arriving);
+        Look::put_on(&mut updated, &arriving);
     }
     Some(updated)
 }
@@ -1032,7 +1039,7 @@ impl ImportLayers {
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 
-    fn refresh_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery, rollback_label: Option<&str>) -> Result<Refreshed, String> {
+    fn refresh_entities(&mut self, mut entities: Vec<EntityType>, delivery: &Delivery, rollback_label: Option<&str>) -> Result<Refreshed, String> {
         let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
         let judged = Judged::of(&source, &entities, delivery)?;
         let (mut refreshed, updates) = judged.counted();
@@ -1040,6 +1047,12 @@ impl ImportLayers {
         let Judged { mut imports, earlier, relations, decision, .. } = judged;
         let originals: Vec<(Handle, String)> = earlier.iter().zip(&decision.old).filter(|(_, fate)| fate.leaves())
             .map(|(old, _)| (old.handle(), old.now.common().layer.clone())).collect();
+        let now: HashMap<Handle, &EntityType> = earlier.iter().map(|old| (old.handle(), &old.now)).collect();
+        for (entity, stands) in entities.iter_mut().zip(&decision.stands) {
+            if let Some(now) = stands.and_then(|handle| now.get(&handle)) {
+                crate::civiel::heights::keep_declared(now, entity);
+            }
+        }
         self.asks(&delivery.asked);
         self.origin.service = relations.service;
         let new: Vec<EntityType> = entities.into_iter().zip(&decision.new).filter(|(_, new)| **new != New::Stands).map(|(entity, _)| entity).collect();
