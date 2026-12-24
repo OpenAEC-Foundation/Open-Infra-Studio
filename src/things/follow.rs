@@ -1305,7 +1305,12 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
         }
         let (made, table) = if let Some((count, marked)) = count.as_ref().filter(|_| view.what == views::quantity::WHAT) {
             let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, &setup.placed_in, reports)?;
-            (views::quantity::layout(view, &rows, &looks, &setup.credits), reports.then_some((rows, looks)))
+            let made = views::quantity::layout(view, &rows, &looks, &setup.credits);
+            let before = || old.iter().filter_map(|h| drawn.get(h));
+            if rows.differ_only_in_words(before()) && !locked_layers(before(), made.entities.iter().map(|(layer, _)| layer.name.as_str()))?.is_empty() {
+                continue;
+            }
+            (made, reports.then_some((rows, looks)))
         } else {
             let band;
             let shown = match &all {

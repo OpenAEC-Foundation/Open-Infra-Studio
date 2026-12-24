@@ -95,6 +95,12 @@ pub(crate) struct Rows {
     words: u64,
 }
 
+impl Rows {
+    pub(crate) fn differ_only_in_words<'a>(&self, before: impl IntoIterator<Item = &'a EntityType>) -> bool {
+        before.into_iter().find_map(|e| Some((crate::identity::facts_of(e)?, crate::identity::words_of(e)))).is_some_and(|(facts, words)| facts == self.facts && words != Some(self.words))
+    }
+}
+
 pub(crate) struct Wording(Vec<[String; 2]>);
 
 impl Wording {
