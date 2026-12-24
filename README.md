@@ -583,7 +583,7 @@ civiel/           the Civiel plugin: its ribbon tab and CIV_ commands, on the sh
 mcp/              MCP server for AI agents
 ```
 
-The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them. To try a change in Open CAD Studio, `cargo build --profile try -p open-infra-gis -p open-infra-civiel` gives plugins in `target/try` that run close to release speed and build again much sooner after an edit. Release builds and speed measurements use `--release`.
+The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them. To try a change in Open CAD Studio, `scripts/install.sh try` builds and installs plugins that run close to release speed and build again much sooner after an edit. Releases and speed measurements use the release profile.
 
 Open CAD Studio runs plugins out-of-process and has no dialog API for plugins, so the plugin opens its own window. Network work runs on worker threads, so the CAD window stays responsive and the plugin call timeout is never reached.
 
