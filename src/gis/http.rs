@@ -256,13 +256,18 @@ impl<R: std::io::Read> std::io::Read for Listening<R> {
 #[derive(Clone, Debug)]
 pub struct Caller {
     credential: Option<Credential>,
+    beside_a_served_file: bool,
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None };
+    pub const ANONYMOUS: Caller = Caller { credential: None, beside_a_served_file: false };
 
     pub fn with(credential: Option<Credential>) -> Caller {
-        Caller { credential }
+        Caller { credential, ..Caller::ANONYMOUS }
+    }
+
+    pub fn beside_a_served_file(&self) -> Caller {
+        Caller { beside_a_served_file: true, ..self.clone() }
     }
 
     pub fn has_key(&self) -> bool {
@@ -306,6 +311,9 @@ impl Caller {
     }
 
     fn left_alone(&self, url: &str, posting: bool, error: Error) -> Error {
+        if self.beside_a_served_file && error.status == Some(403) && !error.firewall {
+            return error;
+        }
         let asked_to_wait = error.status == Some(503) && error.retry_after.is_some();
         let Some(server) = origin(url).filter(|_| error.is_refused() || asked_to_wait) else { return error };
         let span = error.retry_after.unwrap_or(LEFT_ALONE).min(LONGEST_LEFT_ALONE);
