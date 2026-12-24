@@ -1,9 +1,10 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::EntityType;
 use uuid::Uuid;
 
 use super::kinds::Kinds;
+use super::place;
 use super::record::{self, Read, Record};
 use super::shape::{self, Ring};
 use super::views::{self, plan, plan::Placed};
@@ -13,6 +14,7 @@ use crate::identity;
 pub struct Behind {
     pub things: BTreeSet<Uuid>,
     pub views: BTreeSet<Uuid>,
+    pub drawing_changed: bool,
 }
 
 impl Behind {
@@ -23,6 +25,7 @@ impl Behind {
     pub fn extend(&mut self, other: Behind) {
         self.things.extend(other.things);
         self.views.extend(other.views);
+        self.drawing_changed |= other.drawing_changed;
     }
 }
 
@@ -74,9 +77,37 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
     placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
 }
 
-pub fn on_the_dotted_layer<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> Behind {
+pub struct Dotted {
+    pub behind: Behind,
+    pub from: Vec<EntityType>,
+    pub to: BTreeSet<String>,
+}
+
+pub fn dotted<'a>(entities: impl IntoIterator<Item = &'a EntityType> + Clone, looks: &views::Looks) -> Option<Dotted> {
+    let there: Vec<(&EntityType, views::View)> = entities.clone().into_iter().filter_map(|e| Some((e, views::view_on_the_dotted_layer(&e.common().layer)?))).collect();
+    if there.is_empty() {
+        return None;
+    }
+    let mut records: HashMap<Uuid, Record> = HashMap::new();
+    for e in entities {
+        let Some((thing, _)) = identity::part_of(e) else { continue };
+        if let Some(Read::Thing(r)) = e.common().extended_data.get_record(record::APP).map(Record::decode) {
+            records.entry(thing).or_insert(r);
+        }
+    }
+    let looks = views::Looks { dotted: false, ..*looks };
+    let ordinary = |(e, view): &(&EntityType, views::View)| {
+        let r = records.get(&identity::view_of(e).map(|(thing, _)| thing).or_else(|| Some(identity::part_of(e)?.0))?)?;
+        Some(looks.look(&r.kind, *view, place::status_of(r), &|p| r.effective(p).cloned()).layer.name)
+    };
+    let from: BTreeMap<String, EntityType> = there.iter().map(|(e, _)| (e.common().layer.to_ascii_uppercase(), (*e).clone())).collect();
+    let to = there.iter().filter_map(ordinary).collect();
+    Some(Dotted { behind: carrying(there.iter().map(|(e, _)| *e)), from: from.into_values().collect(), to })
+}
+
+fn carrying<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> Behind {
     let mut behind = Behind::default();
-    for e in entities.into_iter().filter(|e| views::on_the_dotted_layer(&e.common().layer)) {
+    for e in entities {
         match (identity::view_of(e).filter(|(_, tag)| plan::followed(tag)), identity::view_record_of(e)) {
             (Some((thing, _)), _) => drop(behind.things.insert(thing)),
             (None, Some(view)) => drop(behind.views.insert(view)),
@@ -92,13 +123,40 @@ pub fn placed<'a>(shapes: impl IntoIterator<Item = &'a EntityType>) -> Option<Pl
     if placement.exploded() { None } else { plan::placed_of(&placement.own()) }
 }
 
-pub fn stated<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> HashMap<Uuid, u64> {
-    entities.into_iter().filter_map(|e| Some((identity::view_record_of(e)?, identity::facts_of(e)?))).collect()
+#[derive(Default)]
+pub struct Stated<'a> {
+    facts: HashMap<Uuid, u64>,
+    words: HashMap<Uuid, u64>,
+    texts: HashMap<Uuid, HashSet<&'a str>>,
+}
+
+impl Stated<'_> {
+    fn words(&self, view: Uuid, now: &views::quantity::Wording) -> bool {
+        match self.words.get(&view) {
+            Some(then) => *then == now.print(),
+            None => self.texts.get(&view).is_none_or(|texts| now.stands_in(texts)),
+        }
+    }
+}
+
+pub fn stated<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> Stated<'a> {
+    let mut stated = Stated::default();
+    for e in entities {
+        let Some(view) = identity::view_record_of(e) else { continue };
+        stated.facts.extend(identity::facts_of(e).map(|facts| (view, facts)));
+        stated.words.extend(identity::words_of(e).map(|words| (view, words)));
+        match (e, identity::view_of(e)) {
+            (EntityType::Text(text), Some((_, tag))) if tag == "quantity" => drop(stated.texts.entry(view).or_default().insert(&text.value)),
+            _ => {}
+        }
+    }
+    stated
 }
 
 pub struct Sheet {
     view: Uuid,
     facts: u64,
+    words: Option<views::quantity::Wording>,
     things: Vec<Uuid>,
 }
 
@@ -110,16 +168,18 @@ pub fn sheets<'a>(views: &[views::Stored], shown: impl IntoIterator<Item = &'a v
     followed(views).map(|view| {
         if view.what == views::section::WHAT {
             let met = views::section::met(view, shown.clone(), kinds, ground)?;
-            return Ok(Sheet { view: view.id, facts: met.facts, things: met.things });
+            return Ok(Sheet { view: view.id, facts: met.facts, words: None, things: met.things });
         }
-        Ok(Sheet { view: view.id, facts: views::quantity::facts_now(view, shown.clone(), kinds, ground)?, things: Vec::new() })
+        let (facts, words) = views::quantity::facts_now(view, shown.clone(), kinds, ground)?;
+        Ok(Sheet { view: view.id, facts, words: Some(words), things: Vec::new() })
     }).collect()
 }
 
-pub fn compared(things: BTreeSet<Uuid>, stated: &HashMap<Uuid, u64>, now: &[Sheet]) -> Behind {
+pub fn compared(things: BTreeSet<Uuid>, stated: &Stated, now: &[Sheet]) -> Behind {
     let moved = !things.is_empty();
-    let views = now.iter().filter(|sheet| stated.get(&sheet.view).map_or(moved, |then| *then != sheet.facts)).map(|sheet| sheet.view).collect();
-    Behind { things, views }
+    let (changed, same): (Vec<&Sheet>, Vec<&Sheet>) = now.iter().partition(|sheet| stated.facts.get(&sheet.view).map_or(moved, |then| *then != sheet.facts));
+    let reworded = same.into_iter().filter(|sheet| sheet.words.as_ref().is_some_and(|now| !stated.words(sheet.view, now)));
+    Behind { things, drawing_changed: moved || !changed.is_empty(), views: changed.iter().copied().chain(reworded).map(|sheet| sheet.view).collect() }
 }
 
 pub fn met(now: Vec<Sheet>) -> HashMap<Uuid, BTreeSet<Uuid>> {
