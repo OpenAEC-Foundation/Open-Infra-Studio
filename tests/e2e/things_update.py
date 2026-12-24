@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from infra_objects import drawing
+from infra_objects import drawing, fields
 from things_objects import (AREAS, FORMS, Arcgis, Ogc, Replay, as_if_proven, all_handles, area_text, by_source, drawn, extent, handles, ifc_things, inner, localized,
                             inspect_things, originals_by_source, path_length, place, points, rows_of, run_on, served_features, settings, things_on, value, xy)
 
@@ -77,6 +77,18 @@ def rotated(ring, k):
     return open_ + [open_[0]]
 
 
+def ifcx_content(send, handle):
+    return json.loads("".join(fields(send, handle, "IFCX")))
+
+
+def noted_by_another_program(send, handle, note):
+    content = ifcx_content(send, handle)
+    content["attributes"]["another::program::note"] = note
+    words = json.dumps(content, ensure_ascii=False)
+    pieces = [{"code": 1000, "value": words[i:i + 200]} for i in range(0, len(words), 200)]
+    send("xdata_set", protocol=1, document_id=send("query")["document_id"], request_id="note", handles=[handle], app="IFCX", data=pieces)
+
+
 def lyon_updated_from_the_source(root):
     things_on()
     settings(root)
@@ -118,6 +130,8 @@ def lyon_updated_from_the_source(root):
             assert by_source(live)[0][picks["j"]][0]["top"] == hj
             frozen_before = drawn(send, frozen["entities"])
             command("GIS_THINGS_QUANTITIES", "quantities", part="things")
+            shape_b, = handles(trees[picks["b"]])
+            noted_by_another_program(send, shape_b, "root damage")
             replay.sources["lyon"] = Ogc(lyon_v2(served, picks, (4.0, 3.0)), form["request_crs"])
             before = snapshot(send, command)
             looked = command("GIS_UPDATE", "look", part="things", wait=120)
@@ -136,6 +150,7 @@ def lyon_updated_from_the_source(root):
             took = command("GIS_UPDATE TAKE=alle LET_GO=ja", "take", part="things", wait=120)
             print(took["says"])
             assert (took["new"], took["changed"], took["gone"], took["asked"]) == (1, 6, 1, 1), took
+            assert center(send, trees[picks["b"]]) != b_before and ifcx_content(send, shape_b)["attributes"].get("another::program::note") == "root damage", "a tree that moves keeps the note of another program"
             followed = {v.get("name"): v for v in took["followed"]}
             assert by_source(followed[live["name"]])[0][picks["j"]][0]["top"] == hj + 4, followed[live["name"]].get("drawn")
             frozen_after = drawn(send, frozen["entities"])
