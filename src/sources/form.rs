@@ -4,6 +4,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::datum::epsg;
+use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
@@ -605,6 +607,8 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<Unit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum_field: Option<String>,
@@ -616,6 +620,8 @@ pub struct PropertySource {
     pub range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Option<f64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uri_term: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -624,6 +630,40 @@ pub struct PropertySource {
     pub zero: Option<Zero>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub otherwise: Option<Box<PropertySource>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Decimal {
+    #[serde(rename = ",")]
+    Comma,
+    #[serde(rename = ".")]
+    Point,
+}
+
+impl Decimal {
+    pub fn plain(self, text: &str) -> Option<String> {
+        let text = text.trim();
+        let (point, thousands) = match self {
+            Decimal::Comma => (',', '.'),
+            Decimal::Point => ('.', ','),
+        };
+        let end = text.find(|c: char| c.is_alphabetic() || c == '%').unwrap_or(text.len());
+        let (written, unit) = text.split_at(end);
+        let (sign, size) = written.trim().strip_prefix('-').map_or(("", written.trim()), |rest| ("-", rest));
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let whole_part = |whole: &str| whole.is_empty() || digits(whole);
+        let surely_decimal = |(whole, fraction): &(&str, &str)| whole_part(whole) && digits(fraction) && (fraction.len() != 3 || whole.is_empty() || whole.starts_with('0'));
+        let (whole, fraction) = match size.split_once(point).or_else(|| size.split_once(thousands).filter(surely_decimal)) {
+            Some(("", "")) => return None,
+            Some(("", fraction)) => ("0", fraction),
+            Some((whole, "")) => (whole, "0"),
+            Some(parts) => parts,
+            None => (size, "0"),
+        };
+        let groups: Vec<&str> = whole.split(|c: char| c == thousands || c == '\'' || c == '’' || c.is_whitespace()).collect();
+        let grouped = groups.iter().all(|g| digits(g)) && groups.iter().skip(1).all(|g| g.len() == 3) && (groups.len() == 1 || groups[0].len() <= 3 && !groups[0].starts_with('0'));
+        (grouped && digits(fraction)).then(|| format!("{sign}{}.{fraction}{}{unit}", groups.concat(), if unit.is_empty() { "" } else { " " }))
+    }
 }
 
 impl PropertySource {
@@ -815,6 +855,8 @@ pub struct Row {
     pub id: String,
     pub value: f64,
     pub reference: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -873,6 +915,11 @@ impl Evidence {
 }
 
 impl Meaning {
+    fn own_datums<'a>(&'a self, claim: &str) -> impl Iterator<Item = Datum> + 'a {
+        let source = claim.strip_prefix("properties.").and_then(|rest| rest.strip_suffix(".datum")).and_then(|name| self.properties.get(name));
+        source.into_iter().flat_map(|s| s.datum.iter().chain(s.datum_map.values())).filter_map(|d| Datum::written(d)).filter(|d| d.code().is_none())
+    }
+
     pub fn claims(&self) -> Vec<String> {
         let mut claims = Vec::new();
         if self.kind.is_some() || self.kind_from.is_some() {
@@ -1240,9 +1287,11 @@ fn host(url: &str) -> Option<String> {
     host.contains('.').then_some(host)
 }
 
-pub fn epsg(code: &str) -> Option<u32> {
-    let number = code.strip_prefix("EPSG:")?;
-    (!number.is_empty() && number.len() <= 6 && number.bytes().all(|b| b.is_ascii_digit())).then(|| number.parse().ok()).flatten()
+fn written_datum() -> &'static str {
+    tr(
+        "EPSG:nnnn, of voor een eigen peil van de leverancier de naam met van wie: Cero Wharton (Montevideo); een peil met een EPSG-code als EPSG:nnnn, en bij een hoogtemodel altijd",
+        "EPSG:nnnn, or for a supplier's own datum its name and whose it is: Cero Wharton (Montevideo); a datum that has an EPSG code as EPSG:nnnn, and for a height model always",
+    )
 }
 
 fn horizontal(code: &str) -> bool {
@@ -1273,6 +1322,17 @@ pub const WORLD: &str = "world";
 impl Form {
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
+    }
+
+    pub fn about(&self, kinds: &Kinds) -> Option<Subject> {
+        if self.delivery != Delivery::Objects {
+            return self.subject;
+        }
+        let meanings = self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref()));
+        let named = meanings.flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())));
+        let mut subjects = named.filter_map(|kind| kinds.get(kind)?.subject);
+        let first = subjects.next();
+        if subjects.all(|s| Some(s) == first) { first.or(self.subject) } else { self.subject.or(first) }
     }
 
     pub fn called(&self, language: &str) -> &str {
@@ -1462,7 +1522,7 @@ impl Form {
         if !self.name.get("en").is_some_and(|n| !n.trim().is_empty()) {
             p.add("name.en", tr("ontbreekt", "missing"), tr("een Engelse naam", "an English name"));
         }
-        if self.subject.is_none() {
+        if self.delivery != Delivery::Objects && self.subject.is_none() {
             p.add("subject", tr("ontbreekt", "missing"), format!("{} {}", tr("één van", "one of"), words(&SUBJECTS)));
         }
         if let Some(terms) = &self.terms {
@@ -1686,8 +1746,8 @@ impl Form {
             if expected.tolerance.is_nan() || expected.tolerance < 0.0 {
                 p.add(format!("{here}.tolerance"), expected.tolerance.to_string(), tr("0 of meer", "0 or more"));
             }
-            if let Some(d) = expected.datum.as_deref().filter(|d| epsg(d).is_none()) {
-                p.add(format!("{here}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+            if let Some(d) = expected.datum.as_deref().filter(|d| Datum::written(d).is_none()) {
+                p.add(format!("{here}.datum"), format!("«{d}»"), written_datum());
             }
         }
     }
@@ -1845,6 +1905,9 @@ fn check_claims(at: &str, meaning: &Meaning, p: &mut Problems) {
         if !claims.contains(key) {
             p.add(&here, tr("niets in de betekenis beweert dit", "nothing in the meaning claims this"), format!("{} {}", tr("één van", "one of"), claims.join(", ")));
         }
+        for own in meaning.own_datums(key).filter(|own| evidence.measured.is_none() && !own.said_in(&evidence.says)) {
+            p.add(format!("{here}.says"), format!("«{}»", evidence.says), format!("{} {own}", tr("de woorden waarin de leverancier dit peil bij naam noemt:", "the words in which the supplier names this datum:")));
+        }
         match &evidence.measured {
             Some(measured) => {
                 if !evidence.says.is_empty() || !evidence.at.is_empty() {
@@ -1907,8 +1970,8 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     if !(m.against.address.starts_with("https://") || m.against.address.starts_with("http://")) {
         p.add(format!("{here}.against.address"), format!("«{}»", m.against.address), tr("het adres van de bron waarmee vergeleken is", "the address of the source compared with"));
     }
-    if m.against.datum.as_deref().is_some_and(|d| epsg(d).is_none()) {
-        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), "EPSG:<code>");
+    if m.against.datum.as_deref().is_some_and(|d| Datum::written(d).is_none()) {
+        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), written_datum());
     }
     if m.against.said.as_ref().is_some_and(|e| e.measured.is_some() || e.place().is_none() || e.says.trim().is_empty()) {
         p.add(format!("{here}.against.said"), tr("geen woorden", "no words"), tr("de woorden van de eigenaar van die bron over zijn eenheid en peil, met at", "the words of that source's owner about its unit and datum, with at"));
@@ -1989,6 +2052,9 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
         (None, Some(u)) => p.add(format!("{at}.unit"), words(&[u]), tr("geen eenheid: dit is geen getal", "no unit: this is not a number")),
         _ => {}
     }
+    if source.decimal.is_some() && !(number && source.from.is_some()) {
+        p.add(format!("{at}.decimal"), tr("bij iets anders dan een getal uit een veld", "with something else than a number from a field"), tr("weglaten: alleen voor een getal dat als tekst geschreven staat", "leave it out: only for a number written as text"));
+    }
     let elevation = quantity == Some(Quantity::Elevation);
     if !elevation && (source.datum.is_some() || source.datum_field.is_some() || !source.datum_map.is_empty()) {
         p.add(format!("{at}.datum"), tr("bij een eigenschap die geen hoogte is", "with a property that is not an elevation"), tr("weglaten: alleen een hoogte heeft een peil", "leave it out: only an elevation has a datum"));
@@ -1996,8 +2062,8 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if source.datum.is_some() && source.datum_field.is_some() || source.datum_field.is_some() == source.datum_map.is_empty() {
         p.add(format!("{at}.datum_field"), tr("datum en datum_field door elkaar", "datum and datum_field mixed"), tr("datum, of datum_field met datum_map", "datum, or datum_field with datum_map"));
     }
-    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| epsg(d).is_none()) {
-        p.add(format!("{at}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| Datum::written(d).is_none() || shape.is_none() && epsg(d).is_none()) {
+        p.add(format!("{at}.datum"), format!("«{d}»"), written_datum());
     }
     let interval = |[lo, hi]: [f64; 2]| lo.is_finite() && hi.is_finite() && lo <= hi;
     let fields_hold = |wheres: &Wheres| !wheres.is_empty() && wheres.iter().all(|(field, holds)| named(field) && match holds {
@@ -2020,6 +2086,9 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     if (!source.map.is_empty() || source.uri_term) && value_type != ValueType::Term {
         p.add(format!("{at}.map"), tr("bij een eigenschap die geen term is", "with a property that is not a term"), tr("weglaten", "leave it out"));
+    }
+    if !source.classes.is_empty() && !(number && source.from.is_some() && source.decimal.is_none() && source.classes.values().flatten().all(|v| v.is_finite()) && source.classes.values().any(Option::is_some)) {
+        p.add(format!("{at}.classes"), format!("{:?}", source.classes), tr("per woord van de leverancier een getal in unit, of null waar de klasse aan die kant open is; alleen voor een getal uit een veld, zonder decimal", "for each word of the supplier a number in unit, or null where the class is open on that side; only for a number from a field, without decimal"));
     }
     for (raw, term) in source.map.iter().filter(|(_, t)| !terms.contains(t)) {
         p.add(format!("{at}.map.{raw}"), format!("«{term}»"), format!("{} {}", tr("één van", "one of"), terms.join(", ")));

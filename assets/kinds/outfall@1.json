@@ -1,0 +1,20 @@
+{
+  "kind": "outfall",
+  "revision": 1,
+  "name": {"en": "Outfall", "nl": "Lozingspunt", "fr": "Exutoire", "de": "Auslauf", "es": "Punto de vertido"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "number": {"type": "text", "name": {"en": "Number", "nl": "Nummer"}, "words": [["number", "nummer", "numero", "label", "code", "ref", "reference", "id"]]},
+    "system": {"type": "term", "terms": ["combined", "foul", "storm"], "names": {"en": {"combined": "combined", "foul": "foul", "storm": "storm"}, "nl": {"combined": "gemengd", "foul": "DWA", "storm": "HWA"}}, "name": {"en": "System", "nl": "Stelsel"}, "words": [["system", "systeme", "stelsel", "network", "reseau"]]},
+    "outfall_type": {"type": "term", "terms": ["outlet", "overflow", "inlet"], "names": {"en": {"outlet": "outlet", "overflow": "overflow", "inlet": "inlet"}, "nl": {"outlet": "uitlaat", "overflow": "overstort", "inlet": "inlaat"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie"]], "defined": {"en": "outlet lets water out in normal use, overflow only when the sewer is full, inlet takes water in"}},
+    "invert_level": {"quantity": "elevation", "name": {"en": "Invert level", "nl": "Binnenonderkant"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "il"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level of the inside bottom where the water leaves or enters"}},
+    "crest_level": {"quantity": "elevation", "name": {"en": "Crest level", "nl": "Drempelhoogte"}, "words": [["crest", "drempel", "seuil", "weir", "schwelle", "umbral", "overflow"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level at which an overflow starts to work"}},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "size"]], "plausible": [0.05, 4.0], "possible": [0.005, 15.0], "defined": {"en": "Diameter of the opening"}}
+  },
+  "plan": [{"recipe": "label", "text": "{number}"}],
+  "section": {"recipe": "mark", "level": "invert_level", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["outfall_type", "system", "status"]}],
+  "ifc": {"class": "IfcPipeFitting", "predefined": "EXIT", "body": "mark"},
+  "geometry_defined": {"en": "Where the water leaves or enters the pipe"}
+}
