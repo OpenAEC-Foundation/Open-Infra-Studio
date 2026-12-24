@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{Looks, Standard, View};
+use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::things::kinds::{Footprint, Kind, Plan, Unit};
@@ -68,11 +68,16 @@ fn angle(value: Value) -> Option<f64> {
     }
 }
 
-fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
-    let mut words = text(kind, template, value, looks.language);
+pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> String {
+    let words = text(kind, template, value, language);
     if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
-        words = format!("{words} ({})", looks.status_word(status)).trim().to_string();
+        return format!("{words} ({})", status_word(status, language)).trim().to_string();
     }
+    words
+}
+
+fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
+    let words = label_words(kind, template, value, status, looks.language);
     if words.is_empty() {
         return None;
     }

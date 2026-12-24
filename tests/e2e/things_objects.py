@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from infra_objects import FIXTURES, drawing
-from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, meets
+from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, shape_meets
 
 
 THINGS = Path(__file__).resolve().parents[1] / "data" / "things"
@@ -130,7 +130,7 @@ def kept_by_form(name, attributes):
 
 
 def wanted(name, area, box):
-    inside = {k: a for k, (a, c) in served_features(name, area["source"]).items() if meets(extent(c), box)}
+    inside = {k: a for k, (a, c) in served_features(name, area["source"]).items() if shape_meets(c, box)}
     kept = {k for k, a in inside.items() if kept_by_form(name, a)}
     return kept, len(inside) - len(kept)
 

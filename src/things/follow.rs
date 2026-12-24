@@ -276,6 +276,11 @@ impl Tab {
         !self.looked_behind && self.things != Some(false)
     }
 
+    fn idle(&self) -> bool {
+        self.changed.is_empty() && self.deleted.is_empty() && self.lost.is_empty() && self.arrived.is_empty()
+            && !self.everything && !self.terrain_changed && !self.refresh && self.behind.is_empty() && !self.unlooked()
+    }
+
     fn ready(&self) -> bool {
         self.indexed() && !self.unlooked()
     }
@@ -596,7 +601,7 @@ fn run() {
         let site = bridge::site();
         let _one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
         warm(&target, &site);
-        let outcome = bridge::with_command_context(target, site, None, || pass(tab));
+        let outcome = bridge::with_command_context(target, site, None, || pass(tab, Reach::Released));
         if let Ok(Some(report)) = outcome {
             *LAST.lock().unwrap() = Some(report);
         }
@@ -632,6 +637,7 @@ fn setup(tab: u64) -> Result<Setup, String> {
         let t = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
         if t.revision.setup == read_at.setup {
             t.things = Some(s.things);
+            t.met.retain(|view, _| !s.views.iter().any(|v| v.frozen && v.id == *view));
             t.setup = Some(s.clone());
             if !counts(t.setup.as_ref()) {
                 t.count = None;
@@ -1352,12 +1358,51 @@ fn current(tab: u64, revision: &Revision) -> bool {
     TABS.lock().unwrap().get(&tab).is_some_and(|t| revision.matches(t) && !t.refresh)
 }
 
+pub struct UpToDate {
+    _nothing_else_passes: std::sync::MutexGuard<'static, ()>,
+}
+
+pub fn up_to_date() -> Result<UpToDate, String> {
+    let one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
+    settled(here()?, Reach::Released)?;
+    Ok(UpToDate { _nothing_else_passes: one })
+}
+
+impl UpToDate {
+    pub fn with_the_fixed_views(&self) -> Result<(), String> {
+        let tab = here()?;
+        TABS.lock().unwrap().entry(tab).or_default().everything = true;
+        let done = settled(tab, Reach::AlsoFixed);
+        forget_here();
+        done
+    }
+}
+
+fn settled(tab: u64, reach: Reach) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        pass(tab, reach)?;
+        match TABS.lock().unwrap().get(&tab) {
+            Some(Tab { held: Some(held), .. }) => return Err(locked_says(&held.witnesses)),
+            Some(t) if !t.idle() && t.things != Some(false) && crate::settings::things() => {}
+            _ => return Ok(()),
+        }
+        if started.elapsed() > Duration::from_secs(2) && on_sheet() {
+            return Err(tr("labels en doorsneden worden alleen in de modelruimte bijgewerkt; ga daar eerst heen", "labels and sections are brought up to date in model space only; go there first").into());
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            return Err(unavailable());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     let one = PASSING.lock().unwrap_or_else(|e| e.into_inner());
     let tab = here()?;
     let mut revision = TABS.lock().unwrap().entry(tab).or_default().revision.clone();
     for _ in 0..2 {
-        if let Some(report) = pass(tab)? {
+        if let Some(report) = pass(tab, Reach::Released)? {
             *LAST.lock().unwrap() = Some(report);
             if TABS.lock().unwrap().get(&tab).is_none_or(|t| t.behind.is_empty()) {
                 break;
@@ -1373,9 +1418,15 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     Ok(one)
 }
 
-fn pass(tab: u64) -> Result<Option<Json>, String> {
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    Released,
+    AlsoFixed,
+}
+
+fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     release(tab)?;
-    let waiting = |t: &Tab| t.busy || super::busy() || (t.changed.is_empty() && t.deleted.is_empty() && t.lost.is_empty() && t.arrived.is_empty() && !t.everything && !t.terrain_changed && !t.refresh && t.behind.is_empty() && !t.unlooked());
+    let waiting = |t: &Tab| t.busy || super::busy() || t.idle();
     if TABS.lock().unwrap().get(&tab).is_none_or(waiting) || !crate::settings::things() {
         return Ok(None);
     }
@@ -1392,8 +1443,13 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         if waiting(t) || !t.indexed() {
             return Ok(None);
         }
-        let Some(setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
-        t.met.retain(|view, _| !setup.views.iter().any(|v| v.frozen && v.id == *view));
+        let Some(mut setup) = t.setup.clone().filter(|s| s.things) else { return Ok(None) };
+        if reach == Reach::AlsoFixed {
+            setup.frozen = false;
+            setup.views.iter_mut().for_each(|v| v.frozen = false);
+        }
+        let arrived = std::mem::take(&mut t.arrived);
+        t.changed.extend(arrived.into_iter().filter(|h| !t.deleted.contains(h)));
         let (changed, deleted) = (std::mem::take(&mut t.changed), std::mem::take(&mut t.deleted));
         let expected: HashMap<Handle, Option<u64>> = changed.iter().chain(&deleted).filter_map(|h| t.expected.remove(h).map(|p| (*h, p))).collect();
         let ordinary = !(changed.is_empty() && deleted.is_empty() && t.lost.is_empty() && !t.everything && !t.terrain_changed);
@@ -1675,6 +1731,10 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
     let locked = locked_layers(update.iter().chain(remove.iter().filter_map(|h| drawn.get(h))), add.iter().map(|e| e.common().layer.as_str()))?;
     if !locked.is_empty() {
         let waiting = bridge::layer_names(&locked);
+        if reach == Reach::AlsoFixed {
+            retry(tab, &revision, pending);
+            return Err(bridge::unlock_and_repeat(&waiting));
+        }
         if let Some(says) = hold(tab, locked, pending, BTreeSet::new()) {
             bridge::post_info(&format!("{says}."));
         }
@@ -1687,7 +1747,7 @@ fn pass(tab: u64) -> Result<Option<Json>, String> {
         if let Some(t) = TABS.lock().unwrap().get(&tab) {
             t.removed.restore(&mut add);
         }
-        let step = catching_up.then(|| tr("Open Infra: weergaven bijwerken", "Open Infra: catch up views"));
+        let step = (catching_up || reach == Reach::AlsoFixed).then(|| tr("Open Infra: weergaven bijwerken", "Open Infra: catch up views"));
         bridge::known_in_model_space(|| write_views(tab, step, layers, update, add, &remove)).map(|_| true)
     });
     if !matches!(applied, Ok(true)) {

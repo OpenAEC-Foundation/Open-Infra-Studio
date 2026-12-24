@@ -227,6 +227,22 @@ pub fn anchor(s: &Shape) -> XY {
     all.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
 }
 
+pub fn shifted_together(moves: &[(XY, XY)], metre: f64) -> bool {
+    const TURNED_OR_SCALED: f64 = 0.1;
+    let middle = |of: &dyn Fn(&(XY, XY)) -> XY| {
+        [0, 1].map(|axis| {
+            let mut values: Vec<f64> = moves.iter().map(|m| of(m)[axis]).collect();
+            values.sort_by(f64::total_cmp);
+            values.get(values.len() / 2).copied().unwrap_or_default()
+        })
+    };
+    let shift = |(from, to): &(XY, XY)| [to[0] - from[0], to[1] - from[1]];
+    let away = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let (common, centre) = (middle(&shift), middle(&|m| m.0));
+    let together = moves.iter().filter(|m| away(shift(m), common) <= metre + TURNED_OR_SCALED * away(m.0, centre)).count();
+    together * 2 > moves.len()
+}
+
 pub fn extent(s: &Shape) -> [f64; 4] {
     rings(s).into_iter().flat_map(|(r, _)| r).fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])])
 }
