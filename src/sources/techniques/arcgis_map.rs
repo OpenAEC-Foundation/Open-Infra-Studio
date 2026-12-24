@@ -28,7 +28,7 @@ fn service_of(address: &str) -> Option<String> {
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
-        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         None => Ok(json),
     }

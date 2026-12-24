@@ -1132,7 +1132,7 @@ fn needs_key(spot: Option<&recognise::Spot>) -> Failed {
 fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
     let saved = store::key_at(&spot.url);
     let answer = ask(form, saved.as_deref());
-    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked)) {
+    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
         return answer;
     }
     let keyed = Form { key: Some(keyed_as(spot)?), ..form.clone() };
@@ -1143,12 +1143,15 @@ fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl
 
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
-    let locked = delivery.short.iter().any(|short| matches!(short, fetch::Short::Failed { error: Fault::Locked }));
-    if locked { Err(Fault::Locked) } else { Ok(delivery) }
+    let locked = delivery.short.iter().find_map(|short| match short {
+        fetch::Short::Failed { error: error @ Fault::Locked(_) } => Some(error.clone()),
+        _ => None,
+    });
+    locked.map_or(Ok(delivery), Err)
 }
 
 fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    if fault != Fault::Locked {
+    if !matches!(fault, Fault::Locked(_)) {
         return failed(fault);
     }
     store::ask_for_key(&spot.url);

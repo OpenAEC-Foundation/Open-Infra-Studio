@@ -467,7 +467,7 @@ impl Features<'_> {
     }
 
     fn get(&self, params: &[(&'static str, String)]) -> Result<(Vec<Json>, Option<u64>, Option<u64>), End> {
-        let fetched = self.server.get(&self.url(params)).map_err(End::from)?;
+        let fetched = self.server.get(&self.url(params)).and_then(|fetched| self.server.data(fetched)).map_err(End::from)?;
         self.read(fetched).map_err(|e| Fault::Refused(e).into())
     }
 
