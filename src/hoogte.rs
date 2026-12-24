@@ -244,7 +244,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), Some(src.label()), o, rect)?;
-    Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name))))
+    Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name) + &src.gaps_said(&grid))))
 }
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
@@ -330,7 +330,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
         if opt.smooth { tr(", gladgestreken", ", smoothed") } else { "" },
         written.in_drawing(),
         tr("elementen", "entities")
-    ))))
+    ) + &src.gaps_said(&grid))))
 }
 
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
@@ -551,6 +551,7 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     let b = rd_bbox(site)?;
     let c = &opt.cloud;
     let cloud = pointcloud::fetch(b, c, progress)?;
+    let edition = cloud.editions.name();
     progress(crate::lang::tr_format!("{} punten omzetten…", "converting {} points…", cloud.xyz.len()));
     let to = rd_to_drawing(site, f)?;
     let colours = pointcloud::colours(&cloud, c.colouring);
@@ -566,21 +567,20 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
     }
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", c.edition.short().to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
+    let stem = format!("{}_{:.0}_{:.0}_{:.0}x{:.0}", edition.to_lowercase(), b[0], b[1], b[2] - b[0], b[3] - b[1]);
     progress(lang::tr_format!("Puntenwolk schrijven ({:.0} MB)…", "Writing the point cloud ({:.0} MB)…", xyz.len() as f64 * 20.0 / 1e6));
     let file = pointcloud::write_rcs(&dir, &stem, &xyz, &cols, &inten)?;
     let path = file.to_string_lossy().into_owned();
-    let credit = crate::lang::tr_format!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", c.edition.short());
-    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{} puntenwolk", c.edition.short())), "AHN", Some(credit))?;
+    let credit = crate::lang::tr_format!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", edition);
+    bridge::attach_imported_cloud(&path, &bridge::gis_layer("GIS", &format!("{edition} puntenwolk")), "AHN", Some(credit))?;
     let mut msg = crate::lang::tr_format!(
-        "{} puntenwolk: {} punten uit {} tegel(s){}, gekoppeld als {}.", "{} point cloud: {} points from {} tile(s){}, attached as {}.",
-        c.edition.short(),
+        "{} puntenwolk: {} punten uit {} tegel(s), gekoppeld als {}.", "{} point cloud: {} points from {} tile(s), attached as {}.",
+        edition,
         xyz.len(),
         cloud.tiles,
-        if cloud.fallback_tiles > 0 { crate::lang::tr_format!(" waarvan {} uit AHN4 (AHN5 nog niet beschikbaar)", " of which {} from AHN4 (AHN5 not available yet)", cloud.fallback_tiles) } else { String::new() },
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    for note in missing_note(cloud.missing_tiles).into_iter().chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
+    for note in cloud.editions.older_than(c.edition).map(str::to_owned).into_iter().chain(missing_note(cloud.missing_tiles)).chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
         msg.push(' ');
         msg.push_str(&note);
     }
