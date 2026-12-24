@@ -78,7 +78,10 @@ Manholes carry their name on the PUTNUMMER object, and every object carries its 
 |---|---|
 | New object | drawn |
 | Changed object (other geometry, to the millimetre) | its entities are removed and it is drawn again |
-| Object no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object in the import area that is no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object outside the import area | left alone: the BGT was not asked about it |
+| Object on that layer that is in the BGT after all | drawn again on its own layer |
+| Object you moved, reshaped, recoloured, copied or put on another layer | left as it is; the message counts these, and how many of them differ in the BGT by now. Erase one and update again to get the BGT's version |
 | Drawing work without Open Infra object data | left alone |
 
 The message gives the counts. Cadastre and KLIC can follow the same way.
