@@ -243,6 +243,10 @@ pub(crate) fn says_unknown(word: &str) -> bool {
     UNKNOWN_IN_THEIR_WORDS.contains(&word.as_str())
 }
 
+fn is_only_a_mark(said: &str) -> bool {
+    !said.contains(char::is_alphanumeric)
+}
+
 fn whole(raw: &Json) -> Option<i128> {
     const EXACT_BELOW: f64 = 9_007_199_254_740_992.0;
     let written = match raw {
@@ -380,7 +384,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             term.map(Value::Text).unwrap_or(Value::Unknown(untranslated))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
-        ValueType::Number if raw.as_str().is_some_and(|said| !said.contains(|c: char| c.is_ascii_digit())) => Value::Unknown(Reason::Sentinel),
+        ValueType::Number if raw.as_str().is_some_and(|said| says_unknown(said) || is_only_a_mark(said)) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
             let mut value = match written(&raw, property.quantity) {
                 Some((found, Some(unit))) if source.unit.is_none_or(|u| u == unit) => found * unit.to_si(),

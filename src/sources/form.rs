@@ -1800,6 +1800,18 @@ pub fn possible_kinds<'a>(meaning: &Meaning, kinds: &'a Kinds) -> Result<Vec<&'a
 
 const GONE: [&str; 30] = ["enlevé", "abattu", "disparu", "détruit", "détruite", "cancelado", "cancelada", "eliminado", "eliminada", "suprimido", "felled", "gekapt", "gerooid", "gefällt", "abgebrochen", "removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
 
+const YES: [&str; 11] = ["true", "1", "yes", "y", "t", "oui", "vrai", "ja", "si", "sí", "sim"];
+
+pub(crate) fn gone_words() -> impl Iterator<Item = &'static str> {
+    GONE.into_iter()
+}
+
+fn tells_gone(field: &str, term: &str) -> bool {
+    let [field, term] = [field, term].map(|word| word.trim().to_lowercase());
+    let gone = |word: &String| GONE.contains(&word.as_str());
+    gone(&term) || gone(&field) && YES.contains(&term.as_str())
+}
+
 fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {
         let priority = matches!(status, StatusSource::Priority(_));
@@ -1814,7 +1826,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
             if priority && rule.map.is_empty() {
                 p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde met een status", "at least one field value with a status"));
             }
-            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && GONE.contains(&term.trim().to_lowercase().as_str())) {
+            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && tells_gone(&rule.field, term)) {
                 p.add(
                     format!("{path}.map.{term}"),
                     format!("«{term}» → removed"),

@@ -551,15 +551,19 @@ impl Features<'_> {
     }
 
     fn first_without_crs(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
-        let Some(bbox) = bbox.filter(|_| self.version.starts_with("1.1") && self.filter.is_none() && !self.area_without_crs) else {
+        let Some(bbox) = bbox.filter(|_| self.version.starts_with("1.1") && self.filtered_there().is_empty() && !self.area_without_crs) else {
             return Ok(Vec::new());
         };
         self.area_without_crs = true;
+        let named_geometry = self.filter.take();
         let found = match self.get(&self.params(Some(bbox), Some(JUDGED), 0, false, false)) {
             Err(refused) if refused.is_refusal() => Ok(Vec::new()),
             answered => answered.map(|(features, _, _)| features),
         };
         self.area_without_crs = found.as_ref().is_ok_and(|features| read_north_first(features, widened(bbox)).is_some());
+        if !self.area_without_crs {
+            self.filter = named_geometry;
+        }
         found.map(|features| if self.area_without_crs { features } else { Vec::new() })
     }
 

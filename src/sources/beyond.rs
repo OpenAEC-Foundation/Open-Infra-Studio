@@ -304,8 +304,13 @@ impl Question {
 
 impl Look<'_> {
     fn typed(&self, field: &str, words: impl Iterator<Item = String>) -> Vec<Json> {
-        let numbers = self.sample.iter().any(|f| f["properties"][field].is_number());
-        words.map(|word| word.parse::<serde_json::Number>().ok().filter(|_| numbers).map_or(Json::String(word), Json::Number)).collect()
+        let any = |is: fn(&Json) -> bool| self.sample.iter().any(|f| is(&f["properties"][field]));
+        let (numbers, flags) = (any(Json::is_number), any(Json::is_boolean));
+        let as_sent = |word: &str| {
+            let number = word.parse().ok().filter(|_| numbers).map(Json::Number);
+            number.or_else(|| word.parse().ok().filter(|_| flags).map(Json::Bool))
+        };
+        words.map(|word| as_sent(&word).unwrap_or(Json::String(word))).collect()
     }
 
     fn of_property(&self, name: &str, source: &PropertySource, questions: &mut Vec<Question>) {

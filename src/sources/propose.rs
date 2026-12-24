@@ -248,6 +248,9 @@ const OUT_OF_USE: &[&[&str]] = &[
 
 pub fn status(value: &str) -> Option<Status> {
     let parts = tokens(value);
+    if super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone)) {
+        return None;
+    }
     if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
         return Some(Status::Disused);
     }
