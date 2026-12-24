@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
@@ -419,22 +420,40 @@ impl Listed {
     }
 
     fn is_set_of(&self, name: &str, paper: &str) -> bool {
-        let first = |name: &str| layout_name(name, paper, 1).to_lowercase();
-        self.paper == paper && first(&self.name) == first(name)
+        self.paper == paper && same_name(&self.name, name)
     }
 }
 
-fn own_name(base: &str, paper: &str, axis: Handle, listed: &[Listed], stands_for: impl Fn(Handle) -> Option<Handle>) -> String {
-    let named = |n: usize| if n == 1 { base.to_string() } else { format!("{base} {n}") };
-    let drawn_for = |name: &str| listed.iter().filter(|l| l.is_set_of(name, paper)).find_map(|l| l.axis).and_then(&stands_for);
-    let names = || (1..=listed.len() + 1).map(named);
-    names().find(|name| drawn_for(name) == Some(axis)).or_else(|| names().find(|name| drawn_for(name).is_none())).unwrap_or_else(|| base.to_string())
+fn or_unnamed(name: &str) -> &str {
+    if name.is_empty() { "As" } else { name }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    let layout = |name: &str| layout_name(name, "", 1).to_lowercase();
+    layout(a) == layout(b)
+}
+
+fn own_name(base: &str, before: &str, paper: &str, axis: Handle, listed: &[Listed]) -> String {
+    let drawn_for = lines_drawn_for(listed);
+    let of_another = |name: &str, on_this_paper: bool| {
+        listed.iter().zip(&drawn_for).any(|(l, line)| line.is_some_and(|line| line != axis) && same_name(&l.name, name) && (!on_this_paper || l.paper == paper))
+    };
+    let numbered = |name: &str| name.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<usize>().is_ok()));
+    let mut own: Vec<&Listed> = listed.iter().zip(&drawn_for).filter(|(l, line)| **line == Some(axis) && (numbered(&l.name) || l.name == before)).map(|(l, _)| l).collect();
+    own.sort_by_key(|l| l.paper != paper);
+    let kept = own.iter().map(|l| l.name.clone()).find(|name| !of_another(name, true));
+    let mut names = (1..=listed.len() + 1).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") });
+    kept.or_else(|| names.find(|name| !of_another(name, false))).unwrap_or_else(|| base.to_string())
+}
+
+fn lines_drawn_for(listed: &[Listed]) -> Vec<Option<Handle>> {
+    let mut known: HashMap<Handle, Option<Handle>> = HashMap::new();
+    listed.iter().map(|l| *known.entry(l.axis?).or_insert_with_key(|h| line_drawn_for(*h))).collect()
 }
 
 fn line_drawn_for(h: Handle) -> Option<Handle> {
     let e = bridge::entities(&[h]).ok()?.into_iter().flatten().next()?;
-    let axis = as_profiel::axis_behind(&CadDocument::new(), &e).unwrap_or(e);
-    Alignment::from_entity(&axis).map(|_| axis.common().handle)
+    as_profiel::axis_meant(&CadDocument::new(), &e).ok().flatten().map(|(_, h, _)| h)
 }
 
 fn sheets_read() -> Vec<Listed> {
@@ -575,7 +594,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
     let mut listed = sheets_read();
-    let name = own_name(if al.name.is_empty() { "As" } else { &al.name }, req.paper.name, axis, &listed, line_drawn_for);
+    let before = doc.get_entity(axis).and_then(|e| super::data_value(e, "as")).unwrap_or_default();
+    let name = own_name(or_unnamed(&al.name), or_unnamed(&before), req.paper.name, axis, &listed);
     let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
@@ -1083,11 +1103,11 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
     }
     let vpl = ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
+    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
     out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, &vpl.name, &d)]);
     let w_model = [pr.w() * k, pr.h() * k];
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
+    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
     out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
@@ -1145,8 +1165,8 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
     let mut wanted = name;
     if let (None, Some(h)) = (&wanted, axis) {
         let (al, h, _) = as_profiel::axis(&super::document_without_selection(&[], &[h])?, Some(h))?;
-        let base = if al.name.is_empty() { "As" } else { &al.name };
-        let own = sheets.iter().filter(|l| l.axis.and_then(line_drawn_for) == Some(h)).cloned().collect::<Vec<_>>();
+        let base = or_unnamed(&al.name);
+        let own = sheets.iter().zip(lines_drawn_for(&sheets)).filter(|(_, line)| *line == Some(h)).map(|(l, _)| l.clone()).collect::<Vec<_>>();
         sheets = if own.is_empty() { sheets.into_iter().filter(|l| l.axis.is_none() && l.name == base).collect() } else { own };
         wanted = Some(base.to_string());
     } else if let Some(name) = &wanted {
