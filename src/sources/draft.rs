@@ -75,6 +75,7 @@ pub fn start(spot: &Spot) -> Form {
         tiles: None,
         catalogue: None,
         sheets: None,
+        answer: None,
         encoding: None,
         crs: None,
         cell: None,

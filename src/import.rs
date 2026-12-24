@@ -156,12 +156,12 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
         let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
-        entities.push(emit::text(at, &form.attribution, text_m * t.unit_factor, 0.0, &destination.layer, None));
+        entities.push(emit::text(at, &form.credit(), text_m * t.unit_factor, 0.0, &destination.layer, None));
         let refreshed = bridge::refresh_map(&label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer.clone(), refreshed))
     })?;
     bridge::zoom_extents();
-    let rest = format!("{name} {} {layer} ({}).", crate::lang::tr("op laag", "on layer"), form.attribution);
+    let rest = format!("{name} {} {layer} ({}).", crate::lang::tr("op laag", "on layer"), form.credit());
     Ok(with_note(refreshed.tell(map_summary(site, false, first, &rest)), placement, site))
 }
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument, EntityType, Handle, Line, Point};
 
 use super::heights::{HeightReference, HeightReferences};
-use super::{record, v3, Ctx, Maaiveld, Out};
+use super::{data_value, record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::{HeightUnit, XY};
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
@@ -129,6 +129,7 @@ pub struct Parsed {
     pub points: Vec<SurveyPoint>,
     pub format: Format,
     pub skipped: usize,
+    pub every_line_read: bool,
 }
 
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
@@ -138,8 +139,9 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
         let l = line.trim_start();
         !l.is_empty() && !l.starts_with('#') && !l.starts_with("//")
     });
+    let header = lines.clone().next().and_then(Format::from_header);
     let format = match format {
-        Format::Auto => lines.clone().next().and_then(Format::from_header).unwrap_or(Format::Auto),
+        Format::Auto => header.unwrap_or(Format::Auto),
         selected => selected,
     };
     let numbered = std::cell::LazyCell::new(|| {
@@ -183,7 +185,7 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
             SurveyPoint { name: name.unwrap_or_else(|| (i + 1).to_string()), e, n, z, code }
         })
         .collect();
-    Ok(Parsed { points, format: used, skipped })
+    Ok(Parsed { points, format: used, skipped, every_line_read: skipped <= usize::from(header.is_some()) })
 }
 
 pub fn write(points: &[SurveyPoint], format: Format) -> String {
@@ -293,9 +295,17 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
+pub(super) fn from_a_file(name: &str, complete: bool, labels: bool) -> crate::bridge::Delivery {
+    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..Default::default() }
+}
+
+fn from_codes(e: &EntityType) -> bool {
+    data_value(e, "code").is_some() && data_value(e, "x").is_none()
+}
+
 pub fn index_points(handles: &[Handle], n: usize) -> Vec<Handle> {
     let points: Vec<Handle> = handles.iter().step_by(3).take(n).copied().collect();
-    crate::bridge::index_add("punten", "", &points, false);
+    crate::bridge::index_in_order("punten", &points);
     points
 }
 
@@ -331,14 +341,15 @@ pub fn import_referenced(
     let mut out = Out::default();
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
-    let (written, coded) = crate::bridge::with_import_undo(&label, || {
-        let handles = out.write_import(&label, "Landmeten")?;
-        let points = index_points(&handles, n);
+    let (refreshed, coded) = crate::bridge::with_import_undo(&label, || {
+        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels) };
+        let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
+        let points = index_points(&refreshed.placed, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, None, &|i| (reference.clone(), points.get(i).copied()))?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, Before::Compared { complete: parsed.every_line_read }, &|_| None, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
-        Ok((handles.len(), coded))
+        Ok((refreshed, coded))
     })?;
     super::api::note("punten", n);
     super::api::note("formaat", parsed.format.short());
@@ -353,14 +364,15 @@ pub fn import_referenced(
         let (lo, hi) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
         tr_format!(", {} tot {} m", ", {} to {} m", nap(lo, 2), nap(hi, 2))
     };
-    Ok(tr_format!(
-        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
-        "{n} points from {name} ({}{range}){}{} — {written} elements{}.{coded}",
+    let written = refreshed.in_drawing();
+    Ok(refreshed.tell(tr_format!(
+        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.",
+        "{n} points from {name} ({}{range}){}{} — {written} elements{}.",
         parsed.format.short(),
         if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
         if parsed.skipped > 0 { tr_format!(", {} regels overgeslagen", ", {} lines skipped", parsed.skipped) } else { String::new() },
         if ctx.site.is_none() { tr("; zonder projectlocatie: coördinaten zoals ze zijn", "; without a project location: coordinates as they are") } else { "" }
-    ))
+    )) + &coded)
 }
 
 pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec<SurveyPoint> {
@@ -980,14 +992,13 @@ pub struct CodeCounts {
     pub texts: usize,
 }
 
-pub fn draw_codes(ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out) -> Result<CodeCounts, String> {
-    draw_codes_from(ctx, table, lw, points, source, out, &|_| (HeightReference::default(), None))
-}
 
 type Observation<'a> = dyn Fn(usize) -> (HeightReference, Option<Handle>) + 'a;
 
+type OutPerSource = std::collections::BTreeMap<String, Out>;
+
 fn draw_codes_from(
-    ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &str, out: &mut Out,
+    ctx: &Ctx, table: &CodeTable, lw: &Linework, points: &[SurveyPoint], source: &dyn Fn(&[usize]) -> String, out: &mut OutPerSource,
     observation: &Observation,
 ) -> Result<CodeCounts, String> {
     use ocs_plugin_api::host::codec::entities::{Insert, Polyline3D};
@@ -1002,8 +1013,9 @@ fn draw_codes_from(
         if !fig.line.is_empty() {
             pairs.push(("lijnnummer", fig.line.clone()));
         }
+        let source = source(&fig.indices);
         if !source.is_empty() {
-            pairs.push(("bron", source.to_string()));
+            pairs.push(("bron", source.clone()));
         }
         let observed: Option<Vec<_>> = fig.indices.iter().map(|&i| observation(i).1.map(super::heights::observation_key)).collect();
         if let Some(observed) = observed.map(|o| o.join(";")).filter(|o| super::heights::OBSERVATIONS.len() + 1 + o.len() <= 255) {
@@ -1027,7 +1039,7 @@ fn draw_codes_from(
         c.layer = spec.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.extended_data.add_record(record(&pairs));
-        out.put(&spec, [e]);
+        out.entry(source).or_default().put(&spec, [e]);
         n.lines += 1;
     }
     let attributes = |def: &CodeDef, params: &[String]| -> Vec<(String, String)> {
@@ -1071,7 +1083,7 @@ fn draw_codes_from(
         if !d.is_empty() {
             c.extended_data.add_record(d);
         }
-        out.put(&spec, [e]);
+        out.entry(source(&[*i])).or_default().put(&spec, [e]);
         n.symbols += 1;
     }
     for (d, i, params) in &lw.texts {
@@ -1087,7 +1099,7 @@ fn draw_codes_from(
         if let EntityType::Text(tx) = &mut t {
             tx.horizontal_alignment = TextHorizontalAlignment::Left;
         }
-        out.put(&spec, [t]);
+        out.entry(source(&[*i])).or_default().put(&spec, [t]);
         n.texts += 1;
     }
     Ok(n)
@@ -1095,36 +1107,63 @@ fn draw_codes_from(
 
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
     let earlier: Option<Vec<EarlierPoint>> = replace.then(|| points.iter().map(EarlierPoint::unmoved).collect());
-    apply_codes_from(ctx, table, points, source, earlier.as_deref(), &|_| (HeightReference::default(), None))
+    apply_codes_from(ctx, table, points, source, earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced), &|_| None, &|_| (HeightReference::default(), None))
+}
+
+#[derive(Clone, Copy)]
+enum Before<'a> {
+    Replaced(&'a [EarlierPoint<'a>]),
+    Compared { complete: bool },
 }
 
 fn apply_codes_from(
-    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: Option<&[EarlierPoint]>,
-    observation: &Observation,
+    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, before: Before,
+    file_of: &dyn Fn(usize) -> Option<String>, observation: &Observation,
 ) -> Result<String, String> {
     let lw = linework(table, points);
     let label = format!("Codes {source}");
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
-        let mut out = Out::default();
-        let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
-        let old: Vec<Handle> = if replace.is_some() {
-            crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
-        } else {
-            Vec::new()
+        let file_of_all = |points: &[usize]| {
+            let (first, others) = points.split_first()?;
+            file_of(*first).filter(|file| others.iter().all(|&i| file_of(i).as_ref() == Some(file)))
+        };
+        let mut out = OutPerSource::new();
+        let n = draw_codes_from(ctx, table, &lw, points, &|points| file_of_all(points).unwrap_or_else(|| source.to_owned()), &mut out, observation)?;
+        if out.is_empty() {
+            out.insert(source.to_owned(), Out::default());
+        }
+        let old: Vec<Handle> = match before {
+            Before::Replaced(_) => crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect(),
+            Before::Compared { .. } => Vec::new(),
         };
         let leaving = crate::identity::Retiring::of(&crate::bridge::entities_together(&old)?.into_iter().flatten().collect::<Vec<_>>());
         leaving.announce_same_only();
-        let written = if out.is_empty() { Ok(Vec::new()) } else { out.write_from(&label, "Landmeten") };
-        let mut index = match written {
-            Ok(written) => written,
+        let write = || {
+            let mut index = Vec::new();
+            for (source, out) in out {
+                let label = format!("Codes {source}");
+                index.extend(match before {
+                    Before::Compared { complete } => {
+                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true) };
+                        crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?.placed
+                    }
+                    Before::Replaced(_) if out.is_empty() => Vec::new(),
+                    Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
+                });
+            }
+            Ok::<_, String>(index)
+        };
+        let mut index = match write() {
+            Ok(index) => index,
             Err(e) => {
                 leaving.done(None);
                 return Err(e);
             }
         };
-        let replaced = match replace {
-            Some(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
-            None => Ok(crate::bridge::Replaced::default()),
+        super::api::note("elementen", index.len());
+        let replaced = match before {
+            Before::Replaced(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
+            Before::Compared { .. } => Ok(crate::bridge::Replaced::default()),
         };
         match &replaced {
             Ok(replaced) => {
@@ -1137,7 +1176,7 @@ fn apply_codes_from(
                 index.extend(&old);
             }
         }
-        crate::bridge::index_add("codes", "", &index, replace.is_some());
+        crate::bridge::index_add("codes", "", &index, matches!(before, Before::Replaced(_)));
         replaced.map(|replaced| (n, replaced))
     })?;
     let mut per_code: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -1215,12 +1254,16 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());
     }
-    found.sort_by_key(|(e, _)| u64::from(e.common().handle));
+    let surveyed: HashMap<Handle, usize> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "punten").flat_map(|(_, _, h)| h).enumerate().map(|(at, h)| (h, at)).collect();
+    found.sort_by_key(|(e, _)| {
+        let handle = e.common().handle;
+        (surveyed.get(&handle).copied().unwrap_or(usize::MAX), u64::from(handle))
+    });
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
-    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref(),
-        &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
+    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced),
+        &|i| data_value(entities[i], "bron").filter(|file| !file.is_empty()), &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 
 #[cfg(test)]
@@ -1644,9 +1687,9 @@ mod tests {
                 SurveyPoint { name: "2".into(), e: 105010.0, n: 425005.0, z: Some(1.0), code: "SBM".into() },
             ];
             let lw = linework(&table, &points);
-            let mut out = Out::default();
-            draw_codes(&ctx, &table, &lw, &points, "test", &mut out).unwrap();
-            let entities: Vec<&EntityType> = out.layers.iter().flat_map(|(_, es)| es.iter()).collect();
+            let mut out = OutPerSource::new();
+            draw_codes_from(&ctx, &table, &lw, &points, &|_| "test".into(), &mut out, &|_| (HeightReference::default(), None)).unwrap();
+            let entities: Vec<&EntityType> = out["test"].layers.iter().flat_map(|(_, es)| es.iter()).collect();
             assert_eq!(entities.len(), 2);
             for e in &entities {
                 if let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) {

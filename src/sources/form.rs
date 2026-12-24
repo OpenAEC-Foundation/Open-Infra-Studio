@@ -255,6 +255,8 @@ pub struct Tiles {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<String>,
 }
 
@@ -289,6 +291,25 @@ pub struct Sheets {
     pub filter: Vec<Filter>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerParts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_is_capped: Option<String>,
+}
+
 impl Sheets {
     pub fn index_of(&self, form: &Form) -> Form {
         Form {
@@ -304,6 +325,7 @@ impl Sheets {
             meaning: None,
             tiles: None,
             sheets: None,
+            answer: None,
             catalogue: None,
             encoding: None,
             cell: None,
@@ -1208,6 +1230,8 @@ pub struct Form {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheets: Option<Sheets>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AnswerParts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,
@@ -1371,6 +1395,22 @@ impl Form {
         Some(format!("{} {person} {}", tr("Gebruik niet vastgesteld uit de voorwaarden van de leverancier;", "Use not established from the supplier's terms;"), tr("staat ervoor in.", "answers for it.")))
     }
 
+    pub fn credit(&self) -> String {
+        self.credit_at(&chrono::Utc::now().to_rfc3339())
+    }
+
+    pub fn credit_at(&self, fetched: &str) -> String {
+        self.attribution.replace("{year}", fetched.get(..4).unwrap_or_default())
+    }
+
+    pub fn credit_of_any_year(&self) -> String {
+        if !self.attribution.contains("{year}") {
+            return self.attribution.clone();
+        }
+        let words = self.attribution.replace("{year}", " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        words.replace(" ,", ",").trim_matches([' ', ',', '-', '·']).to_owned()
+    }
+
     pub fn licence_said(&self) -> String {
         let mut said: Vec<String> = Vec::new();
         for words in self.terms.iter().flat_map(|t| &t.applies).map(|step| step.says.trim().to_owned()).chain(self.answered_for()) {
@@ -1530,6 +1570,9 @@ impl Form {
         if self.attribution.trim().is_empty() {
             p.add("attribution", tr("leeg", "empty"), tr("de bronvermelding zoals de leverancier die vraagt", "the credit line the supplier asks for"));
         }
+        if self.credit().contains(['{', '}']) {
+            p.add("attribution", format!("«{}»", self.attribution), tr("{year} voor het jaar waarin de gegevens zijn opgehaald; verder geen accolades", "{year} for the year the data was fetched; no other braces"));
+        }
         if let Some(u) = &self.updated {
             if !u.at.starts_with("https://") || u.path.trim().is_empty() {
                 p.add("updated", format!("«{}» «{}»", u.at, u.path), tr("at: de https-pagina met JSON waarin de leverancier de datum van de laatste bijwerking geeft; path: de weg ernaartoe, met punten", "at: the https page of JSON where the supplier gives the date of the last update; path: the way to it, with dots"));
@@ -1571,6 +1614,11 @@ impl Form {
         if self.cell.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
             p.add("cell", format!("{:?}", self.cell), tr("meters per cel, boven 0", "metres per cell, above 0"));
         }
+        if self.technique == crate::sources::techniques::AREA_IN_ADDRESS {
+            p.0.extend(crate::sources::techniques::area_in_address::faults(self));
+        } else if self.answer.is_some() {
+            p.add("answer", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), format!("{} {}", tr("alleen bij techniek", "only with technique"), crate::sources::techniques::AREA_IN_ADDRESS));
+        }
         if let Some(sheets) = &self.sheets {
             if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
                 p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
@@ -1591,6 +1639,9 @@ impl Form {
         if let Some(tiles) = &self.tiles {
             if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
                 p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en een * in url op de plek die alleen de lijst kent", "the address of a list of file names, and a * in url at the place only the list knows"));
+            }
+            if tiles.origin.is_some_and(|o| self.technique != "cog" || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
+                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog and {west} and {south} in url"));
             }
             if tiles.min_zoom.zip(tiles.max_zoom).is_some_and(|(lo, hi)| lo > hi) || tiles.size == Some(0) {
                 p.add("tiles", tr("min_zoom boven max_zoom of tegelgrootte 0", "min_zoom above max_zoom or tile size 0"), tr("min_zoom tot max_zoom en een tegelgrootte boven 0", "min_zoom up to max_zoom and a tile size above 0"));

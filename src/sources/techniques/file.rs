@@ -15,6 +15,7 @@ use crate::lang::tr;
 use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
 use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
+use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{gml, recognise};
 use crate::things::kinds::Shape;
 
@@ -22,13 +23,14 @@ pub struct Reader;
 
 const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx"];
 const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
+const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
 const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
-const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
+pub(super) const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
 const ABOUT: &str = "about.json";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -63,15 +65,29 @@ impl Companion {
 }
 
 #[derive(Clone)]
-struct Copy {
+pub(super) struct Copy {
     folder: PathBuf,
     about: About,
-    fresh: bool,
+    pub(super) fresh: bool,
 }
 
 impl Copy {
-    fn data(&self) -> PathBuf {
+    pub(super) fn data(&self) -> PathBuf {
         self.folder.join(&self.about.file)
+    }
+
+    pub(super) fn is_zip(&self) -> bool {
+        self.about.file == "data.zip"
+    }
+
+    pub(super) fn origin(&self) -> Origin {
+        let About { from, at, etag, modified, size, .. } = self.about.clone();
+        Origin { from, at, etag, modified, size }
+    }
+
+    fn of_taken(url: String, taken: &Taken) -> Copy {
+        let Origin { from, at, etag, modified, size } = taken.origin.clone();
+        Copy { folder: PathBuf::new(), about: About { url, from, at, size, etag, modified, ..About::default() }, fresh: taken.fresh }
     }
 
     fn failed(&self, ending: &str) -> Option<&str> {
@@ -109,7 +125,7 @@ fn path_of(url: &str) -> String {
     recognise::decoded(path.split(['?', '#']).next().unwrap_or(""))
 }
 
-fn suffix(name: &str) -> Option<String> {
+pub(super) fn suffix(name: &str) -> Option<String> {
     let last = name.rsplit('/').next()?;
     let (_, ext) = last.rsplit_once('.')?;
     Some(ext.to_ascii_lowercase())
@@ -127,7 +143,7 @@ fn kind_of(path: &Path) -> String {
     if text.contains("http://www.opengis.net/gml") && features { "gml".into() } else { ext }
 }
 
-fn file_name(url: &str) -> String {
+pub(super) fn file_name(url: &str) -> String {
     path_of(url).rsplit('/').find(|s| !s.is_empty()).unwrap_or("data").to_owned()
 }
 
@@ -157,6 +173,17 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     text.lines().next().filter(|header| files::csv_with_coordinates(header)).map(|_| "csv")
 }
 
+fn grid_in_words(head: &[u8]) -> Option<&'static str> {
+    let text = std::str::from_utf8(head).or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()])).ok()?;
+    if text.trim_start().get(..5).is_some_and(|word| word.eq_ignore_ascii_case("ncols")) {
+        return Some("asc");
+    }
+    let whole = if head.len() < HEAD { text } else { &text[..=text.rfind('\n')?] };
+    let mut lines = whole.lines().filter(|line| !line.trim().is_empty()).peekable();
+    lines.peek()?;
+    lines.all(|line| super::cog::point(line).is_some()).then_some("xyz")
+}
+
 fn unreadable(head: &[u8]) -> Option<String> {
     let lower = String::from_utf8_lossy(&head[..head.len().min(512)]).to_ascii_lowercase();
     let what = match head {
@@ -169,9 +196,24 @@ fn unreadable(head: &[u8]) -> Option<String> {
     Some(what.to_owned())
 }
 
+pub(super) fn short(text: &str) -> String {
+    hex::encode(&ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..12])
+}
+
 pub(super) fn folder_for(url: &str) -> PathBuf {
-    let digest = ring::digest::digest(&ring::digest::SHA256, url.as_bytes());
-    crate::gis::servers::config_dir().join("downloads").join(hex::encode(&digest.as_ref()[..12]))
+    crate::gis::servers::config_dir().join("downloads").join(short(url))
+}
+
+pub(super) fn is_said(name: &str) -> bool {
+    suffix(name).is_some_and(|ending| SAID.contains(&ending.as_str()))
+}
+
+fn copied(folder: &Path) -> Option<About> {
+    std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists())
+}
+
+pub(super) fn has_copy(folder: &Path) -> bool {
+    copied(folder).is_some()
 }
 
 fn fault(e: impl std::fmt::Display) -> String {
@@ -239,15 +281,27 @@ fn keep(folder: &Path, about: &About) -> Result<(), String> {
     std::fs::write(folder.join(ABOUT), serde_json::to_vec_pretty(about).map_err(fault)?).map_err(fault)
 }
 
-fn now() -> String {
+pub(super) fn now() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
+fn ending_named(from: &str, url: &str, packed: bool) -> Option<String> {
+    let inner = |address: &str| {
+        let path = path_of(address);
+        suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
+    };
+    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json")
+}
+
+pub(super) fn is_kmz(from: &str, url: &str) -> bool {
+    ending_named(from, url, false).as_deref() == Some("kmz")
+}
+
+pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
     let folder = folder_for(&url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
-    let known: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
+    let known = copied(&folder);
     if let Some(about) = known.clone().filter(|_| server.has_file(&url)) {
         return Ok(Copy { folder, about, fresh: false });
     }
@@ -271,7 +325,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         server.keep_file(&url);
         return Ok(Copy { folder, about, fresh });
     }
-    let mut head = [0u8; 4096];
+    let mut head = [0u8; HEAD];
     let head_of = |head: &mut [u8]| std::fs::File::open(&partial).and_then(|mut f| f.read(head)).unwrap_or(0);
     let mut read = head_of(&mut head);
     let packed = head[..read].starts_with(&[0x1f, 0x8b]);
@@ -282,17 +336,13 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         std::fs::rename(&unpacking, &partial).map_err(fault)?;
         read = head_of(&mut head);
     }
-    let inner = |address: &str| {
-        let path = path_of(address);
-        suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
-    };
-    let named = [inner(&got.from), inner(&url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json");
+    let named = ending_named(&got.from, &url, packed);
     let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
         (Some("zip"), Some(named), _) if named == "kmz" => named,
         (Some(found), _, _) => found.to_owned(),
         (None, _, Some(what)) => return Err(format!("{} · {} {what}{}", file_name(&url), tr("het bestand is", "the file is"), tr("; dat lezen we niet.", ", which we do not read.")).into()),
         (None, Some(named), None) => named,
-        (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")).into()),
+        (None, None, None) => grid_in_words(&head[..read]).map(str::to_owned).ok_or_else(|| format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")))?,
     };
     let companions = beside_it(&kind, known.as_ref())?;
     if let Some(old) = known {
@@ -318,26 +368,15 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     Ok(Copy { folder, about, fresh: true })
 }
 
-fn unpacked(copy: &Copy) -> Result<PathBuf, String> {
+fn unpacked(server: &Server, copy: &Copy) -> Result<PathBuf, Fault> {
     let to = copy.folder.join("unpacked");
     if to.exists() {
         return Ok(to);
     }
     let partial = copy.folder.join("unpacked.part");
     let _ = std::fs::remove_dir_all(&partial);
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(copy.data()).map_err(fault)?).map_err(|e| format!("zip: {e}"))?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("zip: {e}"))?;
-        let Some(name) = entry.enclosed_name() else { continue };
-        let out = partial.join(name);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&out).map_err(fault)?;
-            continue;
-        }
-        std::fs::create_dir_all(out.parent().unwrap_or(&partial)).map_err(fault)?;
-        let mut file = std::fs::File::create(&out).map_err(fault)?;
-        std::io::copy(&mut entry, &mut file).map_err(fault)?;
-    }
+    std::fs::create_dir_all(&partial).map_err(fault)?;
+    zipped::unpack(server, &copy.data(), &file_name(&copy.about.url), &partial).inspect_err(|_| { let _ = std::fs::remove_dir_all(&partial); })?;
     std::fs::rename(&partial, &to).map_err(fault)?;
     Ok(to)
 }
@@ -366,7 +405,7 @@ fn tables(path: &Path) -> Result<Vec<(String, String, i64)>, String> {
     files::gpkg_tables(&db)
 }
 
-fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
+fn layers(server: &Server, copy: &Copy) -> Result<(Vec<Layer>, String), Fault> {
     let data = copy.data();
     let kind = suffix(&copy.about.file).unwrap_or_default();
     let mut found = Vec::new();
@@ -384,7 +423,7 @@ fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
     };
     match kind.as_str() {
         "zip" => {
-            let root = unpacked(copy)?;
+            let root = unpacked(server, copy)?;
             let mut members = Vec::new();
             walk(&root, &root, &mut members);
             for member in members {
@@ -402,23 +441,63 @@ fn layers(copy: &Copy) -> Result<(Vec<Layer>, String), String> {
         _ => found.push(Layer { name: file_name(&copy.about.url), path: data, table: None }),
     }
     if found.is_empty() {
-        return Err(format!("{} · {}", file_name(&copy.about.url), tr("bevat geen bestand met objecten dat we kunnen lezen", "holds no file of objects we can read")));
+        return Err(format!("{} · {}", file_name(&copy.about.url), tr("bevat geen bestand met objecten dat we kunnen lezen", "holds no file of objects we can read")).into());
     }
     Ok((found, said.join("\n")))
 }
 
-fn layers_called(copy: &Copy, name: &str) -> Result<(Vec<Layer>, String), String> {
-    let (found, said) = layers(copy)?;
-    let names: Vec<String> = found.iter().map(|l| l.name.clone()).collect();
-    let alone = !matches!(suffix(&copy.about.file).as_deref(), Some("zip" | "gpkg"));
-    let mut called: Vec<Layer> = found.into_iter().filter(|l| alone || (name.is_empty() && names.len() == 1) || l.name == name || pattern(&l.name) == name).collect();
-    if !name.contains('#') {
-        called.truncate(1);
+fn in_package(name: &str) -> (&str, Option<&str>) {
+    const PACKAGE: &str = ".gpkg/";
+    let at = name.to_ascii_lowercase().rfind(PACKAGE);
+    at.map_or((name, None), |at| (&name[..at + PACKAGE.len() - 1], Some(&name[at + PACKAGE.len()..])))
+}
+
+fn tables_called(name: &str, path: &Path, wanted: Option<&str>) -> Result<Vec<Layer>, String> {
+    let tables: Vec<String> = tables(path)?.into_iter().map(|(table, _, _)| table).collect();
+    let full: Vec<String> = tables.iter().map(|table| if name.is_empty() { table.clone() } else { format!("{name}/{table}") }).collect();
+    let chosen = match wanted {
+        None if tables.len() == 1 => vec![0],
+        None => return Err(format!("{name} · {} {}", tr("noem de laag erbij; dit bestand bevat", "name the layer too; this file holds"), zipped::listed(&full.iter().map(String::as_str).collect::<Vec<_>>()))),
+        Some(wanted) => zipped::choose(wanted, &tables.iter().map(String::as_str).collect::<Vec<_>>())?,
+    };
+    Ok(chosen.into_iter().map(|i| Layer { name: full[i].clone(), path: path.to_owned(), table: Some(tables[i].clone()) }).collect())
+}
+
+fn layers_called(server: &Server, url: &str) -> Result<(Copy, Vec<Layer>, String), Fault> {
+    let wanted = server.layer.name.as_str();
+    if wanted.is_empty() {
+        let copy = copy(server, url)?;
+        copy.readable()?;
+        let (found, said) = layers(server, &copy)?;
+        if found.len() > 1 {
+            let names: Vec<&str> = found.iter().map(|l| l.name.as_str()).collect();
+            return Err(format!("{} · {} {}", file_name(url), tr("noem de laag; dit bestand bevat", "name the layer; this file holds"), zipped::listed(&names)).into());
+        }
+        return Ok((copy, found, said));
     }
-    match called.len() {
-        1.. => Ok((called, said)),
-        0 if names.len() == 1 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het heet", "not in this file; it is called"), names[0])),
-        0 => Err(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", "))),
+    let (file, table) = in_package(wanted);
+    let readable = |name: &str| suffix(name).is_some_and(|ending| if table.is_some() { ending == "gpkg" } else { ending == "xml" || READABLE.contains(&ending.as_str()) });
+    match zipped::taken(server, url, file, &readable)? {
+        zipped::Source::Zip(taken) => {
+            let mut found = Vec::new();
+            for (name, path) in &taken.members {
+                if suffix(name).as_deref() == Some("gpkg") {
+                    found.extend(tables_called(name, path, table)?);
+                } else {
+                    found.push(Layer { name: name.clone(), path: path.clone(), table: None });
+                }
+            }
+            Ok((Copy::of_taken(server.caller().without_key(url), &taken), found, taken.said))
+        }
+        zipped::Source::Other(copy) => {
+            copy.readable()?;
+            let found = if suffix(&copy.about.file).as_deref() == Some("gpkg") {
+                tables_called("", &copy.data(), Some(wanted))?
+            } else {
+                layers(server, &copy)?.0
+            };
+            Ok((copy, found, String::new()))
+        }
     }
 }
 
@@ -468,6 +547,11 @@ fn feature_json(f: Feature) -> Json {
     let lines = f.lines.iter().zip(&in_area).filter(|(_, a)| !**a).map(|((l, _), _)| ring(l)).collect();
     let polygons = f.areas.iter().map(|a| Json::Array(f.lines[a.clone()].iter().map(|(l, _)| ring(l)).collect())).collect();
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
+}
+
+pub(super) fn shape_in_words(text: &str) -> Option<Json> {
+    let mut feature = Feature::default();
+    files::wkt(text, &mut feature).then(|| feature_json(feature)["geometry"].take())
 }
 
 pub(crate) fn meets(e: Option<[f64; 4]>, b: [f64; 4]) -> bool {
@@ -841,9 +925,7 @@ struct Opening<'a> {
 }
 
 fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault> {
-    let copy = copy(server, url)?;
-    copy.readable()?;
-    let (layers, said) = layers_called(&copy, &server.layer.name)?;
+    let (copy, layers, said) = layers_called(server, url)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
         let opened = open_layer(&layer, form_crs, server.shape())?;
@@ -852,6 +934,7 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
 }
 
 pub(super) struct GridFile {
+    pub name: String,
     pub path: PathBuf,
     pub ending: String,
 }
@@ -860,19 +943,36 @@ fn grid_ending(name: &str) -> Option<String> {
     suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
 }
 
+fn is_grid(name: &str) -> bool {
+    suffix(name).is_some_and(|ending| GRIDS.contains(&ending.as_str()))
+}
+
+fn grid_alone(copy: &Copy, url: &str) -> GridFile {
+    let named = [&copy.about.file, &path_of(url), &path_of(&copy.about.from)].into_iter().find_map(|name| grid_ending(name));
+    let ending = named.unwrap_or_else(|| suffix(&copy.about.file).unwrap_or_default());
+    GridFile { name: file_name(url), path: copy.data(), ending }
+}
+
 pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> {
-    let copy = copy(server, url)?;
-    let kind = suffix(&copy.about.file).unwrap_or_default();
-    if kind != "zip" {
-        let ending = grid_ending(&copy.about.file).or_else(|| [url, &copy.about.from].into_iter().find_map(|address| grid_ending(&path_of(address)))).unwrap_or(kind);
-        return Ok(vec![GridFile { path: copy.data(), ending }]);
+    let grid = |name: String, path: PathBuf| GridFile { ending: suffix(&name).unwrap_or_default(), name, path };
+    if is_grid(&server.layer.name) {
+        return Ok(match zipped::taken(server, url, &server.layer.name, &is_grid)? {
+            zipped::Source::Zip(taken) => taken.members.into_iter().map(|(name, path)| grid(name, path)).collect(),
+            zipped::Source::Other(copy) => vec![grid_alone(&copy, url)],
+        });
     }
-    let root = unpacked(&copy)?;
+    let copy = copy(server, url)?;
+    if !copy.is_zip() {
+        return Ok(vec![grid_alone(&copy, url)]);
+    }
+    let root = unpacked(server, &copy)?;
     let mut members = Vec::new();
     walk(&root, &root, &mut members);
-    let found: Vec<GridFile> = members.into_iter().filter_map(|m| suffix(&m.to_string_lossy()).filter(|e| GRIDS.contains(&e.as_str())).map(|ending| GridFile { path: root.join(m), ending })).collect();
+    let names: Vec<String> = members.iter().map(|m| m.to_string_lossy().replace('\\', "/")).collect();
+    let found: Vec<GridFile> = names.iter().zip(&members).filter(|(name, _)| is_grid(name)).map(|(name, member)| grid(name.clone(), root.join(member))).collect();
     if found.is_empty() {
-        return Err(format!("{} · {} {}", file_name(url), tr("bevat geen hoogteraster; lezen kunnen we", "holds no height grid; we can read"), GRIDS.join(", ")).into());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        return Err(format!("{} · {} {}; {} {}", file_name(url), tr("bevat geen hoogteraster; lezen kunnen we", "holds no height grid; we can read"), GRIDS.join(", "), tr("erin zit", "in it is"), zipped::listed(&names)).into());
     }
     Ok(found)
 }
@@ -915,6 +1015,10 @@ impl Technique for Reader {
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
         if size.is_some_and(|s| s > LISTED_UNASKED) && !cached {
+            if let Some(names) = zipped::names(server, url)? {
+                let title = |name: &String| if suffix(name).as_deref() == Some("gpkg") { format!("{name}/…") } else { name.clone() };
+                return Ok(names.iter().filter(|name| suffix(name).is_some_and(|ending| READABLE.contains(&ending.as_str()))).map(|name| Offered { name: name.clone(), title: title(name), size, ..Offered::default() }).collect());
+            }
             let mb = size.unwrap_or(0) / (1024 * 1024);
             return Ok(vec![Offered {
                 name: file_name(url),
@@ -928,10 +1032,14 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let Some(first) = sheets_here(server)? else { return described(server, &server.form.url) };
+        let asked = Some(server.layer.name.clone()).filter(|name| !name.is_empty());
+        let Some(first) = sheets_here(server)? else {
+            let described = described(server, &server.form.url)?;
+            return Ok(Offered { name: asked.unwrap_or_else(|| described.name.clone()), ..described });
+        };
         let first = first.first().ok_or_else(|| tr("De index noemt hier geen bestand.", "The index names no file here."))?;
         let described = described(server, first)?;
-        Ok(Offered { name: pattern(&described.name), title: pattern(&described.title), count: None, extent: None, ..described })
+        Ok(Offered { name: asked.unwrap_or_else(|| pattern(&described.name)), title: pattern(&described.title), count: None, extent: None, ..described })
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
@@ -951,7 +1059,7 @@ impl Technique for Reader {
 
 pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, Fault> {
     let copy = copy(server, url)?;
-    let (found, said) = layers(&copy)?;
+    let (found, said) = layers(server, &copy)?;
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 

@@ -1117,7 +1117,7 @@ fn edit_units(ctx: &Ctx, e: &EditArgs) -> Result<Edit, String> {
     })
 }
 
-fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
+pub(super) fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
     let Some(r) = e.common().extended_data.get_record(bridge::XDATA_APP) else { return Vec::new() };
     r.values
         .iter()
@@ -1836,24 +1836,19 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         compared.design_faces = graded;
     }
     let sources = afgeleid::sources(&doc, &compared.sources());
-    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = compared;
-    let side = if order.is_some() { 'B' } else { 'N' };
-    let (design_key, mut tag) = match (&design, req.design, &design_faces) {
-        (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
-        (None, _, _) => ("PEIL".to_string(), "PEIL".to_string()),
-        (Some(_), _, Some(faces)) => (terrein::Subject::of(side, faces.iter().copied()).key(), terrein::Subject::of(side, faces.iter().copied()).tag()),
-        (Some(_), _, None) => ("N".to_string(), "N".to_string()),
-    };
-    let ground_key = match &ground_faces {
-        Some(faces) => {
-            match req.ground {
-                Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
-                None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
-            }
-            terrein::Subject::of('G', faces.iter().copied()).key()
+    let (mut design_key, ground_key) = compared.keys();
+    let mut tag = compared.design_subject().map_or("PEIL".to_string(), |subject| subject.tag());
+    if req.design == DesignPick::Bouwrijp {
+        design_key = "BOUWRIJP".into();
+        tag = "BOUWRIJP".into();
+    }
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, .. } = compared;
+    if let Some(faces) = &ground_faces {
+        match req.ground {
+            Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
+            None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
         }
-        None => "B".to_string(),
-    };
+    }
     let whole = design_key == "N" && ground_key == "B";
     let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
     let run = super::rerun::key(VOLUME_TOOL, &format!("{design_key} {ground_key}"));

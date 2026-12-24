@@ -116,7 +116,7 @@ impl Source {
                 None => ground.native * scale_at(&ground.crs, site.lon, site.lat).map_or(1.0, |k| 1.0 / k),
             }
         };
-        let short = ground.attribution().split(" (").next().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| ground.name());
+        let short = Some(form.credit_of_any_year()).map(|credit| credit.split(" (").next().unwrap_or_default().to_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| ground.name());
         let label = if form.layers.len() > 1 { format!("{short} {layer}") } else { short.clone() };
         let (short, label) = match (heights::any_form(), form.id.as_str()) {
             (false, "ahn4") => ("AHN".to_owned(), label),
@@ -124,7 +124,7 @@ impl Source {
             _ => (short, label),
         };
         let native = if !heights::any_form() && form.id == "terrain-tiles" { 5.0 } else { native };
-        let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
+        let attribution = Some(ground.attribution()).filter(|credit| !credit.is_empty()).unwrap_or_else(|| ground.name());
         let (datum, proven_model) = (ground.datum, ground.model);
         drop(ground);
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
@@ -206,7 +206,7 @@ impl Source {
     }
 
     fn silent(source: &str, why: &str) -> String {
-        format!("{source} {} ({why}). {}", tr("geeft nu geen hoogtes", "gives no heights now"),
+        format!("{} '{source}' {} ({why}). {}", tr("hoogtebron", "height source"), tr("geeft nu geen hoogtes", "gives no heights now"),
             tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
     }
 
