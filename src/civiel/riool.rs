@@ -2252,12 +2252,14 @@ fn put_near(nets: &[Gelezen], p: Metric) -> Option<(usize, usize)> {
     best.map(|b| (b.1, b.2))
 }
 
-fn next_putnr(net: &Net, netnr: usize) -> String {
-    let max = net.putten.iter().filter_map(|p| p.naam.strip_prefix('P').and_then(|n| n.parse::<u64>().ok())).max();
-    match max {
-        Some(m) => format!("P{}", m + 1),
-        None => format!("P{}", netnr * 100 + 1),
+fn next_putnr(net: &Net, others: &[Gelezen], netnr: u64) -> String {
+    let numbers = |net: &Net| net.putten.iter().filter_map(|p| p.naam.strip_prefix('P')?.parse::<u64>().ok()).collect::<Vec<_>>();
+    if let Some(last) = numbers(net).into_iter().max() {
+        return format!("P{}", last + 1);
     }
+    let used: HashSet<u64> = others.iter().flat_map(|g| numbers(&g.net)).map(|n| n / 100).collect();
+    let free = (netnr..).find(|hundred| !used.contains(hundred)).unwrap_or(netnr);
+    format!("P{}", free * 100 + 1)
 }
 
 pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -2293,12 +2295,12 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     if joined.is_some() && o.naam.as_ref().is_some_and(|n| *n != g.net.naam) {
         return Err(t!("het riool sluit aan op {}: laat NAAM= weg of kies een begin- en eindpunt los van andere putten", "the sewer joins {}: leave out NAAM= or start and end away from other manholes", g.net.naam));
     }
-    let netnr = net_number(&g.net.naam).unwrap_or(nets.len() + 1);
+    let netnr = net_number(&g.net.naam).unwrap_or(nets.len() + 1) as u64;
     let dn = o.dn.unwrap_or_else(|| standaard_diameter(o.stelsel));
     let mat = o.materiaal.unwrap_or_else(|| standaard_materiaal(dn));
     let maat = o.put.unwrap_or_else(|| standaard_put(dn));
     let first_new = g.net.putten.len();
-    let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, netnr));
+    let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, &nets, netnr));
     let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
     let n_new = pts.iter().filter(|p| joined.is_none() || existing(**p, &g).is_none()).count();
     let taken: HashSet<String> = g.net.putten.iter().map(|p| p.naam.clone()).collect();
