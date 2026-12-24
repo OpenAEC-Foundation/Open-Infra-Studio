@@ -684,7 +684,7 @@ def check_ifc(name, first, again, count):
         tree = first[("lyon-trees@1009", next(s for f, s in first if f == "lyon-trees@1009"))]
         assert "body" not in tree and "OpenInfra_Tree" in tree["psets"], tree
     elif name == "invented-buildings":
-        tall = first[("invented-buildings-sample@1001", "900101")]
+        tall = first[("invented-buildings-sample@2001", "900101")]
         assert tall["class"] == "IfcBuilding" and abs(height(tall) - 125.60) < 0.005, (tall["class"], tall.get("body"))
         courtyard = first[("invented-buildings@1001", "500304")]
         assert courtyard["body"]["voids"] >= 1, courtyard["body"]

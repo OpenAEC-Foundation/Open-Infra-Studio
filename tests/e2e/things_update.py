@@ -424,10 +424,8 @@ def refused_when_the_source_can_no_longer_answer(root):
             moved["lonlat"][first["id"]] = [lon + 1.5 / (111320 * math.cos(math.radians(lat))), lat]
             replay.sources["lyon"] = Ogc(moved, form["request_crs"])
             assert command("GIS_UPDATE", "look_in_2154", part="things", wait=120)["changed"] == 1
-            command(AREAS["lyon-trees"]["site"].replace("EPSG:2154", "EPSG:3857"), "site_3857", part=None)
-            command("GIS_UPDATE TAKE=all", "take_in_3857", success=False, part=None, wait=120)
-            message = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "take_in_3857.json").read_text())["message"]
-            assert message.count(localized("Nothing was updated.", "Er is niets bijgewerkt.")) == 1 and snapshot(send, command) == before, ("what was looked at in one coordinate system is not written in another", message)
+            command(AREAS["lyon-trees"]["site"].replace("EPSG:2154", "EPSG:3857"), "site_3857", success=False, part=None)
+            assert snapshot(send, command) == before, "a drawing with objects keeps its coordinate system"
     finally:
         replay.close()
 
