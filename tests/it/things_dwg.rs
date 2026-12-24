@@ -75,9 +75,12 @@ fn with_what_a_later_version_says(mut r: Record) -> Record {
     r.origin.as_mut().unwrap().more = fields(json!({"heightOrder": "-1"}));
     r.others = fields(json!({
         "openaec::infra::vertical_position": "on_ground_surface",
+        "openaec::infra::tree::protected": true,
         "openaec::infra::statements": [
             {"property": "openaec::infra::vertical_position", "layer": "supplied", "text": "underground"},
-            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"}
+            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"},
+            {"property": "openaec::infra::tree::protected", "layer": "supplied", "flag": false},
+            {"property": "openaec::infra::tree::protected", "layer": "corrected", "by": "survey"}
         ]
     }));
     r

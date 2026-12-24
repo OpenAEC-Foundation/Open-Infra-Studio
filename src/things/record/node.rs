@@ -307,19 +307,48 @@ fn attribute(value: &Value) -> Result<Option<Json>, String> {
     }))
 }
 
-fn value_of(attribute: Json) -> Result<Value, Json> {
+fn value_of(attribute: &Json) -> Option<Value> {
     match attribute {
-        Json::Number(ref n) => n.as_f64().map(Value::Number).ok_or(attribute),
-        Json::String(t) => Ok(Value::Text(t)),
-        Json::Object(ref level) => {
-            let datum = level.get("datum").map(|d| d.as_str().and_then(Datum::named));
-            match (level.get("value").and_then(Json::as_f64), datum) {
-                (None, _) | (_, Some(None)) => Err(attribute),
-                (Some(metres), datum) => Ok(Value::Elevation(Elevation::new(metres, datum.flatten()))),
+        Json::Number(n) => n.as_f64().map(Value::Number),
+        Json::String(t) => Some(Value::Text(t.clone())),
+        Json::Object(level) => {
+            let metres = level.get("value").and_then(Json::as_f64)?;
+            let datum = level.get("datum").map(|d| d.as_str().and_then(Datum::named).ok_or(())).transpose().ok()?;
+            Some(Value::Elevation(Elevation::new(metres, datum)))
+        }
+        Json::Array(_) => Vec::<Vec<Field>>::deserialize(attribute).ok().map(|rows| Value::Table(cells(rows))),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct Property {
+    values: BTreeMap<Layer, Value>,
+    measured: Option<Option<f64>>,
+}
+
+impl Property {
+    fn understood(statements: &[Json], attribute: Option<&Json>) -> Option<Property> {
+        let mut property = Property::default();
+        let mut of_the_attribute = None;
+        for statement in statements {
+            let mut statement = Statement::deserialize(statement).ok()?;
+            let layer = statement.layer;
+            if let Some(measured) = statement.measured.take() {
+                property.measured = Some(measured.within);
+            }
+            let said_before = match statement.value().ok()? {
+                Some(value) => property.values.insert(layer, value).is_some(),
+                None => of_the_attribute.replace(layer).is_some(),
+            };
+            if said_before {
+                return None;
             }
         }
-        Json::Array(_) => Vec::<Vec<Field>>::deserialize(&attribute).map(|rows| Value::Table(cells(rows))).map_err(|_| attribute),
-        _ => Err(attribute),
+        match attribute {
+            Some(json) => property.values.insert(of_the_attribute.unwrap_or(Layer::Supplied), value_of(json)?).is_none().then_some(property),
+            None => of_the_attribute.is_none().then_some(property),
+        }
     }
 }
 
@@ -384,6 +413,7 @@ impl Record {
             for (layer, value) in values {
                 let mut statement = Statement::valued(&property, *layer, value);
                 if Some(*layer) == counting {
+                    out.remove(&property);
                     if let Some(json) = attribute(value)? {
                         out.insert(property.clone(), json);
                         statement = Statement::new(&property, *layer);
@@ -406,7 +436,8 @@ impl Record {
             out.insert(LINKS.into(), Json::Array(links));
         }
         let mut said = statements.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
-        said.extend(kept(&mut out, STATEMENTS));
+        let set_here = |statement: &Json| statement.get("property").and_then(Json::as_str).and_then(|p| p.strip_prefix(&space)).is_some_and(|name| self.properties.contains_key(name));
+        said.extend(kept(&mut out, STATEMENTS).into_iter().filter(|statement| !set_here(statement)));
         if !said.is_empty() {
             out.insert(STATEMENTS.into(), Json::Array(said));
         }
@@ -450,53 +481,54 @@ fn read(text: &str) -> Result<Record, String> {
         }
     }
     let space = space(&kind);
-    let known = |property: &str| property == STATUS || property.starts_with(LINKED) || property.starts_with(&space);
     let statements: Vec<Json> = attributes.remove(STATEMENTS).map(|v| meaning(STATEMENTS, v)).transpose()?.unwrap_or_default();
-    let (statements, theirs): (Vec<_>, Vec<_>) = statements.into_iter().partition(|s| s.get("property").and_then(Json::as_str).is_some_and(known));
-    if !theirs.is_empty() {
-        record.others.insert(STATEMENTS.into(), Json::Array(theirs));
-    }
-    let mut counting: BTreeMap<String, Layer> = BTreeMap::new();
-    for s in statements {
-        let mut s: Statement = serde_json::from_value(s).map_err(|e| format!("{STATEMENTS}: {e}"))?;
-        let (property, layer) = (s.property.clone(), s.layer);
-        if let Some(role) = property.strip_prefix(LINKED) {
-            record.relations.push((role.into(), Target::Source(s.text.unwrap_or_default())));
-            continue;
-        }
-        let name = property.strip_prefix(&space);
-        if let (Some(name), Some(measured)) = (name, s.measured.take()) {
-            record.measured.insert(name.into(), measured.within);
-        }
-        match (name, s.value()?) {
-            (Some(name), Some(value)) => {
-                record.set(name, layer, value);
+    let mut own: BTreeMap<String, Vec<Json>> = attributes.keys().filter(|key| key.starts_with(&space)).map(|key| (key.clone(), Vec::new())).collect();
+    let mut theirs = Vec::new();
+    let mut layer_of_status = Layer::Supplied;
+    for statement in statements {
+        let property = statement.get("property").and_then(Json::as_str).unwrap_or_default();
+        if property.starts_with(&space) {
+            own.entry(property.into()).or_default().push(statement);
+        } else if property == STATUS || property.starts_with(LINKED) {
+            let s: Statement = serde_json::from_value(statement).map_err(|e| format!("{STATEMENTS}: {e}"))?;
+            if let Some(role) = s.property.strip_prefix(LINKED) {
+                record.relations.push((role.into(), Target::Source(s.text.unwrap_or_default())));
+                continue;
             }
-            (None, Some(Value::Text(status))) if property == STATUS => record.status.push((layer, meant(&status)?)),
-            (_, None) => {
-                let known = counting.entry(property).or_insert(layer);
-                *known = layer.max(*known);
+            let layer = s.layer;
+            match s.value()? {
+                Some(Value::Text(status)) => record.status.push((layer, meant(&status)?)),
+                None => layer_of_status = layer.max(layer_of_status),
+                _ => return Err(format!("statement on {STATUS}")),
             }
-            _ => return Err(format!("statement on {property}")),
+        } else {
+            theirs.push(statement);
         }
     }
     if let Some(status) = attributes.remove(STATUS).and_then(|v| meaning::<String>(STATUS, v).ok()) {
-        record.status.push((counting.get(STATUS).copied().unwrap_or(Layer::Supplied), meant::<Status>(&status)?));
+        record.status.push((layer_of_status, meant::<Status>(&status)?));
         record.status.sort_by_key(|(layer, _)| *layer);
     }
+    for (key, statements) in own {
+        let attribute: Option<Json> = attributes.remove(&key).map(|raw| meaning(&key, raw)).transpose()?;
+        let name = &key[space.len()..];
+        match Property::understood(&statements, attribute.as_ref()) {
+            Some(property) => {
+                property.measured.into_iter().for_each(|within| { record.measured.insert(name.into(), within); });
+                property.values.into_iter().for_each(|(layer, value)| { record.set(name, layer, value); });
+            }
+            None => {
+                theirs.extend(statements);
+                record.others.extend(attribute.map(|json| (key, json)));
+            }
+        }
+    }
+    if !theirs.is_empty() {
+        record.others.insert(STATEMENTS.into(), Json::Array(theirs));
+    }
     for (key, raw) in attributes {
-        let json: Json = meaning(&key, raw)?;
-        let left = match key.strip_prefix(&space) {
-            Some(name) => match value_of(json) {
-                Ok(value) => {
-                    record.set(name, counting.get(&key).copied().unwrap_or(Layer::Supplied), value);
-                    continue;
-                }
-                Err(json) => json,
-            },
-            None => json,
-        };
-        record.others.insert(key, left);
+        let json = meaning(&key, raw)?;
+        record.others.insert(key, json);
     }
     Ok(record)
 }
