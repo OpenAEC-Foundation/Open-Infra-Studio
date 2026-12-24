@@ -170,15 +170,7 @@ fn layer_word(l: Layer) -> &'static str {
 }
 
 fn status_word(s: Status) -> &'static str {
-    match s {
-        Status::Existing => tr("bestaand", "existing"),
-        Status::Planned => tr("nieuw", "planned"),
-        Status::UnderConstruction => tr("in aanbouw", "under construction"),
-        Status::Removed => tr("te verwijderen", "to be removed"),
-        Status::Disused => tr("buiten gebruik", "out of use"),
-        Status::Temporary => tr("tijdelijk", "temporary"),
-        Status::Unknown => tr("onbekend", "unknown"),
-    }
+    views::status_word(s, language())
 }
 
 pub fn layer_named(word: &str) -> Result<Layer, String> {
@@ -198,8 +190,8 @@ fn status_named(word: &str) -> Result<Status, String> {
         "verwijderd" | "removed" | "te_verwijderen" | "to_be_removed" => Ok(Status::Removed),
         "buiten_gebruik" | "disused" => Ok(Status::Disused),
         "tijdelijk" | "temporary" => Ok(Status::Temporary),
-        "onbekend" | "unknown" => Ok(Status::Unknown),
-        other => Err(format!("{other} · {}", tr("kies bestaand, nieuw, in_aanbouw, te_verwijderen, buiten_gebruik, tijdelijk of onbekend", "choose existing, planned, under_construction, removed, disused, temporary or unknown"))),
+        "niet_vermeld" | "not_stated" | "onbekend" | "unknown" => Ok(Status::Unknown),
+        other => Err(format!("{other} · {}", tr("kies bestaand, nieuw, in_aanbouw, te_verwijderen, buiten_gebruik, tijdelijk of niet_vermeld", "choose existing, planned, under_construction, removed, disused, temporary or not_stated"))),
     }
 }
 
@@ -387,10 +379,9 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let mut layers = Vec::new();
     let look = place::shape_look(&kind, &r, &looks);
     for (_, _, e) in &mut drawn {
-        if !e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+        if place::wear_again(e, &kind, t.record.as_ref(), &look, &looks) {
             layers.push(look.layer.clone());
         }
-        place::wear(e, &look);
     }
     let (views_now, adds, removes) = match adopted {
         Some((_, from)) => {
@@ -637,8 +628,9 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
         }
     }
     let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.as_ref().map(|o| format!(" ({o})")).unwrap_or_default(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
-    if !status.is_empty() {
-        lines.push(format!("{}: {}", property_word(None, STATUS), each(&status)));
+    if let Some(r) = &t.record {
+        let told = if status.is_empty() { status_word(place::status_of(r)).to_string() } else { each(&status) };
+        lines.push(format!("{}: {told}", property_word(None, STATUS)));
     }
     for (name, values) in &properties {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));

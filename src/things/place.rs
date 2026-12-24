@@ -275,6 +275,26 @@ pub(crate) fn wear(e: &mut EntityType, look: &Look) {
     }
 }
 
+pub(crate) fn layer_of_the_user(kind: &Kind, before: Option<&Record>, looks: &Looks, e: &EntityType) -> Option<String> {
+    let layer = &e.common().layer;
+    let given = looks.gives(&kind.kind, &|p| before.and_then(|r| r.effective(p)).cloned(), layer);
+    (!given).then(|| layer.clone())
+}
+
+pub(crate) fn wear_again(e: &mut EntityType, kind: &Kind, before: Option<&Record>, look: &Look, looks: &Looks) -> bool {
+    if e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+        wear(e, look);
+        return false;
+    }
+    let own = layer_of_the_user(kind, before, looks, e);
+    wear(e, look);
+    let given = own.is_none();
+    if let Some(layer) = own {
+        e.common_mut().layer = layer;
+    }
+    given
+}
+
 pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, mut placed: Placed, looks: &Looks, unit_factor: f64) -> Result<Built, String> {
     let look = shape_look(kind, r, looks);
     let radius = match (&kind.bind, &geometry) {
@@ -534,8 +554,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(answered) = request.form.answered_for() {
             report["use_answered_by"] = json!(answered);
         }
-        if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
-            report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
+        if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
+            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
         if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {
@@ -1067,5 +1087,5 @@ pub fn says(report: &Json) -> String {
 }
 
 pub fn status_of(r: &Record) -> Status {
-    r.status.iter().rev().map(|(_, s)| *s).next().unwrap_or(Status::Existing)
+    r.status.iter().max_by_key(|(layer, _)| *layer).map_or(Status::Unknown, |(_, status)| *status)
 }

@@ -5,6 +5,7 @@ use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
 use super::kinds::{Kind, Quantity, ValueType};
+use super::place::status_of;
 use super::record::{Cell, Layer, Record, Target, Value};
 use super::shape::Geometry;
 use super::store;
@@ -137,7 +138,7 @@ fn fields(id: Uuid, record: &Record, kind: Option<&Kind>, delivery: Option<&thin
         Field::text("thing_id", tr("Id van het object", "Object id"), Some(id.to_string())),
         Field::text("kind", tr("Soort", "Kind"), Some(record.kind.clone())),
         Field::text("laag", tr("Laag", "Layer"), Some(layer.to_owned())),
-        Field::text("status", "Status", things_ifc::status(record).map(|(status, _)| things_ifc::status_word(status))),
+        Field::text("status", "Status", Some(things_ifc::status_word(status_of(record)))),
         Field::text("source_id", tr("Id bij de bron", "Id at the source"), origin.and_then(|o| o.source.clone())),
         Field::text("source", tr("Bron", "Source"), origin.map(|o| o.form.clone())),
         Field::text("attribution", tr("Bronvermelding", "Attribution"), delivery.map(|d| d.attribution.clone())),

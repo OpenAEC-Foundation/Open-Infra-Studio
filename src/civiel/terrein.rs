@@ -289,36 +289,33 @@ impl Tin {
                 *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
             }
         }
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 if count[&(a.min(b), a.max(b))] == 1 {
-                    next.insert(a, b);
+                    next.entry(a).or_default().push(b);
                 }
             }
         }
-        let mut rings = Vec::new();
-        let mut done = HashSet::new();
         let mut starts: Vec<usize> = next.keys().copied().collect();
         starts.sort();
-        for s in starts {
-            if done.contains(&s) {
-                continue;
-            }
-            let mut ring = Vec::new();
-            let mut v = s;
-            while done.insert(v) {
-                ring.push(self.points[v]);
-                match next.get(&v) {
-                    Some(n) => v = *n,
-                    None => break,
+        let mut rings: Vec<Vec<usize>> = Vec::new();
+        for start in starts {
+            let mut path = vec![start];
+            let mut passed = HashMap::from([(start, 0)]);
+            while let Some(v) = path.last().and_then(|at| next.get_mut(at)).and_then(Vec::pop) {
+                if let Some(&at) = passed.get(&v) {
+                    let ring = path.split_off(at);
+                    ring.iter().for_each(|corner| { passed.remove(corner); });
+                    rings.push(ring);
                 }
+                passed.insert(v, path.len());
+                path.push(v);
             }
-            if ring.len() >= 3 {
-                rings.push(ring);
-            }
+            rings.push(path);
         }
-        rings
+        rings.retain(|ring| ring.len() >= 3);
+        rings.into_iter().map(|ring| ring.into_iter().map(|corner| self.points[corner]).collect()).collect()
     }
 }
 
