@@ -335,6 +335,7 @@ fn record_texts(r: &Record) -> Vec<(String, String)> {
         out.push(("form".into(), o.form.clone()));
         out.extend(o.source.iter().map(|id| ("source".to_string(), id.clone())));
         out.extend(o.version.iter().map(|v| ("source".to_string(), v.clone())));
+        o.more.iter().for_each(|(name, v)| leaves(v, name, &mut out));
     }
     for (name, values) in &r.properties {
         for (_, v) in values {
@@ -354,6 +355,9 @@ fn record_texts(r: &Record) -> Vec<(String, String)> {
         }
     }
     r.others.iter().chain(&r.members).for_each(|(name, v)| leaves(v, name, &mut out));
+    for ((name, _), kept) in &r.kept {
+        kept.more.values().chain(&kept.attribute).for_each(|v| leaves(v, name, &mut out));
+    }
     out
 }
 

@@ -143,6 +143,8 @@ pub struct Origin {
     pub source: Option<String>,
     pub version: Option<String>,
     pub quality: Option<String>,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub more: Map<String, Json>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -163,6 +165,19 @@ pub struct Record {
     pub others: Map<String, Json>,
     #[serde(skip)]
     pub members: Map<String, Json>,
+    #[serde(skip)]
+    pub kept: BTreeMap<(String, Layer), Kept>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    pub read_as: Option<Value>,
+    pub more: Map<String, Json>,
+    pub attribute: Option<Json>,
+}
+
+impl Kept {
+    pub const UNREAD: Value = Value::Unknown(Reason::Unreadable);
 }
 
 #[derive(Debug, PartialEq)]
@@ -174,7 +189,7 @@ pub enum Read {
 
 impl Record {
     pub fn new(kind: &str) -> Record {
-        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new() }
+        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new(), kept: BTreeMap::new() }
     }
 
     pub fn datum(&self) -> Option<Datum> {
@@ -245,6 +260,15 @@ impl Record {
             Layer::Corrected => Some(crate::lang::tr("gecorrigeerd", "corrected").to_owned()),
             Layer::Designed => Some(crate::lang::tr("ontworpen", "designed").to_owned()),
         }
+    }
+
+    pub fn kept(&self, property: &str, layer: Layer) -> Option<&Kept> {
+        let (_, value) = self.properties.get(property)?.iter().find(|(at, _)| *at == layer)?;
+        self.kept.get(&(property.into(), layer)).filter(|kept| *value == *kept.read_as.as_ref().unwrap_or(&Kept::UNREAD))
+    }
+
+    pub fn unread(&self, property: &str, layer: Layer) -> bool {
+        self.kept(property, layer).is_some_and(|kept| kept.read_as.is_none())
     }
 
     pub fn layer_of(&self, property: &str) -> Option<Layer> {
