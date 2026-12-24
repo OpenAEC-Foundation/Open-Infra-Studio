@@ -545,11 +545,16 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
-    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| id(&get(field))).collect();
-    if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
+    let parts: Vec<Json> = meaning.identifier.iter().map(|field| get(field)).collect();
+    if unproven.contains("identifier") {
         return None;
     }
-    Some(parts.into_iter().flatten().collect::<Vec<_>>().join("/"))
+    identifier_from(&parts)
+}
+
+pub fn identifier_from(parts: &[Json]) -> Option<String> {
+    let parts: Vec<String> = parts.iter().map(id).collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
