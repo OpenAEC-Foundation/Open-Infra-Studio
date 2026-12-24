@@ -219,13 +219,15 @@ pub fn count_now(host: &mut dyn HostApi) {
             (total.unwrap_or_default(), failed, layers.len() > 1)
         });
         Box::new(move |panel: &mut Panel| {
+            let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
             panel.counted = Some(match counted {
                 Ok((_, Some(e), ..)) | Err(e) => (TextStyle::Warning, e),
                 Ok((Counted { objects: Some(n), bytes: Some(whole), coming: Some(coming), .. }, None, several)) => (TextStyle::Normal, format!("{n} {} {}. {} {}{}, {} {}.", tr("objecten in", "objects in"), area_name(at),
                     tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
                 Ok((Counted { objects: Some(n), before_filter, .. }, None, _)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
                     if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
-                Ok((Counted { objects: None, .. }, None, ..)) => (TextStyle::Muted, tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.").into()),
+                Ok((Counted { objects: None, bytes: Some(whole), coming: Some(coming), .. }, None, _)) => (TextStyle::Muted, format!("{only_when_fetched} {} {} {} {}.", tr("Daarvoor is minstens", "That takes at least"), fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
+                Ok((Counted { objects: None, .. }, None, ..)) => (TextStyle::Muted, only_when_fetched.into()),
             });
         }) as Apply
     });

@@ -707,6 +707,11 @@ impl<'a> Opened<'a> {
         (0..self.meta.num_row_groups()).filter(near).collect()
     }
 
+    fn shapes_that_tell_where(&self) -> Vec<Span> {
+        let groups = if self.around.is_some() { 0 } else { self.meta.num_row_groups() };
+        (0..groups).map(|group| self.chunk(group, self.shape)).collect()
+    }
+
     fn values(&self, group: usize, column: usize, rows: &[usize]) -> Result<Vec<Cell>, Fault> {
         self.remote.with(|pieces| cells(pieces, &self.meta, group, column, rows, if column == self.shape { As::Shape } else { As::Value }))
     }
@@ -1022,6 +1027,16 @@ impl Extract<'_> {
         Ok((spans, whole, coming))
     }
 
+    fn told_only_by_fetching(&self) -> Option<Counted> {
+        let (mut whole, mut coming) = (0, 0);
+        for file in &self.files {
+            let shapes = file.shapes_that_tell_where();
+            whole += total(&shapes);
+            coming += shapes.iter().map(|shape| total(&file.remote.missing(std::slice::from_ref(shape)))).sum::<u64>();
+        }
+        (coming > 0).then_some(Counted { objects: None, bytes: Some(whole), coming: Some(coming), ..Counted::default() })
+    }
+
     fn counted(&self, bbox: [f64; 4]) -> Result<Counted, Fault> {
         let Near { chosen, .. } = self.near(bbox, u64::MAX)?;
         let (_, whole, coming) = self.needed(&chosen)?;
@@ -1172,6 +1187,9 @@ impl Technique for Reader {
     fn count(&self, server: &Server) -> Option<Result<Counted, Fault>> {
         let counted = || {
             let extract = extract(server, usize::MAX)?;
+            if let Some(unknown) = extract.told_only_by_fetching() {
+                return Ok(unknown);
+            }
             let mut all = Counted { objects: Some(0), bytes: Some(0), coming: Some(0), ..Counted::default() };
             for bbox in server.boxes(&extract.crs)? {
                 all = all.with(extract.counted(bbox)?);
