@@ -355,6 +355,9 @@ fn record_texts(r: &Record) -> Vec<(String, String)> {
         }
     }
     r.others.iter().chain(&r.members).for_each(|(name, v)| leaves(v, name, &mut out));
+    for ((name, _), kept) in &r.kept {
+        kept.more.values().chain(&kept.attribute).for_each(|v| leaves(v, name, &mut out));
+    }
     out
 }
 

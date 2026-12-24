@@ -419,7 +419,7 @@ fn conflicts(t: &Thing, r: &Record, d: &Difference) -> Vec<Conflict> {
     for (property, _, now) in &d.properties {
         if let Some((layer, value)) = mine(r, property) {
             if layer == Layer::Corrected {
-                out.push(Conflict { property: property.clone(), needed: !compare::same(now.as_ref(), Some(&value)), now: now.clone(), mine: value, layer });
+                out.push(Conflict { property: property.clone(), needed: r.unread(property, layer) || !compare::same(now.as_ref(), Some(&value)), now: now.clone(), mine: value, layer });
             }
         }
     }
@@ -676,15 +676,17 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let promise = meaning_of.proven_complete();
             let mut items = Vec::new();
             for (i, j, d) in &c.pairs {
+                let t = &here.things[old_list[*i].index];
+                let r = t.record.as_ref().ok_or("record")?;
+                let mut d = d.clone();
+                d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
                 if d.none() {
                     continue;
                 }
-                let t = &here.things[old_list[*i].index];
-                let r = t.record.as_ref().ok_or("record")?;
-                let after = with_taken(r, d);
+                let after = with_taken(r, &d);
                 let kind = here.revision_for(&after, &news[*j].kind);
                 let relabelled = (kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&kind, &after))).filter(|(old, new)| old != new);
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, d), own: own_work(r) || edited_unanswered(t), designed: designed(r, d), difference: d.clone(), shape_stays: false });
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, &d), own: own_work(r) || edited_unanswered(t), designed: designed(r, &d), difference: d, shape_stays: false });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -880,6 +882,7 @@ fn said(kind: Option<&Kind>, property: &str, v: Option<&Value>) -> String {
     let told = kind.and_then(|k| k.property(property));
     let measured = |n: f64| told.map_or_else(|| exact(n), |p| with_unit(&exact(p.for_people(n)), p.unit_for_people()));
     match v {
+        Some(Value::Unknown(record::Reason::Unreadable)) => tr("niet te lezen", "unreadable").into(),
         None | Some(Value::Unknown(_)) => tr("onbekend", "unknown").into(),
         Some(Value::Number(n)) => measured(*n),
         Some(Value::Elevation(e)) => measured(e.metres()),

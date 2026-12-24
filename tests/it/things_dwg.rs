@@ -11,7 +11,7 @@ use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingC
 use open_infra::things::kinds::{Kind, Kinds};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
-use open_infra::things::record::{Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::record::{Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 use open_infra::things::shape::{self, Geometry};
 
 pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
@@ -75,14 +75,19 @@ fn with_what_a_later_version_says(mut r: Record) -> Record {
     r.origin.as_mut().unwrap().more = fields(json!({"heightOrder": "-1"}));
     r.others = fields(json!({
         "openaec::infra::vertical_position": "on_ground_surface",
-        "openaec::infra::tree::protected": true,
         "openaec::infra::statements": [
             {"property": "openaec::infra::vertical_position", "layer": "supplied", "text": "underground"},
-            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"},
-            {"property": "openaec::infra::tree::protected", "layer": "supplied", "flag": false},
-            {"property": "openaec::infra::tree::protected", "layer": "corrected", "by": "survey"}
+            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"}
         ]
     }));
+    let surveyed = fields(json!({"by": "survey"}));
+    r.set("protected", Layer::Supplied, Kept::UNREAD);
+    r.set("protected", Layer::Corrected, Kept::UNREAD);
+    r.kept = BTreeMap::from([
+        (("protected".into(), Layer::Supplied), Kept { more: fields(json!({"flag": false})), ..Kept::default() }),
+        (("protected".into(), Layer::Corrected), Kept { more: surveyed.clone(), attribute: Some(json!(true)), ..Kept::default() }),
+        (("height".into(), Layer::Corrected), Kept { read_as: Some(Value::Number(6.5)), more: surveyed, ..Kept::default() }),
+    ]);
     r
 }
 
