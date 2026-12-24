@@ -226,7 +226,7 @@ pub fn part_of(e: &EntityType) -> Option<(Uuid, u32)> {
 }
 
 fn fragment(e: &EntityType) -> bool {
-    crate::things::shape::is_fragment(e) && e.common().extended_data.get_record(crate::things::record::APP).is_some() && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
+    crate::things::shape::is_fragment(e) && crate::things::record::carried_by(e) && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
 }
 
 pub fn imported(object: Uuid, part: u32, source: Option<&str>) -> ExtendedDataRecord {
