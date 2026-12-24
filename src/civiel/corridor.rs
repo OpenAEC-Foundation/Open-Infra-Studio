@@ -577,8 +577,8 @@ impl AsDrawn {
             return error;
         }
         let mut said = trf!(
-            "{}. Dit staat niet in je opdracht maar komt van de corridor die er ligt: {}. Geef het argument dat niet meer klopt zelf op; dat gaat voor.",
-            "{}. This is not in your command but comes from the corridor that lies there: {}. Give the argument that is no longer right yourself; yours goes first.",
+            "{}. Overgenomen van de corridor die er ligt: {}. Geef je zo'n argument zelf op, dan gaat dat voor.",
+            "{}. Taken over from the corridor that lies there: {}. An argument you give yourself goes first.",
             error.trim_end_matches('.'),
             spelled(&self.kept)
         );

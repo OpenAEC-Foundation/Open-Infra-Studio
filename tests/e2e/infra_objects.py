@@ -1054,6 +1054,8 @@ def corridor_drawn_again(root):
         command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
         for n, (a, b) in enumerate(((0, 23), (17, 40))):
             command(f"CIV_CORRIDOR AS={strip} SJABLOON=weg FREQUENTIE=10 VAN={a} TOT={b}", f"strip{n}", part=None)
+            redrawn = command(f"CIV_CORRIDOR AS={strip}" + (f" VAN={a} TOT={b}" if n else ""), f"strip{n}_again", part=None)
+            assert (redrawn["van"], redrawn["tot"], redrawn["vervangen"] > 0) == (a, b, True), ("a stretch drawn again stays that stretch", redrawn)
         command(f"CIV_MASS_HAUL AS={strip} BRON=CORRIDOR", "strip_haul", success=False, part=None)
         overlap = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "strip_haul.json").read_text(encoding="utf-8"))["message"]
     old = root / "before-runs.dwg"
