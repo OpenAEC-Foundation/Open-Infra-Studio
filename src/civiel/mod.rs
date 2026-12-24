@@ -358,6 +358,10 @@ impl Out {
     }
 }
 
+pub(crate) fn exaggeration_said(v: f64) -> String {
+    ((v * 100.0).round() / 100.0).to_string()
+}
+
 pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
