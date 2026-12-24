@@ -133,37 +133,49 @@ pub fn depths_of_its_own(f: &Feature) -> usize {
 
 const WIDEST_M: f64 = 3.0;
 
-fn number_and_rest(stated: &str) -> (Option<f64>, &str) {
-    let stated = stated.trim();
-    let (number, rest) = stated.split_at(stated.find(|c: char| !matches!(c, '0'..='9' | '.' | ',')).unwrap_or(stated.len()));
-    (number.replace(',', ".").parse().ok(), rest.trim_start())
+const MATERIALS: [&str; 49] = [
+    "pvc", "pvc-u", "upvc", "spvc", "cpvc", "pe", "pe80", "pe100", "hdpe", "ldpe", "mdpe", "hpe", "polyetheen", "polyethylene", "pex", "pp", "polypropeen", "polypropylene", "abs", "gvk", "grp", "polyester",
+    "st", "staal", "steel", "rvs", "stainless", "gietijzer", "gietijzeren", "grijsgietijzer", "nodulairgietijzer", "grijs", "grey", "nodulair", "ductile", "cast", "iron", "castiron",
+    "beton", "concrete", "asbest", "asbestos", "asbestcement", "ac", "gres", "clay", "koper", "copper", "bitumen",
+];
+
+fn metres_in(unit: &str) -> Option<f64> {
+    match unit.to_lowercase().as_str() {
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(0.001),
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(0.01),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
+        _ => None,
+    }
 }
 
-fn width_in(number: f64, unit: &str) -> Option<f64> {
-    let in_metres = match unit {
-        "mm" => 0.001,
-        "cm" => 0.01,
-        "m" => 1.0,
-        _ => return None,
-    };
-    Some(number * in_metres).filter(|width| *width > 0.0 && *width <= WIDEST_M)
+fn names_only_materials(text: &str) -> bool {
+    let words = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | '/' | '(' | ')')).filter(|word| !word.is_empty());
+    words.map(str::to_lowercase).all(|word| MATERIALS.contains(&word.as_str()))
+}
+
+fn number_and_unit(stated: &str) -> Option<(f64, Option<f64>)> {
+    let stated = stated.trim();
+    let (number, rest) = stated.split_at(stated.find(|c: char| !matches!(c, '0'..='9' | '.' | ',')).unwrap_or(stated.len()));
+    let rest = rest.trim_start();
+    let (word, after) = rest.split_at(rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len()));
+    let unit = metres_in(word);
+    let besides = if unit.is_some() { after } else { rest };
+    names_only_materials(besides).then_some((number.replace(',', ".").parse().ok()?, unit))
+}
+
+fn as_a_width(metres: f64) -> Option<f64> {
+    (metres > 0.0 && metres <= WIDEST_M).then_some(metres)
 }
 
 pub fn width_with_its_unit(stated: &str) -> Option<f64> {
-    let (number, unit) = number_and_rest(stated);
-    width_in(number?, unit)
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit?)
 }
 
 pub fn width_as_written_by_hand(stated: &str) -> Option<f64> {
     const LARGEST_IN_METRES: f64 = 5.0;
-    let (number, rest) = number_and_rest(stated);
-    let number = number?;
-    let word: String = rest.chars().take_while(|c| c.is_alphabetic() || matches!(c, '"' | '\'' | '″' | '′')).collect::<String>().to_lowercase();
-    match word.as_str() {
-        "mm" | "cm" | "m" => width_in(number, &word),
-        "dm" | "km" | "in" | "inch" | "inches" | "duim" | "ft" | "foot" | "feet" | "voet" | "\"" | "''" | "'" | "″" | "′" => None,
-        _ => width_in(number, if number > LARGEST_IN_METRES { "mm" } else { "m" }),
-    }
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit.unwrap_or(if number > LARGEST_IN_METRES { 0.001 } else { 1.0 }))
 }
 
 #[derive(Default)]
