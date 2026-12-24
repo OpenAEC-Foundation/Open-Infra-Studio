@@ -1535,8 +1535,16 @@ pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     Placement::for_command(|| drawn_again(ids))
 }
 
+fn nothing_to_draw_again(without: usize, unclear: Vec<String>, without_grid: usize, says: String) -> (Json, String) {
+    (json!({"redrawn": 0, "without": without, "unclear": unclear, "without_grid": without_grid, "says": says}), says)
+}
+
 fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let here = Here::read()?;
+    let gone: Vec<&Thing> = here.things.iter().filter(|t| erased(t) && (ids.is_empty() || ids.contains(&t.id))).collect();
+    if gone.is_empty() {
+        return Ok(nothing_to_draw_again(0, Vec::new(), 0, tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string()));
+    }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
     let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
     let view = place::plan_view()?;
@@ -1545,7 +1553,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let mut unclear: Vec<String> = Vec::new();
     let mut beside_neighbours = 0usize;
     let mut shortfalls: BTreeSet<String> = BTreeSet::new();
-    for t in here.things.iter().filter(|t| erased(t) && (ids.is_empty() || ids.contains(&t.id))) {
+    for t in gone {
         let Some((delivery, row)) = here.rows_of.get(&t.id).copied() else {
             without += 1;
             continue;
@@ -1662,10 +1670,9 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     if writes.is_empty() {
         let says = match left_out.as_slice() {
             [_, ..] => left_out.join(" "),
-            [] if without > 0 => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
-            [] => tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string(),
+            [] => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
         };
-        return Ok((json!({"redrawn": 0, "without": without, "unclear": unclear, "without_grid": beside_neighbours, "says": says}), says));
+        return Ok(nothing_to_draw_again(without, unclear, beside_neighbours, says));
     }
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();

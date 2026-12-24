@@ -472,6 +472,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("resolution", "RESOLUTION", Ty::Num, "Heights and images: metres per height point or pixel; default fitted to the area"),
             k("alternative", "ALTERNATIVE", Ty::Text, "Images: name of another layer the form offers, such as another year"),
             k("fade", "FADE", Ty::Int, "Images: fade in percent, 0 to 90"),
+            k("legend", "LEGEND", Ty::Bool, "Maps: true places the supplier's legend beside the map; an aerial photo has none"),
             REPLACES,
             ABOVE,
             BELOW,

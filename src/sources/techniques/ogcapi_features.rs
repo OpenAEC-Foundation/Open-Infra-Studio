@@ -191,6 +191,7 @@ impl Technique for Reader {
                 number: matches!(p["type"].as_str(), Some("number" | "integer")),
                 date: matches!(p["format"].as_str(), Some("date" | "date-time")),
                 values: p["enum"].as_array().into_iter().flatten().filter_map(meaning::text).collect(),
+                labels: p["oneOf"].as_array().into_iter().flatten().filter_map(|o| Some((meaning::text(&o["const"])?, o["title"].as_str()?.to_owned()))).collect(),
             }).collect();
         }
         Ok(offered)

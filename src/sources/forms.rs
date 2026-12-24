@@ -10,11 +10,12 @@ use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Field, Offered, OwnerSays, Request, Server, Together};
+use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
-use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, techniques};
+use crate::sources::strict::Judged;
+use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::record::{Reason, Status};
 
@@ -149,7 +150,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
         lines.push((TextStyle::Danger, tr("Hier kwam geen enkel object; controleer de laag en het gebied.", "No object came here; check the layer and the area.").into()));
     }
     if let Some(check) = &form.check {
-        for failure in meaning::check(form, kinds, check, &outcomes).into_iter().chain(misplaced(form, check, &outcomes, &delivered)) {
+        for failure in meaning::check(form, kinds, check, &outcomes).into_iter().chain(misplaced(form, kinds, check, &outcomes, &delivered)) {
             green = false;
             lines.push((TextStyle::Danger, failure));
         }
@@ -160,7 +161,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     Verdict { green, lines, things, count, known }
 }
 
-fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
+fn misplaced(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<String, meaning::Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
     let Some(sample) = &check.sample else { return Vec::new() };
     check.expect.values.iter().filter(|e| e.property == meaning::POSITION).filter_map(|expected| {
         let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
@@ -172,10 +173,46 @@ fn misplaced(form: &Form, check: &Check, outcomes: &BTreeMap<String, meaning::Ou
             Ok(transformer) => transformer,
             Err(why) => return at(why),
         };
-        let [x, y] = expected.position()?;
-        let away = thing.vertices().filter_map(|v| to_sample.probe([v.x, v.y]).ok()).map(|p| (p[0] - x).hypot(p[1] - y)).min_by(f64::total_cmp).unwrap_or(f64::INFINITY);
-        if away <= expected.tolerance { None } else { at(format!("{away:.2} m {}", tr("van de verwachte plek", "from the expected place"))) }
+        let place = expected.position()?;
+        let Some(ruler) = Ruler::at(place, &sample.crs) else {
+            return at(format!("{} · {}", sample.crs, tr("onbekende eenheid", "unknown unit")));
+        };
+        let away: Vec<f64> = thing.vertices().map(|v| to_sample.probe([v.x, v.y]).map_or(f64::INFINITY, |p| ruler.metres(p, place))).collect();
+        let allowed = expected.tolerance + ruler.rounding_of(&expected.equals);
+        let nearest = away.iter().copied().fold(f64::INFINITY, f64::min);
+        let directed = form.meaning(layer).is_some_and(|m| m.start.is_some()) && kinds.get(&thing.kind).is_some_and(Kind::has_ends);
+        match (away.first(), away.last()) {
+            _ if nearest > allowed => at(format!("{nearest:.3} m {} ({} {} m)", tr("van de verwachte plek", "from the expected place"), tr("toegestaan", "allowed"), expected.tolerance)),
+            (Some(first), Some(last)) if directed && *first > allowed && *last <= allowed => at(tr(
+                "hier eindigt de lijn volgens het formulier; de verwachte plek van een lijn met een begin is haar begin. De lijn is omgedraaid of start is fout",
+                "the line ends here by the form; the expected place of a line that has a start is its start. The line is reversed or start is wrong").into()),
+            _ => None,
+        }
     }).collect()
+}
+
+struct Ruler {
+    metres_per_unit: [f64; 2],
+}
+
+const MOST_ROUNDING_IN_METRES: f64 = 0.01;
+
+impl Ruler {
+    fn at(place: [f64; 2], crs: &str) -> Option<Ruler> {
+        let metres = crs::metres_per_unit(crs)?;
+        let across = if crs::is_geographic(crs) { place[1].to_radians().cos() } else { 1.0 };
+        Some(Ruler { metres_per_unit: [metres * across, metres] })
+    }
+
+    fn metres(&self, a: [f64; 2], b: [f64; 2]) -> f64 {
+        ((a[0] - b[0]) * self.metres_per_unit[0]).hypot((a[1] - b[1]) * self.metres_per_unit[1])
+    }
+
+    fn rounding_of(&self, place: &form::Expectation) -> f64 {
+        let form::Expectation::Text(place) = place else { return 0.0 };
+        let decimals = place.split([' ', ',']).filter(|n| !n.is_empty()).map(|n| n.split_once('.').map_or(0, |(_, d)| d.len() as i32)).min().unwrap_or(0);
+        (0.5 * 10f64.powi(-decimals) * self.metres_per_unit[0].hypot(self.metres_per_unit[1])).min(MOST_ROUNDING_IN_METRES)
+    }
 }
 
 fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area) -> Result<Accuracy, String> {
@@ -437,8 +474,9 @@ fn strings_of(json: &Json) -> Vec<String> {
 }
 
 fn quote(said: &str, says: &str) -> bool {
-    let says = normal(says);
-    !says.is_empty() && normal(said).contains(&says)
+    let letters = |text: &str| normal(text).replace(' ', "");
+    let says = letters(says);
+    !says.is_empty() && letters(said).contains(&says)
 }
 
 fn field_words(field: &Field) -> String {
@@ -493,7 +531,7 @@ fn can_fail(form: &Form, expected: &form::Expected) -> bool {
     }
 }
 
-fn repeated_identifiers(meaning: &form::Meaning, sample: &[Json]) -> Option<String> {
+fn repeated_identifiers(form: &Form, layer: &str, meaning: &form::Meaning, sample: &[Json]) -> Option<String> {
     if meaning.identifier.is_empty() || sample.is_empty() {
         return None;
     }
@@ -507,7 +545,8 @@ fn repeated_identifiers(meaning: &form::Meaning, sample: &[Json]) -> Option<Stri
         }
     }
     let repeated: Vec<(String, usize)> = seen.into_iter().filter(|(_, n)| *n > 1).map(|(k, n)| (k.join("/"), n)).collect();
-    if repeated.is_empty() && empty == 0 {
+    let only_copies = || meaning::objects(form, layer, kinds(), sample).is_ok_and(|read| read.repeated.is_empty());
+    if empty == 0 && (repeated.is_empty() || only_copies()) {
         return None;
     }
     let shown: Vec<String> = repeated.iter().take(3).map(|(k, n)| format!("{k} ×{n}")).collect();
@@ -547,6 +586,10 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
     }
 }
 
+fn first_of(read: &[Json]) -> Vec<Json> {
+    read.iter().take(SAMPLE as usize).cloned().collect()
+}
+
 fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let (form, path, text) = load(reference)?;
     let filler = form.filled_by.clone().ok_or_else(|| failed(tr("filled_by ontbreekt: wie het formulier invulde, kan het niet controleren, dus het formulier moet zeggen wie dat was.", "filled_by is missing: whoever filled in the form cannot check it, so the form must say who that was.")))?;
@@ -567,72 +610,120 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }
     let key = store::key_for(&form).released();
     let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()), read: BTreeMap::new() };
+    let together = Together::asking_once(form.layers.iter().map(|l| &l.name));
     let titles: Vec<String> = form.layers.iter().filter_map(|layer| {
-        let server = Server::new(&form, layer, key.as_deref(), cancelled);
+        let server = Server::new(&form, layer, key.as_deref(), cancelled).sharing(&together);
         server.describe().ok().map(|d| d.title)
     }).collect();
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-    let together = Together::of(form.layers.iter().map(|l| &l.name));
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
-    let (sample_features, delivered_crs, updated) = {
-        let layer = form.layers[0].name.clone();
-        fetch::fetch(Request { form: &form, layer: &layer, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled })
-            .map(|d| {
-                let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
-                (d.features, d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
-            })
-            .unwrap_or_else(|e| (Vec::new(), String::new(), Err(e.message())))
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled }).map_err(Fault::message);
+    let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
+        Ok(d) => {
+            let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
+            (Ok(d.features), d.crs, d.updated.ok_or_else(|| unread.unwrap_or_default()))
+        }
+        Err(why) => (Err(why.clone()), String::new(), Err(why)),
     };
+    let sample_features = first_of(first_read.as_deref().unwrap_or_default());
     let mut evidence = Vec::new();
     let mut measured_here = Vec::new();
     let mut beyond_the_sample = Vec::new();
     let mut without_meaning = Vec::new();
-    let mut failures: Vec<String> = verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect();
+    let mut left_out = Vec::new();
+    let mut codes = Vec::new();
+    let mut read_again = Vec::new();
+    let mut copies = Vec::new();
+    let clock = beyond::Clock::started();
+    let stop = || cancelled() || clock.is_over();
+    let mut extents = Vec::new();
+    let mut findings = strict::Findings { failures: verdict.lines.iter().filter(|(s, _)| *s == TextStyle::Danger).map(|(_, l)| l.clone()).collect(), ..Default::default() };
     for chosen in &form.alternatives {
         let known = form.alternative(&chosen.name).and_then(|other| {
-            let server = Server::new(&other, &other.layers[0], key.as_deref(), cancelled);
+            let server = Server::new(&other, &other.layers[0], key.as_deref(), cancelled).remembering(&together);
             server.describe().map(|_| ()).map_err(String::from)
         });
         if let Err(why) = known {
-            failures.push(format!("alternatives.{} · {why}", chosen.name));
+            findings.failures.push(format!("alternatives.{} · {why}", chosen.name));
         }
     }
     match (&form.updated, &updated) {
-        (Some(_), Err(why)) => failures.push(format!("updated · {why}")),
+        (Some(_), Err(why)) => findings.failures.push(format!("updated · {why}")),
         (Some(_), Ok(said)) => {
             if let Some((field, later)) = latest_past_date(&sample_features).filter(|(_, later)| later > said) {
-                failures.push(format!("updated · {said}: {} {field} {later}; {}", tr("het voorbeeld heeft in", "the sample holds in"), tr("de gegevens zijn dus later bijgewerkt dan de leverancier zegt", "so the data were updated later than the supplier says")));
+                findings.failures.push(format!("updated · {said}: {} {field} {later}; {}", tr("het voorbeeld heeft in", "the sample holds in"), tr("de gegevens zijn dus later bijgewerkt dan de leverancier zegt", "so the data were updated later than the supplier says")));
             }
         }
         _ => {}
     }
     for layer in &form.layers {
-        let Some(meaning) = form.meaning(&layer.name) else { continue };
-        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(Area { crs: sample.crs.clone(), bbox: sample.area }));
+        let server = Server::new(&form, layer, key.as_deref(), cancelled).within(Some(area.clone())).sharing(&together);
         let described = server.describe().map_err(String::from);
+        extents.push((layer.name.as_str(), described.as_ref().map(|d| d.extent).map_err(String::clone)));
+        let Some(meaning) = form.meaning(&layer.name) else { continue };
         let kind = form::possible_kinds(meaning, kinds()).ok().and_then(|k| (k.len() == 1).then(|| k[0]));
-        let sample_features = if layer.name == form.layers[0].name { sample_features.clone() } else {
-            let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            fetch::fetch(Request { form: &form, layer: &layer.name, together: &together, area, key: key.as_deref(), most: Some(SAMPLE), cancelled }).map(|d| d.features).unwrap_or_default()
-        };
-        if let Some(offered) = described.as_ref().ok().filter(|_| verdict.green && form.delivery == form::Delivery::Objects) {
-            let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-            let answers = beyond::Look { form: &form, layer: &layer.name, offered, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, cancelled }.answers(meaning);
-            without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}", a.claim, a.field, a.values.join(", "))));
+        let read = if layer.name == form.layers[0].name { first_read.clone() } else { read_sample(&layer.name).map(|d| d.features) };
+        let sample_features = first_of(read.as_deref().unwrap_or_default());
+        let looked = described.as_ref().and_then(|offered| Ok((offered, read.as_ref()?))).map_err(String::clone);
+        let beyond = verdict.green && form.delivery == form::Delivery::Objects;
+        if let Some(why) = looked.as_ref().err().filter(|_| beyond) {
+            findings.take(&layer.name, Judged::NotLookedAt(why.clone()));
+        }
+        if let Some((offered, all_read)) = looked.ok().filter(|_| beyond) {
+            let look = beyond::Look { form: &form, layer: &layer.name, offered, all_read, sample: &sample_features, area: &area, key: key.as_deref(), together: &together, stop: &stop, kind, clock: &clock, around: Default::default() };
+            let answers = look.answers(meaning);
+            for answer in &answers {
+                findings.take(&format!("{} ({})", answer.claim, answer.field), answer.judged());
+            }
+            match look.left_out() {
+                Some(Ok(dropped)) => left_out.push(json!({"layer": layer.name, "objects": dropped.objects, "of": dropped.of, "looked": dropped.looked, "with_an_empty": dropped.with_an_empty, "empty_not_counted": dropped.empty_not_counted})),
+                Some(Err(why)) => findings.take("filter", Judged::NotLookedAt(why)),
+                None => {}
+            }
+            let said = look.codes(meaning);
+            findings.doubts.extend(look.read_otherwise(&said));
+            for (claim, judged) in look.standing_for_nothing(meaning) {
+                findings.take(&claim, judged);
+            }
+            findings.take("position", look.on_each_other());
+            let (found, judged) = look.copies(meaning);
+            findings.take("identifier", judged);
+            copies.push(json!({"layer": layer.name, "found": found}));
+            codes.push(json!({"layer": layer.name, "codes": said}));
+            let one_object_each = meaning.identity == form::Identity::StableAcrossDeliveries || !kind.is_some_and(|k| k.text_only);
+            if one_object_each {
+                findings.take("identifier", look.repeats(meaning));
+            }
+            for (claim, measured) in meaning.evidence.iter().filter_map(|(claim, e)| Some((claim, e.measured.as_ref()?))) {
+                for m in [Some(&measured.first), measured.repeated.as_ref()].into_iter().flatten() {
+                    match look.read_again(meaning, claim, m) {
+                        Some(Ok(again)) => {
+                            if !again.mostly_holds() {
+                                findings.failures.push(format!("{claim} · {} {}: {} {}, {} {}, {} {}", again.rows, tr("gemeten rijen opnieuw gelezen", "measured rows read again"), again.gone, tr("weg", "gone"), again.another_value, tr("met een andere waarde", "with another value"),
+                                    again.left_out_by_the_filter, tr("die het eigen filter weglaat", "that the form's own filter leaves out")));
+                            }
+                            read_again.push(json!({"layer": layer.name, "claim": claim, "by": m.by, "rows": again}));
+                        }
+                        Some(Err(why)) => findings.take(&format!("{claim} ({})", tr("gemeten rijen", "measured rows")), Judged::NotLookedAt(why)),
+                        None => {}
+                    }
+                }
+            }
+            without_meaning.extend(beyond::without_meaning(&answers).map(|a| format!("{} ({}): {}{}", a.claim, a.field, a.values.join(", "), if a.more { tr(", en misschien meer", ", and maybe more") } else { "" })));
             beyond_the_sample.push(json!({"layer": layer.name, "answers": answers}));
         }
         let own = kind.map(|k| measure::own(meaning, k, &sample_features)).unwrap_or_default();
         for (claim, why) in &meaning.contradicted {
-            failures.push(format!("{claim} · {}: {why}; {}", tr("tegengesproken", "contradicted"), tr("verbeter de bewering of haal haar weg", "correct the claim or remove it")));
+            findings.failures.push(format!("{claim} · {}: {why}; {}", tr("tegengesproken", "contradicted"), tr("verbeter de bewering of haal haar weg", "correct the claim or remove it")));
         }
         let written_more_than_once = meaning.identity != form::Identity::StableAcrossDeliveries && kind.is_some_and(|k| k.text_only);
-        if let Some(repeats) = repeated_identifiers(meaning, &sample_features).filter(|_| !written_more_than_once) {
-            failures.push(format!("identifier · {repeats}"));
+        if let Some(repeats) = repeated_identifiers(&form, &layer.name, meaning, &sample_features).filter(|_| !written_more_than_once) {
+            findings.failures.push(format!("identifier · {repeats}"));
         }
         for found in &own {
             if found.contradicts && meaning.evidence.get(&found.claim).is_some_and(|e| e.measured.is_none()) {
-                failures.push(format!("{} · {}: {}", found.claim, tr("het voorbeeld spreekt de woorden tegen", "the sample contradicts the words"), found.says));
+                findings.failures.push(format!("{} · {}: {}", found.claim, tr("het voorbeeld spreekt de woorden tegen", "the sample contradicts the words"), found.says));
             }
             measured_here.push(json!({"layer": layer.name, "claim": found.claim, "says": found.says, "contradicts": found.contradicts}));
         }
@@ -663,20 +754,20 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
                         }
                     }
                     if !repeated.holds {
-                        failures.push(format!("{claim} · {} {}", tr("gemeten, maar:", "measured, but:"), repeated.why));
+                        findings.failures.push(format!("{claim} · {} {}", tr("gemeten, maar:", "measured, but:"), repeated.why));
                     }
                     evidence.push(json!({"layer": layer.name, "claim": claim, "measured": true, "found": repeated.holds, "why": repeated.why}));
                 }
                 Some(e) => {
                     let (found, why) = evidence_verdict(&claim, e, meaning, &described, &sample_features, &mut pages);
                     if !found {
-                        failures.push(format!("{claim} · {why}"));
+                        findings.failures.push(format!("{claim} · {why}"));
                     }
                     let except = e.except.as_ref().map(|m| json!({"by": m.by, "on": m.on, "against": m.against.address, "objects": m.objects, "result": m.result}));
                     evidence.push(json!({"layer": layer.name, "claim": claim, "says": e.says, "at": e.at, "found": found, "why": why, "known_exception": except}));
                 }
                 None => {
-                    failures.push(format!("{claim} · {}", tr("zonder bewijs: geef de woorden van de leverancier, of haal de bewering weg", "without evidence: give the supplier's words, or remove the claim")));
+                    findings.failures.push(format!("{claim} · {}", tr("zonder bewijs: geef de woorden van de leverancier, of haal de bewering weg", "without evidence: give the supplier's words, or remove the claim")));
                     evidence.push(json!({"layer": layer.name, "claim": claim, "found": false, "why": "no evidence"}));
                 }
             }
@@ -684,17 +775,27 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         for (n, statement) in meaning.quality.iter().flat_map(|q| q.says.iter()).enumerate() {
             let (found, why) = evidence_verdict("quality", statement, meaning, &described, &sample_features, &mut pages);
             if !found {
-                failures.push(format!("quality.says[{n}] · {why}"));
+                findings.failures.push(format!("quality.says[{n}] · {why}"));
             }
             evidence.push(json!({"layer": layer.name, "claim": format!("quality.says[{n}]"), "says": statement.says, "at": statement.at, "found": found, "why": why}));
         }
         let expected_unknown: BTreeSet<&str> = form.check.as_ref().map(|c| c.expect.values.iter().filter(|v| matches!(v.equals, form::Expectation::Unknown { .. })).map(|v| v.property.as_str()).collect()).unwrap_or_default();
         for (name, n) in &verdict.known {
             if *n == 0 && verdict.count > 0 && !expected_unknown.contains(name.as_str()) {
-                failures.push(format!("properties.{name} · {} {}", tr("geen enkel object in het voorbeeld heeft een bekende waarde; het voorbeeld bevestigt de bewering niet uit", "no object in the sample has a known value; the sample does not confirm the claim out of"), verdict.count));
+                findings.failures.push(format!("properties.{name} · {} {}", tr("geen enkel object in het voorbeeld heeft een bekende waarde; het voorbeeld bevestigt de bewering niet uit", "no object in the sample has a known value; the sample does not confirm the claim out of"), verdict.count));
             }
         }
     }
+    let covers = form.coverage.as_ref().and_then(|promised| {
+        findings.take("coverage.box", strict::sample_inside(promised.bbox, area.lonlat()));
+        let (covers, judged) = strict::covers(promised.bbox, &extents);
+        findings.take("coverage.box", judged);
+        covers
+    });
+    if cancelled() {
+        return Err(failed(Fault::Cancelled.message()));
+    }
+    let strict::Findings { failures, doubts, only_around_the_sample, not_checked } = findings;
     let passed = failures.is_empty() && verdict.green;
     let answer = json!({
         "form": form.id,
@@ -710,6 +811,14 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         "measured_by_the_check": measured_here,
         "beyond_the_sample": beyond_the_sample,
         "without_meaning": without_meaning,
+        "not_checked_beyond_the_sample": not_checked,
+        "only_around_the_sample": only_around_the_sample,
+        "left_out_by_the_filter": left_out,
+        "codes": codes,
+        "measured_rows_read_again": read_again,
+        "copies": copies,
+        "coverage": covers,
+        "doubts": doubts,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
         "failures": failures,
     });
@@ -791,6 +900,7 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
     };
     let linked = match before.map(|b| (b, b.place())) {
         None => None,
+        Some((_, Some(Place::Page(previous)))) if same_page(previous, url) => Some(true),
         Some((b, Some(Place::Page(previous)))) => Some(match pages.read_with_links(previous) {
             Ok((_, found)) => found.iter().any(|l| same_page(l, url)) || links(&b.says).iter().any(|l| same_page(l, url)),
             Err(_) => false,
@@ -805,7 +915,7 @@ fn applies_step(form: &Form, titles: &[String], pages: &mut Pages, before: Optio
         return (false, tr("staat niet op de pagina zoals die nu is", "does not stand on the page as it is now").to_owned());
     }
     match linked {
-        Some(true) => (true, tr("staat op de pagina, waarnaar de vorige stap verwijst", "stands on the page, which the step before links to").to_owned()),
+        Some(true) => (true, tr("staat op de pagina waarop de vorige stap staat of waarnaar hij verwijst", "stands on the page the step before stands on or links to").to_owned()),
         Some(false) => (false, tr("de vorige stap verwijst niet naar deze pagina", "the step before does not link to this page").to_owned()),
         None if same_page(url, &form.url) => (true, tr("staat in de dienst zelf", "stands in the service itself").to_owned()),
         None => match dataset_named(&pages.caller, form, titles, url, &text) {
@@ -1469,7 +1579,18 @@ fn told(verb: &str, data: &Json) -> String {
             + &if count("without_meaning") == 0 { String::new() } else {
                 format!(". {} {}", tr("Bij de leverancier staan ook woorden die het formulier niet kent en die onbekend blijven:", "The supplier also has words the form does not know and that stay unknown:"),
                     data["without_meaning"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
-            },
+            }
+            + &if count("not_checked_beyond_the_sample") == 0 { String::new() } else {
+                format!(". {} {}", tr("Niet nagekeken, met de reden; hier kunnen fouten zitten die deze controle niet zag:", "Not checked, with the reason; it may hold faults this check did not see:"),
+                    data["not_checked_beyond_the_sample"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
+            }
+            + &if count("only_around_the_sample") == 0 { String::new() } else {
+                format!(". {} {}", tr("Alleen rond het voorbeeld nagekeken, want deze dienst kan de hele laag niet doorzoeken:", "Checked only around the sample, because this service cannot search the whole layer:"),
+                    data["only_around_the_sample"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", "))
+            }
+            + &data["left_out_by_the_filter"].as_array().into_iter().flatten().map(|l| format!(". {} {} {} {}{}", tr("Het filter laat weg:", "The filter leaves out"), l["objects"], tr("van de", "of"), l["of"],
+                if l["looked"] == "around-the-sample" { tr(" objecten rond het voorbeeld", " objects around the sample") } else { tr(" objecten in de hele laag", " objects in the whole layer") })).collect::<String>()
+            + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),

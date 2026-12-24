@@ -288,6 +288,12 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     }
 }
 
+pub(crate) fn reaches_the_drawing(source: &PropertySource, kind: &Kind, name: &str, raw: &Json) -> bool {
+    let props: Map<String, Json> = source.from.iter().map(|field| (field.clone(), raw.clone())).collect();
+    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new() };
+    !matches!(convert(source, kind, name, &mut reader, Ok(None)), Value::Unknown(_))
+}
+
 fn vertex(raw: &Json) -> Option<Vertex> {
     let c = raw.as_array()?;
     let at = |i: usize| c.get(i).and_then(Json::as_f64).filter(|v| v.is_finite());

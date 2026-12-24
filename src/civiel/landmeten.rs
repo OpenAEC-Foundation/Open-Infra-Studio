@@ -446,7 +446,7 @@ impl Placer {
         let (height, source, reference) = match ground.as_deref_mut() {
             Some(g) => match g.height(at, self.ctx.f) {
                 Some(h) => {
-                    g.confirm()?;
+                    g.credit()?;
                     (Some(h), g.label(), g.reference())
                 }
                 None => (None, g.error().unwrap_or_else(|| g.label()), HeightReference::default()),
