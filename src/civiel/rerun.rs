@@ -79,6 +79,9 @@ fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw
     if let Some(key) = key {
         keep(key, &[drawn.as_slice(), left.as_slice()].concat());
     }
+    if let Err(why) = super::kerbs::replaced(&old.iter().filter(|e| removed_set.contains(&e.common().handle)).collect::<Vec<_>>()) {
+        bridge::push_error(&super::kerbs::not_checked(&why));
+    }
     super::api::note("vervangen", removed.len());
     Ok((r, drawn, left))
 }

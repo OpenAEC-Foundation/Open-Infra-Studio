@@ -1152,6 +1152,7 @@ mod close_reopen_tests {
 
     #[test]
     fn civiel_page_reads_shared_settings_when_switching_drawings() {
+        let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         struct Restore(CivielOptions);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -1177,6 +1178,47 @@ mod close_reopen_tests {
         assert!(format!("{:?}", frame.shapes).contains("2 m"));
         assert_eq!(civiel::settings().interval, 2.0);
         frame.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn scale_and_status_stay_with_their_drawing_and_looking_at_the_settings_writes_nothing() {
+        use ocs_plugin_api::host::{codec::CadDocument, XRecordValue};
+        let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        const TAB: u64 = 240040;
+        let drawing = std::sync::Arc::new(bridge::replacement_test_host::Drawing::new(CadDocument::new(), false));
+        let at = |tab_id| bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let chosen = |tab| bridge::with_command_context(at(tab), None, None, || (civiel::settings().nlcs.scale, civiel::settings().nlcs.status));
+        let written = || {
+            let record = drawing.records.lock().unwrap().get(civiel::STYLE_RECORD).cloned()?;
+            record.into_iter().find_map(|e| match e.value { XRecordValue::String(text) => Some(text), _ => None })
+        };
+        let by_default = (500.0, nlcs::Status::B);
+
+        bridge::with_command_context(at(TAB), None, None, || {
+            egui::Context::default().run_ui(egui::RawInput::default(), |ui| App::new().civiel_page(ui, &mut None)).drop_without_applying_deltas();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(written(), None);
+        assert_eq!(chosen(TAB), by_default);
+
+        bridge::with_command_context(at(TAB), None, None, || {
+            let mut settings = civiel::settings();
+            (settings.nlcs.scale, settings.nlcs.status) = (250.0, nlcs::Status::N);
+            civiel::set_settings(settings);
+        });
+        let asked = std::time::Instant::now();
+        while written().is_none() && asked.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(chosen(TAB), (250.0, nlcs::Status::N));
+        assert_eq!(chosen(TAB + 1), by_default);
+
+        civiel::style_was_read(TAB + 2, written());
+        assert_eq!(chosen(TAB + 2), (250.0, nlcs::Status::N));
+        for tab in TAB..TAB + 3 {
+            civiel::style_forgotten(tab);
+        }
+        assert_eq!(chosen(TAB), by_default);
     }
 
 }
@@ -3585,7 +3627,8 @@ impl App {
             }
         }
         page_header(ui, "axis", tr("Civiel — instellingen", "Civil design — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil design tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
-        let mut o = civiel::settings();
+        let before = civiel::settings();
+        let mut o = before.clone();
         let offsets = offsets.get_or_insert_with(|| offsets_text(&o.offsets));
         let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64, suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).speed(speed).suffix(suffix));
@@ -3694,7 +3737,7 @@ impl App {
                 ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Longitudinal profile or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the longitudinal profile and select it.")).small().weak());
             });
         });
-        civiel::set_settings(o);
+        civiel::change_settings(&before, o);
     }
 
     fn civiel_actions(&mut self, ui: &mut egui::Ui) {

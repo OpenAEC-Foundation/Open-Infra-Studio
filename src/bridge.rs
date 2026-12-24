@@ -172,6 +172,7 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
 
 struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<Reply> }
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static SELECTED_AT_THE_START: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! {
@@ -207,13 +208,29 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
 }
 
+fn selected_at_the_start() -> Option<Vec<Handle>> {
+    SELECTED_AT_THE_START.with(|s| s.borrow().clone())
+}
+
+pub fn with_selection_at_the_start<R>(selected: Option<Vec<Handle>>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Vec<Handle>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SELECTED_AT_THE_START.set(self.0.take());
+        }
+    }
+    let _restore = Restore(SELECTED_AT_THE_START.replace(selected));
+    f()
+}
+
 pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let (target, site) = workbench_document();
+    let selected = selected_at_the_start();
     let keeping = KEEPING.with(|k| k.get());
     let host_waits = asking::host_waits_for_this_thread();
     move || {
         asking::the_host_waits_for_this_thread(host_waits);
-        with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+        with_context(target, site, None, || with_selection_at_the_start(selected, || if keeping { keeping_reads(f) } else { f() }))
     }
 }
 
@@ -407,7 +424,8 @@ pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
     };
     let site = site();
     let reply = take_reply_id();
-    std::thread::spawn(move || with_command_context(target, site, reply, f));
+    let selected = selected_at_the_start();
+    std::thread::spawn(move || with_command_context(target, site, reply, || with_selection_at_the_start(selected, f)));
 }
 
 pub fn take_reply_id() -> Option<Reply> {
@@ -418,12 +436,14 @@ pub fn take_reply_id() -> Option<Reply> {
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    host.start_interactive(Box::new(BoundInteractive { command, context, _open: OpenCommand::new() }));
+    let selected = host.selection();
+    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::new() }));
 }
 
 struct BoundInteractive {
     command: Box<dyn InteractiveCommand>,
     context: CommandContext,
+    selected: Vec<Handle>,
     _open: OpenCommand,
 }
 
@@ -437,7 +457,7 @@ impl BoundInteractive {
         let _step = HostStep::begin();
         let (target, site, reply) = (self.context.target.clone(), self.context.site.clone(), self.context.reply.take());
         crate::gis::crs::Placement::for_interactive_step(|| with_context(target, site, reply, || {
-            let out = f(self.command.as_mut());
+            let out = with_selection_at_the_start(Some(self.selected.clone()), || f(self.command.as_mut()));
             COMMAND_CONTEXT.with(|c| {
                 let mut c = c.borrow_mut();
                 let active = c.as_mut().unwrap();
@@ -564,6 +584,7 @@ pub fn attach(host: &mut dyn HostApi) {
     if let Some(notice) = scale_notice {
         host.push_info(&format!("[Open Infra] {notice}"));
     }
+    crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
@@ -598,7 +619,9 @@ fn settle_tab(tab: u64) {
     let (sender, doc_path) = (t.sender.clone(), t.doc_path.clone());
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let site = stored_site(xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).collect());
+        let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).into_iter().flatten().collect();
+        let site = records.remove(SITE_RECORD).and_then(stored_site);
+        crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
         let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
             Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
             _ => None,
@@ -658,6 +681,7 @@ pub fn drawing_closed(tab_id: u64) {
         state.site = None;
     }
     drop(state);
+    crate::civiel::style_forgotten(tab_id);
     crate::ui::send(crate::ui::UiMsg::DrawingClosed(tab_id));
 }
 
@@ -1013,8 +1037,12 @@ pub(crate) fn post_info(msg: &str) {
 }
 
 pub fn error(msg: &str) {
-    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
+    push_error(msg);
     reply(false, msg);
+}
+
+pub fn push_error(msg: &str) {
+    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
 }
 
 fn pending_reply() -> &'static Mutex<Option<Reply>> {
@@ -1458,11 +1486,14 @@ pub fn json_record_read(name: &str) -> Option<String> {
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() }) else {
         return None;
     };
-    let text: String = entries.into_iter().filter_map(|e| match e.value {
+    Some(record_text(entries)).filter(|text| !text.is_empty())
+}
+
+fn record_text(entries: Vec<XRecordEntry>) -> String {
+    entries.into_iter().filter_map(|e| match e.value {
         XRecordValue::String(s) => Some(s),
         _ => None,
-    }).collect();
-    (!text.is_empty()).then_some(text)
+    }).collect()
 }
 
 pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
@@ -1878,6 +1909,13 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 }
 
 pub fn selection() -> Result<Vec<Handle>, String> {
+    match selected_at_the_start() {
+        Some(selected) => Ok(selected),
+        None => selection_now(),
+    }
+}
+
+fn selection_now() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
@@ -1886,6 +1924,9 @@ pub fn selection() -> Result<Vec<Handle>, String> {
 
 pub fn select(handles: &[Handle]) -> Result<(), String> {
     request(PluginRequest::SetSelection { handles: handles.to_vec() }).map(|_| ())?;
+    if selected_at_the_start().is_some() {
+        SELECTED_AT_THE_START.set(Some(handles.to_vec()));
+    }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
@@ -4112,7 +4153,7 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
             other => Err(format!("SetSelection: {other:?}")),
         }
     };
-    let previous = selection()?;
+    let previous = selection_now()?;
     select(handles.to_vec())?;
     let moved = run_on_target(command);
     let restored = select(previous);
@@ -4427,7 +4468,7 @@ pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
 }
 
 fn zoom_keeping_selection(line: &str) -> Result<(), String> {
-    let kept = selection().unwrap_or_default();
+    let kept = selection_now().unwrap_or_default();
     run_on_target(line)?;
     if !kept.is_empty() {
         let _ = select(&kept);
@@ -5077,7 +5118,7 @@ pub(crate) mod replacement_test_host {
             use PluginResponse as A;
 
             fn open_infra(name: &str) -> bool {
-                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name == LOCKED_RECORD || name.starts_with(IMPORT_RECORD)
+                [GROUPS_RECORD, VALUE_LAYERS_RECORD, LOCKED_RECORD, crate::civiel::STYLE_RECORD].contains(&name) || name.starts_with(IMPORT_RECORD)
             }
             if matches!(&req, Q::ReadXRecord { name, .. } if !open_infra(name)) {
                 self.meet();

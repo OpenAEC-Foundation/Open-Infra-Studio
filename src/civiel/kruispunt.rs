@@ -758,7 +758,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &super::kerbs::said_around(&plan.boundary, f);
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
         "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
@@ -1223,7 +1223,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &super::kerbs::said_around(&plan.outline, f);
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
         "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",

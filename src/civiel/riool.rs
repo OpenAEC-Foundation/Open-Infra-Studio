@@ -1,5 +1,6 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
+use std::sync::{Condvar, Mutex};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, Circle, Color, EntityType, Handle, Vector3};
@@ -2141,6 +2142,65 @@ impl Default for Ontwerp {
     }
 }
 
+const LONGEST_PIPE_M: f64 = 5_000.0;
+
+fn too_far_on(number: usize, from: Metric, to: Metric) -> Option<String> {
+    let far = from.distance(to);
+    (far > LONGEST_PIPE_M).then(|| t!(
+        "put {} ligt {} km van put {} en een leiding is hoogstens {} km lang. Controleer het punt",
+        "manhole {} is {} km from manhole {} and a pipe is at most {} km long. Check the point",
+        number, dec(far / 1000.0, 1), number - 1, dec(LONGEST_PIPE_M / 1000.0, 0)
+    ))
+}
+
+pub fn next_manhole(opt: &super::CivielOptions, before: &[XY], at: XY) -> Result<(), String> {
+    let Some(last) = before.last() else { return Ok(()) };
+    let ctx = Ctx::new(opt)?;
+    too_far_on(before.len() + 1, ctx.metric_at(*last), ctx.metric_at(at)).map_or(Ok(()), Err)
+}
+
+struct Line {
+    joined: u64,
+    served: u64,
+    doing: &'static str,
+}
+
+struct Turn {
+    tab: u64,
+}
+
+static LINES: (Mutex<BTreeMap<u64, Line>>, Condvar) = (Mutex::new(BTreeMap::new()), Condvar::new());
+
+impl Turn {
+    fn wait(label: &'static str) -> Option<Turn> {
+        let tab = bridge::target()?.tab_id;
+        let lines = || LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, ahead) = {
+            let mut lines = lines();
+            let line = lines.entry(tab).or_insert(Line { joined: 0, served: 0, doing: label });
+            line.joined += 1;
+            (line.joined - 1, (line.served + 1 < line.joined).then_some(line.doing))
+        };
+        if let Some(doing) = ahead {
+            bridge::push_info(&t!("{}: nog bezig in deze tekening. {} volgt zodra dat klaar is.", "{}: still running in this drawing. {} follows when it is done.", doing, label));
+        }
+        let mut lines = LINES.1.wait_while(lines(), |lines| lines[&tab].served < mine).unwrap_or_else(|e| e.into_inner());
+        lines.get_mut(&tab)?.doing = label;
+        Some(Turn { tab })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = lines.get_mut(&self.tab) {
+            line.served += 1;
+        }
+        lines.retain(|_, line| line.served < line.joined);
+        LINES.1.notify_all();
+    }
+}
+
 fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<Metric>, String> {
     let pts: Vec<Metric> = match input {
         Invoer::Project(p) => p.into_iter().map(|q| ctx.metric(q)).collect(),
@@ -2173,7 +2233,10 @@ fn input_points(ctx: &Ctx, doc: &CadDocument, input: Invoer) -> Result<Vec<Metri
     if out.len() < 2 {
         return Err(tr("een riool heeft minstens twee putten nodig", "a sewer needs at least two manholes").into());
     }
-    Ok(out)
+    match out.windows(2).enumerate().find_map(|(i, w)| too_far_on(i + 2, w[0], w[1])) {
+        Some(why) => Err(why),
+        None => Ok(out),
+    }
 }
 
 fn put_near(nets: &[Gelezen], p: Metric) -> Option<(usize, usize)> {
@@ -2199,6 +2262,7 @@ fn next_putnr(net: &Net, netnr: usize) -> String {
 
 pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Riool ontwerpen", "Design sewer"));
     let extra: Vec<Handle> = match &input {
         Invoer::Lijn(Some(h)) => vec![*h],
         _ => Vec::new(),
@@ -2539,6 +2603,7 @@ fn choose(nets: Vec<Gelezen>, naam: Option<&str>, all: bool) -> Result<Vec<Gelez
 
 pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Riool bijwerken", "Update sewer"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let targeted = naam.is_some() || !w.is_empty();
     let chosen = choose(lees(&doc, &ctx), naam.as_deref(), !targeted)?;
@@ -2890,6 +2955,7 @@ fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFra
 
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Lengteprofiel riool", "Sewer length profile"));
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
     let mut chosen = choose(lees(&doc, &ctx), naam.as_deref(), false)?;
     let g = chosen.remove(0);
@@ -3095,6 +3161,7 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
 
 pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Riooltoets", "Sewer check"));
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["riool", "riooltoets", "tin"], &[])?;
     let all = lees(&doc, &ctx);
@@ -3579,6 +3646,7 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
 
 pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<Formaat>, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("Riool exporteren", "Export sewer"));
     let doc = super::document(&["riool"], &[])?;
     let chosen = choose(lees(&doc, &ctx), naam.as_deref(), true)?;
     if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
@@ -3911,6 +3979,7 @@ type Who = (uuid::Uuid, Option<String>);
 
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
+    let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
     let gwsw_entity = |e: &EntityType| data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-");
@@ -4728,6 +4797,33 @@ mod tests {
                 assert_eq!(index.len(), 2);
             }
         });
+    }
+
+    #[test]
+    fn a_manhole_far_away_is_refused_and_two_sewer_commands_run_one_after_the_other() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let drawing = std::sync::Arc::new(bridge::replacement_test_host::Drawing::new(CadDocument::new(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13660, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        bridge::with_command_context(target.clone(), None, None, || {
+            let opt = super::super::CivielOptions::default();
+            assert!(next_manhole(&opt, &[], [143_723.0, 440_774.0]).is_ok());
+            assert!(next_manhole(&opt, &[[0.0, 0.0]], [600.0, 0.0]).is_ok());
+            assert!(next_manhole(&opt, &[[0.0, 0.0]], [143_723.0, 440_774.0]).is_err());
+            let line = Invoer::Punten(vec![[0.0, 0.0], [143_723.0, 440_774.0], [60.0, 0.0]]);
+            assert!(input_points(&Ctx::new(&opt).unwrap(), &CadDocument::new(), line).is_err());
+        });
+        let busy = AtomicU32::new(0);
+        std::thread::scope(|threads| {
+            for _ in 0..3 {
+                threads.spawn(|| bridge::with_command_context(target.clone(), None, None, || {
+                    let _turn = Turn::wait("Riooltoets");
+                    assert_eq!(busy.fetch_add(1, SeqCst), 0);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    busy.fetch_sub(1, SeqCst);
+                }));
+            }
+        });
+        assert_eq!(drawing.info.lock().unwrap().iter().filter(|said| said.matches("Riooltoets").count() == 2).count(), 2);
     }
 
     #[test]

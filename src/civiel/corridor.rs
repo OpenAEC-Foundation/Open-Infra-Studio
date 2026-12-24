@@ -1982,7 +1982,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
         },
         unknown_t + &overlap_t
-    ) + &was.other_ground(&ctx, &ground).unwrap_or_default())
+    ) + &was.other_ground(&ctx, &ground).unwrap_or_default()
+        + &super::kerbs::said_around(&super::kerbs::corners(al.bbox()), f))
 }
 
 fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {

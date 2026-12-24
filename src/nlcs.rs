@@ -8,7 +8,7 @@ const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     B,
     N,
