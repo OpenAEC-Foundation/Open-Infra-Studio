@@ -44,8 +44,6 @@ hex = "0.4"
 # Large drawings: entities of the host's shared-memory view are bincode-encoded
 bincode = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-# KLIC (IMKL 2.0) reader from the OpenAEC crates warehouse (MIT)
-klic2geo = { git = "https://github.com/OpenAEC-Foundation/crates-warehouse" }
 # Local date for the title block
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # AHN: height grids (WCS GeoTIFF float32) and point clouds (COPC)

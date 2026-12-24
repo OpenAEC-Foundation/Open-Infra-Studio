@@ -95,7 +95,7 @@ pub fn cuttables_in(doc: &CadDocument, units_per_metre: f64) -> Vec<Cuttable> {
             out.push(Cuttable { layer: spec_of(&layer), kind: Kind::Surface, pts, label: object });
         } else if source.eq_ignore_ascii_case("KLIC") && !closed && !nlcs::is_klic_detail(&layer, &data) {
             let kind = data.get("type").map(String::as_str).unwrap_or("");
-            if matches!(kind, "Mantelbuis" | "Kabelbed") || layer.contains("MANTELBUIS") {
+            if crate::gis::imkl::is_container(kind) || layer.contains("MANTELBUIS") {
                 continue;
             }
             let thema = data.get("thema").cloned().unwrap_or_default();
