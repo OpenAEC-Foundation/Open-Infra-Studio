@@ -2032,10 +2032,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         }
         "CIV_SEWER_EXPORT" => {
             let o = args.without(&["FORMAAT"]).apply(&base, &["RIOOL", "PAD"])?;
-            let formaat = match args.str("FORMAAT") {
-                Some(f) => riool::Formaat::parse(f).ok_or(open_infra::lang::tr("FORMAAT: GWSW, HYDX of CSV", "FORMAAT: GWSW, HYDX or CSV"))?,
-                None => riool::Formaat::Gwsw,
-            };
+            let formaat = args.str("FORMAAT").map(|f| riool::Formaat::parse(f).ok_or(open_infra::lang::tr("FORMAAT: GWSW, HYDX of CSV", "FORMAAT: GWSW, HYDX or CSV"))).transpose()?;
             let (naam, pad) = (args.str("RIOOL").map(str::to_string), args.str("PAD").map(std::path::PathBuf::from));
             job(host, open_infra::lang::tr("Riool exporteren", "Export sewer"), id, move |_| riool::export(&o, naam, formaat, pad));
         }
