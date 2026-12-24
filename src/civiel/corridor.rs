@@ -1241,6 +1241,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if stations.len() > 3000 {
         return Err(trf!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger distance", stations.len()));
     }
+    ground.load(stations.iter().flat_map(|s| {
+        let (p, dir) = al.at(s * f);
+        [-asm.half_width(), 0.0, asm.half_width()].map(|o| [p[0] + dir.sin() * o * f, p[1] - dir.cos() * o * f])
+    }));
     let axis_ground: Vec<Option<f64>> = stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
     let design_at = |s: f64| -> Option<f64> {
         match &grade {
@@ -1298,7 +1302,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         [xy[0], xy[1], z * f]
     };
     let mut out = Out::default();
-    let data = record(&[("corridor", corridor.clone()), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone()), ground.recorded()]);
+    let [ground_source, ground_place] = ground.recorded();
+    let data = record(&[("corridor", corridor.clone()), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("sjabloon", asm.name.clone()), ground_source, ground_place]);
     let faces_spec = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let mut meshes: BTreeMap<NlcsId, MeshBuilder> = BTreeMap::new();
     let mut datum_mesh = MeshBuilder::default();

@@ -159,7 +159,7 @@ impl PluginRequestSender for Drawing {
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::GetSystemVariable { .. } => PluginResponse::SystemVariable(None),
             PluginRequest::UpdateXRecord { .. } => PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64))),
-            PluginRequest::SetDirty => PluginResponse::Ok,
+            PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
             PluginRequest::GetSelection => PluginResponse::Selection(Vec::new()),
             PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::Run { line } } if line == "ZOOMEXTENTS" => {
                 PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
