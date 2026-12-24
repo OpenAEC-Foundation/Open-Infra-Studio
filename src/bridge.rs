@@ -1310,7 +1310,14 @@ pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::ho
 }
 
 pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
-    let entities = view_list().ok_or(crate::lang::tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
+    let Some(entities) = view_list() else {
+        let mut found = BTreeSet::new();
+        visit_query(serde_json::json!({"bounds": area}), |e| {
+            found.extend(layers_of(&e));
+            Ok(())
+        })?;
+        return Ok(found.into_iter().collect());
+    };
     let mut places: HashMap<String, Vec<Handle>> = HashMap::new();
     for e in entities.iter().filter(|e| !matches!(e, EntityType::AttributeEntity(_))) {
         for layer in layers_of(e) {
