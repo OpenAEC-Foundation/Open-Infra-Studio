@@ -496,14 +496,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "baken-geo"
-version = "0.1.0"
-source = "git+https://github.com/OpenAEC-Foundation/crates-warehouse#6e8738c075719e2fc8fcf918d969406f98927b07"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2251,17 +2243,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "klic2geo"
-version = "0.2.0"
-source = "git+https://github.com/OpenAEC-Foundation/crates-warehouse#6e8738c075719e2fc8fcf918d969406f98927b07"
-dependencies = [
- "baken-geo",
- "quick-xml 0.37.5",
- "serde_json",
- "zip",
-]
-
-[[package]]
 name = "kurbo"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3039,7 +3020,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.52.2"
+version = "2026.52.3"
 dependencies = [
  "bincode",
  "bytes",
@@ -3054,7 +3035,6 @@ dependencies = [
  "half",
  "hex",
  "image",
- "klic2geo",
  "las",
  "las-crs",
  "laz",
@@ -3068,7 +3048,7 @@ dependencies = [
  "pointcloud-core",
  "proj4rs",
  "psl",
- "quick-xml 0.41.0",
+ "quick-xml",
  "rfd",
  "ring",
  "roxmltree 0.21.1",
@@ -3089,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.52.2"
+version = "2026.52.3"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3098,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.52.2"
+version = "2026.52.3"
 dependencies = [
  "open-infra",
 ]
@@ -3583,15 +3563,6 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
-
-[[package]]
-name = "quick-xml"
-version = "0.37.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
-dependencies = [
- "memchr",
-]
 
 [[package]]
 name = "quick-xml"
@@ -5098,7 +5069,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml 0.41.0",
+ "quick-xml",
  "quote",
 ]
 

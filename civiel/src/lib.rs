@@ -319,6 +319,8 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
         return;
     };
     let site = bridge::site();
+    let selected = host.selection();
+    let f = move |progress: &dyn Fn(String)| bridge::with_selection_at_the_start(Some(selected), || f(progress));
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
@@ -1158,16 +1160,22 @@ impl InteractiveCommand for RioolCmd {
         }
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        self.pts.push([pt[0], pt[1]]);
+        match riool::next_manhole(&self.opt, &self.pts, [pt[0], pt[1]]) {
+            Ok(()) => self.pts.push([pt[0], pt[1]]),
+            Err(why) => bridge::push_error(&format!("{}: {why}", open_infra::lang::tr("Riolering", "Sewers"))),
+        }
         CommandStep::NeedPoint
     }
     fn on_enter(&mut self) -> CommandStep {
         if self.pts.len() >= 2 {
             let (pts, design, opt) = (std::mem::take(&mut self.pts), self.design.clone(), self.opt.clone());
             let label = open_infra::lang::tr("Riool ontwerpen", "Design sewer");
-            bridge::spawn_command(move || match bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, &|_| {})) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{label}: {e}")),
+            bridge::spawn_command(move || {
+                bridge::push_info(&format!("{label} …"));
+                match bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, &|_| {})) {
+                    Ok(m) => bridge::info(&m),
+                    Err(e) => bridge::error(&format!("{label}: {e}")),
+                }
             });
         }
         CommandStep::Done
@@ -1250,6 +1258,10 @@ impl BuiltinPlugin for OpenInfraCiviel {
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(&notification);
+    }
+
+    fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
+        bridge::follow(host, &notification, bridge::handle_document_notification);
     }
 
     fn on_load(&mut self, host: &mut dyn HostApi) {

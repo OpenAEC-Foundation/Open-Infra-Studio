@@ -1446,7 +1446,7 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 Ok(each)
             },
         )?;
-        let left: std::collections::HashSet<Handle> = left.into_iter().collect();
+        let left: std::collections::HashSet<Handle> = left.handles.into_iter().collect();
         let mut done = Vec::new();
         for ((p, handles), old) in prepared.iter().zip(each).zip(earlier.take()) {
             if p.kind == "lengteprofiel" {

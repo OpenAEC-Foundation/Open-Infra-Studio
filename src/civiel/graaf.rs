@@ -364,6 +364,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             others.unrecorded.join("; ")
         ));
     }
+    rest.push_str(&super::kerbs::left_in_the_drawing());
     if n_stale == 0 && rest.is_empty() {
         return Ok(format!("{total} {}", tr("producten, alle actueel.", "products, all up to date.")));
     }

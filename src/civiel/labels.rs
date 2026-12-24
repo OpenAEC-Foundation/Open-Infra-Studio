@@ -784,7 +784,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let ctx = Ctx::new(opt)?;
     let painter = Painter { ctx: &ctx, style: &style };
     let doc = super::document(&["as", "lengteprofiel", "ontwerpprofiel", "tin", "punten"], &req.axis.into_iter().collect::<Vec<_>>())?;
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = bridge::selection()?.into_iter().collect();
     let selected: Vec<&EntityType> = doc.model_space_entities().filter(|e| sel.contains(&e.common().handle)).collect();
     let axis: Option<Handle> = match req.axis {
         Some(h) => Some(super::as_profiel::axis(&doc, Some(h))?.1),

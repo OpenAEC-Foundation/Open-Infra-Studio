@@ -491,7 +491,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_THINGS_INSPECT",
-        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities.",
+        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities. Lengths in metres, areas in m², angles in radians, flows in m³/s. GIS_THING takes an angle in degrees and a flow in m³/h.",
         args: &[k("detail", "DETAIL", Ty::Choice(&["all", "counts"]), "counts: only how many of each, without the objects")],
     },
     Cmd {
@@ -523,7 +523,7 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("things", "THINGS", Ty::Text, "Object ids from GIS_THINGS_INSPECT, several with ;; empty: the selection"),
             k("property", "PROPERTY", Ty::Text, "Property to set"),
-            k("value", "VALUE", Ty::Text, "Its value"),
+            k("value", "VALUE", Ty::Text, "Its value: a length or level in metres and an area in m², whatever the unit of the drawing; an angle in degrees, counter-clockwise from east; a flow in m³/h"),
             k("status", "STATUS", Ty::Text, "Status to set, from GIS_FORM_KINDS"),
             k("source", "SOURCE", Ty::Text, "Property to give back to the supplier's value"),
             k("back", "BACK", Ty::Int, "Number of an earlier change to return to"),
@@ -771,7 +771,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_KLIC3D",
-        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (depth from the delivery, else the usual cover depth per network type), in IMKL colours. Without path the delivery imported last (not in managed mode).",
+        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the delivery imported last (not in managed mode).",
         args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {

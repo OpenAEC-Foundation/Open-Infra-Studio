@@ -23,7 +23,7 @@ impl PluginRequestSender for Drawing {
         Ok(match req {
             Q::OpenDocumentViewV4 { .. } => return Err(PluginRequestError("geen gedeelde weergave".into())),
             Q::CloseDocumentViewV4 { .. } => A::Ok,
-            Q::GetSelection => A::Selection(vec![Handle::from(1u64)]),
+            Q::GetSelection => A::Selection(Vec::new()),
             Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
             Q::UpdateXRecords { updates } => A::UpdateXRecordsResult(Ok(updates.iter().map(|_| Ok(Handle::from(2u64))).collect())),
             Q::GetEntitiesBatch { handles } => {
@@ -138,6 +138,28 @@ fn a_civil_click_command_resumes_on_its_original_drawing() {
     assert_eq!(first.drawing.messages.lock().unwrap().len(), 1, "A's klikantwoord moet naar A");
     assert!(second.drawing.messages.lock().unwrap().is_empty(), "A's klikantwoord kwam in B");
     assert_eq!(bridge::target().unwrap().tab_id, second.tab);
+}
+
+#[test]
+fn a_command_keeps_the_selection_it_started_with_after_the_place_is_clicked() {
+    struct Place;
+    impl InteractiveCommand for Place {
+        fn prompt(&self) -> String { String::new() }
+        fn on_point(&mut self, _: [f64; 3]) -> CommandStep {
+            bridge::spawn_command(|| bridge::info(&format!("{:?}", bridge::selection().unwrap())));
+            CommandStep::Done
+        }
+        fn on_cursor_move(&mut self, _: [f64; 3]) -> Vec<PreviewWire> { Vec::new() }
+    }
+    let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (done, finished) = mpsc::channel();
+    let drawing = Drawing { entity: EntityType::Point(Point::new()), pause: Arc::new(Mutex::new(None)), done, messages: Arc::new(Mutex::new(Vec::new())) };
+    let mut host = Host { tab: 103005, path: PathBuf::from("/werkmap/a.dwg"), drawing, interactive: None, errors: Vec::new() };
+    bridge::attach(&mut host);
+    bridge::start_interactive(&mut host, Box::new(Place));
+    host.interactive.take().unwrap().on_point([0.0; 3]);
+    let said = finished.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert!(said.ends_with(&format!("{:?}", host.selection())), "{said}");
 }
 
 #[test]

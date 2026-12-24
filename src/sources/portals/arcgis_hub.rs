@@ -19,7 +19,7 @@ impl Portal for Reader {
 
 fn hub(origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/search/v1/collections/all/items?limit={SHOWN}{}", asked(words, "q"));
-    let json = Caller::ANONYMOUS.get_json(&url).ok()?;
+    let json = Caller::GUESSING.get_json(&url).ok()?;
     let features = json["features"].as_array()?;
     let entries = features.iter().map(|f| {
         let p = &f["properties"];
@@ -47,7 +47,7 @@ fn hub_dataset(address: &str) -> Option<Listing> {
         (false, _) => format!("filter%5Bslug%5D={}", http::encode(&named)),
     };
     let asked = format!("{origin}/api/v3/datasets?{filter}");
-    let json = Caller::ANONYMOUS.get_json(&asked).ok()?;
+    let json = Caller::GUESSING.get_json(&asked).ok()?;
     let attributes = &json["data"].as_array()?.first()?["attributes"];
     let entries = attributes["url"].as_str().map(|url| vec![resource(url, attributes["type"].as_str().unwrap_or_default())]).unwrap_or_default();
     let about = json!({

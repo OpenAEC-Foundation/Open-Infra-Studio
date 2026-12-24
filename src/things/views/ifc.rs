@@ -7,8 +7,9 @@ use crate::datum::Datum;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
-use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shape};
+use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shape, ValueType};
 use crate::things::originals;
+use crate::things::place::status_of;
 use crate::things::record::{self, Cell, Layer, Read, Reason, Record, Status, Value};
 use crate::things::shape::Ring;
 use super::quantity::Rule;
@@ -24,11 +25,13 @@ pub struct Thing<'a> {
 pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identities) -> (Vec<Thing<'a>>, usize) {
     let mut by_id: BTreeMap<Uuid, (Option<Record>, Vec<(u32, &'a EntityType)>)> = BTreeMap::new();
     for e in entities {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
+        if !record::carried_by(e) {
+            continue;
+        }
         let id = ids.get(e.common().handle);
         let entry = by_id.entry(id.object).or_default();
         if entry.0.is_none() {
-            if let Read::Thing(r) = Record::decode(data) {
+            if let Some(Read::Thing(r)) = record::of(e) {
                 entry.0 = Some(r);
             }
         }
@@ -48,7 +51,7 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identiti
 }
 
 pub fn is_thing(e: &EntityType) -> bool {
-    e.common().extended_data.get_record(record::APP).is_some() || crate::identity::view_of(e).is_some()
+    record::carried_by(e) || crate::identity::view_of(e).is_some()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,10 +193,6 @@ fn reason_word(reason: Reason) -> String {
     serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-pub fn status(r: &Record) -> Option<(Status, Layer)> {
-    [Layer::Designed, Layer::Corrected, Layer::Supplied].into_iter().find_map(|l| r.status.iter().find(|(at, _)| *at == l).map(|(_, s)| (*s, l)))
-}
-
 pub(crate) fn status_word(s: Status) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
@@ -238,14 +237,15 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Opt
             (Some(d), _) => (Some(Measure::Label(format!("{} m {d}", e.metres()))), format!("{origin}; datum {d}, not the file's{}", datum.map(|f| format!(" {f}")).unwrap_or_default())),
             (None, _) => (Some(Measure::Label(format!("{} m", e.metres()))), format!("{origin}; datum unknown")),
         },
+        Value::Number(n) if quantity == Some(Quantity::Flow) => (Some(Measure::Number(n)), format!("{origin}; m³/s")),
         Value::Number(n) => (Some(match quantity {
             Some(Quantity::Length) | Some(Quantity::Elevation) => Measure::Length(n),
             Some(Quantity::Area) => Measure::Area(n),
             Some(Quantity::Angle) => Measure::Angle(n),
             _ => Measure::Number(n),
         }), origin),
+        Value::Text(t) if kind.property(name).is_some_and(|p| p.value_type() == ValueType::Term) => (Some(Measure::Label(t)), origin),
         Value::Text(t) => (Some(Measure::Text(t)), origin),
-        Value::Term(t) => (Some(Measure::Label(t)), origin),
         Value::Table(rows) => (Some(Measure::Text(table_text(&rows))), origin),
     };
     Property { name: name.to_string(), value, note }
@@ -744,9 +744,8 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Opt
             note: format!("{}; {}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
-    if let Some((s, layer)) = status(r) {
-        out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(s))), note: layer_word(layer).into() });
-    }
+    let said_by = r.status.iter().map(|(layer, _)| *layer).max().map_or("not stated", layer_word);
+    out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(status_of(r)))), note: said_by.into() });
     match &r.origin {
         Some(o) => {
             out.push(say("Form", o.form.clone()));

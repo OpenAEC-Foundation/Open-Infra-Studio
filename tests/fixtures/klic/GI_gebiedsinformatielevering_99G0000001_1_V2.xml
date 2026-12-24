@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gml:FeatureCollection gml:id="SYNTHETIC_99G0000001" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:imkl="http://www.geostandaarden.nl/imkl/wibon" xmlns:net="http://inspire.ec.europa.eu/schemas/net/4.0" xmlns:base="http://inspire.ec.europa.eu/schemas/base/3.3" xmlns:base2="http://inspire.ec.europa.eu/schemas/base2/2.0" xmlns:us-net-common="http://inspire.ec.europa.eu/schemas/us-net-common/4.0">
+  <gml:boundedBy><gml:Envelope srsName="urn:ogc:def:crs:EPSG::28992" srsDimension="2"><gml:lowerCorner>203000 503000</gml:lowerCorner><gml:upperCorner>203100 503060</gml:upperCorner></gml:Envelope></gml:boundedBy>
+  <gml:featureMember>
+    <imkl:GebiedsinformatieLevering gml:id="nl.imkl-KA0000._GebiedsinformatieLevering_99G0000001-1">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KA0000._GebiedsinformatieLevering_99G0000001</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:leveringsvolgnummer>1</imkl:leveringsvolgnummer>
+      <imkl:datumLeveringSamengesteld>2024-05-01T09:00:00.000+02:00</imkl:datumLeveringSamengesteld>
+      <imkl:indicatieLeveringCompleet>false</imkl:indicatieLeveringCompleet>
+      <imkl:belanghebbende xlink:href="nl.imkl-KL9999._Belanghebbende_99G0000001-1"/>
+      <imkl:belanghebbende xlink:href="nl.imkl-GM9998._Belanghebbende_99G0000001-1"/>
+      <imkl:belanghebbende xlink:href="nl.imkl-KL9997._Belanghebbende_99G0000001-1"/>
+    </imkl:GebiedsinformatieLevering>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Graafpolygoon gml:id="nl.imkl-KA0000._Graafpolygoon_99G0000001">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KA0000._Graafpolygoon_99G0000001</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:geometrie><gml:Polygon gml:id="geo_01" srsName="urn:ogc:def:crs:EPSG::28992"><gml:exterior><gml:LinearRing><gml:posList>203000 503000 203100 503000 203100 503060 203000 503060 203000 503000</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></imkl:geometrie>
+    </imkl:Graafpolygoon>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Belanghebbende gml:id="nl.imkl-KL9999._Belanghebbende_99G0000001-1">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999._Belanghebbende_99G0000001</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:beheerdersinformatieGeleverd>true</imkl:beheerdersinformatieGeleverd>
+      <imkl:betrokkenBijAanvraag>true</imkl:betrokkenBijAanvraag>
+      <imkl:utiliteitsnet xlink:href="nl.imkl-KL9999.water"/>
+      <imkl:utiliteitsnet xlink:href="nl.imkl-KL9999.wees"/>
+      <imkl:utiliteitsnet xlink:href="nl.imkl-KL9999.data"/>
+      <imkl:netbeheerder xlink:href="nl.imkl-KL9999._Beheerder"/>
+    </imkl:Belanghebbende>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Beheerder gml:id="nl.imkl-KL9999._Beheerder">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999._Beheerder</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:bronhoudercode>KL9999</imkl:bronhoudercode>
+      <imkl:organisatie><imkl:Organisatie><imkl:naam>SYNTHETIC Water</imkl:naam></imkl:Organisatie></imkl:organisatie>
+    </imkl:Beheerder>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Belanghebbende gml:id="nl.imkl-GM9998._Belanghebbende_99G0000001-1">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>GM9998._Belanghebbende_99G0000001</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:beheerdersinformatieGeleverd>true</imkl:beheerdersinformatieGeleverd>
+      <imkl:betrokkenBijAanvraag>true</imkl:betrokkenBijAanvraag>
+      <imkl:utiliteitsnet xlink:href="nl.imkl-GM9998.riool"/>
+      <imkl:netbeheerder xlink:href="nl.imkl-GM9998._Beheerder"/>
+    </imkl:Belanghebbende>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Beheerder gml:id="nl.imkl-GM9998._Beheerder">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>GM9998._Beheerder</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:bronhoudercode>GM9998</imkl:bronhoudercode>
+      <imkl:organisatie><imkl:Organisatie><imkl:naam>SYNTHETIC Gemeente</imkl:naam></imkl:Organisatie></imkl:organisatie>
+    </imkl:Beheerder>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Belanghebbende gml:id="nl.imkl-KL9997._Belanghebbende_99G0000001-1">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9997._Belanghebbende_99G0000001</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:beheerdersinformatieGeleverd>false</imkl:beheerdersinformatieGeleverd>
+      <imkl:betrokkenBijAanvraag>true</imkl:betrokkenBijAanvraag>
+      <imkl:netbeheerder xlink:href="nl.imkl-KL9997._Beheerder"/>
+    </imkl:Belanghebbende>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Beheerder gml:id="nl.imkl-KL9997._Beheerder">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9997._Beheerder</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:bronhoudercode>KL9997</imkl:bronhoudercode>
+      <imkl:organisatie><imkl:Organisatie><imkl:naam>SYNTHETIC Zwijger</imkl:naam></imkl:Organisatie></imkl:organisatie>
+    </imkl:Beheerder>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Utiliteitsnet gml:id="nl.imkl-KL9999.water">
+      <us-net-common:utilityNetworkType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityNetworkTypeValue/water"/>
+      <us-net-common:authorityRole><base2:RelatedParty><base2:role xlink:href="http://inspire.ec.europa.eu/codelist/RelatedPartyRoleValue/operator"/></base2:RelatedParty></us-net-common:authorityRole>
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.water</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:thema xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/Thema/water"/>
+    </imkl:Utiliteitsnet>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Utiliteitsnet gml:id="nl.imkl-KL9999.wees">
+      <us-net-common:utilityNetworkType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityNetworkTypeValue/electricity"/>
+      <us-net-common:authorityRole><base2:RelatedParty><base2:role xlink:href="http://inspire.ec.europa.eu/codelist/RelatedPartyRoleValue/operator"/></base2:RelatedParty></us-net-common:authorityRole>
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.wees</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:thema xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/Thema/wees"/>
+    </imkl:Utiliteitsnet>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Utiliteitsnet gml:id="nl.imkl-KL9999.data">
+      <us-net-common:utilityNetworkType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityNetworkTypeValue/telecommunications"/>
+      <us-net-common:authorityRole><base2:RelatedParty><base2:role xlink:href="http://inspire.ec.europa.eu/codelist/RelatedPartyRoleValue/operator"/></base2:RelatedParty></us-net-common:authorityRole>
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.data</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:thema xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/Thema/datatransport"/>
+    </imkl:Utiliteitsnet>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Utiliteitsnet gml:id="nl.imkl-GM9998.riool">
+      <us-net-common:utilityNetworkType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityNetworkTypeValue/sewer"/>
+      <us-net-common:authorityRole><base2:RelatedParty><base2:role xlink:href="http://inspire.ec.europa.eu/codelist/RelatedPartyRoleValue/operator"/></base2:RelatedParty></us-net-common:authorityRole>
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>GM9998.riool</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:thema xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/Thema/rioolVrijverval"/>
+    </imkl:Utiliteitsnet>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-KL9999.waterleiding_deel1">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.waterleiding_deel1</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_02" srsName="urn:ogc:def:crs:EPSG::28992"><gml:posList>203005 503010 203040 503010</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/disused"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-KL9999.waterleiding_deel2">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.waterleiding_deel2</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_03" srsName="urn:ogc:def:crs:EPSG::28992"><gml:posList>203050 503010 203095 503010</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/disused"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Waterleiding gml:id="nl.imkl-KL9999.waterleiding">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.waterleiding</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+      <net:link xlink:href="nl.imkl-KL9999.waterleiding_deel1"/>
+      <net:link xlink:href="nl.imkl-KL9999.waterleiding_deel2"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/disused"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/distribution"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <us-net-common:pipeDiameter uom="urn:ogc:def:uom:OGC::mm">160</us-net-common:pipeDiameter>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+      <imkl:dieptelegging xlink:href="nl.imkl-KL9999.diepte"/>
+    </imkl:Waterleiding>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:DiepteTovMaaiveld gml:id="nl.imkl-KL9999.diepte">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.diepte</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:diepteNauwkeurigheid xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidDiepteValue/tot30cm"/>
+      <imkl:dieptePeil uom="urn:ogc:def:uom:OGC::m">0.95</imkl:dieptePeil>
+      <imkl:diepteAangrijpingspunt xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/DiepteAangrijpingspuntValue/bovenkant"/>
+      <imkl:ligging><gml:Point gml:id="geo_04" srsName="urn:ogc:def:crs:EPSG::28992"><gml:pos>203020 503010</gml:pos></gml:Point></imkl:ligging>
+      <imkl:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+    </imkl:DiepteTovMaaiveld>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-GM9998.riool_trace">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>GM9998.riool_trace</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-GM9998.riool"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_05" srsName="urn:ogc:def:crs:EPSG::28992"><gml:posList>203005 503020 203095 503020</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/projected"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Rioolleiding gml:id="nl.imkl-GM9998.rioolleiding">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>GM9998.rioolleiding</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-GM9998.riool"/>
+      <net:link xlink:href="nl.imkl-GM9998.riool_trace"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/projected"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/collection"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <us-net-common:pipeDiameter uom="urn:ogc:def:uom:OGC::mm">300</us-net-common:pipeDiameter>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+    </imkl:Rioolleiding>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-KL9999.wees_trace">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.wees_trace</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.wees"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_06" srsName="urn:ogc:def:crs:EPSG::28992"><gml:posList>203005 503030 203095 503030</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Overig gml:id="nl.imkl-KL9999.weesleiding">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.weesleiding</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.wees"/>
+      <net:link xlink:href="nl.imkl-KL9999.wees_trace"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/distribution"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+    </imkl:Overig>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-KL9999.goot_trace">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.goot_trace</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.data"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_07" srsName="urn:ogc:def:crs:EPSG::28992"><gml:posList>203005 503040 203095 503040</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Duct gml:id="nl.imkl-KL9999.kabelgoot">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.kabelgoot</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.data"/>
+      <net:link xlink:href="nl.imkl-KL9999.goot_trace"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/distribution"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <us-net-common:ductWidth uom="urn:ogc:def:uom:OGC::cm">60</us-net-common:ductWidth>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+    </imkl:Duct>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Telecommunicatiekabel gml:id="nl.imkl-KL9999.kabel_zonder_trace">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.kabel_zonder_trace</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.data"/>
+      <net:link xlink:href="nl.imkl-KL9999.trace_dat_ontbreekt"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/distribution"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+    </imkl:Telecommunicatiekabel>
+  </gml:featureMember>
+  <gml:featureMember>
+    <us-net-common:UtilityLink gml:id="nl.imkl-KL9999.graden_trace">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.graden_trace</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+      <net:centrelineGeometry><gml:LineString gml:id="geo_08" srsName="urn:ogc:def:crs:EPSG::4258"><gml:posList>52.5 6.2 52.6 6.3</gml:posList></gml:LineString></net:centrelineGeometry>
+      <net:fictitious>false</net:fictitious>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+    </us-net-common:UtilityLink>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Waterleiding gml:id="nl.imkl-KL9999.waterleiding_in_graden">
+      <net:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</net:beginLifespanVersion>
+      <net:inspireId><base:Identifier><base:localId>KL9999.waterleiding_in_graden</base:localId><base:namespace>nl.imkl</base:namespace></base:Identifier></net:inspireId>
+      <net:inNetwork xlink:href="nl.imkl-KL9999.water"/>
+      <net:link xlink:href="nl.imkl-KL9999.graden_trace"/>
+      <us-net-common:currentStatus xlink:href="http://inspire.ec.europa.eu/codelist/ConditionOfFacilityValue/functional"/>
+      <us-net-common:validFrom>2024-05-01T09:00:00.000+02:00</us-net-common:validFrom>
+      <us-net-common:verticalPosition>underground</us-net-common:verticalPosition>
+      <us-net-common:utilityDeliveryType xlink:href="http://inspire.ec.europa.eu/codelist/UtilityDeliveryTypeValue/distribution"/>
+      <us-net-common:warningType xlink:href="http://inspire.ec.europa.eu/codelist/WarningTypeValue/net"/>
+      <us-net-common:pipeDiameter uom="urn:ogc:def:uom:OGC::mm">160</us-net-common:pipeDiameter>
+      <imkl:geoNauwkeurigheidXY xlink:href="http://definities.geostandaarden.nl/imkl2015/id/waarde/NauwkeurigheidXYvalue/tot100cm"/>
+    </imkl:Waterleiding>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Zoemkast gml:id="nl.imkl-KL9999.zoemkast_1">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.zoemkast_1</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:ligging><gml:Point gml:id="geo_09" srsName="urn:ogc:def:crs:EPSG::28992"><gml:pos>203015 503050</gml:pos></gml:Point></imkl:ligging>
+      <imkl:inNetwork xlink:href="nl.imkl-KL9999.data"/>
+    </imkl:Zoemkast>
+  </gml:featureMember>
+  <gml:featureMember>
+    <imkl:Zoemkast gml:id="nl.imkl-KL9999.zoemkast_2">
+      <imkl:identificatie><imkl:NEN3610ID><imkl:namespace>nl.imkl</imkl:namespace><imkl:lokaalID>KL9999.zoemkast_2</imkl:lokaalID></imkl:NEN3610ID></imkl:identificatie>
+      <imkl:beginLifespanVersion>2024-05-01T09:00:00.000+02:00</imkl:beginLifespanVersion>
+      <imkl:ligging><gml:Point gml:id="geo_10" srsName="urn:ogc:def:crs:EPSG::28992"><gml:pos>203075 503050</gml:pos></gml:Point></imkl:ligging>
+      <imkl:inNetwork xlink:href="nl.imkl-KL9999.data"/>
+    </imkl:Zoemkast>
+  </gml:featureMember>
+</gml:FeatureCollection>

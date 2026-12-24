@@ -8,11 +8,11 @@ use ocs_plugin_api::host::{HostNotification, HostSettingValue};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::record::{self, Read, Record};
+use super::record::{self, Read};
 use super::shape::{self, Ring};
 use super::views;
 use super::kinds::Kinds;
-use super::behind::{self, Behind};
+use super::behind::{self, Behind, Dotted};
 use super::{copies, journal, place};
 use crate::bridge;
 use crate::lang::tr;
@@ -65,6 +65,7 @@ struct Tab {
     count: Option<Arc<Count>>,
     removed: RemovedViews,
     behind: Behind,
+    dotted: Option<Dotted>,
     looked_behind: bool,
     met: HashMap<Uuid, BTreeSet<Uuid>>,
     held: Option<Held>,
@@ -280,7 +281,7 @@ impl Tab {
 
     fn idle(&self) -> bool {
         self.changed.is_empty() && self.deleted.is_empty() && self.lost.is_empty() && self.arrived.is_empty()
-            && !self.everything && !self.terrain_changed && !self.refresh && self.behind.is_empty() && !self.unlooked()
+            && !self.everything && !self.terrain_changed && !self.refresh && self.behind.is_empty() && self.dotted.is_none() && !self.unlooked()
     }
 
     fn ready(&self) -> bool {
@@ -447,7 +448,7 @@ fn thing_of(e: &EntityType) -> Option<(Uuid, bool)> {
     if crate::identity::view_record_of(e).is_some() {
         return None;
     }
-    e.common().extended_data.get_record(record::APP).and(crate::identity::part_of(e)).map(|(thing, _)| (thing, false))
+    crate::identity::part_of(e).filter(|_| record::carried_by(e)).map(|(thing, _)| (thing, false))
 }
 
 fn terrain_input(e: &EntityType) -> bool {
@@ -483,9 +484,11 @@ pub fn notice(notification: &HostNotification) {
     match notification {
         HostNotification::DocumentTabClosed { tab_id } => {
             TABS.lock().unwrap().remove(tab_id);
+            KEEPING_DOTTED.lock().unwrap().remove(tab_id);
         }
         HostNotification::DocumentOpened { tab_id } => {
             TABS.lock().unwrap().remove(tab_id);
+            KEEPING_DOTTED.lock().unwrap().remove(tab_id);
             wake();
         }
         HostNotification::CommandStateChanged { tab_id, command } => {
@@ -721,6 +724,8 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     };
     let all = || entities.iter().map(|(e, _)| e);
     let sheets = looking.as_ref().filter(|s| behind::followed(&s.views).next().is_some());
+    let looks = looking.as_ref().and_then(|_| views::looks(crate::basisdata::NlcsOptions::default().scale).ok());
+    let dotted = looks.and_then(|looks| behind::dotted(all(), &looks));
     let (index, count, behind) = std::thread::scope(|s| {
         let labels = looking.as_ref().map(|setup| s.spawn(move || (if setup.frozen { BTreeSet::new() } else { behind::labels(all()) }, behind::stated(all()))));
         let counted = (wanted || sheets.is_some()).then(|| s.spawn(bridge::carried(move || {
@@ -776,9 +781,52 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     }
     if looking.is_some() {
         t.looked_behind = true;
+        t.dotted = dotted;
         (t.behind, t.met) = behind.unwrap_or_default();
     }
     true
+}
+
+const CATCH_UP: (&str, &str) = ("Open Infra: weergaven bijwerken", "Open Infra: catch up views");
+
+static KEEPING_DOTTED: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(Default::default);
+
+pub fn keeps_the_dotted_layer() -> bool {
+    bridge::target().is_some_and(|t| KEEPING_DOTTED.lock().unwrap().contains(&t.tab_id))
+}
+
+fn dotted_layers_locked(dotted: &Dotted) -> Result<bool, String> {
+    if !bridge::hand_locked(&dotted.from)?.locked.is_empty() || !locked_layers([], dotted.to.iter().map(String::as_str))?.is_empty() {
+        return Ok(true);
+    }
+    let mut empty = Vec::new();
+    for layer in &dotted.to {
+        if bridge::witness_of(layer)?.is_none() {
+            empty.push(layer.clone());
+        }
+    }
+    Ok(bridge::refuse_locked(tr(CATCH_UP.0, CATCH_UP.1), &empty).is_err())
+}
+
+fn leave_the_dotted_layer(tab: u64) -> Result<(), String> {
+    let Some(dotted) = TABS.lock().unwrap().get_mut(&tab).and_then(|t| t.dotted.take()) else { return Ok(()) };
+    let locked = dotted_layers_locked(&dotted);
+    let mut tabs = TABS.lock().unwrap();
+    let Some(t) = tabs.get_mut(&tab) else { return Ok(()) };
+    match locked {
+        Ok(true) => drop(KEEPING_DOTTED.lock().unwrap().insert(tab)),
+        Ok(false) => {
+            KEEPING_DOTTED.lock().unwrap().remove(&tab);
+            if !t.setup.as_ref().is_some_and(|s| s.frozen) {
+                t.behind.extend(dotted.behind);
+            }
+        }
+        Err(e) => {
+            t.dotted = Some(dotted);
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 fn warm(target: &bridge::Target, site: &Option<crate::gis::site::Site>) {
@@ -1257,7 +1305,12 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
         }
         let (made, table) = if let Some((count, marked)) = count.as_ref().filter(|_| view.what == views::quantity::WHAT) {
             let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, &setup.placed_in, reports)?;
-            (views::quantity::layout(view, &rows, &looks, &setup.credits), reports.then_some((rows, looks)))
+            let made = views::quantity::layout(view, &rows, &looks, &setup.credits);
+            let before = || old.iter().filter_map(|h| drawn.get(h));
+            if rows.differ_only_in_words(before()) && !locked_layers(before(), made.entities.iter().map(|(layer, _)| layer.name.as_str()))?.is_empty() {
+                continue;
+            }
+            (made, reports.then_some((rows, looks)))
         } else {
             let band;
             let shown = match &all {
@@ -1322,15 +1375,19 @@ fn counted(tab: u64, due: &BTreeSet<Uuid>, drawn: &HashMap<Handle, EntityType>, 
 struct Told {
     moved: usize,
     kept: usize,
+    solid: usize,
     removed: usize,
     hatched: usize,
 }
 
 impl Told {
     fn of(drawn: &HashMap<Handle, EntityType>, update: &[EntityType], remove: &[Handle]) -> Told {
-        let mut told = Told::default();
+        let was_dotted = |e: &&EntityType| drawn.get(&e.common().handle).is_some_and(|then| views::on_the_dotted_layer(&then.common().layer));
+        let mut told = Told { solid: update.iter().filter(was_dotted).filter_map(|e| thing_of(e)).filter(|(_, view)| !view).map(|(thing, _)| thing).collect::<BTreeSet<_>>().len(), ..Told::default() };
         for e in update.iter().filter(|e| plan_view(e)) {
             match (views::plan::spot(e), drawn.get(&e.common().handle).and_then(views::plan::spot)) {
+                (Some(now), Some(then)) if now == then && was_dotted(&e) => {}
+                (None, _) if was_dotted(&e) => {}
                 (Some(now), Some(then)) if now == then => told.kept += 1,
                 (Some(_), _) => told.moved += 1,
                 _ => told.hatched += 1,
@@ -1345,15 +1402,23 @@ impl Told {
         told
     }
 
-    fn says(&self, sheets: usize) -> String {
-        let parts: Vec<String> = [
+    fn says(&self, sheets: usize, drawing_changed: bool) -> Option<String> {
+        let sheets = (sheets, tr("doorsnede(n) of hoeveelhedenstaat bijgewerkt", "section(s) or quantity table(s) updated"));
+        let solid = (self.solid, tr("object(en) zonder vermelde status van de gestippelde laag naar de gewone laag gezet", "object(s) without a stated status moved from the dotted layer to the ordinary layer"));
+        let told: Vec<String> = [
             (self.moved, tr("label(s) meegezet met het object", "label(s) moved along with the object")),
             (self.removed, tr("label(s) weggehaald, het object is weg", "label(s) removed, the object is gone")),
             (self.kept, tr("label(s) gelaten waar u ze zette", "label(s) left where you put them")),
             (self.hatched, tr("arcering(en) of omtrek(ken) aangepast", "hatch(es) or outline(s) adjusted")),
-            (sheets, tr("doorsnede(n) of hoeveelhedenstaat bijgewerkt", "section(s) or quantity table(s) updated")),
+            solid,
+            sheets,
         ].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
-        format!("{}: {}. {}", tr("Deze tekening is veranderd terwijl Open Infra de objecten niet volgde", "This drawing changed while Open Infra did not follow the objects"), parts.join("; "), tr("Met U draait u dit in één keer terug.", "U takes this back in one go."))
+        let told = (!told.is_empty()).then(|| told.join("; "))?;
+        Some(if drawing_changed {
+            format!("{}: {told}. {}", tr("Deze tekening is veranderd terwijl Open Infra de objecten niet volgde", "This drawing changed while Open Infra did not follow the objects"), tr("Met U draait u dit in één keer terug.", "U takes this back in one go."))
+        } else {
+            format!("{told}.")
+        })
     }
 }
 
@@ -1440,6 +1505,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     if !crate::settings::things() {
         return Ok(None);
     }
+    leave_the_dotted_layer(tab)?;
     let (mut setup, changed, deleted, everything, mut terrain_changed, expected, lost, behind, revision) = {
         let mut tabs = TABS.lock().unwrap();
         let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
@@ -1459,7 +1525,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         let behind = if ordinary { Behind::default() } else { std::mem::take(&mut t.behind) };
         (setup, changed, deleted, std::mem::take(&mut t.everything), std::mem::take(&mut t.terrain_changed), expected, std::mem::take(&mut t.lost), behind, t.revision.clone())
     };
-    let catching_up = !behind.is_empty();
+    let (catching_up, drawing_changed) = (!behind.is_empty(), behind.drawing_changed);
     if catching_up {
         setup.views.retain(|v| behind.views.contains(&v.id));
     }
@@ -1626,7 +1692,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             }
             continue;
         }
-        let Some(r) = parts.values().find_map(|e| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+        let Some(r) = parts.values().find_map(|e| match record::of(e)? {
             Read::Thing(r) => Some(r),
             _ => None,
         }) else {
@@ -1648,12 +1714,20 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if setup.frozen {
             continue;
         }
+        let Some(kind) = setup.kinds.get(&r.kind) else { continue };
+        let look = place::shape_look(kind, &r, &looks);
+        let own_or_copied: Vec<&EntityType> = if catching_up { entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect() } else { parts.values().copied().collect() };
+        for e in own_or_copied.into_iter().filter(|e| !looks.dotted && views::on_the_dotted_layer(&e.common().layer)) {
+            let mut moved = e.clone();
+            place::wear(&mut moved, &look);
+            update.push(moved);
+            layers.push(look.layer.clone());
+        }
         let restoring = shown.is_empty();
         if restoring {
             let Some(saved) = TABS.lock().unwrap().get(&tab).and_then(|t| t.removed.plan.get(thing).cloned()) else { continue };
             shown = saved;
         }
-        let Some(kind) = setup.kinds.get(&r.kind) else { continue };
         let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
         let value = |n: &str| r.value(kind, n);
         let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
@@ -1750,7 +1824,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if let Some(t) = TABS.lock().unwrap().get(&tab) {
             t.removed.restore(&mut add);
         }
-        let step = (catching_up || reach == Reach::AlsoFixed).then(|| tr("Open Infra: weergaven bijwerken", "Open Infra: catch up views"));
+        let step = (catching_up || reach == Reach::AlsoFixed).then(|| tr(CATCH_UP.0, CATCH_UP.1));
         bridge::known_in_model_space(|| write_views(tab, step, layers, update, add, &remove)).map(|_| true)
     });
     if !matches!(applied, Ok(true)) {
@@ -1761,7 +1835,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     }
     finished(&remove);
     if catching_up {
-        bridge::post_info(&told.says(redraw.views));
+        told.says(redraw.views, drawing_changed).iter().for_each(|told| bridge::post_info(told));
     }
     Ok(Some(json!({
         "things": things,

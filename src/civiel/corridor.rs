@@ -1775,7 +1775,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         sources.push(Source::Profile(axis_h));
     }
     let sources = afgeleid::sources(&doc, &sources);
-    let ((handles, body_count, view_count), _, _) = super::rerun::replace(&corridor, Some(&run), |last| {
+    let ((handles, body_count, view_count), _, left) = super::rerun::replace(&corridor, Some(&run), |last| {
         let mut all = if last.is_empty() { earlier } else { last };
         all.extend(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run)));
         Ok(all)
@@ -1982,7 +1982,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
         },
         unknown_t + &overlap_t
-    ) + &was.other_ground(&ctx, &ground).unwrap_or_default())
+    ) + &was.other_ground(&ctx, &ground).unwrap_or_default()
+        + &left.beside_the_kerb)
 }
 
 fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {

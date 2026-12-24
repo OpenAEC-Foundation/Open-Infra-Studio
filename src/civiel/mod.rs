@@ -22,6 +22,7 @@ pub mod labels;
 pub mod kruispunt;
 pub mod profieltype;
 pub mod hydrologie;
+pub mod kerbs;
 pub mod hydx;
 pub mod percelen;
 pub mod mesh;
@@ -32,7 +33,7 @@ pub mod spoor;
 pub mod zicht;
 pub mod geotechnics;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::host::codec::{EntityType, Handle, Vector3};
@@ -45,6 +46,7 @@ use crate::gis::terrain::{Model, NoSource, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::record;
 
 #[derive(Clone, Debug)]
 pub struct CivielOptions {
@@ -112,11 +114,97 @@ impl Default for CivielOptions {
 }
 
 pub fn settings() -> CivielOptions {
-    store().lock().unwrap().clone()
+    let mut o = store().lock().unwrap().clone();
+    if let Some(style) = bridge::target().and_then(|t| style_of(t.tab_id)) {
+        style.put_on(&mut o);
+    }
+    o
 }
 
 pub fn set_settings(o: CivielOptions) {
-    *store().lock().unwrap() = o;
+    change_settings(&settings(), o);
+}
+
+pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
+    let style = Style::of(&after);
+    if let Some(target) = bridge::target().filter(|_| style != Style::of(before)) {
+        keep_style(target.tab_id, style);
+    }
+    let mut shared = store().lock().unwrap();
+    Style::of(&shared).put_on(&mut after);
+    *shared = after;
+}
+
+pub(crate) const STYLE_RECORD: &str = "CIVIEL";
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Style {
+    scale: f64,
+    status: nlcs::Status,
+}
+
+impl Style {
+    fn of(o: &CivielOptions) -> Style {
+        Style { scale: o.nlcs.scale, status: o.nlcs.status }
+    }
+
+    fn put_on(self, o: &mut CivielOptions) {
+        (o.nlcs.scale, o.nlcs.status) = (self.scale, self.status);
+    }
+
+    fn from_record(text: &str) -> Option<Style> {
+        serde_json::from_str::<Style>(text).ok().filter(|s| (1.0..=1_000_000.0).contains(&s.scale))
+    }
+}
+
+struct DrawingStyle {
+    style: Style,
+    in_the_drawing: bool,
+}
+
+fn styles() -> &'static Mutex<HashMap<u64, DrawingStyle>> {
+    static S: OnceLock<Mutex<HashMap<u64, DrawingStyle>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn style_of(tab: u64) -> Option<Style> {
+    styles().lock().unwrap().get(&tab).map(|kept| kept.style)
+}
+
+pub(crate) fn style_was_read(tab: u64, record: Option<String>) {
+    let mut styles = styles().lock().unwrap();
+    if styles.get(&tab).is_some_and(|kept| !kept.in_the_drawing) {
+        return;
+    }
+    match record.as_deref().and_then(Style::from_record) {
+        Some(style) => styles.insert(tab, DrawingStyle { style, in_the_drawing: true }),
+        None => styles.remove(&tab),
+    };
+}
+
+pub(crate) fn style_forgotten(tab: u64) {
+    styles().lock().unwrap().remove(&tab);
+}
+
+fn keep_style(tab: u64, style: Style) {
+    styles().lock().unwrap().insert(tab, DrawingStyle { style, in_the_drawing: false });
+    bridge::spawn_command(move || {
+        let label = tr("Schaal en status", "Scale and status");
+        if let Err(e) = bridge::as_one_step(label, || write_style(tab)) {
+            bridge::error(&format!("{label}: {e}"));
+        }
+    });
+}
+
+fn write_style(tab: u64) -> Result<(), String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(style) = styles().lock().unwrap().get(&tab).filter(|kept| !kept.in_the_drawing).map(|kept| kept.style) else { return Ok(()) };
+    bridge::json_record_write(STYLE_RECORD, &serde_json::to_string(&style).map_err(|e| e.to_string())?)?;
+    if let Some(kept) = styles().lock().unwrap().get_mut(&tab).filter(|kept| kept.style == style) {
+        kept.in_the_drawing = true;
+    }
+    Ok(())
 }
 
 fn store() -> &'static Mutex<CivielOptions> {
@@ -279,9 +367,11 @@ fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> 
     }
     if bridge::view().is_none() {
         for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
-            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
-                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
-                    bridge::adopt(&mut out, e);
+            for store in record::STORES {
+                for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": store, "bounds": area}))? {
+                    if record::carried_by(&e) && [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                        bridge::adopt(&mut out, e);
+                    }
                 }
             }
         }

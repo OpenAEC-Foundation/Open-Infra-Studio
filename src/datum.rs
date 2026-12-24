@@ -110,6 +110,9 @@ impl Datum {
         if name.is_empty() || name.chars().any(char::is_control) {
             return None;
         }
+        if let Some(code) = epsg(&name) {
+            return Some(Datum::known(code));
+        }
         let mut names = NAMES.lock().unwrap();
         let folded = name.to_lowercase();
         let kept = names.iter().find(|n| n.to_lowercase() == folded).copied().unwrap_or_else(|| Box::leak(name.into_boxed_str()));

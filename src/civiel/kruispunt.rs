@@ -504,7 +504,7 @@ fn earlier_at(outline: &[XY], elsewhere: &HashSet<Handle>, same: &dyn Fn(&Entity
     Ok(Earlier { drawn: mine.iter().map(|e| e.common().handle).chain(lines.drawn).collect(), origin_unknown: lines.origin_unknown })
 }
 
-fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<Vec<Handle>, String>) -> Result<(Vec<Handle>, usize), String> {
+fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<Vec<Handle>, String>) -> Result<(Vec<Handle>, usize, String), String> {
     let mut had = 0;
     let (handles, _, left) = super::rerun::replace(
         label,
@@ -518,7 +518,7 @@ fn draw_again(label: &str, run: &str, earlier: Vec<Handle>, draw: impl FnOnce() 
         },
         draw,
     )?;
-    Ok((handles, had - left.len()))
+    Ok((handles, had - left.handles.len(), left.beside_the_kerb))
 }
 
 fn left_note(origin_unknown: &[Handle], ours: &[Handle]) -> String {
@@ -725,7 +725,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
     let sources = afgeleid::sources(&doc, &drawn_from(&axes, &roads));
-    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
+    let (handles, replaced, beside_the_kerb) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("kruispunt", &name, &handles[..1.min(handles.len())], true);
@@ -759,7 +759,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
         "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
@@ -1190,7 +1190,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
     let sources = afgeleid::sources(&doc, &drawn_from(&axes, &roads));
-    let (handles, replaced) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
+    let (handles, replaced, beside_the_kerb) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("rotonde", &name, &handles[..1.min(handles.len())], true);
@@ -1225,7 +1225,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours);
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
         "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",

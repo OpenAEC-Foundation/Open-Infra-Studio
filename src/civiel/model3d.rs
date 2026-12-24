@@ -1542,7 +1542,7 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
 }
 
 pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
-    use crate::gis::klic;
+    use crate::gis::{imkl, klic};
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
@@ -1552,7 +1552,8 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let f = ctx.f;
     let area = site.drawing_rect(f);
     let mut out = Out::default();
-    let (mut tubes, mut points, mut metres, mut given) = (0usize, 0usize, 0.0f64, 0usize);
+    let (mut tubes, mut points, mut metres) = (0usize, 0usize, 0.0f64);
+    let mut drawn = klic::Drawn::default();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
     for (i, feat) in lev.features.iter().enumerate() {
@@ -1560,16 +1561,14 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             progress(format!("KLIC in 3D: {}/{total}…", i + 1));
         }
         let thema = klic::thema(feat);
-        if thema == "graafpolygoon" {
+        if thema == imkl::REQUEST_AREA_THEME {
             continue;
         }
         let kind = klic::kind(feat);
-        let Some(obj) = nlcs::klic_object(thema, kind) else { continue };
+        let Some(obj) = klic::object(feat) else { continue };
         let num = |k: &str| klic::attr(feat, k).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
-        let depth_given = num("diepte").or_else(|| num("diepteTovMaaiveld")).filter(|d| *d > 0.0 && *d < 30.0);
-        given += depth_given.is_some() as usize;
-        let depth = depth_given.unwrap_or_else(|| klic_depth(thema));
-        let casing = matches!(kind, "Mantelbuis" | "Kabelbed" | "Duct");
+        let depth = klic_depth(thema);
+        let casing = imkl::is_container(kind);
         let r = klic_radius(thema, num("diameter").or_else(|| num("buisdiameter"))) * if casing { 1.6 } else { 1.0 } * scale;
         let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G);
         let (cr, cg, cb) = nlcs::imkl_rgb(thema);
@@ -1577,7 +1576,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC 3D".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
         pairs.push(("diepte_m".into(), format!("{depth:.2}")));
-        pairs.push(("diepte_bron".into(), if depth_given.is_some() { "levering" } else { "aangenomen (gebruikelijke dekking)" }.into()));
+        pairs.push(("diepte_bron".into(), if klic::depths_of_its_own(feat) > 0 { "aangenomen (gebruikelijke dekking); de levering geeft een eigen diepte die nog niet is gebruikt" } else { "aangenomen (gebruikelijke dekking)" }.into()));
         let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
         let mut m = MeshBuilder::default();
         for (line, _) in &feat.lines {
@@ -1601,6 +1600,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             continue;
         }
         tubes += !feat.lines.is_empty() as usize;
+        drawn.add(feat);
         *per_theme.entry(thema.to_string()).or_default() += 1;
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
@@ -1613,6 +1613,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         service: Service::Named(label.clone()),
         asked: vec![EVERYTHING.into()],
         only_labelled: Some("KLIC 3D".into()),
+        complete: lev.contents.is_complete(),
         area: Some(area),
         clipped: true,
         ..Delivery::default()
@@ -1622,14 +1623,18 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());
-    super::api::note("diepte_uit_levering", given);
-    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
+    super::api::note("diepte_uit_levering", 0);
+    super::api::note("getekend", drawn.total());
+    super::api::note("objecten_in_levering", lev.with_a_place());
+    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.", "KLIC {} in 3D: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth {} — {n} entities.",
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte en diameter AANGENOMEN: het gebruikelijke per thema.{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth and diameter ASSUMED: what is usual per theme.{} — {n} entities.",
         lev.meldnummer,
+        drawn.total(),
+        lev.with_a_place(),
         metres,
         themes.join(", "),
-        if given > 0 { crate::lang::tr_format!("{given}× uit de levering, verder de gebruikelijke dekking per thema", "{given}× from the delivery, otherwise the usual cover per theme") } else { crate::lang::tr("de gebruikelijke dekking per thema (de levering geeft geen diepte)", "the usual cover per theme (the delivery gives no depth)").into() }
+        lev.told(&drawn, klic::View::Model),
     )))
 }
 
