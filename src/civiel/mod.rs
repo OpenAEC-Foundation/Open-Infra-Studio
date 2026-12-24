@@ -45,6 +45,7 @@ use crate::gis::terrain::{Model, NoSource, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::record;
 
 #[derive(Clone, Debug)]
 pub struct CivielOptions {
@@ -272,9 +273,11 @@ fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> 
     }
     if bridge::view().is_none() {
         for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
-            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
-                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
-                    bridge::adopt(&mut out, e);
+            for store in record::STORES {
+                for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": store, "bounds": area}))? {
+                    if record::carried_by(&e) && [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                        bridge::adopt(&mut out, e);
+                    }
                 }
             }
         }
@@ -313,6 +316,10 @@ impl Out {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
     }
 
+    pub(crate) fn counts(&self) -> Vec<(String, usize)> {
+        self.layers.iter().map(|(spec, e)| (spec.name.clone(), e.len())).collect()
+    }
+
     pub(crate) fn take(&mut self, other: Out) {
         for (spec, e) in other.layers {
             self.put(&spec, e);
@@ -327,8 +334,14 @@ impl Out {
         self.write_to(label, LayerWrite::Draw)
     }
 
-    pub(crate) fn write_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        bridge::credited(label, credits, || self.write_import(label, group))
+    pub(crate) fn refresh_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        bridge::credited(label, credits, || self.refresh(label, group, delivery))
+    }
+
+    pub(crate) fn refresh(self, label: &str, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
     pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
@@ -522,6 +535,7 @@ pub struct LaidOn {
 impl LaidOn {
     fn of<'a>(drawn: impl IntoIterator<Item = &'a EntityType>) -> LaidOn {
         let mut was = LaidOn::default();
+        let mut without_name = false;
         for e in drawn {
             let source = data_value(e, "bron");
             let text = match e {
@@ -533,7 +547,9 @@ impl LaidOn {
                 return LaidOn { names: [name].into(), areas: ProjectArea::recorded_on(e).into_iter().collect(), ..LaidOn::default() };
             }
             was.before_names |= source.is_none();
+            without_name |= data_value(e, GROUND_RECORD).is_some();
         }
+        was.before_names &= !without_name;
         was
     }
 
@@ -557,8 +573,11 @@ impl LaidOn {
         if self.is_unknown() || !self.names_the_ground_here(bridge::site().as_ref()) { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
     }
 
-    fn other_ground(&self, now: &Maaiveld) -> Option<String> {
+    fn other_ground(&self, ctx: &Ctx, now: &Maaiveld) -> Option<String> {
         let id = now.id()?;
+        if self.is_unknown() && !self.before_names {
+            return others_lie_elsewhere(ctx, now, &id);
+        }
         (!self.names.is_empty() && !self.names.contains(&id)).then(|| {
             let from: Vec<String> = self.names.iter().map(|name| ground_name(name)).collect();
             tr_format!(" Let op: het maaiveld kwam uit {} en komt nu uit {}.", " Note: the ground came from {} and now comes from {}.", from.join(" + "), now.label())
@@ -645,6 +664,22 @@ impl LaidOn {
         }
         silent.map_or(Ok(None), Err)
     }
+}
+
+fn others_lie_elsewhere(ctx: &Ctx, now: &Maaiveld, id: &str) -> Option<String> {
+    let index = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| ["grading", "kantlijn", "corridor", "grondprofiel"].contains(&kind.as_str()));
+    let drawn = index.filter_map(|(_, _, handles)| LaidOn::drawn(&handles).ok());
+    let (named, nameless): (Vec<_>, Vec<_>) = drawn.chain(graaf::all_laid_on()).chain(riool::all_laid_on(ctx)).partition(|was| !was.names.is_empty());
+    let mut names: BTreeSet<String> = named.into_iter().filter(|was| !was.names.contains(id) && was.names_the_ground_here(ctx.site.as_ref())).flat_map(|was| was.names).collect();
+    if matches!(now, Maaiveld::Bron(_)) {
+        let (before_names, by_heights): (Vec<_>, Vec<_>) = nameless.into_iter().partition(|was| was.before_names);
+        let sources = before_names.first().into_iter().chain(&by_heights).filter_map(|was| was.source(ctx).ok().flatten());
+        names.extend(sources.map(|bron| bron.id()).filter(|other| other != id));
+    }
+    (!names.is_empty()).then(|| {
+        let on: Vec<String> = names.iter().map(|name| ground_name(name)).collect();
+        tr_format!(" Let op: andere civiele objecten in deze tekening liggen op {}.", " Note: other civil objects in this drawing lie on {}.", on.join(" + "))
+    })
 }
 
 fn chosen_by_v2026_52(site: &Site, source: &str) -> bool {
@@ -772,7 +807,7 @@ impl Hoogtebron {
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
+        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress).map(|(points, _)| points)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
@@ -788,7 +823,7 @@ impl Hoogtebron {
         [p[0], p[1], q[0], q[1]]
     }
 
-    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
         let b = self.in_source(area)?;
         let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
         let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
@@ -812,7 +847,7 @@ impl Hoogtebron {
         if out.is_empty() {
             return Err(format!("{} {}", self.src.label(), crate::lang::tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
         }
-        Ok(out)
+        Ok((out, self.src.gaps_said(&grid)))
     }
 
     pub fn label(&self) -> String {
@@ -967,6 +1002,7 @@ impl Maaiveld {
                 if let Some(a) = s.attribution() {
                     bridge::note_source(&a);
                 }
+                s.note_older_edition();
                 Ok(())
             }
         }

@@ -10,8 +10,9 @@ use super::site::Site;
 use super::units::{self, Stated};
 use crate::bridge;
 use crate::emit;
-use crate::lang::DecimalMark;
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{self, Element};
+use crate::sources::techniques::geotiff;
 
 pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "las", "laz", "e57", "ply", "pts", "xyz"];
 
@@ -53,45 +54,45 @@ fn gdal_band_unit(metadata: &str) -> Option<Stated> {
     units::stated(unit.split('<').next()?)
 }
 
-pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
+fn turned_or_mirrored() -> String {
+    tr("het raster is gedraaid of gespiegeld en kan zo niet geplaatst worden; zet het in een GIS-programma eerst recht (noord boven)", "the raster is rotated or mirrored and cannot be placed like that; straighten it in a GIS program first (north up)").into()
+}
+
+fn unsupported_layout(kind: impl std::fmt::Display) -> String {
+    crate::lang::tr_format!("deze TIFF heeft een indeling die nog niet gelezen wordt ({kind}); sla een foto of kaart op als RGB- of grijs-TIFF met 8 bits per kleur, en hoogten als Float32-TIFF met één band", "this TIFF has a layout that cannot be read yet ({kind}); save a photo or map as an RGB or grey TIFF with 8 bits per colour, and heights as a Float32 TIFF with one band")
+}
+
+fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::Tag;
     use tiff::ColorType;
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
-    let scale = dec.get_tag_f64_vec(Tag::ModelPixelScaleTag).ok();
-    let tie = dec.get_tag_f64_vec(Tag::ModelTiepointTag).ok();
-    let transform = dec.get_tag_f64_vec(Tag::Unknown(34264)).ok();
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
     let crs = keys.as_deref().and_then(geokey_epsg);
     let height_unit = units::known_first(keys.as_deref().and_then(stated_height_unit), || gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
-    let (x0, y1, sx, sy) = match (scale, tie, transform) {
-        (Some(s), Some(t), _) if s.len() >= 2 && t.len() >= 6 => (t[3] - t[0] * s[0], t[4] + t[1] * s[1], s[0], s[1]),
-        (_, _, Some(m)) if m.len() >= 8 => (m[3], m[7], m[0], -m[5]),
-        _ => return Err(crate::lang::tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps").into()),
+    let bbox = match geotiff::own_place(&mut dec, &geotiff::keys_of(keys.as_deref().unwrap_or_default())) {
+        Some(own) => north_up(own.steps, own.corner, w, h).ok_or_else(turned_or_mirrored)?,
+        None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
-    let color = dec.colortype().map_err(err)?;
-    let bbox = [x0, y1 - h as f64 * sy, x0 + w as f64 * sx, y1];
+    let color = dec.colortype().map_err(unsupported_layout)?;
     let data = dec.read_image().map_err(err)?;
-    let heights = |v: Vec<f64>| -> Raster {
-        let z = v.into_iter().map(|v| if !v.is_finite() || nodata.is_some_and(|n| v == n) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
-        Raster::Heights { grid: Grid { x0, y1, cell: sx, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit }
+    let kept_as_half = matches!(data, DecodingResult::F16(_));
+    let is_nodata = |v: f64| nodata.is_some_and(|n| v == n || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
+    let heights = |v: Vec<f64>| -> Result<Raster, String> {
+        let [x0, y0, x1, y1] = bbox;
+        let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
+        if (cell - tall).abs() * h as f64 > cell / 2.0 {
+            return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
+        }
+        let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
+        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit })
     };
-    Ok(match (color, data) {
-        (ColorType::Gray(_), DecodingResult::F32(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::F64(v)) => heights(v),
-        (ColorType::Gray(_), DecodingResult::I16(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::U16(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (ColorType::Gray(_), DecodingResult::I32(v)) => heights(v.into_iter().map(f64::from).collect()),
-        (c, DecodingResult::U8(v)) => {
-            let n = match c {
-                ColorType::RGB(_) => 3,
-                ColorType::RGBA(_) => 4,
-                ColorType::GrayA(_) => 2,
-                _ => 1,
-            };
+    match (color, data) {
+        (ColorType::Gray(8) | ColorType::GrayA(8) | ColorType::RGB(8) | ColorType::RGBA(8), DecodingResult::U8(v)) => {
+            let n = usize::from(color.num_samples());
             let mut img = RgbaImage::new(w, h);
             for (i, px) in img.pixels_mut().enumerate() {
                 let p = &v[i * n..(i * n + n).min(v.len())];
@@ -102,10 +103,11 @@ pub fn read_geotiff(bytes: &[u8]) -> Result<Raster, String> {
                     _ => Rgba([p[0], p[0], p[0], 255]),
                 };
             }
-            Raster::Image { img, bbox, crs }
+            Ok(Raster::Image { img, bbox, crs })
         }
-        (c, _) => return Err(crate::lang::tr_format!("GeoTIFF met {c:?}-pixels wordt nog niet ondersteund", "GeoTIFF with {c:?} pixels is not supported yet")),
-    })
+        (ColorType::Gray(8 | 16 | 32 | 64), numbers) => heights(geotiff::values(numbers)?),
+        (c, _) => Err(unsupported_layout(format!("{c:?}"))),
+    }
 }
 
 pub fn read_asc(text: &str) -> Result<Grid, String> {
@@ -161,17 +163,23 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     Ok(Grid { x0, y1, cell, w, h, z })
 }
 
-pub fn world_file(path: &Path, w: u32, h: u32) -> Option<[f64; 4]> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let short = format!("{}{}w", &ext[..1], &ext[ext.len() - 1..]);
-    let text = [short.as_str(), "wld", &format!("{ext}w")].iter().find_map(|e| std::fs::read_to_string(path.with_extension(e)).ok())?;
-    let v: Vec<f64> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
-    if v.len() < 6 || v[1].abs() > 1e-9 || v[2].abs() > 1e-9 {
-        return None;
-    }
-    let (a, e, c, f) = (v[0], v[3], v[4], v[5]);
-    let (x0, y1) = (c - a / 2.0, f - e / 2.0);
-    Some([x0, y1 + e * h as f64, x0 + a * w as f64, y1])
+fn north_up([a, d, b, e]: [f64; 4], [x0, y1]: [f64; 2], w: u32, h: u32) -> Option<[f64; 4]> {
+    let straight = b.abs() <= 1e-9 && d.abs() <= 1e-9 && a > 0.0 && e < 0.0;
+    straight.then_some([x0, y1 + e * h as f64, x0 + a * w as f64, y1])
+}
+
+fn world_file(path: &Path, w: u32, h: u32) -> Result<Option<[f64; 4]>, String> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let short: String = ext.chars().take(1).chain(ext.chars().last()).chain(['w']).collect();
+    let beside = [&short, "wld", &format!("{ext}w")].into_iter().map(|ending| super::files::beside(path, ending)).find(|p| p.is_file());
+    let Some(beside) = beside else { return Ok(None) };
+    let name = beside.file_name().unwrap_or_default().to_string_lossy();
+    let text = std::fs::read_to_string(&beside).map_err(|e| format!("{name}: {e}"))?;
+    let numbers: Result<Vec<f64>, _> = text.split_whitespace().take(6).map(str::parse).collect();
+    let Ok([a, d, b, e, x, y]) = <[f64; 6]>::try_from(numbers.unwrap_or_default()) else {
+        return Err(crate::lang::tr_format!("{name} is geen leesbare world file: er horen zes getallen in te staan, elk op een eigen regel", "{name} is not a readable world file: it should hold six numbers, each on a line of its own"));
+    };
+    north_up([a, d, b, e], [x - a / 2.0, y - e / 2.0], w, h).map(Some).ok_or_else(|| format!("{name}: {}", turned_or_mirrored()))
 }
 
 pub fn prj_crs(path: &Path) -> Result<Option<String>, String> {
@@ -191,14 +199,9 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
     match ext.as_str() {
         "tif" | "tiff" => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            match read_geotiff(&bytes) {
-                Ok(Raster::Image { img, bbox, crs }) => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
-                Ok(Raster::Heights { grid, crs, height_unit }) => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
-                Err(e) => {
-                    let img = image_from_tiff(&bytes).map_err(|_| e.clone())?;
-                    let bbox = world_file(path, img.width(), img.height()).ok_or(e)?;
-                    Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
-                }
+            match read_geotiff(&bytes, |w, h| world_file(path, w, h))? {
+                Raster::Image { img, bbox, crs } => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
+                Raster::Heights { grid, crs, height_unit } => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
             }
         }
         "asc" => {
@@ -207,17 +210,10 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
-            let bbox = world_file(path, img.width(), img.height()).ok_or(crate::lang::tr("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden", "no world file (.jgw/.pgw/.wld) next to the image: it cannot be placed without one"))?;
+            let bbox = world_file(path, img.width(), img.height())?.ok_or(crate::lang::tr("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden", "no world file (.jgw/.pgw/.wld) next to the image: it cannot be placed without one"))?;
             Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
         }
         _ => Err(crate::lang::tr_format!("{ext}: geen rasterformaat", "{ext}: not a raster format")),
-    }
-}
-
-fn image_from_tiff(bytes: &[u8]) -> Result<RgbaImage, String> {
-    match read_geotiff(bytes) {
-        Ok(Raster::Image { img, .. }) => Ok(img),
-        _ => Err(crate::lang::tr("TIFF onleesbaar", "TIFF cannot be read").into()),
     }
 }
 
@@ -591,7 +587,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let img = dir.join("foto.png");
         std::fs::write(dir.join("foto.pgw"), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
-        assert_eq!(world_file(&img, 200, 100), Some([100000.0, 400050.0, 100100.0, 400100.0]));
+        assert_eq!(world_file(&img, 200, 100), Ok(Some([100000.0, 400050.0, 100100.0, 400100.0])));
         std::fs::write(dir.join("foto.prj"), "PROJCS[\"Amersfoort / RD New\",AUTHORITY[\"EPSG\",\"28992\"]]").unwrap();
         assert_eq!(prj_crs(&img), Ok(Some("EPSG:28992".into())));
         let _ = std::fs::remove_dir_all(&dir);
@@ -604,5 +600,23 @@ mod tests {
         }
         let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z }, 1.0);
         assert_eq!(shade.get_pixel(2, 2)[3], 255);
+    }
+
+    #[test]
+    fn a_tif_without_a_place_of_its_own_takes_the_one_of_its_world_file() {
+        use tiff::encoder::{colortype, TiffEncoder};
+        let dir = std::env::temp_dir().join(format!("oi-tfw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (photo, ground) = (dir.join("photo.tif"), dir.join("ground.tif"));
+        TiffEncoder::new(std::fs::File::create(&photo).unwrap()).unwrap().write_image::<colortype::RGB8>(2, 1, &[200, 100, 50, 1, 2, 3]).unwrap();
+        TiffEncoder::new(std::fs::File::create(&ground).unwrap()).unwrap().write_image::<colortype::Gray32Float>(2, 1, &[3.5, 4.5]).unwrap();
+        for name in ["photo.tfw", "ground.tfw"] {
+            std::fs::write(dir.join(name), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
+        }
+        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None) else { panic!("the photo is not placed") };
+        assert_eq!((img.get_pixel(0, 0).0, bbox), ([200, 100, 50, 255], [100000.0, 400099.5, 100001.0, 400100.0]));
+        let Ok(Raster::Heights { grid, .. }) = read(&ground, None) else { panic!("the heights are not placed") };
+        assert_eq!((grid.x0, grid.y1, grid.cell, grid.at(1, 0)), (100000.0, 400100.0, 0.5, Some(4.5)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

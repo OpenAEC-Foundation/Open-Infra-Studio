@@ -339,7 +339,7 @@ fn record_texts(r: &Record) -> Vec<(String, String)> {
     for (name, values) in &r.properties {
         for (_, v) in values {
             match v {
-                Value::Text(t) | Value::Term(t) => out.push((name.clone(), t.clone())),
+                Value::Text(t) => out.push((name.clone(), t.clone())),
                 Value::Table(rows) => out.extend(rows.iter().flatten().filter_map(|c| match c {
                     Cell::Text(t) => Some((name.clone(), t.clone())),
                     Cell::Number(_) => None,
@@ -353,6 +353,7 @@ fn record_texts(r: &Record) -> Vec<(String, String)> {
             out.push((role.clone(), s.clone()));
         }
     }
+    r.others.iter().chain(&r.members).for_each(|(name, v)| leaves(v, name, &mut out));
     out
 }
 
@@ -419,17 +420,19 @@ impl Checker {
         for text in visible.iter().filter(|t| !t.is_empty()) {
             self.seen(text, |x| if x.is_empty() { label() } else { format!("{} «{x}» {} {layer}", word_for(e), tr("op laag", "on layer")) });
         }
-        for r in e.common().extended_data.records().iter().filter(|r| r.application_name.to_ascii_uppercase().starts_with(OURS)) {
-            match (r.application_name == record::APP).then(|| Record::decode(r)) {
-                Some(Read::Thing(thing)) => {
-                    for (property, text) in record_texts(&thing) {
-                        self.seen(&text, |_| format!("{} {} ({}), {} {property}", tr("gegevens van", "data of"), tr("dingen", "things"), thing.kind, tr("veld", "field")));
-                    }
-                }
-                _ => {
-                    let text = serde_json::to_string(&r.values).map_err(|err| err.to_string())?;
-                    self.seen(&text, |_| format!("{} {}", tr("gegevens van Open Infra in", "Open Infra data in"), label()));
-                }
+        let thing = match record::of(e) {
+            Some(Read::Thing(thing)) => Some(thing),
+            _ => None,
+        };
+        for thing in &thing {
+            for (property, text) in record_texts(thing) {
+                self.seen(&text, |_| format!("{} {} ({}), {} {property}", tr("gegevens van", "data of"), tr("dingen", "things"), thing.kind, tr("veld", "field")));
+            }
+        }
+        for r in e.common().extended_data.records().iter().filter(|r| r.application_name.to_ascii_uppercase().starts_with(OURS) || r.application_name == record::APP) {
+            if thing.is_none() || !record::is_store(&r.application_name) {
+                let text = serde_json::to_string(&r.values).map_err(|err| err.to_string())?;
+                self.seen(&text, |_| format!("{} {}", tr("gegevens van Open Infra in", "Open Infra data in"), label()));
             }
         }
         let rest = serde_json::to_vec(&v).map_err(|err| err.to_string())?;

@@ -17,15 +17,17 @@ pub mod place;
 pub mod present;
 pub mod reconcile;
 pub mod record;
+pub mod schema;
 pub mod shape;
 pub mod store;
 pub mod update;
 pub mod views;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use ocs_plugin_api::host::codec::{EntityType, Handle};
@@ -72,6 +74,7 @@ static INDEX: LazyLock<Mutex<HashMap<u64, Index>>> = LazyLock::new(Default::defa
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+thread_local! { static STOP_BUTTON: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) }; }
 
 pub fn notice(notification: &HostNotification) {
     overview::notice(notification);
@@ -282,7 +285,15 @@ pub(crate) fn stopped() -> bool {
 }
 
 pub(crate) fn stopping() -> bool {
-    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst)
+    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst) || stop_button().is_some_and(|stop| stop.load(Ordering::SeqCst))
+}
+
+pub(crate) fn stop_button() -> Option<Arc<AtomicBool>> {
+    STOP_BUTTON.with_borrow(Clone::clone)
+}
+
+pub(crate) fn this_thread_heeds(stop: Option<Arc<AtomicBool>>) {
+    STOP_BUTTON.set(stop);
 }
 
 pub(crate) fn setting(target: &Target, site: &Site) -> Result<place::Setting, String> {
@@ -601,5 +612,5 @@ fn view(a: &Args) -> Result<Json, String> {
 
 pub fn marked_disused(e: &EntityType) -> bool {
     e.common().linetype.eq_ignore_ascii_case(views::DISUSED)
-        && e.common().extended_data.get_record(record::APP).is_some_and(|r| matches!(record::Record::decode(r), record::Read::Thing(t) if place::status_of(&t) == record::Status::Disused))
+        && matches!(record::of(e), Some(record::Read::Thing(t)) if place::status_of(&t) == record::Status::Disused)
 }

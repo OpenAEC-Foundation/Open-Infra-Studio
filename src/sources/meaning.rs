@@ -53,7 +53,27 @@ pub struct Refused {
     pub row: usize,
     pub identifier: Option<String>,
     pub reason: String,
+    pub cause: String,
+    pub word: Option<String>,
     pub supplier_fault: bool,
+}
+
+struct Refusal {
+    reason: String,
+    cause: String,
+    word: Option<String>,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal { cause: reason.clone(), reason, word: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -257,10 +277,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         return if marked(&Json::from(out.as_str())) { Value::Unknown(Reason::Sentinel) } else { Value::Text(out) };
     }
     if let Some(value) = &source.value {
-        return match property.value_type() {
-            ValueType::Term => Value::Term(value.as_str().unwrap_or_default().to_owned()),
-            _ => Value::Text(value.as_str().unwrap_or_default().to_owned()),
-        };
+        return Value::Text(value.as_str().unwrap_or_default().to_owned());
     }
     let raw = match (&source.from, source.geometry) {
         (Some(field), _) => reader.get(field).clone(),
@@ -303,7 +320,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 word = word.rsplit(['/', '#']).next().unwrap_or_default().to_owned();
             }
             let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { listed(&source.map, &word).cloned() };
-            term.map(Value::Term).unwrap_or(Value::Unknown(Reason::Unmapped))
+            term.map(Value::Text).unwrap_or(Value::Unknown(Reason::Unmapped))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
         ValueType::Number => {
@@ -608,7 +625,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
+fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
@@ -616,7 +633,11 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
         (Some(kind), _) => kind.clone(),
         (None, Some(from)) => {
             let word = text(reader.get(&from.field)).unwrap_or_default();
-            listed(&from.map, &word).cloned().ok_or_else(|| format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")))?
+            listed(&from.map, &word).cloned().ok_or_else(|| Refusal {
+                reason: format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")),
+                cause: format!("{} {}", tr("het formulier kent geen soort voor", "the form has no kind for"), from.field),
+                word: Some(word),
+            })?
         }
         (None, None) => return Err(tr("geen soort", "no kind").into()),
     };
@@ -743,7 +764,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
                 }
                 outcome.things.push(thing);
             }
-            Err(reason) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, supplier_fault: feature["geometry"].is_null() }),
+            Err(Refusal { reason, cause, word }) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, cause, word, supplier_fault: feature["geometry"].is_null() }),
         }
     }
     let possible = meaning.kind.iter().chain(meaning.kind_from.iter().flat_map(|f| f.map.values())).filter_map(|k| kinds.get(k));
@@ -809,7 +830,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
             continue;
         };
         let found = if expected.property == STATUS {
-            serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Term(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
+            serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Text(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
         } else {
             thing.value(kind, &expected.property)
         };
@@ -823,7 +844,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
             }
-            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => same_text(want, got),
+            (Expectation::Text(want), Value::Text(got)) => same_text(want, got),
             (Expectation::Unknown { unknown }, Value::Unknown(reason)) => unknown == reason,
             _ => false,
         };
@@ -867,7 +888,7 @@ fn as_expected(found: &Value) -> String {
             Some(datum) => format!("{} {}", e.metres(), tr(&format!("met \"datum\": \"{datum}\""), &format!("with \"datum\": \"{datum}\""))),
             None => e.metres().to_string(),
         },
-        Value::Text(t) | Value::Term(t) => json!(t).to_string(),
+        Value::Text(t) => json!(t).to_string(),
         Value::Table(_) => tr("een tabel", "a table").into(),
         Value::Unknown(reason) => json!({ "unknown": reason }).to_string(),
     }

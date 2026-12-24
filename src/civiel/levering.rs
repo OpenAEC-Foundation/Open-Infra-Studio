@@ -317,6 +317,14 @@ impl Deliveries {
         self
     }
 
+    pub(crate) fn holds(&self, status: crate::nlcs::Status, source: &str, name: Option<&str>, tin: &Tin) -> bool {
+        let spots = |tin: &Tin| -> HashSet<[i64; 3]> { (0..tin.triangles.len()).flat_map(|t| tin.corners(t)).map(|p| p.map(|v| (v * 1e4).round() as i64)).collect() };
+        let wanted = spots(tin);
+        self.all.iter().filter(|d| !d.superseded() && status.code().starts_with(d.status)).any(|d| {
+            d.source == source && name.is_none_or(|name| d.name == name) && d.tin.triangles.len() == tin.triangles.len() && spots(&d.tin) == wanted
+        })
+    }
+
     pub(crate) fn current(&self, status: char) -> impl Iterator<Item = &Delivery> {
         self.all.iter().filter(move |d| d.status == status)
     }

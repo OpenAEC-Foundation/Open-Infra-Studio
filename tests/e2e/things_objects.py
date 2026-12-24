@@ -147,7 +147,7 @@ def check_values(name, thing, attributes):
         assert ground["type"] == "elevation" and abs(ground["value"]["metres"] - attributes["base_elev_ft"] * FOOT) < 1e-9 and ground["value"]["datum"] == 5703, ground
     else:
         assert value(thing, "diameter") == {"type": "unknown", "value": "unproven"}, thing["record"]
-        assert value(thing, "system") == {"type": "term", "value": "foul"}, thing["record"]
+        assert value(thing, "system") == {"type": "text", "value": "foul"}, thing["record"]
 
 
 def sources_in_their_place(root):
@@ -684,7 +684,7 @@ def check_ifc(name, first, again, count):
         tree = first[("lyon-trees@1009", next(s for f, s in first if f == "lyon-trees@1009"))]
         assert "body" not in tree and "OpenInfra_Tree" in tree["psets"], tree
     elif name == "invented-buildings":
-        tall = first[("invented-buildings-sample@1001", "900101")]
+        tall = first[("invented-buildings-sample@2001", "900101")]
         assert tall["class"] == "IfcBuilding" and abs(height(tall) - 125.60) < 0.005, (tall["class"], tall.get("body"))
         courtyard = first[("invented-buildings@1001", "500304")]
         assert courtyard["body"]["voids"] >= 1, courtyard["body"]

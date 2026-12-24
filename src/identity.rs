@@ -19,6 +19,7 @@ const VIEW_RECORD: &str = "oi.record";
 const AT: &str = "oi.at";
 const OF: &str = "oi.of";
 const FACTS: &str = "oi.facts";
+const WORDS: &str = "oi.words";
 const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -178,14 +179,30 @@ pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-pub fn state_facts(e: &mut EntityType, facts: u64) {
+fn state(e: &mut EntityType, what: &str, print: u64) {
     let Some(mut r) = view_tie(e).cloned() else { return };
-    r.add_value(XDataValue::String(format!("{FACTS}={facts:016x}")));
+    r.add_value(XDataValue::String(format!("{what}={print:016x}")));
     e.common_mut().extended_data.upsert_record(r);
 }
 
+fn stated(e: &EntityType, what: &str) -> Option<u64> {
+    u64::from_str_radix(field(view_tie(e)?, what)?, 16).ok()
+}
+
+pub fn state_facts(e: &mut EntityType, facts: u64) {
+    state(e, FACTS, facts);
+}
+
 pub fn facts_of(e: &EntityType) -> Option<u64> {
-    u64::from_str_radix(field(view_tie(e)?, FACTS)?, 16).ok()
+    stated(e, FACTS)
+}
+
+pub fn state_words(e: &mut EntityType, words: u64) {
+    state(e, WORDS, words);
+}
+
+pub fn words_of(e: &EntityType) -> Option<u64> {
+    stated(e, WORDS)
 }
 
 pub fn mark_copied(e: &mut EntityType, from: Uuid) {
@@ -226,7 +243,7 @@ pub fn part_of(e: &EntityType) -> Option<(Uuid, u32)> {
 }
 
 fn fragment(e: &EntityType) -> bool {
-    crate::things::shape::is_fragment(e) && e.common().extended_data.get_record(crate::things::record::APP).is_some() && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
+    crate::things::shape::is_fragment(e) && crate::things::record::carried_by(e) && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
 }
 
 pub fn imported(object: Uuid, part: u32, source: Option<&str>) -> ExtendedDataRecord {

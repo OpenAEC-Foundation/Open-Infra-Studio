@@ -29,7 +29,7 @@ struct Collection<'a> {
 
 const CRS84: &str = "EPSG:4326";
 
-fn code_of(uri: &str) -> Option<String> {
+pub(super) fn code_of(uri: &str) -> Option<String> {
     if uri.ends_with("CRS84") {
         return Some(CRS84.into());
     }
@@ -301,7 +301,7 @@ impl Session for Collection<'_> {
         let mut part = Part::default();
         let mut seen = BTreeSet::new();
         loop {
-            let fetched = match self.server.get(&url) {
+            let fetched = match self.server.get(&url).and_then(|fetched| self.server.data(fetched)) {
                 Ok(fetched) => fetched,
                 Err(fault) => return Part { end: fault.into(), ..part },
             };

@@ -151,9 +151,9 @@ impl Pictures for Reader {
         };
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| raster::default_format(&caps, &layer.name));
         let opt = raster::Options { resolution, format, confirmed_large: false };
-        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress)?;
+        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(|e| e.told(|says| format!("{}. {says}", heights::form_name(server.form))))?;
         if !result.missing.is_empty() {
-            return Err(Fault::Failed(format!("{} {}/{}", tr("WMS-delen ontbreken na opnieuw proberen:", "WMS parts are missing after retrying:"), result.missing.len(), result.parts)));
+            return Err(Fault::Failed(format!("{}. {} {} {} {}. {}", heights::form_name(server.form), tr("Niet goed binnengekomen, ook niet bij de tweede poging:", "Not arrived properly, not at the second try either:"), result.missing.len(), tr("van de", "of"), format_args!("{} {}", result.parts, tr("kaartdelen", "map parts")), raster::what_to_do())));
         }
         let notes = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial).into_iter().collect();
         Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })

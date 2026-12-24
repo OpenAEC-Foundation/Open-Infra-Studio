@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::EntityType;
@@ -8,8 +8,8 @@ use crate::bridge::{self, Target};
 use crate::emit;
 use crate::gis::crs::XY;
 use crate::gis::site::Site;
-use crate::gis::vector::{self, Feature};
-use crate::gis::{bgt, klic, ogcapi};
+use crate::gis::vector::{self, Feature, Rect};
+use crate::gis::{bgt, imkl, klic, ogcapi};
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
 #[derive(Clone, Debug)]
@@ -29,7 +29,7 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
-    fn delivery(&self, area: vector::Rect, asked: Vec<String>) -> bridge::Delivery {
+    fn delivery(&self, area: Rect, asked: Vec<String>) -> bridge::Delivery {
         bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::default() }
     }
 
@@ -116,7 +116,7 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 }
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
-    let drawn = bgt_draw(site, data, opt)?;
+    let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
     let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt));
     let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
     Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
@@ -127,7 +127,7 @@ fn bgt_asked(data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Vec<String> 
 }
 
 const BGT_LABEL: &str = "BGT (NLCS)";
-const BGT_GROUP: &str = "BGT";
+pub(crate) const BGT_GROUP: &str = "BGT";
 const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
 
 fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
@@ -151,9 +151,10 @@ pub(crate) fn bgt_place_with(
     site: &Site,
     data: &[(String, Vec<Feature>)],
     opt: &NlcsOptions,
+    within: &HashMap<BgtKey, Rect>,
     finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
-    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt)?;
+    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, within)?;
     let (n, layers) = if batch.entities.is_empty() {
         (0, 0)
     } else {
@@ -162,17 +163,24 @@ pub(crate) fn bgt_place_with(
     Ok(bgt_summary(data, n, layers, unmapped))
 }
 
-fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<BgtDrawn, String> {
+pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
+    opt.paper(0.5, unit_factor)
+}
+
+fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, within: &HashMap<BgtKey, Rect>) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let ltscale = opt.scale / 1000.0 * f;
     let mut batch = Batch::new();
+    let own_area = site.drawing_rect(f);
     let mut prepared = std::collections::HashSet::new();
     let mut unmapped = 0usize;
     for (collection, features) in data {
         for feat in features {
             let before = batch.entities.len();
+            let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
+            let area = opt.clip.then(|| key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(own_area));
             let mut pairs: Vec<(&str, String)> = vec![("bron", "BGT".into()), ("objecttype", collection.clone())];
             for (k, v) in &feat.props {
                 if !bgt_skip(k) {
@@ -188,11 +196,14 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> 
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
                 let mm = if collection == "openbareruimtelabel" { 2.5 } else { 1.8 };
-                let (_, pts) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+                let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));
                 let d = record(opt.object_data, pairs);
                 let ents = pts.iter().map(|p| emit::text(*p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref())).collect();
                 batch.push(&spec, ents);
+                if batch.entities.len() > before {
+                    prepared.extend(key);
+                }
                 continue;
             }
             let id = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection));
@@ -202,19 +213,17 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> 
             };
             pairs.push(("nlcs", obj.id.to_string()));
             let d = record(opt.object_data, pairs);
-            let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+            let (lines, points) = vector::feature_within(site, feat, &*to_site, f, area);
             if !lines.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
                 batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
             }
             if !points.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::S);
-                batch.push(&spec, emit::markers(&points, &spec.name, opt.paper(0.5, f), d.as_ref()));
+                batch.push(&spec, emit::markers(&points, &spec.name, bgt_marker(opt, f), d.as_ref()));
             }
             if batch.entities.len() > before {
-                if let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) {
-                    prepared.insert((collection.clone(), id.to_owned()));
-                }
+                prepared.extend(key);
             }
         }
     }
@@ -322,18 +331,20 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let ltscale = o.scale / 1000.0 * f;
     let mut batch = Batch::new();
-    let mut drawn = 0usize;
-    let mut placed: Vec<(String, XY)> = Vec::new();
+    let mut drawn = klic::Drawn::default();
+    let mut placed: Vec<(String, &str, Option<&str>, XY)> = Vec::new();
     for feat in &lev.features {
         let thema = klic::thema(feat);
-        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| t == thema) {
+        let kind = klic::kind(feat);
+        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| klic::themes(feat).any(|of| of == t)) {
+            drawn.not_chosen(kind);
             continue;
         }
-        let kind = klic::kind(feat);
-        let obj = if thema == "graafpolygoon" { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { nlcs::klic_object(thema, kind) };
+        let request_area = thema == imkl::REQUEST_AREA_THEME;
+        let obj = if request_area { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { klic::object(feat) };
         let Some(obj) = obj else { continue };
         let paint = |mut spec: LayerSpec| {
-            if opt.imkl_colors && thema != "graafpolygoon" {
+            if opt.imkl_colors && !request_area {
                 spec.true_color = Some(nlcs::imkl_rgb(thema));
             }
             spec
@@ -346,23 +357,23 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         if lines.is_empty() && points.is_empty() {
             continue;
         }
-        drawn += 1;
+        drawn.add(feat);
         if !lines.is_empty() {
             let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::G));
             batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
-            let casing = matches!(kind, "Mantelbuis" | "Kabelbed");
-            if o.labels && !casing && thema != "graafpolygoon" {
+            if o.labels && !imkl::is_container(kind) && !request_area {
                 let text = klic::label(feat);
-                if let Some((at, angle)) = lines.iter().max_by(|a, b| length(&a.0).total_cmp(&length(&b.0))).and_then(|(l, _)| emit::label_spot(l)) {
-                    if !text.is_empty() && length(&lines[0].0) > o.paper(12.0, f) {
+                let operator = klic::attr(feat, "netbeheerder");
+                if let Some((at, angle)) = lines.iter().max_by(|a, b| length(&a.0).total_cmp(&length(&b.0))).filter(|(l, _)| length(l) > o.paper(12.0, f)).and_then(|(l, _)| emit::label_spot(l)) {
+                    if !text.is_empty() {
                         let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::T));
                         let h = o.paper(1.8, f);
                         let off = [-angle.sin() * h * 0.9, angle.cos() * h * 0.9];
                         let spot = [at[0] + off[0], at[1] + off[1]];
                         let near = o.paper(20.0, f);
-                        let duplicate = placed.iter().any(|(t, p): &(String, XY)| *t == text && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
+                        let duplicate = placed.iter().any(|(t, of, by, p)| *t == text && *of == thema && *by == operator && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
                         if !duplicate {
-                            placed.push((text.clone(), spot));
+                            placed.push((text.clone(), thema, operator, spot));
                             let ents = vec![emit::text(spot, &text, h, emit::readable(angle), &spec.name, d.as_ref())];
                             batch.push(&spec, ents);
                         }
@@ -371,43 +382,45 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
             }
         }
         if !points.is_empty() {
-            let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::S));
+            let spec = paint(nlcs::layer(obj, o.status, &o.discipline, nlcs::element_for(obj, Element::S)));
             batch.push(&spec, emit::markers(&points, &spec.name, o.paper(0.6, f), d.as_ref()));
         }
     }
-    let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
-    drawn += ev + details;
+    let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
     let label = format!("KLIC {}", lev.meldnummer);
     let delivery = bridge::Delivery {
         service: bridge::Service::Named(label.clone()),
         asked: if opt.themes.is_empty() { vec![bridge::EVERYTHING.to_owned()] } else { opt.themes.clone() },
-        complete: lev.skipped == 0,
+        complete: lev.contents.is_complete(),
         labels: o.labels,
-        area: (o.clip || !lev.extras.areas.is_empty()).then(|| site.drawing_rect(f)),
+        area: o.clip.then(|| site.drawing_rect(f)),
         clipped: o.clip,
         ..bridge::Delivery::default()
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
-    let mut extra = String::new();
+    let mut extra = lev.told(&drawn, klic::View::Plan);
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
     }
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
-    Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {drawn} objecten → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {drawn} objects → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
+    let (total, in_file) = (drawn.total(), lev.with_a_place());
+    Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {total} van de {in_file} objecten getekend → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {total} of the {in_file} objects drawn → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }
 
-fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch) -> (usize, usize) {
+fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch, drawn: &mut klic::Drawn) -> usize {
     use crate::gis::klic_extra::{THEME_DETAIL, THEME_EV};
-    let Ok(t) = target() else { return (0, 0) };
+    let Ok(t) = target() else { return 0 };
     let f = t.unit_factor;
     let o = &opt.nlcs;
     let want = |theme: &str| opt.themes.is_empty() || opt.themes.iter().any(|x| x == theme);
-    let (mut ev, mut details) = (0, 0);
+    let mut ev = 0;
     for a in &lev.extras.areas {
         let is_ev = a.kind == "eis_voorzorgsmaatregel";
+        let kind = if is_ev { "AanduidingEisVoorzorgsmaatregel" } else { "ExtraDetailinfo" };
         if !want(if is_ev { THEME_EV } else { THEME_DETAIL }) {
+            drawn.not_chosen(kind);
             continue;
         }
         let Some(obj) = nlcs::object_by_name("ZZ", if is_ev { "GRENS" } else { "DETAIL1" }) else { continue };
@@ -422,20 +435,17 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             pairs.push(("bijlage", p.clone()));
         }
         let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
-        let rect = site.drawing_rect(f);
-        let has_area = rect[2] > rect[0] && rect[3] > rect[1];
         let mut areas = Feature::default();
         for p in &a.polygons {
             areas.push_area(p.iter().cloned());
         }
-        let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
+        let polygons = vector::feature_polygons(site, &areas, to_site, f, o.clip);
         let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
         let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
         let lines: vector::Drawn = polygons.iter().flat_map(|rings| {
             let area = vector::AreaId::of(rings);
             rings.iter().enumerate().map(move |(i, r)| (r.clone(), vector::Stroke::of_ring(area, i)))
         }).chain(rest_lines).collect();
-        let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;
         }
@@ -459,9 +469,8 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             });
             batch.push(&fill, hatches.collect());
             ev += 1;
-        } else {
-            details += 1;
         }
+        drawn.add_kind(kind);
         if let (false, Some(name)) = (is_ev, &file) {
             let at = points.first().copied().or_else(|| lines.first().map(|(r, _)| [r.iter().map(|p| p[0]).sum::<f64>() / r.len() as f64, r.iter().map(|p| p[1]).sum::<f64>() / r.len() as f64]));
             if let Some(at) = at {
@@ -473,7 +482,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             }
         }
     }
-    (ev, details)
+    ev
 }
 
 fn length(pts: &[XY]) -> f64 {

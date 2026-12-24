@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType};
 
 use crate::basisdata::{self, BgtKey, NlcsOptions};
-use crate::bridge;
+use crate::bridge::{self, Imported};
+use crate::emit;
 use crate::gis::bgt;
 use crate::gis::site::Site;
-use crate::gis::vector::{self, Feature};
+use crate::gis::vector::{self, Feature, Rect};
 use crate::lang::tr;
 
 pub fn vanished_layer() -> &'static str {
@@ -33,21 +34,6 @@ fn fingerprint(points: impl IntoIterator<Item = [f64; 2]>, f: f64) -> Vec<(i64, 
     v
 }
 
-fn reaches(e: &EntityType, area: vector::Rect) -> bool {
-    match e {
-        EntityType::LwPolyline(l) => {
-            let pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
-            if l.is_closed { !vector::clip_ring(&pts, area).is_empty() } else { !vector::clip_line(&pts, area).is_empty() }
-        }
-        EntityType::Circle(c) => vector::inside([c.center.x, c.center.y], area),
-        EntityType::Text(t) => {
-            let at = t.alignment_point.unwrap_or(t.insertion_point);
-            vector::inside([at.x, at.y], area)
-        }
-        _ => false,
-    }
-}
-
 fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
     match e {
         EntityType::LwPolyline(l) => l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
@@ -56,11 +42,56 @@ fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
     }
 }
 
+fn is_retired(e: &EntityType) -> bool {
+    ["OI-BGT-VERVALLEN", "OI-BGT-REMOVED"].iter().any(|layer| e.common().layer.eq_ignore_ascii_case(layer))
+}
+
 #[derive(Default)]
 struct Drawn {
-    handles: Vec<Handle>,
-    points: Vec<[f64; 2]>,
-    texts: Vec<String>,
+    pieces: Vec<EntityType>,
+    by_hand: bool,
+}
+
+impl Drawn {
+    fn judge(&mut self, imported: &Imported) {
+        let records: Vec<_> = self.pieces.iter().map(|e| imported.as_drawn(e.common().handle)).collect();
+        let beside_an_import = records.iter().any(Option::is_some);
+        self.by_hand = self.pieces.iter().zip(&records).any(|(e, was)| match was {
+            Some(was) => was.reshaped || was.relayered && !is_retired(e),
+            None => beside_an_import || imported.made_by_hand(e.common().handle),
+        });
+        if !self.retired() {
+            self.pieces.retain(|e| !is_retired(e));
+        }
+    }
+
+    fn retired(&self) -> bool {
+        self.pieces.iter().all(is_retired)
+    }
+
+    fn reaches(&self, area: Rect) -> bool {
+        self.pieces.iter().any(|e| bridge::reaches(e, area))
+    }
+
+    fn with(&self, area: Rect) -> Rect {
+        self.pieces.iter().filter_map(bridge::extent).fold(area, |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    }
+
+    fn texts(&self) -> Vec<&str> {
+        self.pieces.iter().filter_map(|e| match e { EntityType::Text(t) => Some(t.value.as_str()), _ => None }).collect()
+    }
+
+    fn shows(&self, (lines, points): &(vector::Drawn, Vec<[f64; 2]>), f: f64) -> bool {
+        let fresh = fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
+        fresh == fingerprint(self.pieces.iter().flat_map(entity_points), f)
+    }
+
+    fn shows_within(&self, area: Rect, (lines, points): &(vector::Drawn, Vec<[f64; 2]>), f: f64) -> bool {
+        let mut rest: Vec<(&EntityType, Vec<(i64, i64)>)> = self.pieces.iter().map(|e| (e, fingerprint(entity_points(e), f))).collect();
+        let fresh = lines.iter().map(|(l, _)| fingerprint(l.iter().copied(), f)).chain(points.iter().map(|p| fingerprint([*p], f)));
+        fresh.into_iter().all(|piece| rest.iter().position(|(_, old)| *old == piece).map(|at| rest.swap_remove(at)).is_some())
+            && rest.iter().all(|(e, _)| bridge::extent(e).is_some_and(|b| !vector::inside([b[0], b[1]], area) || !vector::inside([b[2], b[3]], area)))
+    }
 }
 
 pub fn bgt_update(site: &Site, opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -80,7 +111,6 @@ fn update_drawing(
     progress: &dyn Fn(String),
 ) -> Result<String, String> {
     let mut drawn: BTreeMap<BgtKey, Drawn> = BTreeMap::new();
-    let mut entities: HashMap<Handle, EntityType> = HashMap::new();
     for e in doc.entities() {
         let d = object_data(e);
         if d.get("bron").map(String::as_str) != Some("BGT") {
@@ -88,18 +118,14 @@ fn update_drawing(
         }
         let Some(id) = d.get("lokaal_id") else { continue };
         let collection = d.get("objecttype").cloned().unwrap_or_default();
-        let slot = drawn.entry((collection, id.clone())).or_default();
-        slot.handles.push(e.common().handle);
-        slot.points.extend(entity_points(e));
-        if let EntityType::Text(text) = e {
-            slot.texts.push(text.value.clone());
-        }
-        entities.insert(e.common().handle, e.clone());
+        drawn.entry((collection, id.clone())).or_default().pieces.push(e.clone());
     }
     if drawn.is_empty() {
         return Err(tr("geen BGT in de tekening om bij te werken: importeer eerst de BGT", "no BGT in the drawing to update: import the BGT first").into());
     }
-    let collections: Vec<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect::<HashSet<_>>().into_iter().collect();
+    let imported = Imported::of(basisdata::BGT_GROUP)?;
+    drawn.values_mut().for_each(|d| d.judge(&imported));
+    let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;
     progress(tr("Vergelijken…", "Comparing…").into());
@@ -108,8 +134,9 @@ fn update_drawing(
     let mut seen: HashSet<BgtKey> = HashSet::new();
     let mut left_the_area = 0;
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
-    let mut replacements = BTreeMap::new();
-    let (mut added, mut same) = (0, 0);
+    let mut within: HashMap<BgtKey, Rect> = HashMap::new();
+    let mut replacements: BTreeMap<BgtKey, &Drawn> = BTreeMap::new();
+    let (mut added, mut same, mut yours, mut outdated) = (0, 0, 0, 0);
     for (collection, features) in &fresh {
         let mut labels: HashMap<&str, usize> = HashMap::new();
         for id in features.iter().filter(|_| bgt::is_label(collection)).filter_map(|feat| feat.props.get("lokaal_id")?.as_str()) {
@@ -119,72 +146,88 @@ fn update_drawing(
         for feat in features {
             let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) else { continue };
             let key = (collection.clone(), id.to_owned());
-            let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
-            if lines.is_empty() && points.is_empty() {
-                if drawn.get(&key).is_some_and(|d| d.handles.iter().any(|h| reaches(&entities[h], area))) {
-                    left_the_area += 1;
+            let old = drawn.get(&key);
+            let around = old.map_or(area, |d| d.with(area));
+            let within_area = |area: Rect| vector::feature_within(site, feat, &*to_site, f, opt.clip.then_some(area));
+            let shape = within_area(around);
+            if shape.0.is_empty() && shape.1.is_empty() {
+                if old.is_some_and(|d| !d.retired() && d.reaches(area)) {
+                    left_the_area += usize::from(old.is_some_and(|d| !d.by_hand));
                 } else {
                     seen.insert(key);
                 }
                 continue;
             }
             seen.insert(key.clone());
-            match drawn.get(&key) {
-                None => {
+            let Some(d) = old else {
+                added += 1;
+                todo.push(feat.clone());
+                continue;
+            };
+            within.insert(key.clone(), around);
+            let unchanged = || {
+                d.shows(&shape, f)
+                    || d.shows(&vector::feature_within_by_ring(site, feat, &*to_site, f, opt.clip.then_some(around)), f)
+                    || opt.clip && d.shows_within(area, &within_area(area), f)
+            };
+            let label_erased = || d.texts().len() < labels[id] && bgt::label(collection, feat).is_some_and(|(text, _)| !d.texts().contains(&text.as_str()));
+            if d.by_hand && (d.retired() || !bgt::is_label(collection)) {
+                yours += 1;
+                let as_drawn: HashSet<u64> = [&shape, &within_area(area)].into_iter()
+                    .flat_map(|(lines, points)| emit::polylines(lines, "", 1.0, None).into_iter().chain(emit::markers(points, "", basisdata::bgt_marker(opt, f), None)))
+                    .map(|e| bridge::geometry_print(&e)).collect();
+                let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();
+                outdated += usize::from(!before.is_subset(&as_drawn));
+            } else if bgt::is_label(collection) && !d.retired() {
+                if label_erased() {
                     added += 1;
                     todo.push(feat.clone());
+                } else {
+                    same += 1;
                 }
-                Some(d) => {
-                    let old_fp = fingerprint(d.points.iter().copied(), f);
-                    let fp = |lines: &vector::Drawn| fingerprint(lines.iter().flat_map(|(l, _)| l.iter().copied()).chain(points.iter().copied()), f);
-                    let unchanged = || fp(&lines) == old_fp || fp(&vector::feature_to_drawing_by_ring(site, feat, &*to_site, f, opt.clip).0) == old_fp;
-                    let label_erased = || d.texts.len() < labels[id] && bgt::label(collection, feat).is_some_and(|(text, _)| !d.texts.contains(&text));
-                    if bgt::is_label(collection) && label_erased() {
-                        added += 1;
-                        todo.push(feat.clone());
-                    } else if bgt::is_label(collection) || unchanged() {
-                        same += 1;
-                    } else {
-                        replacements.insert(key, &d.handles);
-                        todo.push(feat.clone());
-                    }
-                }
+            } else if !d.retired() && unchanged() {
+                same += 1;
+            } else {
+                replacements.insert(key, d);
+                todo.push(feat.clone());
             }
         }
         if !todo.is_empty() {
             redraw.push((collection.clone(), todo));
         }
     }
-    let vanished: Vec<Handle> = drawn.iter().filter(|(key, _)| !seen.contains(*key) && collections.contains(&key.0)).flat_map(|(_, d)| d.handles.iter().copied()).collect();
-    let n_vanished = drawn.keys().filter(|key| !seen.contains(*key) && collections.contains(&key.0)).count();
+    let absent = drawn.iter().filter(|(key, d)| !seen.contains(*key) && collections.contains(&key.0) && !d.retired() && d.reaches(area));
+    let (kept, vanished): (Vec<&Drawn>, Vec<&Drawn>) = absent.map(|(_, d)| d).partition(|d| d.by_hand);
+    yours += kept.len();
+    outdated += kept.len();
     let (changed, placed) = bridge::with_import_undo(tr("BGT bijwerken", "Update BGT"), || {
         let mut changed = 0;
         let placed = if redraw.is_empty() {
             String::new()
         } else {
-            basisdata::bgt_place_with(site, &redraw, opt, |layers, confirmed| {
+            basisdata::bgt_place_with(site, &redraw, opt, &within, |layers, confirmed| {
                 let originals: Vec<_> = replacements.iter()
                     .filter(|(key, _)| confirmed.contains(*key))
-                    .flat_map(|(_, handles)| {
+                    .flat_map(|(_, d)| {
                         changed += 1;
-                        handles.iter().map(|h| (*h, entities[h].common().layer.clone()))
+                        d.pieces.iter().map(|e| (e.common().handle, e.common().layer.clone()))
                     }).collect();
                 layers.remove_originals(&originals)
             })?
         };
         if !vanished.is_empty() {
             bridge::ensure_layer(vanished_layer(), Color::from_index(1));
-            let moved: Vec<EntityType> = vanished
-                .iter()
-                .filter_map(|h| entities.get(h).cloned())
+            let retiring = || vanished.iter().flat_map(|d| &d.pieces);
+            let moved: Vec<EntityType> = retiring()
+                .cloned()
                 .map(|mut e| {
                     e.common_mut().layer = vanished_layer().to_string();
                     e
                 })
                 .collect();
             let label = tr("BGT bijwerken: vervallen objecten", "BGT update: removed objects");
-            bridge::with_import_layers(label, Some("BGT"), |layers| {
-                layers.unlock(vanished.iter().map(|h| entities[h].common().layer.clone())
+            bridge::with_import_layers(label, Some(basisdata::BGT_GROUP), |layers| {
+                layers.unlock(retiring().map(|e| e.common().layer.clone())
                     .chain(std::iter::once(vanished_layer().to_owned())))?;
                 let proof = moved.first().map(|e| e.common().handle);
                 if bridge::update_entities(label, moved)? > 0 {
@@ -198,10 +241,11 @@ fn update_drawing(
         Ok((changed, placed))
     })?;
     let mut msg = format!(
-        "{}: {added} {}, {changed} {}, {n_vanished} {} ({}), {same} {}.",
+        "{}: {added} {}, {changed} {}, {} {} ({}), {same} {}.",
         tr("BGT bijgewerkt", "BGT updated"),
         tr("nieuw", "new"),
         tr("gewijzigd", "changed"),
+        vanished.len(),
         tr("vervallen", "removed"),
         vanished_layer(),
         tr("ongewijzigd", "unchanged")
@@ -211,6 +255,15 @@ fn update_drawing(
             "van de vervallen objecten bestaan nog in de BGT, maar niet meer binnen het importgebied.",
             "of the removed objects still exist in the BGT, but no longer inside the import area.",
         )));
+    }
+    if yours > 0 {
+        msg.push_str(&format!(" {}: {yours}.", tr("Door u veranderd en zo gebleven", "Changed by you and left as it is")));
+    }
+    if outdated > 0 {
+        msg.push_str(&format!(" {}: {outdated}. {}",
+            tr("Daarvan nu anders in de BGT, of er in dit gebied niet meer in", "Of those, now different in the BGT or no longer in it here"),
+            tr("Wis zo'n object en werk opnieuw bij om de BGT te volgen.", "Erase such an object and update again to follow the BGT."),
+        ));
     }
     if !placed.is_empty() {
         msg.push(' ');
@@ -229,7 +282,8 @@ fn update_drawing(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bridge::replacement_test_host::Drawing, emit, nlcs};
+    use crate::{bridge::replacement_test_host::Drawing, nlcs};
+    use ocs_plugin_api::host::codec::Handle;
     use std::sync::Arc;
 
     #[test]
@@ -385,6 +439,51 @@ mod tests {
             assert!(doc.get_entity(*h).is_some(), "unchanged object must keep its original");
         }
         assert_eq!(doc.get_entity(originals[1]).unwrap().common().color, Color::from_index(3));
+    }
+
+    #[test]
+    fn an_update_leaves_the_next_street_and_the_users_own_changes_alone() {
+        crate::settings::with_test_file(|| {
+            let street = |x: f64| Site { origin_e: x + 50.0, origin_n: 50.0, width: 100.0, height: 100.0, absolute: true, ..Site::default() };
+            let building = |id: &str, x: f64| {
+                let mut feature = Feature::default();
+                feature.props.insert("lokaal_id".into(), id.into());
+                feature.push_area([vec![[x, 40.0], [x + 10.0, 40.0], [x + 10.0, 50.0], [x, 50.0]]].into_iter());
+                feature
+            };
+            let opt = NlcsOptions::default();
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_203, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let drawn = || {
+                let doc = drawing.doc.lock().unwrap();
+                let mut drawn: Vec<(String, bool, i64)> = doc.model_space_entities()
+                    .map(|e| (object_data(e)["lokaal_id"].clone(), is_retired(e), bridge::extent(e).unwrap()[0].round() as i64))
+                    .collect();
+                drawn.sort();
+                drawn
+            };
+            let update = |site: &Site, now: Vec<Feature>| {
+                let doc = drawing.doc.lock().unwrap().clone();
+                update_drawing(site, &opt, 1.0, &doc, |_| Ok(vec![("pand".into(), now)]), &|_| {}).unwrap();
+                drawn()
+            };
+            bridge::with_command_context(target, None, None, || {
+                let (first, second) = (street(0.0), street(80.0));
+                let all = [("here", 20.0), ("edge", 75.0), ("gone", 85.0)];
+                basisdata::bgt_place(&first, &[("pand".into(), all.map(|(id, x)| building(id, x)).to_vec())], &opt).unwrap();
+                let after = [("edge", false, 75), ("gone", true, 85), ("here", false, 20)].map(|(id, gone, x)| (id.to_owned(), gone, x));
+                assert_eq!(update(&second, vec![building("edge", 75.0)]), after);
+                {
+                    let mut doc = drawing.doc.lock().unwrap();
+                    let here = doc.model_space_entities().find(|e| object_data(e)["lokaal_id"] == "here").unwrap().common().handle;
+                    let Some(EntityType::LwPolyline(line)) = doc.get_entity_mut(here) else { panic!() };
+                    line.vertices.iter_mut().for_each(|v| v.location.x += 5.0);
+                }
+                let by_hand = [("edge", false, 75), ("gone", false, 85), ("here", false, 25)].map(|(id, gone, x)| (id.to_owned(), gone, x));
+                assert_eq!(update(&first, all.map(|(id, x)| building(id, x)).to_vec()), by_hand);
+                assert_eq!(update(&first, all[1..].iter().map(|(id, x)| building(id, *x)).collect()), by_hand);
+            });
+        });
     }
 
     #[test]

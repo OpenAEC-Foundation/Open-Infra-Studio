@@ -1065,6 +1065,32 @@ fn map_sheets_help() -> Json {
         "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
         "index": "a source spread over many files, with an index that says which file covers which area: url = the address of the index, technique = how the sheets are read (cog for heights, file for objects), and \"sheets\": {\"link\": \"<the field of the index with the address of a sheet, or an address with {field} in it>\", \"technique\": \"<how the index is read: file (default), wfs, arcgis_layer, ogcapi_features …>\", \"layers\": [\"<the layers of the index, such as one per year; not needed for a file with one layer>\"], \"crs\": \"<only where the index does not say it>\", \"newest\": \"<field with the date or year; the newest sheet goes on top>\", \"filter\": [<as elsewhere, to choose a resolution, a system or an edition>]}. Heights need crs, the system the heights are given in; a sheet in another one is turned into it. A GeoTIFF names its own system; for .asc and .xyz sheets in more than one system give \"sheet_crs\": {\"field\": \"<field of the index>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}. A sheet may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the sheets of tiles.span",
         "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the sheets of an index",
+        "one_file_in_a_zip": "layers[].name says which file of the zip is read, for objects and for heights: its whole name, or a name with * for any text, such as *_Building.shp, *_dtm.tif or Data/*.gpkg/<layer>. Capitals make no difference. A name with * must fit exactly one file; if it fits none or more, the answer lists the names. The .dbf, .shx, .prj and .cpg beside a .shp come along. Heights from every grid in the zip together: any name that is no file name, such as file. From a large zip on a server that sends parts, only the chosen file is fetched",
+    })
+}
+
+fn area_in_the_address_help() -> Json {
+    json!({
+        "what": "a service of its own making that answers with JSON: technique area_in_address, url = the whole address with the area in it. GIS_FORM_DRAFT ADDRESS=<an address that works, with an area filled in> writes the form for bbox=, POLYGON((…)) and lon/lat/radius",
+        "url": {
+            "{west} {south} {east} {north}": "the sides of the box, in the order the service wants them",
+            "{x} {y} {radius}": "the centre and a radius in metres that reaches the corners; what it brings outside the area is left out",
+            "{polygon}": "the box as WKT, east first; {polygon:yx} writes north first",
+            "{layer}": "layers[].name, so that one form can ask for several datasets",
+            "{limit}": "limits.page_size, the number of objects on a page",
+            "{offset} | {page} | {cursor}": "where the next page starts: the number of objects read so far, the number of the page ({page:0} where the first is 0), or the word the answer gives at answer.next. Without any of these, answer.next holds the address of the next page",
+            "written": "{west:.5} has five decimals, {radius:/1000} is divided by 1000, {west:/1000,.3} does both. Sides are rounded outwards",
+        },
+        "systems": "the area is written in request_crs, the answer is read in crs; both are EPSG:4326 when left out, and request_crs follows crs",
+        "answer": {
+            "objects": "where the list of objects stands: a dotted path such as result.items, or . when the answer is the list itself; features when left out",
+            "geometry": "for objects that are not GeoJSON: the field with the shape, as WKT or GeoJSON",
+            "x, y": "or the two fields with the coordinates of a point",
+            "next": "the address or cursor of the next page, such as links.next or links[rel=next].href",
+            "total": "how many objects there are in all pages together; the program says so when it receives another number",
+            "total_is_capped": "the field that is true when the total stops counting at a limit",
+        },
+        "limits.page_size": "give it when the service has a most per answer, also without {limit}: a full answer without a next page then has the area divided",
     })
 }
 
@@ -1132,6 +1158,9 @@ fn kinds_answer() -> Json {
         answer.extend(more);
     }
     answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
+    answer["area_in_the_address"] = area_in_the_address_help();
+    answer["heights_in_files_by_place"] = json!("technique cog with an address that holds {west} and {south} (or {east}, {north}; {west:/1000} divides, {south:04} pads with zeros): one file per square, tiles.span is its side in the units of crs. Squares count from 0,0; where they do not, such as 2 km squares on odd kilometres, give tiles.origin: [x, y], a corner of any one of them. Several grids beside each other in one zip are read together");
+    answer["credit_with_a_year"] = json!("write {year} in attribution where the supplier wants the year the data was fetched, such as © Supplier {year}. The drawing shows the year of the delivery; the form keeps {year}");
     answer["values_file"] = json!(apart::SHAPE);
     answer["limits_on_use"] = json!("terms.limits: [{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}]: what the owner limits, other than commercial use, which commercial: no already says. A person reads it before placing; it blocks nothing");
     answer["values_apart"] = json!("when no words of the owner allow copies: leave equals out of every expected value and keep id, property, layer, tolerance and datum. The checker finds the values apart from the form, writes them in a file outside the git folder (shape in values_file; rows of a measurement go there too, never in the form) and gives GIS_FORM_CHECK VALUES=<file>; the program then writes check.expect.digest and measured.<round>.rows_digest. Without the file the check says whether the values are still the same as the checker saw. Images keep equals: that is an address, not a value");
@@ -1142,17 +1171,18 @@ fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
     Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn needs_key(spot: Option<&recognise::Spot>) -> Failed {
+fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
+    let technique = spot.as_ref().map(|s| s.technique);
     Failed {
-        message: Found::NeedsKey(None).says(),
-        data: json!({"found": "needs_key", "technique": spot.map(|s| s.technique), "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
+        message: Found::NeedsKey { spot, refusal }.says(),
+        data: json!({"found": "needs_key", "technique": technique, "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
     }
 }
 
 fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
     let saved = store::key_at(&spot.url);
     let answer = ask(form, saved.as_deref());
-    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked)) {
+    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
         return answer;
     }
     let keyed = Form { key: Some(keyed_as(spot)?), ..form.clone() };
@@ -1163,23 +1193,24 @@ fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl
 
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
-    let locked = delivery.short.iter().any(|short| matches!(short, fetch::Short::Failed { error: Fault::Locked }));
-    if locked { Err(Fault::Locked) } else { Ok(delivery) }
+    let locked = delivery.short.iter().find_map(|short| match short {
+        fetch::Short::Failed { error: error @ Fault::Locked(_) } => Some(error.clone()),
+        _ => None,
+    });
+    locked.map_or(Ok(delivery), Err)
 }
 
 fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    if fault != Fault::Locked {
-        return failed(fault);
-    }
+    let Fault::Locked(says) = fault else { return failed(fault) };
     store::ask_for_key(&spot.url);
-    needs_key(Some(spot))
+    needs_key(Some(spot.clone()), Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
     let found = recognise::recognise(address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey(spot) => return Err(needs_key(spot.as_ref())),
+        Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }
@@ -1194,6 +1225,8 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json,
     let mut form = draft::start(&spot);
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
+    let technique = techniques::find(spot.technique).map_err(failed)?;
+    form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &layer, key, &|| false), address)).map_err(|fault| refused_at(&spot, fault))?;
     let offered = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &layer, key, &|| false).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
     let words = words_of(search);
     let all = offered.len();
@@ -1513,7 +1546,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(here.clone()).describe()).map_err(|fault| refused_at(&spot, fault))?;
+    let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;
+    form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
+    let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
     form.id = match args.str("FORM") {
         Some(id) if store::is_shipped(id) => return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id)))),
@@ -1532,8 +1567,8 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Some(title) = words("title") {
         form.name.insert("en".into(), title);
     }
-    let area = match args.str("AREA") {
-        Some(text) => Area::given(text, here.as_ref()).map_err(failed)?,
+    let area = match given {
+        Some(area) => area,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
     let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;

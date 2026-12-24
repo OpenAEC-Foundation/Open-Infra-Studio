@@ -618,7 +618,7 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
         csv.push('\n');
         rows.push((name, p.area, p.perimeter, p.frontage));
     }
-    let handles = out.write_handles(&t!("Percelen {plot_name}", "Parcels {plot_name}"))?;
+    let handles = super::rerun::replace_each(&t!("Percelen {plot_name}", "Parcels {plot_name}"), vec![(super::rerun::key("percelen", &plot_name), out)])?;
     let bounds: Vec<Handle> = handles.iter().take(parcels.len()).copied().collect();
     crate::bridge::index_add("percelen", &plot_name, &bounds, true);
     let csv_path = match &req.reply {

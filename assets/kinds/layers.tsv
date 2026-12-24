@@ -10,7 +10,7 @@ neutral	*	existing	status	EXST
 neutral	*	planned	status	NEWW			0.5	
 neutral	*	under_construction	status	UNDER_CONSTRUCTION
 neutral	*	removed	status	DEMO				OI-DASHED
-neutral	*	unknown	status	UNKN				OI-DOTTED
+neutral	*	unknown	status	EXST
 neutral	*	disused	status	DISU				DISUSED
 neutral	*	temporary	status	TEMP
 nlcs	tree		shape	GR/BOOM_KROON

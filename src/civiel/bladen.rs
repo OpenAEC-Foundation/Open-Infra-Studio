@@ -131,6 +131,7 @@ fn rows(design: bool) -> Vec<Row> {
 }
 
 const HEADER_MM: f64 = 34.0;
+const TITLE_MM: f64 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
@@ -461,6 +462,29 @@ fn indexed(set: &str) -> Vec<Handle> {
     bridge::index_read().into_iter().filter(|(kind, key, _)| kind == "bladen" && key == set).flat_map(|(_, _, h)| h).collect()
 }
 
+fn profiles_extent(set: &str) -> Result<Option<[f64; 4]>, String> {
+    let mut extent: Option<[f64; 4]> = None;
+    for chunk in indexed(set).chunks(500) {
+        for e in bridge::entities(chunk)?.into_iter().flatten().filter(|e| super::data_value(e, "bladprofiel").is_some()) {
+            let EntityType::LwPolyline(frame) = e else { continue };
+            for v in &frame.vertices {
+                let (x, y) = (v.location.x, v.location.y);
+                let b = extent.unwrap_or([x, y, x, y]);
+                extent = Some([b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]);
+            }
+        }
+    }
+    Ok(extent)
+}
+
+fn place_again(earlier: [f64; 4], size: [f64; 2], above_frame: f64, windows: [f64; 4], tolerance: f64) -> Option<XY> {
+    let (left, top) = (earlier[0], earlier[3] + above_frame);
+    let bottom = top - size[1];
+    let fits = bottom >= earlier[1] - tolerance;
+    let clear = left >= windows[2] || left + size[0] <= windows[0] || bottom >= windows[3] || top <= windows[1];
+    (fits && clear).then_some([left, bottom])
+}
+
 fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
     bridge::with_writes_held(|| {
@@ -614,25 +638,29 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let hw = HEADER_MM * k;
     let sizes: Vec<[f64; 2]> =
-        spans.iter().zip(&vert.ranges).map(|(sp, (base, top))| [hw + (sp.s1 - sp.s0) + 4.0 * k, bands_mm * k + (top - base) * vert.v * f + 16.0 * k]).collect();
+        spans.iter().zip(&vert.ranges).map(|(sp, (base, top))| [hw + (sp.s1 - sp.s0) + 4.0 * k, bands_mm * k + (top - base) * vert.v * f + TITLE_MM * k]).collect();
     let gap = 15.0 * k;
     let total = [sizes.iter().map(|s| s[0]).fold(0.0, f64::max), sizes.iter().map(|s| s[1] + gap).sum::<f64>()];
     let windows: Vec<tekenblad::Window> = spans.iter().map(|sp| plan_window(sp, &frame)).collect();
     let wb = windows.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
     let ca = as_profiel::clear_area(&ctx, &al);
     let area = [ca[0].min(wb[0]), ca[1].min(wb[1]), ca[2].max(wb[2]), ca[3].max(wb[3])];
-    let mut spot = bridge::layout_spot("onder", total, area, 30.0 * k);
-    let lowest = wb[1] - 30.0 * k;
-    if spot[1] + total[1] > lowest {
-        let shift = spot[1] + total[1] - lowest;
-        spot[1] -= shift;
-        bridge::layout_spot("onder", [total[0], shift], area, 0.0);
-    }
+    let again = profiles_extent(&set)?.and_then(|earlier| place_again(earlier, total, TITLE_MM * k + gap, wb, k));
+    let spot = again.unwrap_or_else(|| {
+        let mut spot = bridge::layout_spot("onder", total, area, 30.0 * k);
+        let lowest = wb[1] - 30.0 * k;
+        if spot[1] + total[1] > lowest {
+            let shift = spot[1] + total[1] - lowest;
+            spot[1] -= shift;
+            bridge::layout_spot("onder", [total[0], shift], area, 0.0);
+        }
+        spot
+    });
     let mut y = spot[1] + total[1];
     let mut views = Vec::new();
     for (i, (sp, (base, top))) in spans.iter().zip(&vert.ranges).enumerate() {
         y -= sizes[i][1] + gap;
-        let view = View { s0: sp.s0, s1: sp.s1, base: *base, top: *top, org: [spot[0], y], size: [sizes[i][0], sizes[i][1] - 16.0 * k] };
+        let view = View { s0: sp.s0, s1: sp.s1, base: *base, top: *top, org: [spot[0], y], size: [sizes[i][0], sizes[i][1] - TITLE_MM * k] };
         let (a, b) = (st(&al, sp.s0, f), st(&al, sp.s1, f));
         let title = crate::lang::tr_format!("Lengteprofiel {name} — blad {} van {n} ({a} – {b})", "Long profile {name} — sheet {} of {n} ({a} – {b})", i + 1);
         draw_profile(&ctx, &al, &samples, design.as_deref(), &view, &rows, &vert, &title, &mut out)?;
@@ -720,7 +748,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
     let was = if replaced.is_unknown() { &along } else { &replaced };
-    msg.push_str(&was.other_ground(&ground).unwrap_or_default());
+    msg.push_str(&was.other_ground(&ctx, &ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {
         let (a, b) = (super::exaggeration_said(req.exaggeration).with_decimal_mark(), super::exaggeration_said(vert.v).with_decimal_mark());
         msg.push_str(&crate::lang::tr_format!(" Overhoging {a}× verlaagd naar {b}× zodat het profiel op het blad past.", " Vertical exaggeration {a}× lowered to {b}× so the profile fits the sheet."));

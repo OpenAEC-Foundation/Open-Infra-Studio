@@ -9,9 +9,9 @@ use uuid::Uuid;
 
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
-use super::kinds::{without_revision, Kind, Kinds, Quantity};
+use super::kinds::{with_unit, without_revision, Kind, Kinds};
 use super::reconcile::{self, Finding, Thing};
-use super::record::{Layer, Origin, Record, Status, Value};
+use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
@@ -219,7 +219,7 @@ fn edited_unanswered(t: &Thing) -> bool {
     t.findings.iter().any(|f| matches!(f, Finding::ShapeEdited { .. } | Finding::BoundEdited { .. }))
 }
 
-fn areas_of(text: &str) -> Vec<Area> {
+pub(crate) fn areas_of(text: &str) -> Vec<Area> {
     serde_json::from_str::<Vec<AreaText>>(text).map(|a| a.into_iter().map(AreaText::area).collect()).or_else(|_| serde_json::from_str::<AreaText>(text).map(|a| vec![a.area()])).unwrap_or_default()
 }
 
@@ -246,7 +246,7 @@ fn open(form: &Form) -> Form {
 
 fn unreachable(form: &Form, fault: &Fault) -> String {
     let what = match fault {
-        Fault::Keyless(_) | Fault::Locked => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
+        Fault::Keyless(_) | Fault::Locked(_) => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
         Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
         Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
         _ => tr("De bron gaf geen bruikbaar antwoord.", "The source gave no usable answer."),
@@ -351,7 +351,10 @@ fn stands_apart(drawn: &[[f64; 2]], now: &[[f64; 2]], made_by_the_cut: &dyn Fn(&
 fn drawn_elsewhere(drawn: &[[f64; 2]], shape: &Shape, kind: &Kind, areas: &[Area], borders: &Borders, metres_per_unit: f64) -> Option<f64> {
     let placed = placed_of(shape, borders.site, borders.unit);
     let border = if kind.cut_at_area { Some(borders.around(areas, &placed).ok()??) } else { None };
-    let (_, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area).ok()?;
+    let (_, placed, _) = place::fitted(placed, border.as_deref(), kind).ok()?;
+    if matches!(placed, Placed::Point { .. }) && drawn.len() > 1 {
+        return None;
+    }
     let [from, to] = [0.0, 1.0].map(|x| borders.site.from_drawing([x, 0.0], borders.unit)[0]);
     stands_apart(drawn, &corners_of(placed), &|p| border.as_ref().is_some_and(|b| b.runs_through(*p)), (to - from) * metres_per_unit)
 }
@@ -421,7 +424,7 @@ fn conflicts(t: &Thing, r: &Record, d: &Difference) -> Vec<Conflict> {
         }
     }
     if d.moved.is_some() && shape_is_mine(t, r) == Some(Layer::Corrected) {
-        out.push(Conflict { property: change::SHAPE.into(), now: None, mine: Value::Term("edited".into()), layer: Layer::Corrected, needed: true });
+        out.push(Conflict { property: change::SHAPE.into(), now: None, mine: Value::Text("edited".into()), layer: Layer::Corrected, needed: true });
     }
     if let Some((_, now)) = d.status {
         if let Some((layer, s)) = r.status.iter().filter(|(l, _)| *l == Layer::Corrected).last() {
@@ -436,7 +439,7 @@ fn designed(r: &Record, d: &Difference) -> Vec<(String, Value)> {
 }
 
 fn status_value(s: Status) -> Value {
-    Value::Term(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+    Value::Text(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
 }
 
 pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<(Json, String), String> {
@@ -790,7 +793,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let placed = placed_of(&shapes[j], &site, here.unit_factor);
                 let within = it.thing.and_then(|t| bounds.get(&t)).map_or(areas.as_slice(), Vec::as_slice);
                 let border = borders.around(within, &placed)?;
-                if place::fitted(placed, border.as_deref(), true).is_ok() {
+                if place::fitted(placed, border.as_deref(), kind).is_ok() {
                     continue;
                 }
                 if it.what == What::New {
@@ -874,18 +877,14 @@ fn property_word(kind: Option<&Kind>, property: &str) -> String {
 }
 
 fn said(kind: Option<&Kind>, property: &str, v: Option<&Value>) -> String {
-    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
-        Some(Quantity::Length | Quantity::Elevation) => " m",
-        Some(Quantity::Area) => " m²",
-        _ => "",
-    };
+    let told = kind.and_then(|k| k.property(property));
+    let measured = |n: f64| told.map_or_else(|| exact(n), |p| with_unit(&exact(p.for_people(n)), p.unit_for_people()));
     match v {
         None | Some(Value::Unknown(_)) => tr("onbekend", "unknown").into(),
-        Some(Value::Number(n)) => format!("{}{unit}", exact(*n)),
-        Some(Value::Elevation(e)) => format!("{}{unit}", exact(e.metres())),
-        Some(Value::Text(t)) => t.clone(),
-        Some(Value::Term(t)) if property == change::STATUS => serde_json::from_value::<Status>(json!(t)).map(|s| views::Looks::new(crate::localisation::Region::International, 1.0, 1.0).status_word(s).to_string()).unwrap_or_else(|_| t.clone()),
-        Some(Value::Term(t)) => kind.and_then(|k| k.property(property)).map_or_else(|| t.replace('_', " "), |p| p.term_name(t, language())),
+        Some(Value::Number(n)) => measured(*n),
+        Some(Value::Elevation(e)) => measured(e.metres()),
+        Some(Value::Text(t)) if property == change::STATUS => serde_json::from_value::<Status>(json!(t)).map(|s| views::Looks::new(crate::localisation::Region::International, 1.0, 1.0).status_word(s).to_string()).unwrap_or_else(|_| t.clone()),
+        Some(Value::Text(t)) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Some(Value::Table(rows)) => format!("{} {}", rows.len(), tr("rijen", "rows")),
     }
 }
@@ -1204,7 +1203,7 @@ fn placed_of(shape: &Shape, site: &Site, unit: f64) -> Placed {
 fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, borders: &Borders) -> Result<place::Built, String> {
     let placed = placed_of(&g.shapes[j], borders.site, borders.unit);
     let border = if kind.cut_at_area { borders.around(g.bounds_of(id), &placed)? } else { None };
-    let (geometry, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area)?;
+    let (geometry, placed, _) = place::fitted(placed, border.as_deref(), kind)?;
     place::build(kind, id, r, geometry, placed, looks, borders.unit)
 }
 
@@ -1340,10 +1339,9 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if reshape || (whole && !it.shape_stays) {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id));
         r.origin = Some(origin_of(g, j, delivery, row));
-        r.datum = place::datum_of(&g.things[j]).0.or(r.datum);
     }
     if reshape {
-        patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Term("source".into())) });
+        patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
     if patch.is_empty() && !whole {
         return Ok(None);
@@ -1352,24 +1350,24 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let drawn: Vec<(u32, Option<Ring>, EntityType)> = t.parts.iter().filter_map(|p| here.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
     let (mut updates, mut adds, mut removes, mut layers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let placed = if reshape {
-        let built = build(&kind, id, &mut r, g, j, looks, borders)?;
+        let mut built = build(&kind, id, &mut r, g, j, looks, borders)?;
         let fits = built.shapes.len() == drawn.len() && built.shapes.iter().zip(&drawn).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && same_variant(&a.2, &b.2));
         layers.push(built.layer.clone());
+        let look = place::shape_look(&kind, &r, looks);
         if fits {
             for ((_, _, mut e), (_, _, old)) in built.shapes.into_iter().zip(drawn.iter()) {
                 let fresh = e.common().extended_data.clone();
-                let (layer, linetype) = (e.common().layer.clone(), e.common().linetype.clone());
                 *e.common_mut() = old.common().clone();
-                e.common_mut().layer = layer;
-                if linetype.eq_ignore_ascii_case(views::DISUSED) || old.common().linetype.eq_ignore_ascii_case(views::DISUSED) {
-                    e.common_mut().linetype = linetype;
-                }
-                for record in fresh.records() {
+                place::wear_again(&mut e, &kind, t.record.as_ref(), &look, looks);
+                for record in fresh.records().iter().filter(|r| !record::is_store(&r.application_name)) {
                     e.common_mut().extended_data.upsert_record(record.clone());
                 }
                 updates.push(e);
             }
         } else {
+            if let Some(own) = drawn.iter().find_map(|(_, _, e)| place::layer_of_the_user(&kind, t.record.as_ref(), looks, e)) {
+                built.shapes.iter_mut().for_each(|(_, _, e)| e.common_mut().layer.clone_from(&own));
+            }
             removes.extend(drawn.iter().map(|(_, _, e)| e.common().handle));
             adds.extend(built.shapes.into_iter().map(|(_, _, e)| e));
         }
@@ -1384,25 +1382,24 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         }
         let look = place::shape_look(&kind, &r, looks);
         for (_, _, e) in &mut shapes {
-            if !e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+            if place::wear_again(e, &kind, t.record.as_ref(), &look, looks) {
                 layers.push(look.layer.clone());
             }
-            place::wear(e, &look);
         }
         if !edited_unanswered(t) {
             r.fp = shape::fingerprint(shapes.iter().map(|(_, _, e)| e));
         }
-        let data = r.encode()?;
+        let node = r.node(id, &kind)?;
         let placed = plan::placed_of(&shapes);
         for (_, _, mut e) in shapes {
-            e.common_mut().extended_data.upsert_record(data.clone());
+            node.onto(&mut e)?;
             updates.push(e);
         }
         placed.ok_or("placed")?
     };
-    let data = r.encode()?;
+    let node = r.node(id, &kind)?;
     for e in updates.iter_mut().chain(adds.iter_mut()) {
-        e.common_mut().extended_data.upsert_record(data.clone());
+        node.onto(e)?;
     }
     let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, view);
     updates.extend(vu);
@@ -1535,7 +1532,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
             time: g.at.clone(),
             count: taken.len() as u32,
             licence: g.form.licence_said(),
-            attribution: g.form.attribution.clone(),
+            attribution: g.form.credit_at(&g.at),
             complete: g.complete,
             fields: Vec::new(),
             crs: g.crs.clone(),
@@ -1727,7 +1724,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         for p in &redo {
             if p.property == change::STATUS {
                 let status = match &p.new {
-                    Some(Value::Term(s)) => serde_json::from_value::<Status>(json!(s)).ok(),
+                    Some(Value::Text(s)) => serde_json::from_value::<Status>(json!(s)).ok(),
                     _ => None,
                 };
                 r.status.retain(|(l, _)| *l != p.layer);
@@ -1763,7 +1760,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             }
         }
         w.base_rev = r.rev - 1;
-        w.patch = vec![Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Term("source".into())) }];
+        w.patch = vec![Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) }];
         w.record = Some(r);
         writes.push((w, shape_lost));
     }
