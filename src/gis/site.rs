@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 
 const SIZE_ERROR_AT_A_ZONE_EDGE: f64 = 0.001;
 
@@ -286,11 +286,15 @@ impl Site {
         matches!(&self.drawing_scale, Some(DrawingScale::Legacy(code)) if code == &self.crs)
     }
 
-    pub fn scale_notice(&self) -> Option<&'static str> {
-        self.legacy_scale().then(|| crate::lang::tr(
-            "Oude schaal. Eén stelseleenheid is één meter in de tekening. Gebruik een nieuwe tekening voor de werkelijke maat.",
-            "Legacy scale. One CRS unit is one metre in the drawing. Use a new drawing for true scale.",
-        ))
+    pub fn scale_notice(&self) -> Option<String> {
+        self.legacy_scale().then(|| {
+            let in_feet = (self.crs_unit_in_metres() - 0.3048).abs() < 1e-5;
+            let unit = if in_feet { "ft, ft², ft³".to_owned() } else { tr_format!("eenheden van {}", "units of {}", self.crs) };
+            tr_format!(
+                "Oude schaal: lees m, m² en m³ op de projectcoördinaten als {unit}. Werk uit LandXML staat in ware meters. Op ware maat verder: exporteer naar GeoJSON en importeer dat in een nieuwe tekening. Alleen de plattegrond komt zo mee: hoogtes houden hun getal, en terrein, profielen, corridors en LandXML maak of lees je daar opnieuw.",
+                "Legacy scale: at the project coordinates, read m, m² and m³ as {unit}. Work from LandXML is in true metres. To go on at true scale, export to GeoJSON and import that in a new drawing. Only the plan comes along: heights keep their numbers, and ground, profiles, corridors and LandXML have to be made or read in again there."
+            )
+        })
     }
 
     pub fn drawing_metres_per_unit(&self) -> f64 {
@@ -304,6 +308,25 @@ impl Site {
     pub fn drawing_size_in_metres(&self) -> [f64; 2] {
         let unit = self.drawing_metres_per_unit();
         [self.width * unit, self.height * unit]
+    }
+
+    pub fn names_same_place(&self, other: &Site) -> bool {
+        const DEGREES: f64 = 1e-9;
+        self.crs == other.crs
+            && self.absolute == other.absolute
+            && self.legacy_scale() == other.legacy_scale()
+            && (self.lon - other.lon).abs() <= DEGREES
+            && (self.lat - other.lat).abs() <= DEGREES
+    }
+
+    pub fn places_like(&self, other: &Site) -> bool {
+        const MILLIMETRES: f64 = 0.002;
+        let (here, there) = (self.offset(), other.offset());
+        let reach = MILLIMETRES / self.drawing_metres_per_unit();
+        self.crs == other.crs
+            && self.legacy_scale() == other.legacy_scale()
+            && (here[0] - there[0]).abs() <= reach
+            && (here[1] - there[1]).abs() <= reach
     }
 
     pub fn metres_to_crs(&self, metres: f64) -> f64 {

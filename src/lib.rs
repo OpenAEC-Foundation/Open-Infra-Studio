@@ -341,7 +341,7 @@ impl InteractiveCommand for AreaCmd {
             site.set_size_in_metres(w, h);
             bridge::save_site(&site)
         }) {
-            Ok(()) => {
+            Ok(site) => {
                 bridge::info(&crate::lang::tr_format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", "Import area {} × {} m around X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
             }
@@ -1053,7 +1053,7 @@ fn say_with_caution(site: &Site, stored: String) {
 
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
-        Ok(()) => {
+        Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
             say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));

@@ -499,7 +499,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         tr("verticaal", "vertical"),
         (o.scale / v).round(),
         tr("overhoging", "exaggeration"),
-        v,
+        crate::civiel::exaggeration_said(v),
         tr("lengte", "length"),
         length
     );
