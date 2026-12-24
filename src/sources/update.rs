@@ -255,7 +255,7 @@ fn place_key(s: &Supplied) -> String {
 }
 
 fn content_key(s: &Supplied) -> String {
-    let mut out = format!("{}|{:?}", without_revision(&s.kind), s.status);
+    let mut out = without_revision(&s.kind).to_string();
     for (name, v) in &s.properties {
         if nothing(Some(v)) {
             continue;
@@ -271,6 +271,10 @@ fn content_key(s: &Supplied) -> String {
     out
 }
 
+fn content_and_status_key(s: &Supplied) -> String {
+    format!("{:?}|{}", s.status, content_key(s))
+}
+
 fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, Option<usize>> {
     let mut by: HashMap<String, Option<usize>> = HashMap::new();
     for (i, key) in items {
@@ -280,6 +284,7 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
 }
 
 const NEAR: f64 = 10.0;
+const ANYWHERE: f64 = f64::INFINITY;
 
 pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64) -> Comparison {
     let mut c = Comparison::default();
@@ -315,18 +320,17 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
             if lasting(n, &count).is_some() { c.added.push(j) } else { new_left.push(j) }
         }
     }
-    let stages: [&dyn Fn(&Supplied) -> String; 3] = [&|s| format!("{}#{}", place_key(s), content_key(s)), &place_key, &content_key];
-    for (stage, key) in stages.iter().enumerate() {
+    let same_place = |content: fn(&Supplied) -> String| move |s: &Supplied| format!("{}#{}", place_key(s), content(s));
+    let stages: [(f64, &dyn Fn(&Supplied) -> String); 5] =
+        [(ANYWHERE, &same_place(content_and_status_key)), (ANYWHERE, &same_place(content_key)), (ANYWHERE, &place_key), (NEAR, &content_and_status_key), (NEAR, &content_key)];
+    for (within, key) in stages {
         let a = unique(old_left.iter().map(|&i| (i, key(&old[i]))));
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
         let mut matched = Vec::new();
         for (k, i) in &a {
             if let (Some(i), Some(Some(j))) = (i, b.get(k)) {
-                let near = stage < 2 || {
-                    let (p, q) = (anchor(&old[*i].shape), anchor(&new[*j].shape));
-                    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-                };
-                if near {
+                let (p, q) = (anchor(&old[*i].shape), anchor(&new[*j].shape));
+                if (p[0] - q[0]).hypot(p[1] - q[1]) <= within {
                     matched.push((*i, *j));
                 }
             }
