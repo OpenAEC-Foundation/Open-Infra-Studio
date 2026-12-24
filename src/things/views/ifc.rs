@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
@@ -71,6 +72,7 @@ pub struct Property {
 pub enum Solid {
     Extrusion { outer: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, bottom: f64, depth: f64 },
     Disk { path: Vec<[f64; 3]>, radius: f64 },
+    Swept { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
     Cylinder { at: [f64; 3], height: f64, radius: f64 },
     Crown { at: [f64; 3], shape: super::Crown },
     Surface { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
@@ -113,7 +115,7 @@ impl Element {
 pub struct Context<'a> {
     pub kinds: &'a Kinds,
     pub to_map: &'a dyn Fn(f64, f64) -> [f64; 2],
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub language: &'a str,
     pub unit_factor: f64,
     pub deliveries: &'a BTreeMap<Uuid, Delivery>,
@@ -159,9 +161,9 @@ pub fn pset_name(kind: &Kind) -> String {
     })
 }
 
-pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<u32>, ground: Option<&Ground>) -> Option<u32> {
+pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<Datum>, ground: Option<&Ground>) -> Option<Datum> {
     let ground = ground.and_then(|g| g.datum);
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
     for t in things {
         let Some(kind) = kinds.get(&t.record.kind) else { continue };
         for name in kind.properties.keys() {
@@ -223,7 +225,7 @@ fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
     }
 }
 
-fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Option<&String>) -> Property {
+fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Option<&String>) -> Property {
     let origin = origin_note(kind, r, name);
     let quantity = kind.property(name).and_then(|p| p.quantity);
     let (value, note) = match r.value(kind, name) {
@@ -232,8 +234,8 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Optio
             None => format!("unknown: {}", reason_word(reason)),
         }),
         Value::Elevation(e) => match (e.datum(), datum) {
-            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; EPSG:{d}")),
-            (Some(d), _) => (Some(Measure::Label(format!("{} m EPSG:{d}", e.metres()))), format!("{origin}; datum EPSG:{d}, not the file's{}", datum.map(|f| format!(" EPSG:{f}")).unwrap_or_default())),
+            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; {d}")),
+            (Some(d), _) => (Some(Measure::Label(format!("{} m {d}", e.metres()))), format!("{origin}; datum {d}, not the file's{}", datum.map(|f| format!(" {f}")).unwrap_or_default())),
             (None, _) => (Some(Measure::Label(format!("{} m", e.metres()))), format!("{origin}; datum unknown")),
         },
         Value::Number(n) => (Some(match quantity {
@@ -257,11 +259,11 @@ fn known_length(kind: &Kind, r: &Record, name: &str) -> Result<f64, String> {
     }
 }
 
-fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Result<f64, String> {
+fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>) -> Result<f64, String> {
     match r.value(kind, name) {
         Value::Elevation(e) => match (e.datum(), datum) {
             (Some(d), Some(file)) if d == file => Ok(e.metres()),
-            (Some(d), _) => Err(format!("{name} {} EPSG:{d}", tr("in een ander peil:", "in another datum:"))),
+            (Some(d), _) => Err(format!("{name} {} {d}", tr("in een ander peil:", "in another datum:"))),
             (None, _) => Err(format!("{name} {}", tr("zonder peil", "without datum"))),
         },
         Value::Unknown(reason) => Err(format!("{name} {} ({})", tr("onbekend", "unknown"), reason_word(reason))),
@@ -269,7 +271,7 @@ fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Resul
     }
 }
 
-fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<u32>) -> Result<f64, String> {
+fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<Datum>) -> Result<f64, String> {
     match kind.property(name).and_then(|p| p.quantity) {
         Some(Quantity::Elevation) => known_level(kind, r, name, datum),
         _ => known_length(kind, r, name).map(|h| base + h),
@@ -334,6 +336,11 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
     })
 }
 
+pub fn spot(thing: &Thing) -> Option<[f64; 2]> {
+    let here = |x: f64, y: f64| [x, y];
+    centre(&thing.shapes, &here).or_else(|| paths(&thing.shapes, &here).into_iter().flatten().next())
+}
+
 fn quantities(kind: &Kind, shapes: &[&EntityType], unit_factor: f64) -> Vec<Property> {
     let parts: Vec<_> = shapes.iter().map(|e| (crate::identity::part_of(e).map_or(0, |p| p.1), crate::identity::ring_of(e), *e)).collect();
     let (length, area) = super::amounts(&parts);
@@ -361,7 +368,7 @@ fn missing(what: String, needed: String) -> Missing {
 
 fn lacking_words(kind: &Kind, lacking: &Lacking, language: &str) -> String {
     let level = |what: String, level: &Level| match level {
-        Level::Other(d) => format!("{what} {} EPSG:{d}", tr("in een ander peil:", "in another datum:")),
+        Level::Other(d) => format!("{what} {} {d}", tr("in een ander peil:", "in another datum:")),
         Level::Unreferenced => format!("{what} {}", tr("zonder peil", "without datum")),
         _ => format!("{what} {}", tr("onbekend", "unknown")),
     };
@@ -467,12 +474,12 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
             })();
             (solids, Some(foot))
         }
-        Section::LineCircle { invert, cover, size, base } => {
+        Section::LineCircle { invert, cover, base, .. } => {
             let solids = (|| {
-                let d = known(kind, size, language, known_length(kind, r, size))?;
-                if d <= 0.0 {
-                    return Err(missing(format!("{size} {}", tr("is geen maat", "is no size")), kind.property_name(size, language)));
-                }
+                let bore = kind.bore(&|n| r.value(kind, n)).map_err(|name| {
+                    let shown = kind.property_name(&name, language);
+                    missing(format!("{shown} {}", tr("onbekend", "unknown")), shown)
+                })?;
                 let drawn = paths(shapes, &|x, y| [x, y]);
                 if drawn.is_empty() {
                     return Err(missing(tr("geen lijn", "no line").into(), tr("een lijn", "a line").into()));
@@ -485,17 +492,18 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
                     }
                     (None, Some(cover)) => {
                         let c = known(kind, cover, language, known_length(kind, r, cover))?;
-                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - d).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
+                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - bore.height).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
                         drawn.iter().map(|part| part.iter().map(ground).collect::<Result<Vec<f64>, Missing>>()).collect::<Result<_, _>>()?
                     }
                     (None, None) => return Err(missing(tr("geen hoogte", "no level").into(), tr("een hoogte", "a level").into())),
                 };
-                Ok(drawn.iter().zip(bottoms).map(|(part, levels)| {
-                    let path = part.iter().zip(levels).map(|(p, z)| {
+                let lift = if bore.is_round() { bore.height / 2.0 } else { 0.0 };
+                Ok(drawn.iter().zip(bottoms).filter_map(|(part, levels)| {
+                    let path: Vec<[f64; 3]> = part.iter().zip(levels).map(|(p, z)| {
                         let m = (cx.to_map)(p[0], p[1]);
-                        [m[0], m[1], z + d / 2.0]
+                        [m[0], m[1], z + lift]
                     }).collect();
-                    Solid::Disk { path, radius: d / 2.0 }
+                    if bore.is_round() { Some(Solid::Disk { path, radius: bore.width / 2.0 }) } else { swept(&path, &bore.outline()) }
                 }).collect())
             })();
             (solids, None)
@@ -596,6 +604,47 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
     }
 }
 
+fn swept(path: &[[f64; 3]], outline: &[[f64; 2]]) -> Option<Solid> {
+    const LONGEST_MITRE: f64 = 4.0;
+    let mut path = path.to_vec();
+    path.dedup_by(|p, q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6);
+    let ways: Vec<[f64; 2]> = path.windows(2).map(|w| {
+        let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        [(w[1][0] - w[0][0]) / length, (w[1][1] - w[0][1]) / length]
+    }).collect();
+    let across = |i: usize| {
+        let (before, after) = (ways[i.saturating_sub(1)], ways[i.min(ways.len() - 1)]);
+        let along = [before[0] + after[0], before[1] + after[1]];
+        let length = along[0].hypot(along[1]);
+        if length < 1e-9 {
+            return [after[1], -after[0]];
+        }
+        let mitre = (2.0 / length).min(LONGEST_MITRE);
+        [along[1] / length * mitre, -along[0] / length * mitre]
+    };
+    if ways.is_empty() {
+        return None;
+    }
+    let n = outline.len();
+    let points = path.iter().enumerate().flat_map(|(i, p)| {
+        let side = across(i);
+        outline.iter().map(move |[x, z]| [p[0] + side[0] * x, p[1] + side[1] * x, p[2] + z])
+    }).collect();
+    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    for i in 0..path.len() - 1 {
+        for a in 0..n {
+            let b = (a + 1) % n;
+            let [near_a, near_b, far_a, far_b] = [i * n + a, i * n + b, (i + 1) * n + a, (i + 1) * n + b];
+            triangles.extend([[near_a, far_b, near_b], [near_a, far_a, far_b]]);
+        }
+    }
+    let last = (path.len() - 1) * n;
+    for a in 1..n - 1 {
+        triangles.extend([[0, a, a + 1], [last, last + a + 1, last + a]]);
+    }
+    Some(Solid::Swept { points, triangles })
+}
+
 fn lying(kind: &Kind, r: &Record, level: Option<&String>, base: Option<Base>, shapes: &[&EntityType], cx: &Context) -> Result<Vec<Solid>, Missing> {
     let language = cx.language;
     let polygons = rings(shapes, &|x, y| [x, y]);
@@ -682,14 +731,14 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Opt
         out.push(Property {
             name: "BaseLevel".into(),
             value: Some(Measure::Length(z)),
-            note: format!("existing ground{part}: {}; EPSG:{}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+            note: format!("existing ground{part}: {}; {}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
     if let Some(at) = symbol {
         out.push(Property {
             name: "SymbolLevel".into(),
             value: Some(Measure::Length(at.level)),
-            note: format!("{}; EPSG:{}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+            note: format!("{}; {}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
     if let Some((s, layer)) = status(r) {
@@ -739,7 +788,7 @@ impl Skipped {
     }
 }
 
-pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
+pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Result<Element, Skipped> {
     let r = &thing.record;
     let kind = cx.kinds.get(&r.kind).ok_or_else(|| Skipped::UnknownKind(r.kind.clone()))?;
     let ifc = kind.ifc.as_ref().ok_or_else(|| Skipped::NoIfc(kind.id()))?;
@@ -748,7 +797,8 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         Some(crate::things::record::Origin { source: Some(id), .. }) => format!("{shown} {id}"),
         _ => shown.clone(),
     };
-    let (body, foot) = body(kind, r, &thing.shapes, cx);
+    let levels = converted.unwrap_or(r);
+    let (body, foot) = body(kind, levels, &thing.shapes, cx);
     let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
     let gain = if matches!(kind.section, Some(Section::Mark { .. })) && kind.shape != Shape::Area {
         tr("zou het op zijn hoogte zetten", "would put it at its level")
@@ -767,7 +817,7 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         )
     });
     let foot = foot.filter(|_| body.is_ok());
-    let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, r, foot, &thing.shapes, cx) } else { None };
+    let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, levels, foot, &thing.shapes, cx) } else { None };
     let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
     let values = kind.properties.keys().map(|name| property(kind, r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
@@ -786,7 +836,7 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         quantities: quantities(kind, &thing.shapes, cx.unit_factor),
         source: source(r, kind, cx, foot, symbol.as_ref(), standing.is_some()),
         standing,
-        in_datum: lies || symbol.is_some() || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        in_datum: lies || symbol.is_some() || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(levels.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
         foot,
         symbol,
     })

@@ -1,0 +1,18 @@
+{
+  "kind": "parcel_boundary",
+  "revision": 1,
+  "name": {"en": "Parcel boundary", "nl": "Perceelsgrens", "fr": "Limite de parcelle", "de": "Flurstücksgrenze", "es": "Linde de parcela"},
+  "shape": "line",
+  "subject": "parcels",
+  "properties": {
+    "boundary_type": {"type": "term", "terms": ["fixed", "provisional", "administrative", "disputed"], "names": {"en": {"fixed": "fixed", "provisional": "provisional", "administrative": "administrative", "disputed": "disputed"}, "nl": {"fixed": "vastgesteld", "provisional": "voorlopig", "administrative": "administratief", "disputed": "betwist"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie", "status"]]},
+    "accuracy": {"quantity": "length", "name": {"en": "Accuracy", "nl": "Nauwkeurigheid"}, "words": [["accuracy", "nauwkeurigheid", "precision", "precisie", "genauigkeit", "exactitud", "quality", "kwaliteit"]], "possible": [0.001, 500.0], "defined": {"en": "How far the true boundary may lie from the drawn line, as stated by the source"}},
+    "parcel_left": {"type": "text", "name": {"en": "Parcel on the left", "nl": "Perceel links"}, "words": [["left", "links", "gauche", "izquierda", "sinistra"]], "against": ["right", "rechts"], "defined": {"en": "Number of the parcel on the left, looking along the line"}},
+    "parcel_right": {"type": "text", "name": {"en": "Parcel on the right", "nl": "Perceel rechts"}, "words": [["right", "rechts", "droite", "derecha", "destra"]], "against": ["left", "links"], "defined": {"en": "Number of the parcel on the right, looking along the line"}}
+  },
+  "plan": [],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["boundary_type", "status"]}],
+  "ifc": {"class": "IfcAnnotation", "predefined": "USERDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "One stretch of a parcel's legal boundary"}
+}

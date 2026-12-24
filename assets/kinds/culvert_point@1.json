@@ -1,0 +1,21 @@
+{
+  "kind": "culvert_point",
+  "revision": 1,
+  "name": {"en": "Culvert position", "nl": "Duikerpunt", "fr": "Position de ponceau", "de": "Durchlasspunkt", "es": "Punto de alcantarilla"},
+  "shape": "point",
+  "subject": "water",
+  "properties": {
+    "number": {"type": "text", "name": {"en": "Number", "nl": "Nummer"}, "words": [["number", "nummer", "numero", "label", "code", "ref", "reference", "id"]]},
+    "width": {"quantity": "length", "possible": [0.02, 30.0], "name": {"en": "Width or diameter", "nl": "Breedte of diameter"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth", "diameter", "diametre", "dia", "span", "size"]], "against": ["height", "hoogte"], "defined": {"en": "Inside width of the opening; for a round culvert its inside diameter"}},
+    "height": {"quantity": "length", "possible": [0.02, 30.0], "name": {"en": "Height", "nl": "Hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht", "rise"]], "against": ["width", "breedte", "level", "niveau"], "defined": {"en": "Inside height of the opening"}},
+    "length": {"quantity": "length", "name": {"en": "Length", "nl": "Lengte"}, "words": [["length", "lengte", "longueur", "lange", "largo", "longitud", "lunghezza"]], "possible": [0.3, 5000.0], "defined": {"en": "Length of the culvert"}},
+    "invert_level": {"quantity": "elevation", "name": {"en": "Invert level", "nl": "Binnenonderkant"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "il"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level of the inside bottom at the point"}},
+    "culvert_shape": {"type": "term", "terms": ["round", "box", "arch", "egg"], "names": {"en": {"round": "round", "box": "box", "arch": "arch", "egg": "egg"}, "nl": {"round": "rond", "box": "rechthoekig", "arch": "boog", "egg": "eivormig"}}, "name": {"en": "Shape", "nl": "Vorm"}, "words": [["shape", "vorm", "forme", "form", "forma", "profile", "section"]], "against": ["length", "area", "len", "lengte", "geometry"]},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{width:mm}"}],
+  "section": {"recipe": "mark", "level": "invert_level", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["culvert_shape", "status"]}],
+  "ifc": {"class": "IfcPipeFitting", "predefined": "NOTDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "A point on the culvert"}
+}
