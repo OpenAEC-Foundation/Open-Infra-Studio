@@ -20,7 +20,19 @@
   - A label that you moved yourself keeps its old text, so "out of use" or "planned" does not appear on it. Click the pipe to see its status.
   - "The delivery gives no depth" is only said when that is true.
   - **Not in this version yet:** depths and accuracy from the delivery are not used. **In 3D and in sections the depth is assumed, and in 3D the diameter as well**, also for what lies on or above the ground; the diameter from the delivery is only on the label in plan. Planned and out-of-use objects are on the same layers as what is in use; the status is in the object data, and on the label where there is one. Cabinets, manholes, notes and dimensions are named, not drawn. Layers by status, depth and accuracy follow in a next version.
-- **Point clouds, terrain and profiles name the right AHN edition** (#346). Where AHN5 has no tile yet the program reads AHN4, but the layer, the file name and the credit still said AHN5. They now say AHN4, or AHN4+AHN5 when both were used. This is only about the name; the heights did not change. An older drawing keeps its old name; to see which edition it is, remove the old point cloud first (`GIS_IMPORT_REMOVE LIST`, then `GIS_IMPORT_REMOVE` with its id; one that is not in the list you erase yourself, after unlocking its layer) and load it again; otherwise both stay in the drawing.
+- **Point clouds, terrain and profiles name the right AHN edition** (#346). Where AHN5 has no tile yet the program reads AHN4, but the layer, the file name and the credit still said AHN5. They now say AHN4, or AHN4+AHN5 when both were used. Only the name was wrong here; for a separate fault in AHN heights, see the next point. An older drawing keeps its old name; to see which edition it is, remove the old point cloud first (`GIS_IMPORT_REMOVE LIST`, then `GIS_IMPORT_REMOVE` with its id; one that is not in the list you erase yourself, after unlocking its layer) and load it again; otherwise both stay in the drawing.
+- **Known fault, not repaired yet: terrain heights from AHN stand too far to the north-west.** Where the program reads AHN in cells larger than 0.5 m, a dyke stands in your drawing north and west of its true place. **Do not take levels on slopes, dykes or banks from the parts named below.** Earlier versions have this fault too, at least from v2026.49.0. Measured in RD against PDOK's own AHN file:
+
+  | Cells | Too far north, and as much too far west | Level on a 1:3 slope, usually | At most |
+  |---|---|---|---|
+  | 1 m | 0.25 m | 8 cm off | 12 cm |
+  | 2 m | 0.5 m | 17 cm off | 24 cm |
+  | 5 m | about 1 m | 33 cm off | 47 cm |
+
+  On flat ground you hardly notice it: with cells of 5 m the level is 3 cm off on average.
+  - **Not right, cells of 5 m:** a terrain from AHN, unless you chose another point spacing, and everything made from it, such as contours, volumes, profiles and cross sections. **Cells of 2 m:** the terrain with an aerial photo. **Cells of 1 m:** contours in the GIS tab, and what takes its ground straight from AHN in the Civiel tab: profiles, cross sections, sewers, KLIC and BGT in 3D, and boreholes that do not give their own ground level.
+  - **Right:** AHN point clouds. In a drawing in RD also the spot heights, the height at a point and the profile in the GIS tab. In a drawing in another coordinate system those three can be off as well, by up to 0.25 m each way.
+  - **What you can do now, in a drawing in RD:** make the terrain again with **TIN from AHN: point spacing** at 0.5 m. That terrain is right, and so is what you make from it. It works up to about 120 × 120 m of open ground at a time. For contours in the GIS tab, set **Grid cell** to 0.5 m. KLIC and BGT in 3D have no such setting.
 - Nothing else changed since v2026.52.2. If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
 
 **New in 2026.52.2 — Open CAD Studio v2026.52**
