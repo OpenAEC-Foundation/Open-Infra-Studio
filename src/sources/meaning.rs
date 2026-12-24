@@ -53,7 +53,27 @@ pub struct Refused {
     pub row: usize,
     pub identifier: Option<String>,
     pub reason: String,
+    pub cause: String,
+    pub word: Option<String>,
     pub supplier_fault: bool,
+}
+
+struct Refusal {
+    reason: String,
+    cause: String,
+    word: Option<String>,
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Refusal { cause: reason.clone(), reason, word: None }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -664,7 +684,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
+fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
@@ -672,7 +692,11 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
         (Some(kind), _) => kind.clone(),
         (None, Some(from)) => {
             let word = text(reader.get(&from.field)).unwrap_or_default();
-            listed(&from.map, &word).cloned().ok_or_else(|| format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")))?
+            listed(&from.map, &word).cloned().ok_or_else(|| Refusal {
+                reason: format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")),
+                cause: format!("{} {}", tr("het formulier kent geen soort voor", "the form has no kind for"), from.field),
+                word: Some(word),
+            })?
         }
         (None, None) => return Err(tr("geen soort", "no kind").into()),
     };
@@ -799,7 +823,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
                 }
                 outcome.things.push(thing);
             }
-            Err(reason) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, supplier_fault: feature["geometry"].is_null() }),
+            Err(Refusal { reason, cause, word }) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, cause, word, supplier_fault: feature["geometry"].is_null() }),
         }
     }
     let possible = meaning.kind.iter().chain(meaning.kind_from.iter().flat_map(|f| f.map.values())).filter_map(|k| kinds.get(k));

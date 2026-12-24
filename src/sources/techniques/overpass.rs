@@ -206,8 +206,8 @@ fn seconds_to_wait(status: &str) -> Option<u64> {
 }
 
 fn busy(server: &Server, status: u16, wait: Option<u64>) -> String {
-    let state = || server.form.url.strip_suffix(ANSWERS_AT).and_then(|base| server.once(&format!("{base}{TELLS_ITS_STATE_AT}")).ok());
-    let wait = wait.or_else(|| state().and_then(|said| seconds_to_wait(&String::from_utf8_lossy(&said.body))));
+    let asked_there = || server.caller().told_how_long(&server.form.url, &format!("{}{TELLS_ITS_STATE_AT}", server.form.url.strip_suffix(ANSWERS_AT)?), seconds_to_wait);
+    let wait = wait.or_else(asked_there);
     let host = server.form.url.split("://").last().and_then(|rest| rest.split('/').next()).unwrap_or_default();
     let again = match wait {
         Some(seconds) => format!("{} {seconds} {}", tr("Probeer het over", "Try again in"), tr("seconden opnieuw.", "seconds.")),

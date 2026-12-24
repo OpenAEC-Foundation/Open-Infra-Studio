@@ -24,7 +24,8 @@ pub enum Found {
     NotRecognised(String),
     Unreachable(String),
     Elsewhere(String),
-    Closed(u16),
+    Closed(String),
+    Refused(String),
     Missing(u16),
     Failed(u16),
 }
@@ -40,9 +41,10 @@ impl Found {
             Found::NotRecognised(got) => format!("{} {got}", tr("Niet herkend: dit adres geeft geen kaartdienst of bestand dat we kunnen lezen. Er kwam:", "Not recognised: this address gives no map service or file we can read. What came back:")),
             Found::Unreachable(error) => format!("{} {error}", tr("Het adres gaf geen antwoord. Controleer het adres en de verbinding:", "The address did not answer. Check the address and the connection:")),
             Found::Elsewhere(why) => why.clone(),
-            Found::Closed(status) => format!("{} (HTTP {status}). {}", tr("Dit is een webpagina die een programma niet binnenlaat", "This is a web page that does not let a program read it"),
+            Found::Closed(says) => format!("{} ({says}). {}", tr("Dit is een webpagina die een programma niet binnenlaat", "This is a web page that does not let a program read it"),
                 tr("Zoek het adres van de kaartdienst zelf (met /rest/services/ of /collections erin), bijvoorbeeld in de catalogus van de leverancier.",
                    "Find the address of the map service itself (it contains /rest/services/ or /collections), for instance in the supplier's catalogue.")),
+            Found::Refused(says) => format!("{} {says}", tr("De server weigert nu:", "The server refuses at the moment:")),
             Found::Missing(status) => format!("{} (HTTP {status}). {}", tr("Op dit adres staat niets", "There is nothing at this address"), tr("Controleer of je het hele adres hebt gekopieerd.", "Check that you copied the whole address.")),
             Found::Failed(status @ 400..=499) => format!("{} (HTTP {status}). {}", tr("De server begrijpt dit adres niet zoals het er staat", "The server does not understand this address as it stands"), tr("Geef het adres van de kaartdienst zelf, zonder wat er na het vraagteken staat, of kopieer het hele adres uit de documentatie van de leverancier.", "Give the address of the map service itself, without what follows the question mark, or copy the whole address from the supplier's documentation.")),
             Found::Failed(status) => format!("{} (HTTP {status}). {}", tr("De server gaf een fout", "The server answered with an error"), tr("Probeer het later opnieuw of vraag het de leverancier.", "Try again later, or ask the supplier.")),
@@ -137,7 +139,8 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.in_plain_words()),
-        Some(code) if error.is_closed_page() => Found::Closed(code),
+        _ if error.is_closed_page() => Found::Closed(error.in_plain_words()),
+        _ if error.is_refused() => Found::Refused(error.in_plain_words()),
         Some(code @ (404 | 410)) => Found::Missing(code),
         Some(code) => Found::Failed(code),
         None => Found::Unreachable(error.in_plain_words()),
@@ -207,7 +210,7 @@ pub fn recognise(text: &str) -> Found {
 }
 
 fn asked(address: &str, key: Option<&str>) -> Found {
-    let caller = Caller::with(key.map(|k| http::Credential {
+    let caller = Caller::guessing_with(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
         in_query: true,
