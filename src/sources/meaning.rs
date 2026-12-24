@@ -210,8 +210,10 @@ fn is_no_date_at_all(text: &str) -> bool {
 
 fn as_a_date(text: &str) -> String {
     let only_digits = text.bytes().all(|b| b.is_ascii_digit());
-    let year_and_month = || text.len() == 6 && matches!(text[..4].parse(), Ok(1800..=2100)) && matches!(text[4..].parse(), Ok(1..=12));
-    if only_digits && year_and_month() {
+    let is_a_month = |two: &str| matches!(two.parse(), Ok(1..=12));
+    let year_and_month = || text.len() == 6 && matches!(text[..4].parse(), Ok(1800..=2100)) && is_a_month(&text[4..]);
+    let could_be_a_day = || is_a_month(&text[2..4]);
+    if only_digits && year_and_month() && !could_be_a_day() {
         return format!("{}-{}", &text[..4], &text[4..]);
     }
     let packed = only_digits && text.len() == 8;
