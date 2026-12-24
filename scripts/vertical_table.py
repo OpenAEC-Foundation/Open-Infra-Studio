@@ -28,6 +28,8 @@ WRITTEN = """
     UNION SELECT v.code, a.alt_name FROM vertical_crs v JOIN alias_name a ON a.table_name = 'vertical_crs' AND a.auth_name = 'EPSG' AND a.code = v.code WHERE v.auth_name = 'EPSG'
     UNION SELECT v.code, a.alt_name FROM vertical_crs v JOIN alias_name a ON a.table_name = 'vertical_datum' AND a.auth_name = v.datum_auth_name AND a.code = v.datum_code WHERE v.auth_name = 'EPSG'
 """
+WATER_LEVELS = {5714, 5829, 5868, 5869, 5870, 5871, 5872, 5874}
+NAMES_NO_DATUM = {"Baltic", "Baltic Sea", "British Vertical Datum", "IGN 1988", "Kronstadt", "National Elevation Network", "Ordnance Datum", "PWD", "Yellow Sea"}
 POSITION_ONLY = {"noop", "axisswap", "unitconvert", "push", "pop"}
 
 
@@ -44,13 +46,13 @@ def folded(name):
 
 
 def written_names(known):
-    datum_of = {system: code for code, _, others in known for system in (code, *others)}
-    short = {folded(name) for _, name, _ in known}
+    datum_of = {system: code for code, _, others in known if code not in WATER_LEVELS for system in (code, *others)}
+    taken = {folded(name) for name in (*(name for _, name, _ in known), *NAMES_NO_DATUM)}
     whose, words = defaultdict(set), {}
     for system, name in sorted(database().execute(WRITTEN)):
         plain = re.sub(r"[ _]height$", "", re.sub(r"[ _]*\((m|ft|ftUS)\)$", "", name)).replace("_", " ")
         key = folded(plain)
-        if system in datum_of and "/" not in plain and len(key) > 2 and not key.isdigit() and key not in short:
+        if system in datum_of and "/" not in plain and len(key) > 2 and not key.isdigit() and key not in taken:
             whose[key].add(datum_of[system])
             words[key] = plain
     names = defaultdict(list)

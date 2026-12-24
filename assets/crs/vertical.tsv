@@ -1,5 +1,5 @@
 D	3855	EGM2008		EGM2008 Geoid|WGS 84 EGM2008 - OHt
-D	3886	Fao 1979		National Elevation Network
+D	3886	Fao 1979		
 D	3900	N2000		
 D	4440	NZVD2009		New Zealand Vertical Datum 2009|NZVD2009 - NOHt
 D	4458	Dunedin-Bluff 1960		Dunedin-Bluff
@@ -31,13 +31,13 @@ D	5620	IGN 1988 SM
 D	5621	EVRF2007		European Vertical Reference Frame 2007|EVRF2007 - NHt
 D	5701	ODN		Newlyn|Ordnance Datum Newlyn
 D	5703	NAVD88	6360 8228	NAVD 1988|NAVD88 height (ftIntl)|NAVD88 - OHt|North American Vertical Datum 1988|North American Vertical Datum of 1988
-D	5705	Baltic 1977		Baltic|Baltic Sea|BHS77|Kronstadt|Kronstadt 1977|QazVRF
+D	5705	Baltic 1977		BHS77|Kronstadt 1977|QazVRF
 D	5709	NAP		Hoogte boven Normaal Amsterdams Peil|Normaal Amsterdams Peil
 D	5710	TAW		Oostende|Ostend
 D	5711	AHD		AHD71|AHD - NOHt|AHD-TAS83|Australian Height Datum
 D	5712	AHD (Tasmania)		Australian Height Datum Tasmania
 D	5713	CGVD28		Canadian Geodetic Vertical Datum of 1928|Canadian Vertical Datum of 1928|CGVD 1928|CGVD28 - NOHt|CVD28
-D	5714	MSL	8050 8052	Approximate Mean Sea Level|Approximate MSL|mean sea level|MSL Height|MSL height (ftIntl)
+D	5714	MSL	8050 8052	
 D	5716	Piraeus		Piraeus86|Piraeus Harbour 1986
 D	5717	N60		Helsinki 1960
 D	5718	RH70		Rikets Hojdsystem 1970
@@ -57,9 +57,9 @@ D	5731	Malin Head
 D	5732	Belfast		Belfast Lough
 D	5733	DNN		Dansk Normal Nul
 D	5735	Black Sea		
-D	5736	Yellow Sea 1956		Huang Hai 1956|Yellow Sea|YS56
+D	5736	Yellow Sea 1956		Huang Hai 1956|YS56
 D	5737	Yellow Sea 1985		Huang Hai 1985|National Height Datum 1985 - NHt|YS85
-D	5738	HKPD		Hong Kong Principal Datum|Ordnance Datum
+D	5738	HKPD		Hong Kong Principal Datum
 D	5740	ODN Orkney		Newlyn Orkney Isles|Ordnance Datum Newlyn Orkney Isles
 D	5741	Fair Isle		
 D	5742	Lerwick		
@@ -71,12 +71,12 @@ D	5747	St. Kilda
 D	5748	Flannan Isles		
 D	5749	St. Marys		
 D	5750	Douglas		
-D	5751	Fao		British Vertical Datum
+D	5751	Fao		
 D	5752	Bandar Abbas		
 D	5753	NGNC69		Nivellement General de Nouvelle Caledonie
 D	5755	NGG1977		Nivellement General Guyanais 1977
 D	5756	Martinique 1987		IGN 1987|IGN87
-D	5757	Guadeloupe 1988		IGN 1988
+D	5757	Guadeloupe 1988		
 D	5758	Reunion 1989		IGN 1989
 D	5759	Auckland 1946		Auckland
 D	5760	Bluff 1955		Bluff
@@ -107,7 +107,7 @@ D	5784	DHHN85		Deutches Haupthoehennetz 1985|Deutsches Haupthoehennetz 1985|Deut
 D	5785	SNN76		Staatlichen Nivellementnetzes 1976
 D	5786	Baltic 1982		
 D	5787	EOMA 1980		Baltic 1980
-D	5788	Kuwait PWD		PWD
+D	5788	Kuwait PWD		
 D	5790	KOC CD		KOC Construction Datum
 D	5791	NGC 1948		NGC|Nivellement General de la Corse 1948
 D	5792	Danger 1950		
@@ -118,14 +118,14 @@ D	5796	Lagos 1955
 D	5797	AIOC95		AIOC 1995|AIOC95 Height
 D	5798	EGM84		EGM84 Geoid|WGS 84 EGM84 - OHt
 D	5799	DVR90		Dansk Vertikal Reference 1990 ensemble|DVR90 ensemble
-D	5829	Instantaneous Water Level		Instantaneous Water Level Height|sea level
+D	5829	Instantaneous Water Level		
 D	5843	Ras Ghumays		Abu Dhabi|Abu Dhabi Vertical Datum
-D	5868	MHW		Approximate Mean High Water|Approximate MHW|Mean High Water|MHW Height
-D	5869	MHHW		Approximate Mean Higher High Water|Approximate MHHW|Mean Higher High Water|MHHW Height
-D	5870	MHWS		Approximate Mean High Water Spring Tides|Approximate MHWS|Mean High Water Spring Tides|MHWS Height|Spring High Water
-D	5871	HHWLT		Approximate HHWLT|Approximate Higher High Water Large Tide|HHWLT Height|Higher High Water Large Tide
-D	5872	HAT		Approximate HAT|Approximate Highest Astronomical Tide|HAT Height|Highest Astronomical Tide|Highest Astronomic Tide
-D	5874	High Water		Approximate High Water|High Tide|High Water Height
+D	5868	MHW		
+D	5869	MHHW		
+D	5870	MHWS		
+D	5871	HHWLT		
+D	5872	HAT		
+D	5874	High Water		
 D	5941	NN2000		Norway Normal Null 2000
 D	6130	GCVD54		Grand Cayman Vertical Datum 1954
 D	6131	LCVD61		Little Cayman Vertical Datum 1961
