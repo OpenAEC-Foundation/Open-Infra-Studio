@@ -514,6 +514,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut claims = Vec::new();
     let mut spacing = opt.ahn_spacing;
     let mut site_edge = None;
+    let mut gaps = String::new();
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
             TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
@@ -551,7 +552,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             claims = bron.source().claims_said();
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
-        let pts = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
+        let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
+        gaps = without_height;
         (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
@@ -613,8 +615,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let (handles, replaced) = handles;
     let written = handles.len();
     Ok(tr_format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}",
-        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}",
+        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{gaps}",
+        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{gaps}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),
