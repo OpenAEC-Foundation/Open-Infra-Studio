@@ -753,25 +753,24 @@ const BETWEEN_SIGNS_OF_LIFE: std::time::Duration = std::time::Duration::from_sec
 pub fn with_signs_of_life<R>(label: &str, work: impl FnOnce(&dyn Fn(String)) -> R) -> R {
     static SLOTS: AtomicU64 = AtomicU64::new(0);
     let slot = format!("open-infra/{}", SLOTS.fetch_add(1, Ordering::Relaxed));
-    let show = |text: Option<String>| request(PluginRequest::SetStatusText { slot: slot.clone(), text });
+    let show = move |text: Option<String>| request(PluginRequest::SetStatusText { slot: slot.clone(), text });
     let begun = std::time::Instant::now();
-    let doing = Mutex::new(format!("{label} …"));
-    let (show, doing) = (&show, &doing);
-    let (working, finished) = std::sync::mpsc::channel::<()>();
-    std::thread::scope(|threads| {
-        threads.spawn(carried(move || {
-            let mut shown = false;
-            while finished.recv_timeout(BETWEEN_SIGNS_OF_LIFE) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                let now = format!("{} {} s", doing.lock().unwrap_or_else(|e| e.into_inner()), begun.elapsed().as_secs());
-                shown |= show(Some(now)).is_ok();
-            }
-            if shown {
-                let _ = show(None);
-            }
-        }));
-        let _working = working;
-        work(&|step| *doing.lock().unwrap_or_else(|e| e.into_inner()) = step)
-    })
+    let doing = Arc::new(Mutex::new(format!("{label} …")));
+    let (_working, finished) = std::sync::mpsc::channel::<()>();
+    let step = doing.clone();
+    std::thread::spawn(carried(move || {
+        let mut shown = false;
+        while finished.recv_timeout(BETWEEN_SIGNS_OF_LIFE) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let now = format!("{} {} s", step.lock().unwrap_or_else(|e| e.into_inner()), begun.elapsed().as_secs());
+            let _ = show(Some(now));
+            shown = true;
+        }
+        let drawing_open = || target().as_ref().is_some_and(workbench_target_is_open);
+        while shown && drawing_open() && show(None).is_err() {
+            std::thread::sleep(BETWEEN_SIGNS_OF_LIFE);
+        }
+    }));
+    work(&|step| *doing.lock().unwrap_or_else(|e| e.into_inner()) = step)
 }
 
 pub fn target() -> Option<Target> {
@@ -2279,13 +2278,6 @@ pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
 
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
     let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
-}
-
-pub(crate) fn register_object_data_together(records: Vec<(Handle, ExtendedDataRecord)>) {
-    if records.is_empty() {
-        return;
-    }
-    let _ = in_step(|| requests_together(records.into_iter().map(|(handle, record)| PluginRequest::WriteRecord { handle, record })));
 }
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
