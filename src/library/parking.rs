@@ -504,11 +504,7 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
             serde_json::json!({"vak": number, "voertuig": v.id, "indringing_m": (c.intrusion * 100.0).round() / 100.0, "raakt_vak": c.worst_bay, "over_vaklijnen_m": (c.over_lines * 100.0).round() / 100.0, "eindstand_binnen": c.ends_inside, "past": fits, "achteruit": c.swept.reverse, "stuurhoek_max_graden": (c.swept.max_steer_deg * 10.0).round() / 10.0}),
         );
     }
-    let first_data = out.first().and_then(|e| e.common().extended_data.get_record(bridge::XDATA_APP).cloned());
     let handles = bridge::add_entities_handles(tr("Parkeervakken", "Parking bays"), out)?;
-    if let (Some(h), Some(r)) = (handles.first(), first_data) {
-        bridge::register_object_data(*h, r);
-    }
     crate::civiel::api::note("elementen", handles.len());
     Ok(msg + ".")
 }

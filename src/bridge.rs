@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
@@ -718,6 +718,32 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
 }
 
 const UNITS_RECORD: &str = "UNITS";
+
+const BETWEEN_SIGNS_OF_LIFE: std::time::Duration = std::time::Duration::from_secs(1);
+
+pub fn with_signs_of_life<R>(label: &str, work: impl FnOnce(&dyn Fn(String)) -> R) -> R {
+    static SLOTS: AtomicU64 = AtomicU64::new(0);
+    let slot = format!("open-infra/{}", SLOTS.fetch_add(1, Ordering::Relaxed));
+    let show = |text: Option<String>| request(PluginRequest::SetStatusText { slot: slot.clone(), text });
+    let begun = std::time::Instant::now();
+    let doing = Mutex::new(format!("{label} …"));
+    let (show, doing) = (&show, &doing);
+    let (working, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|threads| {
+        threads.spawn(carried(move || {
+            let mut shown = false;
+            while finished.recv_timeout(BETWEEN_SIGNS_OF_LIFE) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let now = format!("{} {} s", doing.lock().unwrap_or_else(|e| e.into_inner()), begun.elapsed().as_secs());
+                shown |= show(Some(now)).is_ok();
+            }
+            if shown {
+                let _ = show(None);
+            }
+        }));
+        let _working = working;
+        work(&|step| *doing.lock().unwrap_or_else(|e| e.into_inner()) = step)
+    })
+}
 
 pub fn target() -> Option<Target> {
     if let Some(t) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.target.clone())) { return t; }
@@ -1931,7 +1957,6 @@ pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<Entity
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         let result = remove_view_parts(remove).and_then(|_| layers.add_batches(add, Some(label)));
         if !remove.is_empty() || result.is_ok() {
             let _ = request(PluginRequest::SetDirty);
@@ -1959,30 +1984,34 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
         Ok(removed)
     })
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = update_in_place(label, entities)?;
+    let n = send_update(label, entities)?;
     if n > 0 {
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
     }
     Ok(n)
 }
 
 fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    let n = send_update(label, entities)?;
+    if n > 0 {
+        let _ = request(PluginRequest::SetDirty);
+    }
+    Ok(n)
+}
+
+fn send_update(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
         return Ok(0);
     }
     match request(PluginRequest::UpdateEntitiesTransaction { label: label.into(), entities })? {
-        PluginResponse::EntityTransactionResult(Ok(())) => {
-            let _ = request(PluginRequest::SetDirty);
-            Ok(n)
-        }
+        PluginResponse::EntityTransactionResult(Ok(())) => Ok(n),
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
         other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
@@ -2196,6 +2225,13 @@ pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
     let _ = in_step(|| request(PluginRequest::WriteRecord { handle, record }));
 }
 
+pub(crate) fn register_object_data_together(records: Vec<(Handle, ExtendedDataRecord)>) {
+    if records.is_empty() {
+        return;
+    }
+    let _ = in_step(|| requests_together(records.into_iter().map(|(handle, record)| PluginRequest::WriteRecord { handle, record })));
+}
+
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
 #[cfg(not(test))]
@@ -2235,6 +2271,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
             fn drop(&mut self) {
                 STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
+                    redraw_if_due();
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
             }
@@ -2255,6 +2292,37 @@ fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
     }
 }
 
+const LONGEST_WITHOUT_REDRAW: std::time::Duration = std::time::Duration::from_secs(1);
+
+thread_local! {
+    static REDRAW_DUE: Arc<AtomicBool> = Arc::default();
+}
+
+fn redraw() {
+    let due = REDRAW_DUE.with(Arc::clone);
+    let first = !due.swap(true, Ordering::Relaxed);
+    if !IMPORT_UNDO_OPEN.get() {
+        redraw_if_due();
+    } else if first {
+        let redraw = carried(move || redraw_when(&due));
+        std::thread::spawn(move || {
+            std::thread::sleep(LONGEST_WITHOUT_REDRAW);
+            redraw();
+        });
+    }
+}
+
+fn redraw_if_due() {
+    REDRAW_DUE.with(|due| redraw_when(due));
+}
+
+fn redraw_when(due: &AtomicBool) {
+    if due.swap(false, Ordering::Relaxed) {
+        let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
+    }
+}
+
 fn finish_step() -> Result<(), String> {
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
@@ -2264,6 +2332,7 @@ fn finish_step() -> Result<(), String> {
         OtherCredits::change(|other| add_credits(&mut other.noted, due));
     }
     flush_layer_groups(false);
+    redraw_if_due();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -2419,7 +2488,6 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         layers.write_entities_inner(entities, Some(label))
     })
 }
@@ -2561,8 +2629,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 Ok(removed)
             })?;
         }
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
         Ok(removed)
     })
 }
@@ -2659,7 +2726,6 @@ pub(crate) struct ImportLayers {
     imported: Option<HashSet<String>>,
     kept_locked: BTreeMap<String, String>,
     found_locked: HashSet<String>,
-    registered: bool,
     pub(crate) group: Option<String>,
     label: String,
     origin: Origin,
@@ -2764,21 +2830,6 @@ impl ImportLayers {
                 added.extend(handles.iter().copied().filter(|h| !h.is_null()));
             }
         }
-        if !self.registered {
-            let data = chunk.iter().zip(&handles).filter(|(_, handle)| !handle.is_null())
-                .find_map(|(entity, &handle)| {
-                    entity.common().extended_data.get_record(XDATA_APP).cloned().map(|record| (handle, record))
-                });
-            if let Some((handle, record)) = data {
-                match request(PluginRequest::WriteRecord { handle, record })? {
-                    PluginResponse::Bool(true) => self.registered = true,
-                    _ => return Err(crate::lang::tr(
-                        "OCS kon de geïmporteerde objectgegevens niet registreren",
-                        "OCS could not register the imported object data",
-                    ).into()),
-                }
-            }
-        }
         if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
             return Err(self.locked_by_hand());
         }
@@ -2815,7 +2866,6 @@ fn with_layer_writes<R>(
             imported: None,
             kept_locked: BTreeMap::new(),
             found_locked: HashSet::new(),
-            registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
             origin: Origin::default(),
@@ -3329,8 +3379,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
     }
     Ok(erased)
 }
@@ -4044,8 +4093,7 @@ impl ImportLayers {
         retiring.done(removed);
         let added = result?;
         if !originals.is_empty() {
-            let _ = request(PluginRequest::SetDirty);
-            let _ = request(PluginRequest::BumpGeometry);
+            redraw();
         }
         Ok(added)
     }
@@ -4056,10 +4104,10 @@ impl ImportLayers {
 
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let stamped = crate::identity::stamp_new(&mut entities);
-        let handles = self.add_batches(entities, rollback_label)?;
+        let written = self.add_batches(entities, rollback_label);
+        redraw();
+        let handles = written?;
         stamped.written(&handles);
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
 

@@ -322,7 +322,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
-        let (r, data) = api::run(&label, || f(&|_| {}));
+        let (r, data) = bridge::with_signs_of_life(&label, |progress| api::run(&label, || f(progress)));
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),

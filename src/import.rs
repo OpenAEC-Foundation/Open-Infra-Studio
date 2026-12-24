@@ -981,20 +981,13 @@ mod import_layer_tests {
 mod tests {
     use super::*;
     use ocs_plugin_api::host::codec::{EntityType, Handle};
-    use ocs_plugin_api::host::{ExtendedDataRecord, PluginRequestError, PluginRequestSender, XDataValue};
+    use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender, XDataValue};
     use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
     struct Drawing {
         entities: Mutex<Vec<EntityType>>,
-        records_written: Mutex<Vec<(Handle, ExtendedDataRecord)>>,
-    }
-
-    impl Drawing {
-        fn object_data_written(&self) -> Vec<(Handle, ExtendedDataRecord)> {
-            self.records_written.lock().unwrap().iter().filter(|(_, r)| r.application_name == bridge::XDATA_APP).cloned().collect()
-        }
     }
 
     impl PluginRequestSender for Drawing {
@@ -1006,10 +999,6 @@ mod tests {
                     let handles = (first..first + entities.len() as u64).map(Handle::new).collect();
                     placed.extend(entities);
                     PluginResponse::Handles(handles)
-                }
-                PluginRequest::WriteRecord { handle, record } => {
-                    self.records_written.lock().unwrap().push((handle, record));
-                    PluginResponse::Bool(true)
                 }
                 PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                 _ => PluginResponse::Ok,
@@ -1047,7 +1036,6 @@ mod tests {
             .expect("GIS-PAND must carry OPENINFRA XDATA");
         assert!(record.values.contains(&XDataValue::String("bouwjaar=1984".into())));
         assert!(record.values.contains(&XDataValue::String("identificatie=0503100000000001".into())));
-        assert_eq!(drawing.object_data_written(), vec![(Handle::new(1), record.clone())]);
     }
 
     #[test]
@@ -1100,6 +1088,5 @@ mod tests {
         for i in [3, 4, 6] {
             assert_eq!(records[i].unwrap().values, [XDataValue::String("active=true".into()), expected("stops")]);
         }
-        assert_eq!(drawing.object_data_written(), vec![(Handle::new(2), records[1].unwrap().clone())]);
     }
 }
