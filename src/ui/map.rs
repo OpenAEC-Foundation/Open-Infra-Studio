@@ -2,6 +2,7 @@ use crate::lang::tr;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
 
@@ -47,6 +48,7 @@ enum Slot {
     Loading,
     Ready(ColorImage),
     Failed,
+    After(Instant),
 }
 
 #[derive(Default)]
@@ -137,14 +139,16 @@ impl MapView {
         let (slots, inflight) = (self.slots.clone(), self.inflight.clone());
         let url = BASEMAPS[key.0].url.replace("{z}", &key.1.to_string()).replace("{x}", &key.2.to_string()).replace("{y}", &key.3.to_string());
         std::thread::spawn(move || {
-            let slot = http::Caller::ANONYMOUS.get_image(&url)
-                .ok()
-                .and_then(|bytes| image::load_from_memory(&bytes).ok())
-                .map(|img| {
+            let slot = match http::Caller::ANONYMOUS.get_image(&url) {
+                Ok(bytes) => image::load_from_memory(&bytes).map_or(Slot::Failed, |img| {
                     let rgba = img.to_rgba8();
                     Slot::Ready(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba))
-                })
-                .unwrap_or(Slot::Failed);
+                }),
+                Err(error) => match error.retry_after.filter(|_| error.unasked) {
+                    Some(seconds) => Slot::After(Instant::now() + Duration::from_secs(seconds)),
+                    None => Slot::Failed,
+                },
+            };
             slots.lock().unwrap().insert(key, slot);
             inflight.fetch_sub(1, Ordering::Relaxed);
             super::repaint();
@@ -163,6 +167,12 @@ impl MapView {
                 let t = ctx.load_texture(format!("tile-{key:?}"), img, egui::TextureOptions::LINEAR);
                 self.textures.insert(key, t.clone());
                 Some(t)
+            }
+            Some(Slot::After(open)) if *open <= Instant::now() => {
+                slots.remove(&key);
+                drop(slots);
+                self.request(key);
+                None
             }
             Some(_) => None,
             None => {
@@ -383,7 +393,7 @@ impl MapView {
             self.slots.lock().unwrap().retain(|k, s| matches!(s, Slot::Loading) || (k.1 == tz && k.0 == self.basemap));
         }
         if self.inflight.load(Ordering::Relaxed) > 0 {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
         event
     }

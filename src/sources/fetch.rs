@@ -23,7 +23,6 @@ const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
 const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
-const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 const PAGE: u64 = 10_000;
 const PROBES: usize = 2;
 
@@ -935,11 +934,10 @@ impl<'a> Server<'a> {
                 Err(error) => error,
             };
             attempt += 1;
-            let pause = error.retry_after.map_or(Duration::from_millis(250 << attempt), |seconds| Duration::from_secs(seconds.max(1)));
-            if attempt == attempts || !worth_repeating(&error) || pause > LONGEST_PAUSE {
+            if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
                 return Err(error.into());
             }
-            self.wait(pause)?;
+            self.wait(Duration::from_millis(250 << attempt))?;
         }
     }
 

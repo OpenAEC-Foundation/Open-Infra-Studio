@@ -21,7 +21,7 @@ impl Portal for Reader {
 
 fn ckan(origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/3/action/package_search?rows={SHOWN}{}", asked(words, "q"));
-    let json = Caller::ANONYMOUS.get_json(&url).ok()?;
+    let json = Caller::GUESSING.get_json(&url).ok()?;
     let result = json.get("result")?;
     let entries = result["results"].as_array()?.iter().map(|p| {
         let resources: Vec<Json> = p["resources"].as_array().into_iter().flatten()
@@ -69,7 +69,7 @@ fn ckan_dataset(address: &str, answer: &Json) -> Option<Listing> {
     }
     bases.into_iter().find_map(|base| {
         let asked = format!("{base}/api/3/action/package_show?id={}", http::encode(&recognise::decoded(name)));
-        let json = Caller::ANONYMOUS.get_json(&asked).ok()?;
+        let json = Caller::GUESSING.get_json(&asked).ok()?;
         (json["success"].as_bool() == Some(true)).then(|| ckan_listing(&json["result"], &asked, address.to_owned()))
     })
 }
