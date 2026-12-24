@@ -20,11 +20,15 @@
 - **Terrain from AHN:** `CIV_INFO` names each terrain with its number, such as `Terrain 1 (AHN4 maaiveld (DTM) every 5 m, 8E)`. Make it again with `CIV_TIN BRON=AHN VERVANGT=8E`, and add `AFSTAND=` if you used your own point distance. Without `VERVANGT=` the new terrain lies over the old one and both count. After that, in this order:
   1. Draw each corridor on that terrain again with `CIV_CORRIDOR` and all its settings. Otherwise the volumes still use the old ground.
   2. Type `CIV_PROFILES_UPDATE`. It draws the profiles and cross sections again and names what else is out of date.
-  3. Erase the old volumes, mass haul and contours, and run `CIV_VOLUME`, `CIV_MASS_HAUL` and `CIV_CONTOURS` again; without erasing, those of an earlier version stay beside the new ones. Nothing names the contours, so think of them yourself.
+  3. Erase the old volumes, mass haul and contours; those of an earlier version would stay beside the new ones. The mass haul shares its layers with the profiles, so erase it with a window around its own block, not by layer. Then run `CIV_VOLUME`, `CIV_MASS_HAUL` (select the alignment first) and `CIV_CONTOURS` again, and `CIV_VOLUME_TIN` if you had used it. Nothing names the contours or a volume you erased, so think of them yourself.
   4. Draw again what the answer still calls out of date, such as the sheets.
 - **Profiles and cross sections straight from AHN:** draw them again with the same command at the same place; the old one is replaced. `CIV_PROFILES_UPDATE` calls them up to date, because it does not ask AHN again.
 - **Sewers on AHN:** `CIV_SEWER_CHECK` says beforehand what would move. `CIV_SEWER_UPDATE` then puts the manholes on the new ground and names every pipe whose invert changes, with the old and the new level.
-- **Contours in the GIS tab, BGT in 3D and terrain with an aerial photo:** run the command again. In the same project area it replaces what it drew before. If you moved the project area meanwhile, an old photo terrain can stay and lie double with the new one; the answer says so and gives the layer. That layer is locked: type `-LAYER U *`, press Enter and then Esc, erase all photo terrain and run the command again.
+- **Contours in the GIS tab:** run the command again. It replaces what it drew before.
+- **BGT in 3D and terrain with an aerial photo:** take the old one out first, because it can stay under the new one.
+  1. Type `GIS_IMPORT_REMOVE LIST` and look for "BGT in 3D" and "Terrain with aerial photo" ("Terrein met luchtfoto" in Dutch).
+  2. Type `GIS_IMPORT_REMOVE` with the id at the start of that line, for each old one. This also works on locked layers, and the flat BGT stays.
+  3. Run the command again. Had you already run it? Then the list shows two lines: remove the one with the older date and run the command once more.
 - **Sewers from GWSW:** a sewer that v2026.52.3 or older took over keeps its pressure mains, and pipes without a stated system, as combined sewer. To correct it:
   1. The import locked the layers, and `ERASE` skips what is locked. Type `-LAYER U *`, press Enter and then Esc; this also unlocks layers you locked yourself.
   2. Erase everything of that sewer from GWSW, also the manhole numbers, labels and connection points. Leave the sewers you drew yourself.
