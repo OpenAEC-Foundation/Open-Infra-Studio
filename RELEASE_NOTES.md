@@ -1,3 +1,8 @@
+**New in 2026.52.2 — Open CAD Studio v2026.52**
+
+- **3D buildings from the 3D BAG work again** (#333). The 3D BAG moved to a new address on 23 December 2026, and since then `CIV_BAG3D` and `CIV_3DMODEL` got no buildings in any earlier version. Buildings you already have in a drawing are not affected.
+- Nothing else changed since v2026.52.1. If you come from an older version, read the notes of v2026.52.1 below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
+
 **New in 2026.52.1 — Open CAD Studio v2026.52**
 
 - **For Open CAD Studio v2026.52** (plugin API 81), the same version as v2026.52.0. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio. Your settings and own servers stay as they are.
