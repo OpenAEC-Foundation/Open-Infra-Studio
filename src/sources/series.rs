@@ -1,12 +1,14 @@
+use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Map, Value as Json};
 
 use crate::gis::{files, http};
 use crate::lang::tr;
-use crate::sources::fetch::{self, Fault, Request};
+use crate::sources::fetch::{self, Fault, Request, Server};
 use crate::sources::form::{Decimal, Form, Meaning, RowFormat, Rows, Series};
 use crate::sources::meaning;
 
@@ -14,7 +16,7 @@ pub const RESULTS: [&str; 11] = ["last", "last_time", "last_status", "highest", 
 const FAILED: &str = "failed";
 const MOST_OBJECTS: usize = 50;
 const MOST_MEGABYTES: u64 = 200;
-const FAILURES_IN_A_ROW: usize = 5;
+const FAILURES_IN_A_ROW: usize = 3;
 const NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -434,30 +436,25 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     }
     server.tell(format!("{} {} {} {} MB…", tr("meetreeksen ophalen van", "fetching the series of measurements of"), objects(pending.len()), tr("en ten hoogste", "and at most"), budget / 1_000_000));
     let now = Utc::now();
-    let (mut bytes, mut in_a_row) = (0u64, 0usize);
+    let (allowance, in_a_row) = (AtomicU64::new(budget), Cell::new(0));
+    let fetched_so_far = || budget - allowance.load(Ordering::Relaxed);
     let (mut refused, mut ahead, mut unread) = (BTreeMap::<String, usize>::new(), 0, 0);
     let mut stopped = None;
     let mut settle = |(row, part, _): (usize, usize, String), answer: Result<http::Fetched, Fault>| {
         let read = match answer.and_then(|fetched| server.data(fetched)) {
             Err(Fault::Cancelled) => return Err(Fault::Cancelled),
             Err(fault) => {
-                in_a_row += usize::from(matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 500.., .. }));
-                let hopeless = fault.ends_the_asking() || in_a_row >= FAILURES_IN_A_ROW;
-                if hopeless {
-                    stopped = Some(fault.says());
+                in_a_row.set(in_a_row.get() + usize::from(matches!(fault, Fault::Unreachable(_) | Fault::Answered { status: 500.., .. })));
+                let used_up = allowance.load(Ordering::Relaxed) == 0;
+                if used_up || fault.ends_the_asking() || in_a_row.get() >= FAILURES_IN_A_ROW {
+                    stopped = Some(if used_up { format!("{} {} MB", tr("gestopt bij de grens van", "stopped at the limit of"), budget / 1_000_000) } else { fault.says() });
                     return Err(fault);
                 }
                 Err(fault.says())
             }
             Ok(fetched) => {
-                in_a_row = 0;
-                bytes += fetched.body.len() as u64;
-                if bytes > budget {
-                    let why = format!("{} {} MB", tr("gestopt bij de grens van", "stopped at the limit of"), budget / 1_000_000);
-                    stopped = Some(why.clone());
-                    return Err(why.into());
-                }
-                server.tell(format!("{}: {}", tr("meetreeksen ophalen", "fetching the series of measurements"), megabytes(bytes)));
+                in_a_row.set(0);
+                server.tell(format!("{}: {}", tr("meetreeksen ophalen", "fetching the series of measurements"), megabytes(fetched_so_far())));
                 series.read(&http::decode_text(fetched.body), now, until)
             }
         };
@@ -482,9 +479,15 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
         }
         Ok(())
     };
-    let address = |(_, _, address): &(usize, usize, String)| address.clone();
-    let after_the_first = jobs.split_off(jobs.len().min(1));
-    let ended = server.get_each(jobs, address, &mut settle).and_then(|()| server.get_each(after_the_first, address, &mut settle));
+    let get = |server: &Server, (_, _, address): &(usize, usize, String)| server.once_within(address, &allowance);
+    let mut waiting = jobs.into_iter();
+    let mut ended = Ok(());
+    while let (Ok(()), Some(job)) = (&ended, waiting.next()) {
+        ended = server.each(vec![job], get, &mut settle);
+        if ended.is_ok() && in_a_row.get() == 0 {
+            ended = server.each(waiting.by_ref().collect(), get, &mut settle);
+        }
+    }
     if (request.cancelled)() {
         return Err(Fault::Cancelled);
     }
@@ -500,6 +503,6 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     let came = asked - tally.failures.len();
     let missing = tally.missing(asked).into_iter().collect();
     let mut says = tally.says();
-    says.insert(0, format!("{} {}, {}.", tr("Meetreeksen gelezen:", "Series of measurements read:"), objects(came), megabytes(bytes)));
+    says.insert(0, format!("{} {}, {}.", tr("Meetreeksen gelezen:", "Series of measurements read:"), objects(came), megabytes(fetched_so_far())));
     Ok(Gathered { says, missing })
 }
