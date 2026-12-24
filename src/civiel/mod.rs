@@ -74,6 +74,7 @@ pub struct CivielOptions {
     pub corridor_views: bool,
     pub puntenwolk: Option<puntenwolk::Grondbron>,
     pub grond: Option<GivenGround>,
+    pub source_crs: Option<String>,
 }
 
 impl Default for CivielOptions {
@@ -105,6 +106,7 @@ impl Default for CivielOptions {
             corridor_views: false,
             puntenwolk: None,
             grond: None,
+            source_crs: None,
         }
     }
 }
@@ -133,6 +135,10 @@ impl Ctx {
     pub fn new(opt: &CivielOptions) -> Result<Ctx, String> {
         let t = bridge::target().ok_or(tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing is active — click a button on the GIS tab in Open CAD Studio"))?;
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
+    }
+
+    pub fn given_system(&self) -> Result<Option<&str>, String> {
+        crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
     }
 
     pub fn to_drawing(&self, p: XY) -> XY {

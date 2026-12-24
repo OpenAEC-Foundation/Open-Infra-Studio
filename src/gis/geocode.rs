@@ -110,10 +110,11 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     let display = r["display_name"].as_str()?;
     let addresstype = r["addresstype"].as_str().unwrap_or("");
     let typ = r["type"].as_str().unwrap_or("");
-    let mut name = r["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| display.split(", ").next().unwrap_or(display).to_string());
-    if matches!(addresstype, "house" | "building") && !s("road").is_empty() && !s("house_number").is_empty() {
-        name = format!("{} {}", s("road"), s("house_number"));
-    }
+    let own_name = r["name"].as_str().filter(|n| !n.is_empty());
+    let at_a_door = matches!(addresstype, "house" | "building") || own_name.is_none();
+    let address = (at_a_door && !s("road").is_empty() && !s("house_number").is_empty()).then(|| format!("{} {}", s("road"), s("house_number")));
+    let is_address = address.is_some();
+    let name = address.unwrap_or_else(|| own_name.unwrap_or_else(|| display.split(", ").next().unwrap_or(display)).to_string());
     let locality = ["city", "town", "village", "hamlet", "municipality", "suburb"].iter().map(|k| s(k)).find(|v| !v.is_empty() && *v != name).unwrap_or_default();
     let cc = s("country_code");
     let wider = if cc == "nl" { s("state") } else { s("country") };
@@ -126,6 +127,7 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     let kind = match (addresstype, typ) {
         ("road", _) => "straat",
         ("house" | "building", _) => "adres",
+        _ if is_address => "adres",
         ("city" | "town" | "village" | "hamlet" | "suburb" | "neighbourhood" | "quarter" | "city_district", _) => "plaats",
         ("municipality", _) => "gemeente",
         ("state" | "province", _) => "provincie",
@@ -287,6 +289,18 @@ mod tests {
         assert_eq!(pdok_parts("Dordrecht, Dordrecht, Zuid-Holland", "woonplaats"), ("Dordrecht".into(), "Zuid-Holland".into()));
         assert_eq!(pdok_parts("Gemeente Dordrecht", "gemeente"), ("Dordrecht".into(), "gemeente".into()));
         assert_eq!(pdok_parts("Dordrecht E 233", "perceel").1, crate::lang::tr("kadastraal perceel", "cadastral parcel"));
+    }
+
+    #[test]
+    fn a_house_number_abroad_comes_with_its_street() {
+        let hit = |addresstype: &str, name: &str| nominatim_hit(&serde_json::json!({
+            "addresstype": addresstype, "type": "house", "name": name, "display_name": "401, Carrer Gran, Barcelona, Spain", "lon": "2.17", "lat": "41.40",
+            "address": {"house_number": "401", "road": "Carrer Gran", "city": "Barcelona", "country": "Spain", "country_code": "es"}
+        })).unwrap();
+        for addresstype in ["place", "building"] {
+            assert_eq!((hit(addresstype, "").name.as_str(), hit(addresstype, "").kind.as_str()), ("Carrer Gran 401", "adres"));
+        }
+        assert_eq!(hit("amenity", "Bakery").name, "Bakery");
     }
 
     #[test]
