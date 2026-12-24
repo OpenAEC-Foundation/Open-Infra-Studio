@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 
-pub const API: &str = "https://api.3dbag.nl/collections/pand/items";
+pub const API: &str = "https://api.3dbag.nl/latest/features/collections/pand/items";
 const OBJECTS_PER_PAGE: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,8 +88,8 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<(Vec<Building>, bool, usize),
                 b.id = a["identificatie"].as_str().unwrap_or(id).to_string();
                 b.year = a["oorspronkelijkbouwjaar"].as_i64();
                 b.status = a["status"].as_str().unwrap_or("").to_string();
-                b.ground = a["b3_h_maaiveld"].as_f64();
-                b.roof = a["b3_h_dak_70p"].as_f64();
+                b.ground = a["b3_z_maaiveld"].as_f64();
+                b.roof = a["b3_z_dak_70p"].as_f64();
             }
             for g in o["geometry"].as_array().into_iter().flatten() {
                 if g["lod"].as_str() != Some(lod.code()) {
@@ -220,7 +220,7 @@ mod tests {
             r#"{"type":"FeatureCollection","numberMatched":7,"metadata":{"transform":{"scale":[0.001,0.001,0.001],"translate":[100000,400000,0]}},
             "links":[{"rel":"next","href":"https://api.3dbag.nl/next"}],
             "features":[{"type":"CityJSONFeature","id":"p1","vertices":[[0,0,0],[10000,0,0],[10000,10000,0],[0,10000,0],[0,0,6000],[10000,0,6000],[10000,10000,6000],[0,10000,6000]],
-            "CityObjects":{"p1":{"type":"Building","attributes":{"identificatie":"NL.IMBAG.Pand.1","oorspronkelijkbouwjaar":1930,"status":"Pand in gebruik","b3_h_maaiveld":0.5,"b3_h_dak_70p":6.0},"children":["p1-0"]},
+            "CityObjects":{"p1":{"type":"Building","attributes":{"identificatie":"NL.IMBAG.Pand.1","oorspronkelijkbouwjaar":1930,"status":"Pand in gebruik","b3_z_maaiveld":0.5,"b3_z_dak_70p":6.0},"children":["p1-0"]},
             "p1-0":{"type":"BuildingPart","geometry":[{"type":"Solid","lod":"1.2","boundaries":[[[[0,3,2,1]],[[4,5,6,7]],[[0,1,5,4]]]],"semantics":{"surfaces":[{"type":"GroundSurface"},{"type":"RoofSurface"},{"type":"WallSurface"}],"values":[[0,1,2]]}},
             {"type":"Solid","lod":"2.2","boundaries":[[[[0,1,2]]]]}]}}}]}"#,
         )

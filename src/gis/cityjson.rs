@@ -62,7 +62,8 @@ fn year(a: &Value) -> Option<i64> {
 }
 
 fn height(a: &Value) -> Option<f64> {
-    a["measuredHeight"].as_f64().or_else(|| Some(a["b3_h_dak_70p"].as_f64()? - a["b3_h_maaiveld"].as_f64()?))
+    let bag3d_height = |roof: &str, ground: &str| Some(a[roof].as_f64()? - a[ground].as_f64()?);
+    a["measuredHeight"].as_f64().or_else(|| bag3d_height("b3_z_dak_70p", "b3_z_maaiveld")).or_else(|| bag3d_height("b3_h_dak_70p", "b3_h_maaiveld"))
 }
 
 fn convert(id: &str, o: &Value, parent: Option<&Value>, verts: &[[f64; 3]]) -> Result<Option<CityObject>, String> {
