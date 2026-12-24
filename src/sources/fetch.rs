@@ -934,7 +934,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn download_beside_a_served_file(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        let caller = self.caller.beside_a_served_file();
+        let caller = self.caller.for_a_file_that_may_be_missing();
         self.asked(url, ATTEMPTS, http::Error::is_passing, || caller.download_to(url, headers, to, self.cancelled))
     }
 

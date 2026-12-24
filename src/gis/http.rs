@@ -256,18 +256,18 @@ impl<R: std::io::Read> std::io::Read for Listening<R> {
 #[derive(Clone, Debug)]
 pub struct Caller {
     credential: Option<Credential>,
-    beside_a_served_file: bool,
+    forbidden_may_mean_missing: bool,
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None, beside_a_served_file: false };
+    pub const ANONYMOUS: Caller = Caller { credential: None, forbidden_may_mean_missing: false };
 
     pub fn with(credential: Option<Credential>) -> Caller {
         Caller { credential, ..Caller::ANONYMOUS }
     }
 
-    pub fn beside_a_served_file(&self) -> Caller {
-        Caller { beside_a_served_file: true, ..self.clone() }
+    pub fn for_a_file_that_may_be_missing(&self) -> Caller {
+        Caller { forbidden_may_mean_missing: true, ..self.clone() }
     }
 
     pub fn has_key(&self) -> bool {
@@ -311,7 +311,7 @@ impl Caller {
     }
 
     fn left_alone(&self, url: &str, posting: bool, error: Error) -> Error {
-        if self.beside_a_served_file && error.status == Some(403) && !error.firewall {
+        if self.forbidden_may_mean_missing && error.status == Some(403) && !error.firewall {
             return error;
         }
         let asked_to_wait = error.status == Some(503) && error.retry_after.is_some();
@@ -589,8 +589,13 @@ pub(super) fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, Erro
     Caller::ANONYMOUS.get_range(url, start, end)
 }
 
-pub(super) fn content_length(url: &str) -> Result<u64, Error> {
-    Caller::ANONYMOUS.content_length(url)
+pub(super) fn length_if_there(url: &str) -> Result<Option<u64>, Error> {
+    let caller = Caller::ANONYMOUS.for_a_file_that_may_be_missing();
+    caller.may_ask(url, false)?;
+    match caller.content_length(url) {
+        Err(e) if matches!(e.status, Some(403 | 404)) => Ok(None),
+        length => length.map(Some),
+    }
 }
 
 pub fn origin(url: &str) -> Option<String> {
@@ -702,9 +707,8 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
-    Caller::ANONYMOUS.may_ask(url, true)?;
-    let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
-    Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
+    let answer = Caller::ANONYMOUS.follow(url, true, |at, _| agent(timeout_s).post(at).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string()))?;
+    Caller::ANONYMOUS.finish(url, answer)
 }
 
 const LARGEST_FIREWALL_PAGE: usize = 1 << 16;
