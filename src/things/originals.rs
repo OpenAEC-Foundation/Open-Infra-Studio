@@ -36,6 +36,7 @@ pub struct Header {
     pub updated: String,
     pub said: Vec<Said>,
     pub layer: String,
+    pub for_the_site: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -87,6 +88,9 @@ pub fn header(h: &Header) -> Named {
     if !h.layer.is_empty() {
         e.push(XRecordEntry::string(305, h.layer.clone()));
     }
+    if h.for_the_site {
+        e.push(XRecordEntry::new(291, XRecordValue::Bool(true)));
+    }
     ("HEADER".into(), e)
 }
 
@@ -108,6 +112,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         routes_without_grid: entries[8..].iter().filter(|e| e.code == 306).filter_map(|e| e.value.as_string().map(str::to_string)).collect(),
         updated: entries[8..].iter().find(|e| e.code == 303).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
+        for_the_site: entries[8..].iter().find(|e| e.code == 291).and_then(|e| e.value.as_bool()).unwrap_or_default(),
         said: entries[8..]
             .iter()
             .filter(|e| e.code == 304)

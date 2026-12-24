@@ -572,6 +572,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            for_the_site: request.area == Area { crs: setting.site.crs.clone(), bbox: setting.site.bbox() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
