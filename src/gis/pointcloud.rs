@@ -115,9 +115,9 @@ const BLOCK: u64 = 1 << 20;
 const KEEP_BLOCKS: usize = 48;
 
 impl RangeReader {
-    fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Option<Self>, http::Error> {
-        let reader = |len| Self { url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched };
-        Ok(http::length_if_there(url)?.map(reader))
+    fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Self, http::Error> {
+        let len = http::content_length(url)?;
+        Ok(Self { url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched })
     }
 
     fn block(&mut self, index: u64) -> std::io::Result<Arc<Vec<u8>>> {
@@ -351,9 +351,13 @@ fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic
     }
     for (i, ed) in editions.iter().enumerate() {
         let url = ed.tile_url(tx, ty);
-        if let Some(mut r) = RangeReader::open(&url, fetched.clone())? {
-            let index = copc::Index::read(&mut r).map_err(|e| format!("{}: {e}", edition.short()))?;
-            return Ok(Some(OpenTile { url, index, fallback: i > 0 }));
+        match RangeReader::open(&url, fetched.clone()) {
+            Ok(mut r) => {
+                let index = copc::Index::read(&mut r).map_err(|e| format!("{}: {e}", edition.short()))?;
+                return Ok(Some(OpenTile { url, index, fallback: i > 0 }));
+            }
+            Err(e) if matches!(e.status, Some(403 | 404)) => continue,
+            Err(e) => return Err(e.into()),
         }
     }
     Ok(None)

@@ -941,11 +941,6 @@ impl<'a> Server<'a> {
         self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, self.cancelled))
     }
 
-    pub fn download_beside_a_served_file(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        let caller = self.caller.for_a_file_that_may_be_missing();
-        self.asked(url, ATTEMPTS, http::Error::is_passing, || caller.download_to(url, headers, to, self.cancelled))
-    }
-
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
         self.readable(url, self.get(url)?)
     }

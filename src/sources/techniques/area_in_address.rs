@@ -327,7 +327,7 @@ impl Pages<'_> {
     }
 
     fn read(&self, url: &str) -> Result<Page, Fault> {
-        let fetched = self.server.get(url)?;
+        let fetched = self.server.data(self.server.get(url)?)?;
         let mut json: Json = serde_json::from_slice(&fetched.body).map_err(|e| Fault::Refused(format!("{} ({e}) · {}", tr("geen leesbare JSON", "no readable JSON"), http::decode_text(fetched.body.clone()).chars().take(200).collect::<String>())))?;
         if self.server.form.crs.is_none() {
             let member = json["crs"]["properties"]["name"].as_str();

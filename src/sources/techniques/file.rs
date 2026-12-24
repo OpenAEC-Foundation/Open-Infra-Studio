@@ -234,7 +234,7 @@ fn since<'a>(etag: &'a Option<String>, modified: &'a Option<String>) -> Vec<(&'s
 
 fn fetch_companion(server: &Server, address: &str, known: Option<(&Option<String>, &Option<String>)>, same_shapes: bool, arriving: &Path) -> Result<Companion, Fault> {
     let headers = known.map(|(etag, modified)| since(etag, modified)).unwrap_or_default();
-    match server.download_beside_a_served_file(address, &headers, arriving) {
+    match server.download(address, &headers, arriving) {
         Ok(got) if got.unchanged => Ok(known.map_or(Companion::Absent, |(etag, modified)| Companion::Here { etag: etag.clone(), modified: modified.clone() })),
         Ok(got) => Ok(Companion::Here { etag: got.etag, modified: got.modified }),
         Err(Fault::Cancelled) => Err(Fault::Cancelled),
