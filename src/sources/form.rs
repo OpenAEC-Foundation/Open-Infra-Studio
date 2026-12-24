@@ -8,6 +8,7 @@ pub use crate::datum::epsg;
 use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
+use crate::sources::apart;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Quantity, Shape, Unit, ValueType};
 
@@ -54,6 +55,27 @@ pub struct Terms {
     pub applies: Vec<Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evidence: BTreeMap<String, Evidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<Limit>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub name: BTreeMap<String, String>,
+    pub evidence: Evidence,
+}
+
+impl Limit {
+    fn says(&self) -> String {
+        let name = tr("nl", "en");
+        said_by_owner(self.name.get(name).or_else(|| self.name.get("en")).map_or("", String::as_str), &self.evidence)
+    }
+}
+
+fn said_by_owner(limit: &str, evidence: &Evidence) -> String {
+    let address = if let Some(Place::Page(url)) = evidence.place() { format!(": {url}") } else { String::new() };
+    format!("{limit}, {}{address}", tr("zegt de eigenaar", "says the owner"))
 }
 
 impl Terms {
@@ -75,9 +97,15 @@ impl Terms {
     }
 
     pub fn doubted(&self) -> Vec<&'static str> {
-        let commercial = (self.commercial != Allowed::Yes).then_some(tr("betaald gebruik", "paid use"));
+        let commercial = (self.commercial == Allowed::Unclear).then_some(tr("betaald gebruik", "paid use"));
         let automated = (self.automated == Allowed::No || (self.automated == Allowed::Unclear && !self.granted_in_general())).then_some(tr("automatisch lezen", "automated reading"));
         commercial.into_iter().chain(automated).collect()
+    }
+
+    pub fn limits_said(&self) -> Vec<String> {
+        let paid = (self.commercial == Allowed::No).then(|| self.evidence.get("commercial")).flatten()
+            .map(|e| said_by_owner(tr("Niet voor commercieel gebruik", "Not for commercial use"), e));
+        paid.into_iter().chain(self.limits.iter().map(Limit::says)).collect()
     }
 
     pub fn said(&self) -> String {
@@ -230,6 +258,15 @@ pub struct Tiles {
     pub index: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
+}
+
 fn in_a_file() -> String {
     "file".to_owned()
 }
@@ -267,6 +304,7 @@ impl Sheets {
             meaning: None,
             tiles: None,
             sheets: None,
+            catalogue: None,
             encoding: None,
             cell: None,
             ..form.clone()
@@ -454,7 +492,17 @@ impl Zero {
 #[serde(deny_unknown_fields)]
 pub struct DeclaredEmpty {
     pub field: String,
-    pub values: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<Value>>,
+}
+
+impl DeclaredEmpty {
+    pub fn holds(&self, flag: &Value) -> bool {
+        match &self.values {
+            Some(values) => values.iter().any(|v| crate::sources::meaning::same(v, flag)),
+            None => !crate::sources::meaning::blank(flag),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -760,6 +808,8 @@ pub struct Measurement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<PointRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
@@ -803,6 +853,10 @@ pub struct Alternative {
 }
 
 impl Measured {
+    pub fn rows_apart(&self) -> bool {
+        [Some(&self.first), self.repeated.as_ref()].into_iter().flatten().any(|m| m.rows_digest.is_some())
+    }
+
     pub fn complete(&self) -> bool {
         self.repeated.as_ref().is_some_and(|r| !r.by.trim().eq_ignore_ascii_case(self.first.by.trim()))
     }
@@ -1040,7 +1094,8 @@ pub struct Expected {
     pub layer: Option<String>,
     pub id: String,
     pub property: String,
-    pub equals: Expectation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<Expectation>,
     #[serde(default)]
     pub tolerance: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1049,7 +1104,7 @@ pub struct Expected {
 
 impl Expected {
     pub fn position(&self) -> Option<[f64; 2]> {
-        let Expectation::Text(said) = &self.equals else { return None };
+        let Some(Expectation::Text(said)) = &self.equals else { return None };
         let numbers: Vec<f64> = said.split([' ', ',']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
         numbers.try_into().ok()
     }
@@ -1062,6 +1117,14 @@ pub struct Expect {
     pub count: Option<[usize; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<Expected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
+impl Expect {
+    pub fn values_apart(&self) -> bool {
+        self.values.iter().any(|v| v.equals.is_none())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -1140,6 +1203,8 @@ pub struct Form {
     pub limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Tiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<Catalogue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheets: Option<Sheets>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1307,8 +1372,13 @@ impl Form {
     }
 
     pub fn licence_said(&self) -> String {
-        let owner = self.terms.as_ref().and_then(|t| t.applies.last()).map(|e| e.says.clone());
-        [owner, self.answered_for()].into_iter().flatten().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ")
+        let mut said: Vec<String> = Vec::new();
+        for words in self.terms.iter().flat_map(|t| &t.applies).map(|step| step.says.trim().to_owned()).chain(self.answered_for()) {
+            if !words.is_empty() && !said.contains(&words) {
+                said.push(words);
+            }
+        }
+        said.join(" · ")
     }
 
     pub fn may_hand_on(&self) -> bool {
@@ -1324,7 +1394,9 @@ impl Form {
             return Some(format!("{} · {}; {judge}", self.id, tr("niemand las de voorwaarden van de eigenaar", "nobody read the owner's terms")));
         };
         let doubted = terms.doubted();
-        (!doubted.is_empty()).then(|| format!("{} · {} {}; {judge}", self.id, tr("de voorwaarden van de eigenaar staan niet duidelijk toe:", "the owner's terms do not clearly allow"), doubted.join(tr(" en ", " and "))))
+        let doubt = (!doubted.is_empty()).then(|| format!("{} · {} {}; {judge}", self.id, tr("de voorwaarden van de eigenaar staan niet duidelijk toe:", "the owner's terms do not clearly allow"), doubted.join(tr(" en ", " and "))));
+        let told: Vec<String> = terms.limits_said().into_iter().chain(doubt).collect();
+        (!told.is_empty()).then(|| told.join(" · "))
     }
 
     pub fn parse(json: &str, kinds: &Kinds) -> Result<Form, String> {
@@ -1342,6 +1414,13 @@ impl Form {
 
     pub fn meaning(&self, layer: &str) -> Option<&Meaning> {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
+    }
+
+    pub(super) fn subject_of_its_kinds(&self, kinds: &Kinds) -> Option<Subject> {
+        let meanings = self.layers.iter().filter_map(|layer| layer.meaning.as_ref().or(self.meaning.as_ref()));
+        let mut subjects = meanings.filter_map(|meaning| possible_kinds(meaning, kinds).ok()).flatten().map(|kind| kind.subject);
+        let first = subjects.next()??;
+        subjects.all(|subject| subject == Some(first)).then_some(first)
     }
 
     pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
@@ -1387,6 +1466,10 @@ impl Form {
         if self.layers[index].meaning.is_some() { format!("layers[{index}].meaning") } else { "meaning".into() }
     }
 
+    pub fn has_passing_ids(&self, layer: &str) -> bool {
+        self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
+    }
+
     pub fn validate(&self, kinds: &Kinds) -> Result<(), String> {
         let problems = self.problems(kinds);
         if problems.is_empty() { Ok(()) } else { Err(said(&problems)) }
@@ -1430,6 +1513,12 @@ impl Form {
                 };
                 if evidence.measured.is_some() || evidence.says.trim().is_empty() || !placed {
                     p.add(format!("terms.applies[{step}]"), tr("geen woorden of geen plaats", "no words or no place"), tr("de letterlijke woorden van de eigenaar, met at: page <https://…>, of layer bij de eerste stap", "the owner's literal words, with at: page <https://…>, or layer for the first step"));
+                }
+            }
+            for (at, limit) in terms.limits.iter().enumerate() {
+                let worded = limit.evidence.measured.is_none() && !limit.evidence.says.trim().is_empty() && matches!(limit.evidence.place(), Some(Place::Page(_) | Place::Layer));
+                if !limit.name.get("en").is_some_and(|n| !n.trim().is_empty()) || !worded {
+                    p.add(format!("terms.limits[{at}]"), tr("geen Engelse naam, of niet de woorden van de eigenaar", "no English name, or not the owner's words"), "{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}");
                 }
             }
             for asked in Terms::ASKED {
@@ -1537,6 +1626,9 @@ impl Form {
                 check_filter(&format!("{here}.filter[{at}]"), filter, &mut p);
             }
             let at = self.meaning_at(index);
+            if self.has_passing_ids(&layer.name) && self.meaning(&layer.name).is_some_and(|m| m.identity == Identity::StableAcrossDeliveries) {
+                p.add(format!("{at}.identity"), format!("stable_across_deliveries {} \"{OWN_ID}\"", tr("bij", "with")), tr("unique_in_delivery: deze dienst geeft elke rij een nieuw nummer zodra de leverancier de dataset vervangt", "unique_in_delivery: this service gives every row a new number once the supplier replaces the dataset"));
+            }
             match (self.delivery, self.meaning(&layer.name)) {
                 (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, kinds, &mut p),
                 (Delivery::Heights, Some(meaning)) => check_heights(&at, meaning, &mut p),
@@ -1573,10 +1665,17 @@ impl Form {
         if check.expect.count.is_some_and(|[lo, hi]| lo > hi) {
             p.add("check.expect.count", format!("{:?}", check.expect.count), "[min, max]");
         }
+        let apart = check.expect.values_apart();
+        if apart && check.expect.values.iter().any(|v| v.equals.is_some()) || !apart && check.expect.digest.is_some() {
+            p.add("check.expect", tr("waarden met en zonder equals, of equals naast digest", "values with and without equals, or equals beside digest"), tr("equals bij elke waarde, of bij geen enkele en dan één digest, die GIS_FORM_CHECK zelf schrijft", "equals with every value, or with none and then one digest, which GIS_FORM_CHECK writes itself"));
+        }
+        if check.expect.digest.as_deref().is_some_and(|d| !apart::is_digest(d)) || apart && check.digest.is_some() && check.expect.digest.is_none() {
+            p.add("check.expect.digest", check.expect.digest.clone().unwrap_or_else(|| tr("ontbreekt", "missing").into()), tr("laat weg; GIS_FORM_CHECK schrijft hem met VALUES=<bestand met de waarden>", "leave it out; GIS_FORM_CHECK writes it with VALUES=<file of the values>"));
+        }
         for (at, expected) in check.expect.values.iter().enumerate() {
             let here = format!("check.expect.values[{at}]");
             if self.delivery == Delivery::Image {
-                if expected.property != "image" || !matches!(expected.equals, Expectation::Text(_)) {
+                if expected.property != "image" || !matches!(expected.equals, Some(Expectation::Text(_))) {
                     p.add(here, format!("«{}»", expected.property), tr("{\"id\": \"west zuid oost noord\", \"property\": \"image\", \"equals\": <adres waarop de leverancier dit vak als beeld geeft>, \"tolerance\": <gemiddeld kleurverschil 0-255>}", "{\"id\": \"west south east north\", \"property\": \"image\", \"equals\": <address at which the supplier gives this box as an image>, \"tolerance\": <mean colour difference 0-255>}"));
                 }
                 continue;
@@ -1598,7 +1697,7 @@ impl Form {
                 let known: BTreeSet<&String> = possible.iter().flat_map(|k| k.properties.keys()).collect();
                 p.add(format!("{here}.property"), format!("«{}»", expected.property), format!("{} {}", tr("één van", "one of"), known.into_iter().cloned().collect::<Vec<_>>().join(", ")));
             }
-            if expected.property == "position" && (expected.position().is_none() || check.sample.is_none()) {
+            if expected.property == "position" && (expected.equals.is_some() && expected.position().is_none() || check.sample.is_none()) {
                 p.add(here.clone(), format!("{:?}", expected.equals), tr("{\"id\": …, \"property\": \"position\", \"equals\": \"x y\" in het stelsel van check.sample, \"tolerance\": <meter>}", "{\"id\": …, \"property\": \"position\", \"equals\": \"x y\" in the CRS of check.sample, \"tolerance\": <metres>}"));
             }
             if expected.tolerance.is_nan() || expected.tolerance < 0.0 {
@@ -1834,6 +1933,9 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     if m.against.said.as_ref().is_some_and(|e| e.measured.is_some() || e.place().is_none() || e.says.trim().is_empty()) {
         p.add(format!("{here}.against.said"), tr("geen woorden", "no words"), tr("de woorden van de eigenaar van die bron over zijn eenheid en peil, met at", "the words of that source's owner about its unit and datum, with at"));
     }
+    if m.rows_digest.as_deref().is_some_and(|d| !apart::is_digest(d) || !(m.rows.is_empty() && m.points.is_empty())) {
+        p.add(format!("{here}.rows_digest"), tr("geen digest, of naast rows", "no digest, or beside rows"), tr("laat weg; GIS_FORM_CHECK schrijft hem met VALUES=<bestand>", "leave it out; GIS_FORM_CHECK writes it with VALUES=<file>"));
+    }
     if !(m.rows.is_empty() && m.points.is_empty()) && m.expect.is_none_or(|[lo, hi]| !(lo.is_finite() && hi.is_finite() && lo <= hi)) {
         p.add(format!("{here}.expect"), tr("ontbreekt bij rows", "missing with rows"), tr("[laag, hoog]: verwijzing min waarde, in meters, bij een hoek in graden", "[low, high]: reference minus value, in metres, for an angle in degrees"));
     }
@@ -1927,13 +2029,13 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     });
     for (index, missing) in source.missing.iter().enumerate() {
         let ok = match missing {
-            Missing::When(when) => named(&when.field) && !when.values.is_empty() && when.values.iter().all(scalar),
+            Missing::When(when) => named(&when.field) && when.values.as_ref().is_none_or(|values| !values.is_empty() && values.iter().all(scalar)),
             Missing::Outside(rule) => number && interval(rule.range) && fields_hold(&rule.within),
             Missing::Together(rule) => source.from.is_some() && scalar(&rule.value) && fields_hold(&rule.within),
             Missing::Value(value) => scalar(value),
         };
         if !ok {
-            p.add(format!("{at}.missing[{index}]"), format!("{missing:?}"), tr("een waarde die leeg betekent, {field, values}, of {range: [min, max] in SI, where: {veld: [van, tot]}} voor een getal dat buiten range onbekend is waar elk veld tussen van en tot ligt, of {value, where} voor een waarde die alleen daar leeg betekent; where mag ook een lijst teksten zijn: {veld: [\"tekst\", null]}, met null voor leeg", "a value that means empty, {field, values}, or {range: [min, max] in SI, where: {field: [from, to]}} for a number that is unknown outside range where every field lies between from and to, or {value, where} for a value that means empty only there; where may also be a list of texts: {field: [\"text\", null]}, with null for empty"));
+            p.add(format!("{at}.missing[{index}]"), format!("{missing:?}"), tr("een waarde die leeg betekent, {field, values}, {field} voor onbekend zodra dat veld iets bevat, of {range: [min, max] in SI, where: {veld: [van, tot]}} voor een getal dat buiten range onbekend is waar elk veld tussen van en tot ligt, of {value, where} voor een waarde die alleen daar leeg betekent; where mag ook een lijst teksten zijn: {veld: [\"tekst\", null]}, met null voor leeg", "a value that means empty, {field, values}, {field} for unknown as soon as that field holds anything, or {range: [min, max] in SI, where: {field: [from, to]}} for a number that is unknown outside range where every field lies between from and to, or {value, where} for a value that means empty only there; where may also be a list of texts: {field: [\"text\", null]}, with null for empty"));
         }
     }
     if source.range.is_some_and(|[lo, hi]| !number || !(lo.is_finite() && hi.is_finite() && lo <= hi)) {

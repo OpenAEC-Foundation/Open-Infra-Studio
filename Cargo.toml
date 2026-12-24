@@ -32,6 +32,10 @@ ring = "0.17"
 roxmltree = "0.21"
 nlcspp = { path = "nlcspp" }
 quick-xml = "0.41"
+parquet = { version = "60.2", default-features = false, features = ["zstd", "snap", "flate2-rust_backend"] }
+bytes = "1"
+half = "2"
+num-bigint = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 # One identity for the tiles and boundaries of a terrain delivery.

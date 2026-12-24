@@ -105,6 +105,9 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     };
     let site = bridge::site();
     let reply = bridge::take_reply_id();
+    if let Err(refused) = crate::sources::store::no_key_in(&a) {
+        return bridge::with_command_context(target, site, reply, || bridge::error(&refused));
+    }
     if verb == "GIS_SOURCE" && text.split_whitespace().any(|w| w.eq_ignore_ascii_case("STOP")) {
         return stop(target, site, reply);
     }
@@ -246,7 +249,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, key: a.str("KEY").map(str::to_string), incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
@@ -553,7 +556,7 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     says.push(' ');
                     says.push_str(tr(
                         "Maaiveldhoogte onbekend: de onderkant staat op een aangenomen 0. Een maaiveld (Civiel → TIN maken, of LandXML) zet ze op hun echte hoogte.",
-                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil → Create TIN, or LandXML) puts them at their real level.",
+                        "Ground level unknown: the bottom stands on an assumed 0. A ground surface (Civil design → Create TIN, or LandXML) puts them at their real level.",
                     ));
                 }
                 api::note("things", v);

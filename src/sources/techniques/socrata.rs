@@ -4,7 +4,7 @@ use serde_json::{json, Value as Json};
 
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::form::Filter;
+use crate::sources::form::{Filter, Meaning};
 use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Tally, Technique};
 use crate::sources::meaning;
 
@@ -117,6 +117,7 @@ struct Dataset<'a> {
     filter: Option<String>,
     numbers: BTreeSet<String>,
     updated: Option<String>,
+    numbered_by_row: bool,
     page: u64,
 }
 
@@ -146,14 +147,10 @@ impl Dataset<'_> {
 
     fn typed(&self, feature: &mut Json) {
         if let Some(properties) = feature["properties"].as_object_mut() {
-            properties.remove(":id");
             for (name, value) in properties.iter_mut() {
                 if self.numbers.contains(name) {
-                    let text = value.as_str().map(str::trim).unwrap_or_default();
-                    if let Ok(n) = text.parse::<i64>() {
-                        *value = Json::from(n);
-                    } else if let Some(n) = text.parse::<f64>().ok().and_then(serde_json::Number::from_f64) {
-                        *value = Json::Number(n);
+                    if let Some(number) = meaning::as_number(value) {
+                        *value = number;
                     }
                 }
             }
@@ -162,6 +159,10 @@ impl Dataset<'_> {
 }
 
 impl Technique for Reader {
+    fn own_ids_last(&self) -> bool {
+        false
+    }
+
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         if let Some((host, id)) = split(address) {
             let path = address.to_ascii_lowercase();
@@ -215,6 +216,7 @@ impl Technique for Reader {
             resource: format!("{}/resource/{id}", server.form.url.trim_end_matches('/')),
             numbers: view.numbers(),
             updated: view.updated(),
+            numbered_by_row: server.form.meaning(id).is_none_or(Meaning::numbered_by_own_id),
             filter: condition(&filters),
             select,
             shape,
@@ -289,9 +291,13 @@ impl Session for Dataset<'_> {
             let returned = features.len() as u64;
             let mut fresh = 0;
             for mut feature in features {
-                if meaning::text(&feature["properties"][":id"]).is_none_or(|id| seen.insert(id)) {
+                let row = feature["properties"].as_object_mut().and_then(|p| p.remove(":id")).unwrap_or_default();
+                if meaning::text(&row).is_none_or(|id| seen.insert(id)) {
                     fresh += 1;
                     self.typed(&mut feature);
+                    if self.numbered_by_row {
+                        feature["id"] = row;
+                    }
                     part.features.push(feature);
                 }
             }
