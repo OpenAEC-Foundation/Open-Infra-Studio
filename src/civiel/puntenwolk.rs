@@ -184,16 +184,19 @@ impl Bron {
         self.copc
     }
 
-    fn to_drawing(&self, s: [f64; 3]) -> Option<P3> {
-        let q = match &self.to_site {
-            Some(t) => t.apply([s[0], s[1]]).ok()?,
-            None => [s[0], s[1]],
-        };
-        let d = match &self.site {
-            Some(site) => site.to_drawing(q, self.f),
-            None => [q[0] * self.f, q[1] * self.f],
-        };
-        Some([d[0], d[1], s[2] * self.f])
+    fn placing(&self) -> impl Fn([f64; 3]) -> Option<P3> + '_ {
+        let place = self.site.as_ref().map(|site| site.placing(self.f));
+        move |s| {
+            let q = match &self.to_site {
+                Some(t) => t.apply([s[0], s[1]]).ok()?,
+                None => [s[0], s[1]],
+            };
+            let d = match &place {
+                Some(place) => place(q),
+                None => [q[0] * self.f, q[1] * self.f],
+            };
+            Some([d[0], d[1], s[2] * self.f])
+        }
     }
 
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
@@ -209,9 +212,10 @@ impl Bron {
 
     pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
+        let place = self.placing();
         let mut read_any = false;
         let mut v = |s: &Sample| -> bool {
-            let Some(d) = self.to_drawing(s.xyz) else { return true };
+            let Some(d) = place(s.xyz) else { return true };
             if let Some(r) = rect {
                 if d[0] < r[0] || d[0] > r[2] || d[1] < r[1] || d[1] > r[3] {
                     return true;
