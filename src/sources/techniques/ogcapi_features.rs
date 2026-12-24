@@ -226,13 +226,14 @@ impl Technique for Reader {
         let probed = probe(server, &items, &mut answer, &mut area);
         if stated {
             let said = server.north_first(false);
-            if probed == Ok(true) && (answer.north_first != said || area.north_first != said) {
+            if probed == Ok(true) && area.north_first != said {
                 let order = |north_first: bool| if north_first { "north-east" } else { "east-north" };
-                return Err(Fault::Axes(format!("axis_order {} · {} {} ({}), {} {} ({})", order(said),
-                    tr("de server antwoordt", "the server answers"), order(answer.north_first), answer.code,
-                    tr("en leest het gebied", "and reads the area"), order(area.north_first), area.code)));
+                return Err(Fault::Axes(format!("axis_order {} · {} {} ({})", order(said),
+                    tr("de server leest het gebied", "the server reads the area"), order(area.north_first), area.code)));
             }
-            answer.north_first = said;
+            if probed != Ok(true) {
+                answer.north_first = said;
+            }
             area.north_first = said;
         } else {
             probed?;

@@ -31,6 +31,7 @@ struct Quirks {
     fail_from: usize,
     overlap: bool,
     conflict: bool,
+    restless: bool,
     foreign: bool,
     geographic: bool,
     swapped: bool,
@@ -297,6 +298,10 @@ impl Simulator {
         if self.quirks.conflict && offset > 0 {
             page[0]["attributes"]["top_above_ground_ft"] = json!(-1.0);
         }
+        if self.quirks.restless {
+            let request = self.requests.lock().unwrap().len();
+            page.iter_mut().for_each(|f| f["attributes"]["cad_data"] = json!(format!("[B@{request:x}")));
+        }
         let more = offset + size < chosen.len();
         (200, json!({"features": page, "exceededTransferLimit": more && !self.quirks.silent}), None)
     }
@@ -474,7 +479,7 @@ fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let never = || false;
     let key = case.quirks.key.then_some(KEY);
     let layer = form.layers[0].name.clone();
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never, progress: &|_| {} });
     (delivery, simulator)
 }
 
@@ -503,6 +508,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "deep page fails, smaller areas do not", source: "invented-sewer-pipes", quirks: Quirks { fail_deep: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
         Case { name: "server fails halfway", source: "invented-sewer-pipes", quirks: Quirks { fail_from: 2, ..paged }, change: none, most: None, complete: false, short: &["failed", "fewer"], notes: &["page-failed"] },
         Case { name: "pages overlap", source: "invented-buildings", quirks: Quirks { overlap: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["duplicates"] },
+        Case { name: "a field the form does not read differs in every answer", source: "invented-buildings", quirks: Quirks { silent: true, restless: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split", "duplicates"] },
         Case { name: "same id differs", source: "invented-buildings", quirks: Quirks { conflict: true, ..paged }, change: none, most: None, complete: false, short: &["conflict"], notes: &[] },
         Case { name: "next page on another host", source: "lyon-trees", quirks: Quirks { foreign: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
@@ -564,7 +570,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never, progress: &|_| {} }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -586,7 +592,7 @@ fn a_form_field_is_followed_or_refused() {
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
     let stop = || simulator.requests.lock().unwrap().len() >= 4;
-    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop, progress: &|_| {} }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
 }
@@ -646,7 +652,7 @@ fn a_lake_drawn_in_pieces_keeps_its_island_and_two_layers_cost_one_request() {
     let names = ["water".to_owned(), "buildings".to_owned()];
     let here = Area { crs: "EPSG:4326".into(), bbox: [5.0, 52.0, 5.01, 52.01] };
     let never = || false;
-    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never };
+    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never, progress: &|_| {} };
     let together = fetch::Together::of(&names);
     assert_eq!(["water", "buildings"].map(|layer| fetch::count(request(layer, &together)).unwrap().objects), [Some(4), Some(1)]);
     assert_eq!(simulator.requests.lock().unwrap().len(), 1);
