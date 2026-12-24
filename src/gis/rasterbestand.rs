@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -62,11 +63,95 @@ fn unsupported_layout(kind: impl std::fmt::Display) -> String {
     crate::lang::tr_format!("deze TIFF heeft een indeling die nog niet gelezen wordt ({kind}); sla een foto of kaart op als RGB- of grijs-TIFF met 8 bits per kleur, en hoogten als Float32-TIFF met één band", "this TIFF has a layout that cannot be read yet ({kind}); save a photo or map as an RGB or grey TIFF with 8 bits per colour, and heights as a Float32 TIFF with one band")
 }
 
-fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>) -> Result<Raster, String> {
+fn photometric_entry(bytes: &[u8], directory: usize, little: bool) -> Option<usize> {
+    const PHOTOMETRIC: u64 = 262;
+    const BIG_TIFF: u64 = 43;
+    let number = |at: usize, size: usize| {
+        let join = |whole: u64, byte: &u8| whole << 8 | u64::from(*byte);
+        let part = bytes.get(at..at.checked_add(size)?)?;
+        Some(if little { part.iter().rev().fold(0, join) } else { part.iter().fold(0, join) })
+    };
+    let (counted_in, entry, value) = if number(2, 2)? == BIG_TIFF { (8, 20, 12) } else { (2, 12, 8) };
+    let first = directory + counted_in;
+    let entries = usize::try_from(number(directory, counted_in)?).ok()?;
+    (first..bytes.len()).step_by(entry).take(entries).find(|at| number(*at, 2) == Some(PHOTOMETRIC)).map(|at| at + value)
+}
+
+fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
+    use tiff::decoder::Decoder;
+    use tiff::tags::{CompressionMethod, Tag};
+    const LOWEST_FIRST: u16 = 2;
+    let mut dec = Decoder::new(Cursor::new(&*bytes))?;
+    let jpeg = [CompressionMethod::JPEG, CompressionMethod::ModernJPEG].map(|method| Some(method.to_u16()));
+    if dec.find_tag_unsigned::<u16>(Tag::FillOrder)? != Some(LOWEST_FIRST) || jpeg.contains(&dec.find_tag_unsigned::<u16>(Tag::Compression)?) {
+        return Ok(());
+    }
+    let mut listed = |tag: Tag| Ok::<_, tiff::TiffError>(dec.find_tag_unsigned_vec::<u64>(tag)?.unwrap_or_default());
+    let (offsets, sizes) = ([listed(Tag::StripOffsets)?, listed(Tag::TileOffsets)?].concat(), [listed(Tag::StripByteCounts)?, listed(Tag::TileByteCounts)?].concat());
+    let pieces: BTreeSet<(u64, u64)> = offsets.into_iter().zip(sizes).collect();
+    for (offset, size) in pieces {
+        let start = usize::try_from(offset)?.min(bytes.len());
+        let end = start.saturating_add(usize::try_from(size)?).min(bytes.len());
+        bytes[start..end].iter_mut().for_each(|byte| *byte = byte.reverse_bits());
+    }
+    Ok(())
+}
+
+fn numbers_instead_of_colours(bytes: &mut [u8]) -> tiff::TiffResult<Option<Vec<[u8; 3]>>> {
+    use tiff::decoder::Decoder;
+    use tiff::tags::{ByteOrder, PhotometricInterpretation, Tag};
+    let mut dec = Decoder::new(Cursor::new(&*bytes))?;
+    let [grey, coloured] = [PhotometricInterpretation::BlackIsZero, PhotometricInterpretation::RGBPalette].map(|kind| kind.to_u16());
+    let numbered = dec.find_tag_unsigned::<u16>(Tag::PhotometricInterpretation)?.is_some_and(|kind| [grey, coloured].contains(&kind)) && dec.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample)?.is_none_or(|bits| bits.iter().all(|part| *part <= 8));
+    let Some(parts) = dec.find_tag_unsigned_vec::<u16>(Tag::ColorMap)?.filter(|_| numbered) else { return Ok(None) };
+    let little = dec.byte_order() == ByteOrder::LittleEndian;
+    let Some(at) = dec.ifd_pointer().and_then(|directory| photometric_entry(bytes, usize::try_from(directory.0).ok()?, little)) else { return Ok(None) };
+    bytes[at..at + 2].copy_from_slice(&if little { grey.to_le_bytes() } else { grey.to_be_bytes() });
+    let written_in_8_bits = parts.iter().all(|part| *part <= 255);
+    let shade = |part: u16| (if written_in_8_bits { part } else { part / 257 }) as u8;
+    let count = parts.len() / 3;
+    Ok(Some((0..count).map(|i| [parts[i], parts[count + i], parts[2 * count + i]].map(shade)).collect()))
+}
+
+fn rgb_of([y, cb, cr]: [u8; 3]) -> [u8; 3] {
+    let [y, cb, cr] = [f32::from(y), f32::from(cb) - 128.0, f32::from(cr) - 128.0];
+    [y + 1.402 * cr, y - 0.344_136 * cb - 0.714_136 * cr, y + 1.772 * cb].map(|part| part.round() as u8)
+}
+
+fn bands_side_by_side(dec: &mut tiff::decoder::Decoder<Cursor<Vec<u8>>>, bands: u16) -> tiff::TiffResult<tiff::decoder::DecodingResult> {
+    use tiff::decoder::DecodingResult;
+    const MOST_VALUES: u64 = 256 * 1024 * 1024;
+    let ((w, h), (wide, high)) = (dec.dimensions()?, dec.chunk_dimensions());
+    if u64::from(w) * u64::from(h) * u64::from(bands) > MOST_VALUES {
+        return Err(tiff::TiffError::LimitsExceeded);
+    }
+    let (across, down) = (w.div_ceil(wide), h.div_ceil(high));
+    let (w, bands) = (w as usize, usize::from(bands));
+    let mut together = vec![0; w * h as usize * bands];
+    for band in 0..bands {
+        for piece in 0..across * down {
+            let number = band as u32 * across * down + piece;
+            let columns = dec.chunk_data_dimensions(number).0 as usize;
+            let (left, top) = ((piece % across * wide) as usize, (piece / across * high) as usize);
+            let DecodingResult::U8(values) = dec.read_chunk(number)? else {
+                return Err(tiff::TiffError::FormatError(tiff::TiffFormatError::InconsistentSizesEncountered));
+            };
+            for (y, row) in values.chunks_exact(columns).take(h as usize - top).enumerate() {
+                let start = ((top + y) * w + left) * bands + band;
+                together[start..].iter_mut().step_by(bands).zip(row).for_each(|(to, from)| *to = *from);
+            }
+        }
+    }
+    Ok(DecodingResult::U8(together))
+}
+
+fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
-    use tiff::tags::Tag;
+    use tiff::tags::{PlanarConfiguration, Tag};
     use tiff::ColorType;
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
+    turn_bits_stored_lowest_first(&mut bytes).map_err(err)?;
+    let palette = numbers_instead_of_colours(&mut bytes).map_err(err)?;
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
     let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
@@ -78,7 +163,20 @@ fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Opt
         None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
     let color = dec.colortype().map_err(unsupported_layout)?;
-    let data = dec.read_image().map_err(err)?;
+    if !matches!(color, ColorType::Gray(1 | 2 | 4 | 8 | 16 | 32 | 64) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8)) {
+        return Err(unsupported_layout(format!("{color:?}")));
+    }
+    const MOST_PIXELS: u64 = 256 * 1024 * 1024;
+    let too_large = || crate::lang::tr_format!("deze TIFF is te groot om in één keer te lezen ({w} bij {h} pixels); knip hem in een GIS-programma in delen of maak de pixels groter", "this TIFF is too large to read at once ({w} by {h} pixels); cut it into parts in a GIS program or make the pixels larger");
+    if u64::from(w) * u64::from(h) > MOST_PIXELS {
+        return Err(too_large());
+    }
+    let bands_apart = color.num_samples() > 1 && dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(err)? == Some(PlanarConfiguration::Planar.to_u16());
+    let data = if bands_apart && color.bit_depth() == 8 { bands_side_by_side(&mut dec, color.num_samples()) } else { dec.read_image() }.map_err(|e| match e {
+        tiff::TiffError::LimitsExceeded => too_large(),
+        tiff::TiffError::UnsupportedError(kind) => unsupported_layout(kind),
+        other => err(other),
+    })?;
     let kept_as_half = matches!(data, DecodingResult::F16(_));
     let is_nodata = |v: f64| nodata.is_some_and(|n| v == n || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
     let heights = |v: Vec<f64>| -> Result<Raster, String> {
@@ -91,18 +189,42 @@ fn read_geotiff(bytes: &[u8], placed_beside: impl FnOnce(u32, u32) -> Result<Opt
         Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit })
     };
     match (color, data) {
-        (ColorType::Gray(8) | ColorType::GrayA(8) | ColorType::RGB(8) | ColorType::RGBA(8), DecodingResult::U8(v)) => {
-            let n = usize::from(color.num_samples());
-            let mut img = RgbaImage::new(w, h);
-            for (i, px) in img.pixels_mut().enumerate() {
-                let p = &v[i * n..(i * n + n).min(v.len())];
-                *px = match n {
-                    3 => Rgba([p[0], p[1], p[2], 255]),
-                    4 => Rgba([p[0], p[1], p[2], p[3]]),
-                    2 => Rgba([p[0], p[0], p[0], p[1]]),
-                    _ => Rgba([p[0], p[0], p[0], 255]),
-                };
+        (ColorType::Gray(bits @ (1 | 2 | 4 | 8)), DecodingResult::U8(v)) => {
+            let (bits, most) = (usize::from(bits), 255u8 >> (8 - bits));
+            let row = (w as usize * bits).div_ceil(8);
+            let img = RgbaImage::from_fn(w, h, |x, y| {
+                let at = x as usize * bits;
+                let number = v[y as usize * row + at / 8] >> (8 - bits - at % 8) & most;
+                match &palette {
+                    Some(colours) => {
+                        let [r, g, b] = colours.get(usize::from(number)).copied().unwrap_or_default();
+                        Rgba([r, g, b, if is_nodata(f64::from(number)) { 0 } else { 255 }])
+                    }
+                    None => {
+                        let shade = number * (255 / most);
+                        Rgba([shade, shade, shade, 255])
+                    }
+                }
+            });
+            Ok(Raster::Image { img, bbox, crs })
+        }
+        (ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8), DecodingResult::U8(v)) => {
+            let (bands, pixels) = (usize::from(color.num_samples()), w as usize * h as usize);
+            if v.len() < bands * pixels {
+                return Err(unsupported_layout(format!("{color:?}")));
             }
+            let img = RgbaImage::from_fn(w, h, |x, y| {
+                let pixel = y as usize * w as usize + x as usize;
+                let part = |band: usize| v[pixel * bands + band];
+                match color {
+                    ColorType::RGBA(_) => Rgba([0, 1, 2, 3].map(part)),
+                    ColorType::YCbCr(_) => {
+                        let [r, g, b] = rgb_of([0, 1, 2].map(part));
+                        Rgba([r, g, b, 255])
+                    }
+                    _ => Rgba([part(0), part(1), part(2), 255]),
+                }
+            });
             Ok(Raster::Image { img, bbox, crs })
         }
         (ColorType::Gray(8 | 16 | 32 | 64), numbers) => heights(geotiff::values(numbers)?),
@@ -199,7 +321,7 @@ fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
     match ext.as_str() {
         "tif" | "tiff" => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            match read_geotiff(&bytes, |w, h| world_file(path, w, h))? {
+            match read_geotiff(bytes, |w, h| world_file(path, w, h))? {
                 Raster::Image { img, bbox, crs } => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
                 Raster::Heights { grid, crs, height_unit } => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
             }
@@ -618,5 +740,31 @@ mod tests {
         let Ok(Raster::Heights { grid, .. }) = read(&ground, None) else { panic!("the heights are not placed") };
         assert_eq!((grid.x0, grid.y1, grid.cell, grid.at(1, 0)), (100000.0, 400100.0, 0.5, Some(4.5)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tif_with_numbered_colours_or_a_few_bits_per_pixel_shows_its_own_colours() {
+        use tiff::{encoder::TiffEncoder, tags::Tag};
+        const COLOURS: [u16; 12] = [0, 65535, 0, 257, 0, 0, 32896, 514, 0, 0, 0, 65535];
+        let shown = |photometric: u16, bits: u16, wide: u32, row: u8| {
+            let mut file = Cursor::new(Vec::new());
+            let mut encoder = TiffEncoder::new(&mut file).unwrap();
+            let mut picture = encoder.image_directory().unwrap();
+            let at = picture.write_data(&[row][..]).unwrap() as u32;
+            let sizes = [(Tag::ImageWidth, wide), (Tag::ImageLength, 1), (Tag::RowsPerStrip, 1), (Tag::StripOffsets, at), (Tag::StripByteCounts, 1)];
+            sizes.into_iter().for_each(|(tag, size)| picture.write_tag(tag, size).unwrap());
+            let kinds = [(Tag::PhotometricInterpretation, photometric), (Tag::BitsPerSample, bits), (Tag::SamplesPerPixel, 1), (Tag::Compression, 1)];
+            kinds.into_iter().for_each(|(tag, kind)| picture.write_tag(tag, kind).unwrap());
+            if photometric == 3 {
+                picture.write_tag(Tag::ColorMap, &COLOURS[..]).unwrap();
+            }
+            picture.finish().unwrap();
+            let Ok(Raster::Image { img, .. }) = read_geotiff(file.into_inner(), |w, h| Ok(Some([0.0, 0.0, f64::from(w), f64::from(h)]))) else { panic!("not read as a picture") };
+            img.pixels().map(|pixel| pixel.0).collect::<Vec<_>>()
+        };
+        let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+        assert_eq!(shown(3, 2, 4, 0b11_01_10_00), [[1, 2, 255, 255], [255, 0, 0, 255], [0, 128, 0, 255], black]);
+        assert_eq!(shown(1, 1, 3, 0b0110_0000), [black, white, white]);
+        assert_eq!(shown(0, 1, 3, 0b0110_0000), [white, black, black]);
     }
 }
