@@ -25,7 +25,7 @@ pub fn system(kind: &str, stelseltype: &str) -> &'static str {
         "PERSLEIDING"
     } else if k.contains("vacuum") {
         "VACUUMLEIDING"
-    } else if k.contains("infiltr") {
+    } else if k.contains("infiltr") || k.contains("dit_riool") {
         "ITR"
     } else if k.contains("hemelwater") || k.contains("regenwater") || k.contains("hwa") {
         "HWA"

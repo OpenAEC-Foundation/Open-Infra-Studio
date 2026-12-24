@@ -7,7 +7,7 @@ use uuid::Uuid;
 use open_infra::datum::Datum;
 use open_infra::localisation::Region;
 use open_infra::things::journal::Checkpoint;
-use open_infra::things::kinds::{Kind, Kinds};
+use open_infra::things::kinds::{without_revision, Kind, Kinds};
 use open_infra::things::levels;
 use open_infra::things::reconcile::{reconcile, Finding};
 use open_infra::things::record::{Elevation, Layer, Origin, Record, Status, Target, Value};
@@ -30,11 +30,13 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record) -> Uuid {
     let id = Uuid::new_v4();
     let parts = shape::parts(geometry, "OIS-THINGS", matches!(geometry, Geometry::Point(_)).then_some(0.5));
     record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = record.encode().unwrap();
+    let kinds = Kinds::shipped().unwrap();
+    let kind = kinds.get(without_revision(&record.kind)).unwrap();
+    let node = record.node(id, kind).unwrap();
     for p in parts {
         let mut e = p.entity;
         e.common_mut().extended_data.add_record(open_infra::identity::thing_part(id, p.part, p.ring, p.path));
-        e.common_mut().extended_data.add_record(data.clone());
+        node.onto(&mut e).unwrap();
         doc.add_entity(e).unwrap();
     }
     id
@@ -43,7 +45,6 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record) -> Uuid {
 fn supplied(kind: &str, source: &str, levels: &[(&str, f64)]) -> Record {
     let mut r = Record::new(kind);
     r.status = vec![(Layer::Supplied, Status::Existing)];
-    r.datum = Some(DATUM);
     r.origin = Some(Origin { form: "invented@1".into(), layer: "0".into(), delivery: Uuid::nil(), row: 0, content: 0, source: Some(source.into()), version: None, quality: None });
     for (name, metres) in levels {
         r.set(name, Layer::Supplied, Value::Elevation(Elevation::new(*metres, Some(DATUM))));
@@ -59,7 +60,7 @@ fn manhole(doc: &mut CadDocument, source: &str, x: f64, cover: f64, base: f64) -
 
 fn gravity(doc: &mut CadDocument, x: f64, start: f64, end: f64) -> Uuid {
     let mut r = supplied("sewer_pipe@2", "G", &[("invert_start", start), ("invert_end", end)]);
-    r.set("flow", Layer::Supplied, Value::Term("gravity".into()));
+    r.set("flow", Layer::Supplied, Value::Text("gravity".into()));
     put(doc, &Geometry::Lines(vec![vec![[x, 50.0, 0.0], [x + 30.0, 50.0, 0.0]]]), r)
 }
 

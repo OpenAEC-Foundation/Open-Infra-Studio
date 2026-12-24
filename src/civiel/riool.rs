@@ -3366,9 +3366,21 @@ impl Formaat {
     }
 }
 
-type ToRd = Box<dyn Fn(Metric) -> Result<XY, String>>;
+type ToPlane = Box<dyn Fn(Metric) -> Result<XY, String>>;
 
-fn to_rd(ctx: &Ctx) -> Result<ToRd, String> {
+fn abroad(ctx: &Ctx, nets: &[&Net]) -> Result<Option<crate::gis::site::Site>, String> {
+    let Some(site) = &ctx.site else { return Ok(None) };
+    let lonlat = crate::gis::crs::Transformer::new(&site.crs, "EPSG:4326")?;
+    for put in nets.iter().flat_map(|net| &net.putten) {
+        let [lon, lat] = lonlat.apply(site.coordinates(put.xy))?;
+        if crate::gis::crs::in_netherlands(lon, lat) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(site.clone()))
+}
+
+fn to_rd(ctx: &Ctx) -> Result<ToPlane, String> {
     match &ctx.site {
         Some(s) if s.crs != "EPSG:28992" => {
             let t = crate::gis::crs::Transformer::new(&s.crs, "EPSG:28992")?;
@@ -3505,11 +3517,11 @@ fn csv_field(s: &str) -> String {
     }
 }
 
-pub fn csv_of(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>) -> Result<(String, String), String> {
-    let mut puts = String::from(tr(
-        "Riool;Putnummer;Stelsel;X (RD);Y (RD);Maaiveld (m);Afmeting (mm);BOB laagst (m);Diepte (m);Bestaand;Hoogtereferentie;Afstand bij geschat maaiveld (m)\n",
-        "Sewer;Manhole;System;X (RD);Y (RD);Ground level (m);Size (mm);Lowest invert (m);Depth (m);Existing;Height reference;Ground estimate distance (m)\n",
-    ));
+pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, String>) -> Result<(String, String), String> {
+    let mut puts = t!(
+        "Riool;Putnummer;Stelsel;X ({plane});Y ({plane});Maaiveld (m);Afmeting (mm);BOB laagst (m);Diepte (m);Bestaand;Hoogtereferentie;Afstand bij geschat maaiveld (m)\n",
+        "Sewer;Manhole;System;X ({plane});Y ({plane});Ground level (m);Size (mm);Lowest invert (m);Depth (m);Existing;Height reference;Ground estimate distance (m)\n"
+    );
     let mut pipes = String::from(tr(
         "Riool;Leiding;Van;Naar;Stelsel;Materiaal;Diameter (mm);Binnendiameter (mm);Wanddikte (mm);Lengte (m);BOB van (m);BOB naar (m);Verhang;Verhang (1:n);Dekking min (m);Eis dekking (m);Eis verhang;Bestaand;Hoogtereferentie\n",
         "Sewer;Pipe;From;To;System;Material;Diameter (mm);Inner diameter (mm);Wall (mm);Length (m);Invert from (m);Invert to (m);Slope;Slope (1:n);Smallest cover (m);Required cover (m);Required slope;Existing;Height reference\n",
@@ -3518,7 +3530,7 @@ pub fn csv_of(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>) -> Resul
     for net in nets {
         let reference = net.references.common().ok().filter(HeightReference::known).map(|r| csv_field(&r.label())).unwrap_or_default();
         for (i, p) in net.putten.iter().enumerate() {
-            let q = rd(p.xy)?;
+            let q = place(p.xy)?;
             let low = net.bob_laagst(i);
             puts.push_str(&format!(
                 "{};{};{};{};{};{};{};{};{};{};{};{}\n",
@@ -3565,7 +3577,7 @@ pub fn csv_of(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>) -> Resul
     Ok((puts, pipes))
 }
 
-pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat, pad: Option<std::path::PathBuf>) -> Result<String, String> {
+pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<Formaat>, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["riool"], &[])?;
     let chosen = choose(lees(&doc, &ctx), naam.as_deref(), true)?;
@@ -3573,6 +3585,34 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
         return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
     }
     let nets: Vec<&Net> = chosen.iter().map(|g| &g.net).collect();
+    let abroad = abroad(&ctx, &nets)?;
+    let project_abroad = abroad.as_ref().is_some_and(|site| !crate::gis::crs::in_netherlands(site.lon, site.lat));
+    let formaat = formaat.unwrap_or(if project_abroad { Formaat::Csv } else { Formaat::Gwsw });
+    if let Some(site) = abroad.as_ref().filter(|_| formaat != Formaat::Csv) {
+        if let Some(put) = nets.iter().flat_map(|net| &net.putten).next().filter(|_| !project_abroad) {
+            let [x, y] = site.coordinates(put.xy);
+            let crs = &site.crs;
+            let millimetre = |v: f64| (v * 1000.0).round() / 1000.0;
+            let [e, n] = crate::gis::site::Site { absolute: true, ..site.clone() }.to_drawing([site.origin_e, site.origin_n], ctx.f).map(millimetre);
+            let (zero, place) = ("0,0".to_string(), format!("{e},{n}"));
+            let (drawn, from, to) = if site.absolute {
+                (tr("vanaf 0,0", "from 0,0"), zero, place)
+            } else {
+                (tr("op zijn eigen coördinaten", "at its own coordinates"), place, zero)
+            };
+            return Err(t!(
+                "De projectlocatie ({}) ligt in Nederland, maar put {} ligt op X {x:.2}, Y {y:.2} in {crs}, en dat is erbuiten. GWSW en HydX zijn Nederlandse formaten in RD. Ligt het riool daar echt, gebruik dan CIV_SEWER_EXPORT FORMAAT=CSV: dat geeft de coördinaten in {crs}. Is het riool {drawn} getekend, verplaats het dan, en het maaiveld als dat daar ook ligt, met MOVE van {from} naar {to} en voer CIV_SEWER_UPDATE uit.",
+                "The project location ({}) is in the Netherlands, but manhole {} is at X {x:.2}, Y {y:.2} in {crs}, which is outside it. GWSW and HydX are Dutch formats in RD. If the sewer really lies there, use CIV_SEWER_EXPORT FORMAAT=CSV: that gives the coordinates in {crs}. If the sewer was drawn {drawn}, move it, and the ground if that lies there too, with MOVE from {from} to {to} and run CIV_SEWER_UPDATE.",
+                site.label,
+                put.naam
+            ));
+        }
+        return Err(t!(
+            "GWSW en HydX zijn Nederlandse uitwisselformaten in RD en NAP; dit riool ligt buiten Nederland. Gebruik CIV_SEWER_EXPORT FORMAAT=CSV: dat geeft de coördinaten in {}.",
+            "GWSW and HydX are Dutch exchange formats in RD and NAP; this sewer lies outside the Netherlands. Use CIV_SEWER_EXPORT FORMAAT=CSV: that gives the coordinates in {}.",
+            site.crs
+        ));
+    }
     let mut warnings = Vec::new();
     for net in &nets {
         if formaat == Formaat::Csv {
@@ -3597,7 +3637,11 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             }
         }
     }
-    let rd = to_rd(&ctx)?;
+    let plane = abroad.as_ref().map_or("RD".to_string(), |site| site.crs.clone());
+    let place: ToPlane = match abroad {
+        Some(site) => Box::new(move |p| Ok(site.coordinates(p))),
+        None => to_rd(&ctx)?,
+    };
     let slug = if nets.len() == 1 { orox_slug(&nets[0].naam) } else { "riolering".into() };
     let n_put: usize = nets.iter().map(|n| n.putten.len()).sum();
     let n_pipe: usize = nets.iter().map(|n| n.leidingen.len()).sum();
@@ -3610,7 +3654,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             let drawing = crate::identity::DrawingId::read();
             let ids = crate::identity::Identities::read(&doc, drawing.id);
             let refs: Vec<&Gelezen> = chosen.iter().collect();
-            let o = orox_of(&nets, &Subjects::of(&refs, &ids), &*rd)?;
+            let o = orox_of(&nets, &Subjects::of(&refs, &ids), &*place)?;
             let text = gwsw::write_orox(&o);
             let kept = drawing.keep()?;
             let path = crate::output::write(&path, &text).inspect_err(|_| {
@@ -3638,7 +3682,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
         Formaat::Hydx => {
             let dir = pad.unwrap_or_else(|| bridge::beside_drawing(&format!("{slug}_hydx")));
             let desc = nets.iter().map(|n| n.naam.clone()).collect::<Vec<_>>().join(", ");
-            let t = super::hydx::tables(&nets, &*rd, &super::hydx::today(), &desc)?;
+            let t = super::hydx::tables(&nets, &*place, &super::hydx::today(), &desc)?;
             let files = super::hydx::write(&dir, &t)?;
             api::note("bestanden", files.iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>());
             t!("GWSW-HydX: {} putten, {} leidingen, {} bestanden → {}", "GWSW-HydX: {} manholes, {} pipes, {} files → {}", n_put, n_pipe, files.len(), dir.display())
@@ -3647,7 +3691,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Formaat
             let base = pad.unwrap_or_else(|| bridge::beside_drawing(&format!("{slug}.csv")));
             let stem = base.with_extension("");
             let (p_put, p_pipe) = (std::path::PathBuf::from(format!("{}_putten.csv", stem.display())), std::path::PathBuf::from(format!("{}_leidingen.csv", stem.display())));
-            let (a, b) = csv_of(&nets, &*rd)?;
+            let (a, b) = csv_of(&nets, &plane, &*place)?;
             let p_put = crate::output::write(&p_put, a)?;
             let p_pipe = crate::output::write(&p_pipe, b)?;
             api::note("bestanden", vec![p_put.to_string_lossy().into_owned(), p_pipe.to_string_lossy().into_owned()]);
@@ -4893,7 +4937,7 @@ mod tests {
         assert!((p.props["bob_eindpunt_leiding"].as_f64().unwrap() - net.leidingen[0].bob_naar.unwrap()).abs() < 1e-3);
         assert_eq!(gwsw::nlcs_candidates("beheerleiding", p)[0], "DWA_RIOOLLEIDING_PVC_250");
         assert_eq!(data[1].1.len(), 3);
-        let (puts, pipes) = csv_of(&[&net], &|p| Ok(p.metres())).unwrap();
+        let (puts, pipes) = csv_of(&[&net], "RD", &|p| Ok(p.metres())).unwrap();
         assert_eq!(puts.lines().count(), 4);
         assert_eq!(pipes.lines().count(), 3);
         assert!(pipes.contains(tr("P101-P102;P101;P102;DWA;PVC;250;235,4;7,3;45,000", "P101-P102;P101;P102;DWA;PVC;250;235.4;7.3;45.000")), "{pipes}");

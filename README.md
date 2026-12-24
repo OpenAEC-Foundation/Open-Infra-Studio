@@ -436,7 +436,7 @@ Open CAD Studio itself opens and saves the drawing (DWG and DXF, R13 to 2018) an
 | Kind | Formats | Command |
 |---|---|---|
 | **Vector GIS** | GeoJSON (`.geojson`, `.json`) · Shapefile (`.shp` with `.dbf`, `.shx`, `.prj`) · GeoPackage (`.gpkg`, all layers, one drawing layer each, or pick one) · KML (`.kml`) · KMZ (`.kmz`) · GPX (`.gpx`) · GML (`.gml`, `.xml`) · CSV, TXT and TSV with coordinate columns (`x`/`y`, `lon`/`lat`) | `GIS_FILE <file>`, or *Maps & data → Files*; attributes become object data |
-| **Rasters and height grids** | GeoTIFF (`.tif`, `.tiff`), both images and float32 height grids · ASCII grid (`.asc`) · JPEG and PNG (`.jpg`, `.jpeg`, `.png`) with a world file (`.jgw`, `.pgw`, `.wld`) and `.prj` | `GIS_FILE <file>`; images go behind the vectors |
+| **Rasters and height grids** | GeoTIFF (`.tif`, `.tiff`), both images and float32 height grids, placed by themselves or by a world file (`.tfw`, `.wld`) · ASCII grid (`.asc`) · JPEG and PNG (`.jpg`, `.jpeg`, `.png`) with a world file (`.jgw`, `.pgw`, `.wld`) and `.prj` | `GIS_FILE <file>`; images go behind the vectors |
 | **Point clouds** | LAS and LAZ (`.las`, `.laz`), CRS from the file | `GIS_FILE <file>`; written to `.rcs` and attached |
 | **Survey points** | PNEZD, PENZD, NEZD and ENZD in `.csv`, `.txt`, `.xyz`, `.pnt` or `.asc`; separator, decimal comma and north/east order are detected | `CIV_POINTS_IMPORT` |
 | **LandXML** | LandXML 1.x (`.xml`, `.landxml`): points (CgPoints), surfaces (TIN), alignments with lines, arcs and clothoids | `CIV_LANDXML` |

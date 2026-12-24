@@ -6,10 +6,10 @@ use crate::{cores, lang::tr};
 pub type P3 = [f64; 3];
 
 #[derive(Clone, Copy, Debug)]
-struct Cell {
-    keep: P3,
+struct Cell<T> {
+    keep: (P3, T),
     keep_d: f64,
-    low: P3,
+    low: (P3, T),
 }
 
 #[derive(Default)]
@@ -31,15 +31,15 @@ impl Hasher for CellHasher {
 
 type CellHash = BuildHasherDefault<CellHasher>;
 
-pub struct CellGrid {
+pub struct CellGrid<T> {
     cell: f64,
-    cells: HashMap<(i64, i64), Cell, CellHash>,
+    cells: HashMap<(i64, i64), Cell<T>, CellHash>,
     max_cells: usize,
     track_low: bool,
 }
 
-impl CellGrid {
-    pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid {
+impl<T: Copy> CellGrid<T> {
+    pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid<T> {
         CellGrid { cell: cell.max(1e-9), cells: HashMap::default(), max_cells: max_cells.max(16), track_low }
     }
 
@@ -64,20 +64,20 @@ impl CellGrid {
         (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)
     }
 
-    pub fn add(&mut self, p: P3, wanted: bool) {
+    pub fn add(&mut self, p: P3, from: T, wanted: bool) {
         if !wanted && !self.track_low {
             return;
         }
         let k = self.key(p);
         let d = self.dist(k, p);
         let track_low = self.track_low;
-        let e = self.cells.entry(k).or_insert(Cell { keep: p, keep_d: f64::INFINITY, low: [p[0], p[1], f64::INFINITY] });
+        let e = self.cells.entry(k).or_insert(Cell { keep: (p, from), keep_d: f64::INFINITY, low: ([p[0], p[1], f64::INFINITY], from) });
         if wanted && d < e.keep_d {
-            e.keep = p;
+            e.keep = (p, from);
             e.keep_d = d;
         }
-        if track_low && p[2] < e.low[2] {
-            e.low = p;
+        if track_low && p[2] < e.low.0[2] {
+            e.low = (p, from);
         }
         if self.cells.len() > self.max_cells {
             self.coarsen();
@@ -89,14 +89,14 @@ impl CellGrid {
         let old = std::mem::take(&mut self.cells);
         for ((i, j), c) in old {
             let k = (i.div_euclid(2), j.div_euclid(2));
-            let d = if c.keep_d.is_finite() { self.dist(k, c.keep) } else { f64::INFINITY };
+            let d = if c.keep_d.is_finite() { self.dist(k, c.keep.0) } else { f64::INFINITY };
             match self.cells.get_mut(&k) {
                 Some(e) => {
                     if d < e.keep_d {
                         e.keep = c.keep;
                         e.keep_d = d;
                     }
-                    if c.low[2] < e.low[2] {
+                    if c.low.0[2] < e.low.0[2] {
                         e.low = c.low;
                     }
                 }
@@ -107,15 +107,15 @@ impl CellGrid {
         }
     }
 
-    pub fn kept(&self) -> Vec<P3> {
-        let mut v: Vec<P3> = self.cells.values().filter(|c| c.keep_d.is_finite()).map(|c| c.keep).collect();
-        v.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pub fn kept(&self) -> Vec<(P3, T)> {
+        let mut v: Vec<(P3, T)> = self.cells.values().filter(|c| c.keep_d.is_finite()).map(|c| c.keep).collect();
+        v.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         v
     }
 
-    pub fn lowest(&self) -> Vec<P3> {
-        let mut v: Vec<P3> = self.cells.values().filter(|c| c.low[2].is_finite()).map(|c| c.low).collect();
-        v.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pub fn lowest(&self) -> Vec<(P3, T)> {
+        let mut v: Vec<(P3, T)> = self.cells.values().filter(|c| c.low.0[2].is_finite()).map(|c| c.low).collect();
+        v.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         v
     }
 }
@@ -414,13 +414,13 @@ mod tests {
     #[test]
     fn cells_keep_the_centre_point_and_the_lowest() {
         let mut g = CellGrid::new(1.0, 1000, true);
-        g.add([0.1, 0.1, 5.0], true);
-        g.add([0.45, 0.55, 6.0], true);
-        g.add([0.9, 0.9, 1.0], false);
+        g.add([0.1, 0.1, 5.0], (), true);
+        g.add([0.45, 0.55, 6.0], (), true);
+        g.add([0.9, 0.9, 1.0], (), false);
         assert_eq!(g.len(), 1);
-        assert_eq!(g.kept(), vec![[0.45, 0.55, 6.0]]);
-        assert_eq!(g.lowest(), vec![[0.9, 0.9, 1.0]]);
-        g.add([3.5, 3.5, 2.0], false);
+        assert_eq!(g.kept(), vec![([0.45, 0.55, 6.0], ())]);
+        assert_eq!(g.lowest(), vec![([0.9, 0.9, 1.0], ())]);
+        g.add([3.5, 3.5, 2.0], (), false);
         assert_eq!(g.kept().len(), 1);
         assert_eq!(g.lowest().len(), 2);
     }
@@ -429,7 +429,7 @@ mod tests {
     fn a_full_grid_coarsens() {
         let mut g = CellGrid::new(0.5, 100, false);
         for p in field(40, 0.25, |_, _| 0.0) {
-            g.add(p, true);
+            g.add(p, (), true);
         }
         assert!(g.len() <= 100, "{}", g.len());
         assert_eq!(g.cell(), 1.0);

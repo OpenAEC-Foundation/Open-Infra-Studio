@@ -9,6 +9,7 @@ use super::{chosen, redraw, spawn, Apply, Panel, PANEL};
 use crate::bridge;
 use crate::civiel::api::Args;
 use crate::lang::tr;
+use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 use crate::things::{change, reconcile, update, views};
 
@@ -77,7 +78,7 @@ pub fn set(host: &mut dyn HostApi, layer: Layer) {
         PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("Typ eerst de nieuwe waarde.", "Type the new value first.").into()));
         return redraw(Some(host));
     }
-    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| format!("{} {}", typed.trim().trim_end_matches(row.unit).trim(), row.unit).trim().to_string(), |(_, word)| word.clone());
+    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| with_unit(typed.trim().trim_end_matches(row.unit).trim(), row.unit), |(_, word)| word.clone());
     let as_what = match layer {
         Layer::Designed => tr("als ontwerp", "as design"),
         _ => tr("als correctie", "as correction"),
