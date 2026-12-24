@@ -9,6 +9,7 @@ SPACE = "openaec::infra::"
 SHAPE_CHANGED_IN_THE_DRAWING = {"dataType": "Enum", "enumRestrictions": {"options": ["edited"]}}
 QUANTITY_KINDS = {"length": "Length", "area": "Area", "angle": "Plane angle"}
 UNIT_KINDS = {"W": "Power"}
+SAME_NUMBER_AS_WITHOUT_A_UNIT = ("Power",)
 
 
 def optional(definition):
@@ -57,6 +58,8 @@ def together(older, newer):
     if options(older) and options(newer):
         added = [term for term in options(newer) if term not in options(older)]
         return {"dataType": "Enum", "enumRestrictions": {"options": options(older) + added}}
+    if older == REAL and newer in [{**REAL, "quantityKind": kind} for kind in SAME_NUMBER_AS_WITHOUT_A_UNIT]:
+        return newer
     return None
 
 
