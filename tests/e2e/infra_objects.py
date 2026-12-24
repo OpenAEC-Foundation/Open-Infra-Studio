@@ -1473,6 +1473,19 @@ def compared_versions(root):
     assert unrelated["geen_gedeelde_identiteit"] and not unrelated["rijen"], unrelated["telling"]
 
 
+def sheets_belong_to_their_axis(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "axis", part=None)["as"]
+        beside = command(f"CIV_ALIGNMENT_OFFSET AS={axis} VERSCHUIVING=3", "offset", part=None)["lijnen"][0]
+        sheets = command(f"CIV_SHEETS AS={axis} FORMAAT=A3 SCHAAL=1:200", "sheets", part=None)["layouts"]
+        finished = {e["handle"] for e in send("query")["entities"]}
+        others = command(f"CIV_SHEETS AS={beside} FORMAAT=A3 SCHAAL=1:200", "others", part=None)["layouts"]
+        gone = finished - {e["handle"] for e in send("query")["entities"]}
+        layouts = [l["name"] for l in send("layouts")["layouts"]]
+    assert sheets and others and not gone and set(sheets + others) <= set(layouts), ("the sheets of one line leave those of another alone", sheets, others, len(gone), layouts)
+
+
 def sheet_active_draws_in_model(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1497,7 +1510,7 @@ def sheet_active_draws_in_model(root):
     assert len(sheets["layouts"]) > 1 and len(on_sheets - {"*Model_Space"}) == len(sheets["layouts"]), ("the sheet set draws on its sheets", sheets["layouts"], on_sheets)
 
 
-SHEETS = (sheet_active_draws_in_model,)
+SHEETS = (sheets_belong_to_their_axis, sheet_active_draws_in_model)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,

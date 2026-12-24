@@ -324,7 +324,8 @@ pub fn gather_from(
             },
         });
         surface_handles.push(handles.clone());
-        surface_axes.push(data_value(first, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()));
+        let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
+        surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
     }
 
     let mut taken = HashSet::new();
