@@ -460,10 +460,13 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let chosen = chosen_file(ch, &drawing)?;
     let not_issued = |e: String| format!("{}: {e}", tr("Niet uitgegeven", "Not issued"));
     let current = super::follow::up_to_date().map_err(not_issued)?;
-    let revised = ch.revision.then(|| revise(&current)).transpose().map_err(not_issued)?;
-    project::save(&drawing)?;
+    let mut doc = project::on_screen().map_err(not_issued)?;
+    let mut revised = None;
+    if ch.revision {
+        revised = Some(revise(&current).map_err(not_issued)?);
+        doc = project::on_screen().map_err(not_issued)?;
+    }
     drop(current);
-    let mut doc = project::read(&drawing)?;
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
@@ -516,7 +519,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
         if c.views.is_empty() { Ok(()) } else { views::set_frozen(c.views.clone(), true) }
     })?;
-    let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -540,7 +542,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
-        "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
     let says = format!(
@@ -555,13 +556,11 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
-    let says = [says].into_iter().chain(still_to_do(&report)).collect::<Vec<_>>().join(" ");
-    Ok((report, says))
+    Ok((report, format!("{says} {}", save_to_remember())))
 }
 
-fn still_to_do(report: &Json) -> Option<String> {
-    let says = tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:");
-    Some(format!("{says} {}", report["unsaved"].as_str()?))
+fn save_to_remember() -> &'static str {
+    tr("Je eigen bestand is niet veranderd. Sla je tekening op om te bewaren dat je dit hebt uitgegeven.", "Your own file was not changed. Save your drawing to keep the record of this issue.")
 }
 
 fn frozen_says(n: usize) -> String {
@@ -724,10 +723,7 @@ fn issued(outcome: Result<(Json, String), String>) {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
             let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
-            match still_to_do(v) {
-                None => (TextStyle::Success, done),
-                Some(left) => (TextStyle::Warning, format!("{done}. {left}")),
-            }
+            (TextStyle::Success, format!("{done}. {}", save_to_remember()))
         }
         Err(e) => (TextStyle::Danger, e.clone()),
     };
@@ -883,8 +879,8 @@ impl Dialog {
         }
         d.with_control(styled(
             tr(
-                "Je tekening wordt eerst opgeslagen. De kopie wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
-                "Your drawing is saved first. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
+                "De kopie krijgt wat nu op het scherm staat; je eigen bestand blijft zoals het is. Ze wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
+                "The copy gets what is on the screen now; your own file stays as it is. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
             )
             .into(),
             TextStyle::Muted,

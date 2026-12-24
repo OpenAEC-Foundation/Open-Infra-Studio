@@ -59,7 +59,7 @@ fn host(operation: TableOperation) -> Result<(), String> {
     }
 }
 
-pub fn save(path: &Path) -> Result<(), String> {
+fn save(path: &Path) -> Result<(), String> {
     if format(path) == Some(Format::Ifcx) {
         crate::things::schema::state()?;
     }
@@ -173,7 +173,7 @@ pub fn export(to: Option<PathBuf>) -> Result<String, String> {
     Ok(format!("{} {}", tr("Kopie van de tekening opgeslagen:", "Copy of the drawing saved:"), to.display()))
 }
 
-fn on_screen() -> Result<CadDocument, String> {
+pub fn on_screen() -> Result<CadDocument, String> {
     let mut doc = bridge::snapshot()?;
     if doc.entities().any(|e| matches!(e, EntityType::Solid3D(solid) if !solid.acis_data.has_data())) {
         return Err(tr(
