@@ -1333,7 +1333,7 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
     }
 }
 
-fn corridor_request(o: &civiel::CivielOptions, args: &Args) -> Result<corridor::Request, String> {
+fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Redraw) -> Result<corridor::Request, String> {
     let assembly = args.str("PROFIELTYPE").unwrap_or(&o.assembly);
     Ok(corridor::Request {
         axis: args.handle("AS")?,
@@ -1355,6 +1355,7 @@ fn corridor_request(o: &civiel::CivielOptions, args: &Args) -> Result<corridor::
         targets: named_handles(args, "DOELEN")?,
         natural: realistic(args)?,
         drawn_with: corridor::drawn_with(args, assembly),
+        redraw,
     })
 }
 
@@ -1621,7 +1622,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, "Corridor", id, move |p| {
                 let earlier = corridor::as_drawn(&o, &given)?;
                 let o = earlier.args.apply(&o, &own)?;
-                let drawn = corridor_request(&o, &earlier.args).and_then(|request| corridor::corridor(&o, request, p));
+                let drawn = corridor_request(&o, &earlier.args, earlier.redraw.clone()).and_then(|request| corridor::corridor(&o, request, p));
                 drawn.map(|m| earlier.drawn(m)).map_err(|e| earlier.failed(e))
             });
         }

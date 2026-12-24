@@ -50,7 +50,7 @@ pub fn spelled(args: &BTreeMap<String, String>) -> String {
     args.iter().map(|(k, v)| format!("{k}={}", quoted(v))).collect::<Vec<_>>().join(" ")
 }
 
-fn num(t: &str) -> Result<f64, String> {
+pub(super) fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
 }
