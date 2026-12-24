@@ -116,7 +116,8 @@ impl PluginRequestSender for Drawing {
                 PluginResponse::TableResult(Ok(Handle::from(9002u64)))
             }
             PluginRequest::WriteRecord { .. }
-            | PluginRequest::SetDirty => PluginResponse::Ok,
+            | PluginRequest::SetDirty
+            | PluginRequest::BumpGeometry => PluginResponse::Ok,
             PluginRequest::QueryEntities { .. } => PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage {
                 entities: Vec::new(),
                 count: 0,
@@ -161,6 +162,7 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
                 snijlijnen: None,
                 tekenwijze: None,
                 maaiveld_bron: None,
+                maaiveld_plaats: None,
             }
         })
         .collect();

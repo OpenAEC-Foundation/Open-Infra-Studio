@@ -715,7 +715,8 @@ impl Sheets {
     }
 
     fn on_ground(set: &str, ground: &Maaiveld) -> Sheets {
-        Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string()), ground.recorded()]) }
+        let [source, place] = ground.recorded();
+        Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string()), source, place]) }
     }
 
     fn put(&mut self, spec: &LayerSpec, e: impl IntoIterator<Item = EntityType>) {
@@ -822,7 +823,8 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     }
     let sources = afgeleid::sources(&doc, &drawn_from);
     let mut out = Sheets::on_ground(&set, &ground);
-    let ground_change = replaced.or(along).other_ground(&ground).unwrap_or_default();
+    let was = if replaced.is_unknown() { &along } else { &replaced };
+    let ground_change = was.other_ground(&ground).unwrap_or_default();
     drop(ground);
     drop(doc);
     let heights: Vec<Option<(f64, f64)>> = spans.iter().map(|sp| height_range(&samples, design.as_deref(), sp.s0, sp.s1, f)).collect();
