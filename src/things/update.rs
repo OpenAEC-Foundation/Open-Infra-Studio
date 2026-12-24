@@ -550,7 +550,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             }
             let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
             let measured = series::gather(&of_series(), &mut features, None).map_err(|e| unreachable(&form, &e))?;
-            notes.extend(measured.says.into_iter().map(|said| format!("{form_id}: {said}")));
+            notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
             let clock = Instant::now();
             let mut old_list = olds(&here, &form, list, layer, &site, &crs_new)?;
             numbers_under_another_name(&mut old_list, &features.iter().filter_map(|f| meaning::identifier_of(&form, layer, f)).collect());
@@ -610,7 +610,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let readable = traced.map_err(|fault| fault.says()).and_then(|traced| {
                     let mut beyond: Vec<Json> = traced.features.into_iter().filter(|f| seen_text.insert(f.to_string())).collect();
                     let measured = series::gather(&of_series(), &mut beyond, None).map_err(|fault| fault.says())?;
-                    notes.extend(measured.says.into_iter().map(|said| format!("{form_id}: {said}")));
+                    notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
                     compared(beyond.clone(), &mut timings)?;
                     Ok((beyond, traced.anywhere, traced.unasked))
                 });

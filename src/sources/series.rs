@@ -327,13 +327,16 @@ fn megabytes(bytes: u64) -> String {
 }
 
 impl Tally {
-    fn says(self, asked: usize) -> Vec<String> {
-        let mut said = Vec::new();
-        if !self.failures.is_empty() {
+    fn missing(&self, asked: usize) -> Option<String> {
+        (!self.failures.is_empty()).then(|| {
             let named: Vec<String> = self.failures.iter().take(NAMED).map(|(object, why)| format!("{object}: {why}")).collect();
-            said.push(format!("{} {} {} {}; {}: {}{}", tr("Van", "Of"), objects(self.failures.len()), tr("kwam de meetreeks niet, van de", "the series of measurements did not come, out of"), asked,
-                tr("hun meetwaarden zijn nu niet gelezen", "their measured values were not read now"), named.join("; "), if self.failures.len() > NAMED { "; …" } else { "" }));
-        }
+            format!("{} {} {} {}; {}: {}{}", tr("Van", "Of"), objects(self.failures.len()), tr("kwam de meetreeks niet, van de", "the series of measurements did not come, out of"), asked,
+                tr("hun meetwaarden zijn nu niet gelezen", "their measured values were not read now"), named.join("; "), if self.failures.len() > NAMED { "; …" } else { "" })
+        })
+    }
+
+    fn says(self) -> Vec<String> {
+        let mut said = Vec::new();
         if !self.refused.is_empty() {
             let named = self.refused.iter().map(|(word, rows)| format!("{rows} × {word}")).collect::<Vec<_>>().join(", ");
             said.push(format!("{}: {named}.", tr("Metingen die niet meetellen volgens het formulier", "Measurements that do not count by the form")));
@@ -355,7 +358,13 @@ fn called(form: &Form, layer: &str, feature: &Json) -> String {
 #[derive(Debug, Default)]
 pub struct Gathered {
     pub says: Vec<String>,
-    pub incomplete: bool,
+    pub missing: Vec<String>,
+}
+
+impl Gathered {
+    pub fn lines(self) -> Vec<String> {
+        [self.missing, self.says].concat()
+    }
 }
 
 pub fn gather(request: &Request, features: &mut [Json], until: Option<NaiveDate>) -> Result<Gathered, Fault> {
@@ -378,15 +387,14 @@ pub fn gather(request: &Request, features: &mut [Json], until: Option<NaiveDate>
         let most = series.most_objects.unwrap_or(MOST_OBJECTS);
         if wanted.len() > most {
             let why = format!("{} {}; {} {most}. {}", objects(wanted.len()), tr("met een meetreeks in dit gebied", "with a series of measurements in this area"),
-                tr("per keer worden er opgehaald, hoogstens:", "fetched at a time, at most:"), tr("Er is geen meetreeks opgehaald; kies een kleiner gebied voor de meetwaarden.", "No series was fetched; choose a smaller area for the measured values."));
+                tr("per keer worden er opgehaald, hoogstens:", "fetched at a time, at most:"), tr("Er is geen meetreeks opgehaald. Kies een kleiner gebied; staan de objecten er al, dan haalt GIS_UPDATE met AREA de meetwaarden van dat deel.", "No series was fetched. Choose a smaller area; for objects that are already there, GIS_UPDATE with AREA fetches the measured values of that part."));
             wanted.iter().for_each(|row| write_failure(&mut features[*row], name, &why));
-            gathered.says.push(why);
-            gathered.incomplete = true;
+            gathered.missing.push(why);
             continue;
         }
         let of_each = of_each(request, name, series, features, wanted, until)?;
         gathered.says.extend(of_each.says);
-        gathered.incomplete |= of_each.incomplete;
+        gathered.missing.extend(of_each.missing);
     }
     Ok(gathered)
 }
@@ -480,8 +488,8 @@ fn of_each(request: &Request, name: &str, series: &Series, features: &mut [Json]
     }
     (tally.refused, tally.ahead, tally.unread) = (refused, ahead, unread);
     let came = asked - tally.failures.len();
-    let incomplete = came < asked;
-    let mut says = tally.says(asked);
+    let missing = tally.missing(asked).into_iter().collect();
+    let mut says = tally.says();
     says.insert(0, format!("{} {}, {}.", tr("Meetreeksen gelezen:", "Series of measurements read:"), objects(came), megabytes(bytes)));
-    Ok(Gathered { says, incomplete })
+    Ok(Gathered { says, missing })
 }

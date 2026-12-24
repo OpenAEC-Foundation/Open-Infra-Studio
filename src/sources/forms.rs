@@ -86,8 +86,9 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
         let last_day = form.check.as_ref().and_then(|check| check.expect.last_day());
         match series::gather(&request(), &mut delivery.features, last_day) {
             Ok(read) => {
-                green &= !read.incomplete;
-                lines.extend(read.says.into_iter().map(|said| (if read.incomplete { TextStyle::Danger } else { TextStyle::Muted }, at(said))));
+                green &= read.missing.is_empty();
+                lines.extend(read.missing.into_iter().map(|said| (TextStyle::Danger, at(said))));
+                lines.extend(read.says.into_iter().map(|said| (TextStyle::Muted, at(said))));
             }
             Err(e) => return red(at(e.message())),
         }

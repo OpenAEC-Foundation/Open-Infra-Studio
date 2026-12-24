@@ -14,6 +14,7 @@ use open_infra::gis::site::Site;
 use open_infra::sources::fetch::{self, Area, Delivery, Fault, Request};
 use open_infra::sources::image as picture;
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
+use open_infra::sources::series;
 use open_infra::things::kinds::Kinds;
 
 const KEY: &str = "synthetic-key-7f3a";
@@ -717,4 +718,55 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
     assert!(notes(tiles(|_| false)).contains(&picture::Note::Blank));
     let once = AtomicUsize::new(0);
     assert!(!notes(tiles(move |_| once.fetch_add(1, Ordering::SeqCst) == 0)).contains(&picture::Note::Blank));
+}
+
+fn measurements(of: fn(&str) -> Option<&'static str>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let request = request_in(&mut stream);
+            let (status, body) = of(request.split_whitespace().nth(1).unwrap()).map_or((404, ""), |body| (200, body));
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: text/csv\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    host
+}
+
+#[test]
+fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good() {
+    let host = measurements(|path| match path {
+        "/a/assessed" => Some("2024-03-01T12:00:00+01:00,-0.80,good,,\n,,,,\n2024-01-01T12:00:00+01:00,-1.10,good,,\n2024-02-01T12:00:00+01:00,,wrong,,\n"),
+        "/a/preliminary" => Some("2024-05-01T12:00:00+02:00,-0.95,new,,\n2024-03-01T11:00:00Z,-0.10,new,,\n2024-02-01T12:00:00+01:00,3.00,new,,\n2999-01-01T12:00:00+01:00,9.00,good,,\n"),
+        "/dry/assessed" => Some("2024-01-01T12:00:00+01:00,-1.00,good,,\n2024-06-01T12:00:00+02:00,,good,dry,-2.50\n2024-03-01T12:00:00+01:00,-2.40,good,,\n"),
+        "/dry/preliminary" | "/silent/assessed" | "/silent/preliminary" => Some(""),
+        "/lost/assessed" => Some("2024-01-01T12:00:00+01:00,-1.00,good,,\n"),
+        _ => None,
+    });
+    let evidence: serde_json::Map<String, Json> = ["kind", "identifier", "status", "properties.measurements", "properties.measurements.unit", "series.level", "series.level.use_only", "series.level.limits"].map(|claim| (claim.to_owned(), json!({"at": "field name", "says": "name"}))).into_iter().collect();
+    let form = json!({
+        "form": 1, "id": "invented-tubes", "revision": 1, "name": {"en": "Invented tubes"}, "subject": "subsurface", "technique": "ogcapi_features", "delivery": "objects",
+        "url": format!("http://{host}"), "layers": [{"name": "tubes"}], "attribution": "Invented",
+        "meaning": {
+            "kind": "groundwater_tube", "identifier": ["name"], "status": {"all": "existing"}, "properties": {"measurements": {"from": "@level.count", "unit": "1"}},
+            "series": {"level": {
+                "addresses": [format!("http://{host}/{{name}}/assessed"), format!("http://{host}/{{name}}/preliminary")],
+                "rows": {"format": "csv", "columns": ["time", "value", "status", "reason", "limit"]}, "time": "time", "value": "value", "status": "status",
+                "use_only": [{"field": "status", "op": "in", "value": ["good", "new"]}], "limits": {"reason": "reason", "value": "limit", "below": ["dry"]}
+            }},
+            "evidence": evidence
+        }
+    });
+    let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
+    let mut tubes = ["a", "dry", "silent", "lost"].map(|name| json!({"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Point", "coordinates": [5.0, 52.0]}}));
+    let never = || false;
+    let request = Request { form: &form, layer: "tubes", together: &fetch::Together::default(), area: Area { crs: "EPSG:4326".into(), bbox: [4.9, 51.9, 5.1, 52.1] }, key: None, most: None, cancelled: &never, progress: &|_| {} };
+    let gathered = series::gather(&request, &mut tubes, None).unwrap();
+    let results = |tube: usize| ["last", "last_time", "highest", "lowest", "below", "count"].map(|result| tubes[tube]["properties"][format!("@level.{result}")].clone());
+    assert_eq!(results(0), [json!(-0.95), json!("2024-05-01 12:00 +02:00"), json!(-0.8), json!(-1.1), Json::Null, json!(4)]);
+    assert_eq!(results(1), [Json::Null, json!("2024-06-01 12:00 +02:00"), json!(-1.0), Json::Null, json!(-2.5), json!(3)]);
+    assert_eq!(results(2), [Json::Null, Json::Null, Json::Null, Json::Null, Json::Null, json!(0)]);
+    assert_eq!(results(3), [const { Json::Null }; 6]);
+    assert!(gathered.missing.len() == 1 && gathered.missing[0].contains("lost"), "{:?}", gathered.missing);
 }

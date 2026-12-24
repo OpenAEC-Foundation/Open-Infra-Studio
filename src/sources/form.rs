@@ -1815,7 +1815,7 @@ impl Form {
             }
         }
         if check.expect.until.is_some() && check.expect.last_day().is_none() {
-            p.add("check.expect.until", format!("{:?}", check.expect.until), tr("de laatste dag van een reeks die in deze controle meetelt, als jjjj-mm-dd", "the last day of a series that counts in this check, as yyyy-mm-dd"));
+            p.add("check.expect.until", format!("«{}»", check.expect.until.as_deref().unwrap_or_default()), tr("de laatste dag van een reeks die in deze controle meetelt, als jjjj-mm-dd", "the last day of a series that counts in this check, as yyyy-mm-dd"));
         }
         if check.expect.count.is_some_and(|[lo, hi]| lo > hi) {
             p.add("check.expect.count", format!("{:?}", check.expect.count), "[min, max]");
@@ -2016,7 +2016,7 @@ fn check_series(at: &str, name: &str, series: &Series, p: &mut Problems) {
         p.add(format!("{at}.addresses"), tr("leeg", "empty"), tr("minstens één adres, de beste reeks eerst", "at least one address, the best series first"));
     }
     if series.origin.as_deref().is_some_and(|origin| crate::gis::http::origin(origin).is_none()) {
-        p.add(format!("{at}.origin"), format!("{:?}", series.origin), tr("de server van de reeksen, zoals https://dienst.voorbeeld", "the server of the series, such as https://service.example"));
+        p.add(format!("{at}.origin"), format!("«{}»", series.origin.as_deref().unwrap_or_default()), tr("de server van de reeksen, zoals https://dienst.voorbeeld", "the server of the series, such as https://service.example"));
     }
     for address in &series.addresses {
         let fields = kinds::placeholders(address);
