@@ -59,7 +59,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                 let delivery = uuid(get(&mut i)?)?;
                 let row = int32(get(&mut i)?)? as u32;
                 let content = u64::from_le_bytes(binary(get(&mut i)?)?.try_into().map_err(|_| "content size")?);
-                record.origin = Some(Origin { form, layer, delivery, row, content, source: None, version: None, quality: None });
+                record.origin = Some(Origin { form, layer, delivery, row, content, source: None, version: None, quality: None, more: Default::default() });
             }
             "i" | "v" | "q" => {
                 let value = string(get(&mut i)?)?;

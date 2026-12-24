@@ -137,7 +137,7 @@ def wanted(name, area, box):
 
 def check_values(name, thing, attributes):
     if name == "lyon-trees":
-        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"])}, thing["record"]
+        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"]), "unit": "m"}, thing["record"]
         assert value(thing, "species") == {"type": "text", "value": attributes["essence"]}, thing["record"]
     elif name == "invented-buildings":
         roof = value(thing, "roof_height")

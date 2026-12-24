@@ -428,6 +428,37 @@ pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
         .collect())
 }
 
+fn as_set(kind: Option<&Kind>, property: &str, value: &mut Json) {
+    let Some(p) = kind.and_then(|k| k.property(property)) else { return };
+    if value["type"] != "number" {
+        return;
+    }
+    if let Some(stored) = value["value"].as_f64() {
+        value["value"] = json!(p.for_people(stored));
+        value["unit"] = json!(p.unit_for_people());
+    }
+}
+
+fn record_as_set(kind: Option<&Kind>, record: &mut Json) {
+    for (property, values) in record["properties"].as_object_mut().into_iter().flatten() {
+        for value in values.as_array_mut().into_iter().flatten() {
+            as_set(kind, property, &mut value[1]);
+        }
+    }
+}
+
+fn change_as_set(kinds: &Kinds, checkpoint: &journal::Checkpoint, change: &journal::Change) -> Json {
+    let mut out = json!(change);
+    for (thing, written) in change.things.iter().zip(out["things"].as_array_mut().into_iter().flatten()) {
+        let kind = checkpoint.kind_of(&thing.id).and_then(|k| kinds.get(k));
+        for (patch, written) in thing.patch.iter().zip(written["patch"].as_array_mut().into_iter().flatten()) {
+            as_set(kind, &patch.property, &mut written["old"]);
+            as_set(kind, &patch.property, &mut written["new"]);
+        }
+    }
+    out
+}
+
 fn inspect(a: &Args) -> Result<Json, String> {
     let t0 = Instant::now();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
@@ -465,7 +496,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         "asks": report.asks,
         "counts": report.counts,
         "changes": j.changes.len(),
-        "journal": j.changes.iter().rev().take(20).collect::<Vec<_>>(),
+        "journal": j.changes.iter().rev().take(20).map(|c| change_as_set(&kinds, &j.checkpoint, c)).collect::<Vec<_>>(),
         "deliveries": headers,
         "views": views,
         "kinds": copies::kinds_here()?.iter().map(Kind::id).collect::<Vec<_>>(),
@@ -483,6 +514,9 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
+            if t.record.is_some() {
+                record_as_set(kinds.get(&t.kind), &mut v["record"]);
+            }
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {
                 v["said"] = json!(said);
             }

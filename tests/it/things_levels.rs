@@ -45,7 +45,7 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record) -> Uuid {
 fn supplied(kind: &str, source: &str, levels: &[(&str, f64)]) -> Record {
     let mut r = Record::new(kind);
     r.status = vec![(Layer::Supplied, Status::Existing)];
-    r.origin = Some(Origin { form: "invented@1".into(), layer: "0".into(), delivery: Uuid::nil(), row: 0, content: 0, source: Some(source.into()), version: None, quality: None });
+    r.origin = Some(Origin { form: "invented@1".into(), layer: "0".into(), delivery: Uuid::nil(), row: 0, content: 0, source: Some(source.into()), version: None, quality: None, more: Default::default() });
     for (name, metres) in levels {
         r.set(name, Layer::Supplied, Value::Elevation(Elevation::new(*metres, Some(DATUM))));
     }

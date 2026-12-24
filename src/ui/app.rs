@@ -2942,15 +2942,16 @@ impl App {
                 if !lev.contents.supplier_gave_everything() {
                     ui.label(RichText::new(tr("Deze levering is niet compleet. Waar niets getekend is, kan toch iets liggen.", "This delivery is not complete. Where nothing is drawn, something may still lie.")).strong());
                     if !lev.contents.silent_operators.is_empty() {
-                        ui.label(tr_format!("Geen gegevens gekregen van: {}", "No data received from: {}", lev.contents.silent_operators.join(", ")));
+                        ui.label(RichText::new(tr_format!("Geen gegevens gekregen van: {}", "No data received from: {}", lev.contents.silent_operators.join(", "))).strong());
                     }
                 }
                 if !lev.contents.left_out.is_empty() {
                     egui::CollapsingHeader::new(tr_format!("Niet getekend ({})", "Not drawn ({})", lev.contents.left_out.len())).id_salt("klic_niet_getekend").show(ui, |ui| {
-                        let row = ui.text_style_height(&egui::TextStyle::Small);
-                        egui::ScrollArea::vertical().max_height(row * 14.0).auto_shrink([false, true]).show_rows(ui, row, lev.contents.left_out.len(), |ui, rows| {
+                        let row = ui.text_style_height(&egui::TextStyle::Body);
+                        let in_view = (row + ui.spacing().item_spacing.y) * lev.contents.left_out.len().min(12) as f32;
+                        egui::ScrollArea::vertical().max_height(in_view).min_scrolled_height(in_view).auto_shrink([false, true]).show_rows(ui, row, lev.contents.left_out.len(), |ui, rows| {
                             for left in &lev.contents.left_out[rows] {
-                                ui.label(RichText::new(format!("{} · {} · {}", left.label(), left.reason(), left.id)).small());
+                                ui.add(egui::Label::new(format!("{} · {} · {}", left.label(), left.reason(), left.id)).truncate());
                             }
                         });
                     });

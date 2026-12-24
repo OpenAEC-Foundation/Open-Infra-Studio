@@ -453,19 +453,11 @@ impl Out {
     fn write_to(self, label: &str, mode: LayerWrite<'_>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         bridge::with_import_undo(label, || {
             let all = self.into_entities();
-            let first_data = if matches!(mode, LayerWrite::Draw) {
-                all.iter().find_map(|e| e.common().extended_data.get_record(bridge::XDATA_APP).cloned())
-            } else {
-                None
-            };
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
                 LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
-            if let (Some(h), Some(r)) = (handles.first(), first_data) {
-                bridge::register_object_data(*h, r);
-            }
             api::note("elementen", handles.len());
             Ok(handles)
         })
@@ -656,11 +648,15 @@ impl LaidOn {
     }
 
     fn drawn(handles: &[Handle]) -> Result<LaidOn, String> {
-        let mut entities = Vec::with_capacity(handles.len());
+        let mut was = LaidOn::default();
         for part in handles.chunks(500) {
-            entities.extend(crate::bridge::entities(part)?.into_iter().flatten());
+            let here = Self::of(crate::bridge::entities(part)?.iter().flatten());
+            if !here.names.is_empty() {
+                return Ok(here);
+            }
+            was.before_names |= here.before_names;
         }
-        Ok(Self::of(&entities))
+        Ok(was)
     }
 
     fn indexed(kind: &str, name: &str) -> Result<LaidOn, String> {
