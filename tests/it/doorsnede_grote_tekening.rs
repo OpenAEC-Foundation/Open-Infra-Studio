@@ -188,7 +188,14 @@ fn run(d: Arc<Drawing>, tab: u64) -> Result<String, String> {
 fn large_drawing_cross_sections_cut_bgt_klic_and_survey_points() {
     let d = Arc::new(drawing(true));
     let msg = run(d.clone(), 61_601).unwrap();
-    assert!(msg.contains(open_infra::lang::tr("Gesneden: 1 BGT-vlakdelen, 1 kabel- en leidingkruisingen", "Cut: 1 BGT surfaces, 1 cable and pipe crossings")), "{msg}");
+    assert!(msg.contains(open_infra::lang::tr("Gesneden: 1 BGT-vlakdelen, 1 kruisingen met kabels, leidingen en mantelbuizen", "Cut: 1 BGT surfaces, 1 crossings with cables, pipes and casings")), "{msg}");
+    assert!(msg.contains(open_infra::lang::tr("op een AANGENOMEN diepte (de gebruikelijke dekking per thema, bij meer thema's de diepste): 1 van de 1 kruisingen", "at an ASSUMED depth (the usual cover per theme, the deepest where there are several): 1 of the 1 crossings")), "{msg}");
+    let words = |e: &EntityType| match e {
+        EntityType::Text(t) => t.value.clone(),
+        EntityType::MText(t) => t.value.clone(),
+        _ => String::new(),
+    };
+    assert!(d.added.lock().unwrap().iter().any(|e| words(e) == open_infra::lang::tr("LS (diepte aangenomen)", "LS (depth assumed)")));
     assert!(msg.contains(open_infra::lang::tr("1 meetpunten binnen 1 m", "1 survey points within 1 m")), "{msg}");
 }
 

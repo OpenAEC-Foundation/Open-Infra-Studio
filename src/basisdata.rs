@@ -387,9 +387,10 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         }
     }
     let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
-    let label = format!("KLIC {}", lev.meldnummer);
+    let label = lev.import_label();
     let delivery = bridge::Delivery {
         service: bridge::Service::Named(label.clone()),
+        once_named: lev.once_labelled(),
         asked: if opt.themes.is_empty() { vec![bridge::EVERYTHING.to_owned()] } else { opt.themes.clone() },
         complete: lev.contents.is_complete(),
         labels: o.labels,

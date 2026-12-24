@@ -102,7 +102,7 @@ What it checks:
 | Manhole spacing | error | pipe longer than the maximum |
 | Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook) |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
-| KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. |
+| KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. A cable or pipe above the sewer needs its `diameter` too (`110 mm`, `11 cm`, `110 PVC`); if it is missing or cannot be used, the crossing is a warning instead of passing. |
 | Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
 
 If the crossing utility uses a different vertical datum, the check marks

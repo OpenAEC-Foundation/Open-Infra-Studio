@@ -2,6 +2,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::crs::XY;
+use super::gml_curve::{self, CurveError};
 use crate::lang::tr;
 
 pub const THEME_EV: &str = "eisVoorzorgsmaatregel";
@@ -120,13 +121,21 @@ fn joined(mut lines: Vec<Vec<XY>>, next: Vec<XY>) -> Vec<Vec<XY>> {
     lines
 }
 
+fn all_positions(n: roxmltree::Node) -> Option<Vec<XY>> {
+    let points: Option<Vec<Vec<XY>>> = n.descendants().filter(|d| matches!(d.tag_name().name(), "posList" | "pos")).map(|d| Some(positions(d)).filter(|p| !p.is_empty())).collect();
+    points.map(|p| p.concat())
+}
+
+pub(super) fn curve_with_arcs(curve: roxmltree::Node) -> Option<Vec<XY>> {
+    let unreadable = || CurveError::Invalid(String::new());
+    gml_curve::curve(curve, &|n| all_positions(n).ok_or_else(unreadable), &|_| Err(unreadable()), &|| Ok(true)).ok()
+}
+
 pub(super) fn lines(n: roxmltree::Node) -> Vec<Vec<XY>> {
-    let line = |n: roxmltree::Node| {
-        let points: Option<Vec<Vec<XY>>> = n.descendants().filter(|d| matches!(d.tag_name().name(), "posList" | "pos")).map(|d| Some(positions(d)).filter(|p| !p.is_empty())).collect();
-        points.map(|p| p.concat()).filter(|line| line.len() >= 2)
-    };
+    let line = |n: roxmltree::Node| all_positions(n).filter(|line| line.len() >= 2);
     let within = |n: roxmltree::Node, name: &'static str| n.descendants().filter(move |d| d.tag_name().name() == name).filter_map(line).collect::<Vec<_>>();
-    let curves = n.descendants().filter(|d| d.tag_name().name() == "Curve").flat_map(|c| within(c, "LineStringSegment").into_iter().fold(Vec::new(), joined));
+    let straight_parts = |curve| within(curve, "LineStringSegment").into_iter().fold(Vec::new(), joined);
+    let curves = n.descendants().filter(|d| d.tag_name().name() == "Curve").flat_map(|c| curve_with_arcs(c).map_or_else(|| straight_parts(c), |line| vec![line]));
     within(n, "LineString").into_iter().chain(curves).collect()
 }
 
