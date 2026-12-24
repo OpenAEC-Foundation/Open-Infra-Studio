@@ -117,12 +117,17 @@ pub fn text(raw: &Json) -> Option<String> {
     }
 }
 
-pub(crate) fn undotted(number: &str) -> &str {
-    number.strip_suffix(".0").filter(|whole| whole.parse::<i64>().is_ok()).unwrap_or(number)
+pub(crate) fn undotted(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_suffix(".0").filter(|whole| whole.parse::<i64>().is_ok()).unwrap_or(text)
+}
+
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    undotted(a) == undotted(b)
 }
 
 pub(crate) fn listed<'a, T>(map: &'a BTreeMap<String, T>, word: &str) -> Option<&'a T> {
-    map.get(word).or_else(|| map.iter().find(|(key, _)| undotted(key) == undotted(word)).map(|(_, found)| found))
+    map.get(word).or_else(|| map.iter().find(|(key, _)| same_text(key, word)).map(|(_, found)| found))
 }
 
 pub fn id(raw: &Json) -> Option<String> {
@@ -566,11 +571,16 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
-    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| id(&get(field))).collect();
-    if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
+    let parts: Vec<Json> = meaning.identifier.iter().map(|field| get(field)).collect();
+    if unproven.contains("identifier") {
         return None;
     }
-    Some(parts.into_iter().flatten().collect::<Vec<_>>().join("/"))
+    identifier_from(&parts)
+}
+
+pub fn identifier_from(parts: &[Json]) -> Option<String> {
+    let parts: Vec<String> = parts.iter().map(id).collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {
@@ -662,7 +672,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     }
     let mut relations = BTreeMap::new();
     for (role, relation) in meaning.relations.iter().filter(|(role, _)| !unproven.contains(&format!("relations.{role}")) && (start.is_some() || kind.role_end(role).is_none())) {
-        let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).is_some_and(|word| undotted(&word) == undotted(value))));
+        let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).is_some_and(|word| same_text(&word, value))));
         if let Some(target) = id(reader.get(relation.field())).filter(|_| applies) {
             relations.insert(role.clone(), format!("src:{target}"));
         }
@@ -784,7 +794,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
             }
-            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => want == got,
+            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => same_text(want, got),
             (Expectation::Unknown { unknown }, Value::Unknown(reason)) => unknown == reason,
             _ => false,
         };

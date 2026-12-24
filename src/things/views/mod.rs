@@ -18,6 +18,7 @@ use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
 use crate::things::copies;
 use crate::things::ground::Ground;
+use crate::things::journal::Named;
 use crate::things::kinds::{self, Kinds};
 use crate::things::place::VIEW_PATH;
 use crate::things::record::{self, Read, Record, Status, Value};
@@ -300,16 +301,7 @@ impl Looks {
     }
 
     pub fn status_word(&self, status: Status) -> &'static str {
-        let (nl, en) = match status {
-            Status::Existing => ("bestaand", "existing"),
-            Status::Planned => ("nieuw", "planned"),
-            Status::UnderConstruction => ("in aanbouw", "under construction"),
-            Status::Removed => ("te verwijderen", "to be removed"),
-            Status::Disused => ("buiten gebruik", "out of use"),
-            Status::Temporary => ("tijdelijk", "temporary"),
-            Status::Unknown => ("status onbekend", "status unknown"),
-        };
-        if self.language == "nl" { nl } else { en }
+        status_word(status, self.language)
     }
 
     pub fn words(&self, nl: &'static str, en: &'static str) -> &'static str {
@@ -319,6 +311,19 @@ impl Looks {
     pub fn kind_name(&self, kind: &crate::things::kinds::Kind) -> String {
         kind.name.get(self.language).or_else(|| kind.name.get("en")).cloned().unwrap_or_else(|| kind.kind.clone())
     }
+}
+
+fn status_word(status: Status, language: &str) -> &'static str {
+    let (nl, en) = match status {
+        Status::Existing => ("bestaand", "existing"),
+        Status::Planned => ("nieuw", "planned"),
+        Status::UnderConstruction => ("in aanbouw", "under construction"),
+        Status::Removed => ("te verwijderen", "to be removed"),
+        Status::Disused => ("buiten gebruik", "out of use"),
+        Status::Temporary => ("tijdelijk", "temporary"),
+        Status::Unknown => ("status onbekend", "status unknown"),
+    };
+    if language == "nl" { nl } else { en }
 }
 
 pub fn fixed(value: f64, decimals: usize, language: &str) -> String {
@@ -827,16 +832,31 @@ pub fn redraw(which: Option<&str>) -> Result<Vec<Json>, String> {
     Ok(out)
 }
 
+pub fn with_frozen((name, mut entries): Named, frozen: bool) -> Named {
+    if let Some(e) = entries.get_mut(1) {
+        e.value = XRecordValue::Bool(frozen);
+    }
+    (name, entries)
+}
+
+pub fn set_frozen(views: Vec<Named>, frozen: bool) -> Result<(), String> {
+    let path: Vec<String> = VIEW_PATH.iter().map(|s| s.to_string()).collect();
+    bridge::xrecords_write(&path, views.into_iter().map(|v| with_frozen(v, frozen)).collect())?;
+    if frozen {
+        crate::things::follow::forget_here();
+    } else {
+        crate::things::follow::thaw();
+    }
+    Ok(())
+}
+
 fn freeze_plan(frozen: bool) -> Result<Json, String> {
     let path: Vec<String> = VIEW_PATH.iter().map(|s| s.to_string()).collect();
-    for (name, mut entries) in bridge::xrecords_list(&path)? {
+    for (name, entries) in bridge::xrecords_list(&path)? {
         if entries.first().and_then(|e| e.value.as_string()) != Some("plan") {
             continue;
         }
-        if let Some(e) = entries.get_mut(1) {
-            *e = XRecordEntry::new(290, XRecordValue::Bool(frozen));
-        }
-        bridge::xrecords_write(&path, vec![(name.clone(), entries)])?;
+        set_frozen(vec![(name.clone(), entries)], frozen)?;
         return Ok(json!({"view": name, "name": "plan", "frozen": frozen}));
     }
     Err(tr("deze tekening heeft nog geen plattegrond van objecten", "this drawing has no plan of things yet").into())
@@ -850,8 +870,7 @@ pub fn freeze(id: &str, frozen: bool) -> Result<Json, String> {
     if is_plan(id) {
         return freeze_plan(frozen);
     }
-    let mut view = find(id)?;
-    view.frozen = frozen;
-    view.store()?;
+    let view = find(id)?;
+    set_frozen(vec![(view.name(), view.entries())], frozen)?;
     Ok(json!({"view": view.name(), "name": view.spec["name"], "frozen": frozen}))
 }

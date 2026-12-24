@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::sources::meaning::{undotted, Geometry as Meant, Thing};
+use crate::sources::meaning::{same_text, undotted, Geometry as Meant, Thing};
 use crate::things::kinds::without_revision;
 use crate::things::record::{Reason, Status, Value};
 
@@ -110,7 +110,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => close(*x, *y),
         (Some(Value::Elevation(x)), Some(Value::Elevation(y))) => x.datum() == y.datum() && close(x.metres(), y.metres()),
-        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => undotted(x.trim()) == undotted(y.trim()),
+        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => same_text(x, y),
         (Some(Value::Table(x)), Some(Value::Table(y))) => x == y,
         (Some(Value::Unknown(x)), Some(Value::Unknown(y))) => x == y,
         _ => false,
@@ -227,6 +227,22 @@ pub fn anchor(s: &Shape) -> XY {
     all.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
 }
 
+pub fn shifted_together(moves: &[(XY, XY)], metre: f64) -> bool {
+    const TURNED_OR_SCALED: f64 = 0.1;
+    let middle = |of: &dyn Fn(&(XY, XY)) -> XY| {
+        [0, 1].map(|axis| {
+            let mut values: Vec<f64> = moves.iter().map(|m| of(m)[axis]).collect();
+            values.sort_by(f64::total_cmp);
+            values.get(values.len() / 2).copied().unwrap_or_default()
+        })
+    };
+    let shift = |(from, to): &(XY, XY)| [to[0] - from[0], to[1] - from[1]];
+    let away = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let (common, centre) = (middle(&shift), middle(&|m| m.0));
+    let together = moves.iter().filter(|m| away(shift(m), common) <= metre + TURNED_OR_SCALED * away(m.0, centre)).count();
+    together * 2 > moves.len()
+}
+
 pub fn extent(s: &Shape) -> [f64; 4] {
     rings(s).into_iter().flat_map(|(r, _)| r).fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])])
 }
@@ -247,7 +263,7 @@ fn content_key(s: &Supplied) -> String {
         let said = match v {
             Value::Number(n) => format!("{n:.9e}"),
             Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum().map(|d| d.to_string())),
-            Value::Text(t) | Value::Term(t) => t.trim().to_string(),
+            Value::Text(t) | Value::Term(t) => undotted(t).to_string(),
             other => format!("{other:?}"),
         };
         out.push_str(&format!("|{name}={said}"));
