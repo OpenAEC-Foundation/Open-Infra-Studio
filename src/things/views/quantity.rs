@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::sources::meaning::undotted;
 use crate::things::copies::FORM_PATH;
 use crate::things::kinds::{Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
@@ -152,7 +153,7 @@ fn key(kind: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Ke
                 let rank = kind.property(property).and_then(|p| p.terms.iter().position(|x| *x == t)).map(|i| i as f64);
                 (rank, Some(t))
             }
-            Value::Text(t) if !t.trim().is_empty() => (None, Some(t)),
+            Value::Text(t) if !t.trim().is_empty() => (None, Some(undotted(&t).to_owned())),
             Value::Number(n) => (Some(n), None),
             Value::Elevation(e) => (Some(e.metres()), None),
             _ => (None, None),
