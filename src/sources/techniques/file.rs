@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
+use super::geopackage::{Package, RemoteLayer, Stop, Table};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
-use crate::gis::http;
+use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
+use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
 use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
@@ -27,7 +28,8 @@ const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
-const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
+const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
+const SMALL: u64 = 20 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
 pub(super) const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
@@ -302,7 +304,9 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let folder = folder_for(&url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let known = copied(&folder);
-    if let Some(about) = known.clone().filter(|_| server.has_file(&url)) {
+    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(&url, &standing));
+    if let Some(about) = known.clone().filter(|_| is_the_same()) {
+        server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
     }
     let headers = known.as_ref().map(|about| since(&about.etag, &about.modified)).unwrap_or_default();
@@ -757,7 +761,7 @@ pub(super) fn package_shape(blob: &[u8]) -> Result<Json, String> {
     ))
 }
 
-fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite::Result<Option<String>> {
+pub(super) fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite::Result<Option<String>> {
     let index = format!("rtree_{table}_{geometry}");
     let known: i64 = db.query_row("SELECT count(*) FROM sqlite_master WHERE name = ?1", [&index], |r| r.get(0))?;
     Ok((known > 0).then_some(index))
@@ -778,6 +782,25 @@ fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64;
     count().map_err(|e| format!("GeoPackage: {e}"))
 }
 
+pub(super) fn package_feature(names: &[String], geometry: &str, row: &rusqlite::Row) -> rusqlite::Result<Json> {
+    let mut properties = Map::new();
+    let mut shape = Json::Null;
+    for (i, name) in names.iter().enumerate() {
+        let value = row.get_ref(i)?;
+        if name.eq_ignore_ascii_case(geometry) {
+            if let rusqlite::types::ValueRef::Blob(blob) = value {
+                shape = package_shape(blob).unwrap_or_else(|e| {
+                    properties.insert(gml::UNREAD.into(), Json::String(e));
+                    Json::Null
+                });
+            }
+        } else if let Some(value) = sql_value(value) {
+            properties.insert(name.clone(), value);
+        }
+    }
+    Ok(json!({"type": "Feature", "properties": properties, "geometry": shape}))
+}
+
 fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
@@ -793,22 +816,7 @@ fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, eac
         None => statement.query([]),
     }.map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
-        let mut properties = Map::new();
-        let mut shape = Json::Null;
-        for (i, name) in names.iter().enumerate() {
-            let value = row.get_ref(i).map_err(err)?;
-            if name.eq_ignore_ascii_case(geometry) {
-                if let rusqlite::types::ValueRef::Blob(blob) = value {
-                    shape = package_shape(blob).unwrap_or_else(|e| {
-                        properties.insert(gml::UNREAD.into(), Json::String(e));
-                        Json::Null
-                    });
-                }
-            } else if let Some(value) = sql_value(value) {
-                properties.insert(name.clone(), value);
-            }
-        }
-        if !each(json!({"type": "Feature", "properties": properties, "geometry": shape})) {
+        if !each(package_feature(&names, geometry, row).map_err(err)?) {
             break;
         }
     }
@@ -933,6 +941,33 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     }).collect()
 }
 
+fn is_package(url: &str) -> bool {
+    suffix(&path_of(url)).as_deref() == Some("gpkg")
+}
+
+fn has_this_copy(url: &str, standing: &Standing) -> bool {
+    let folder = folder_for(url);
+    let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    about.is_some_and(|about| folder.join(&about.file).exists() && standing.names_a_version() && standing.is_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
+}
+
+fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
+    if !is_package(url) || server.has_file(url) {
+        return Ok(None);
+    }
+    let standing = server.standing(url)?;
+    if standing.size.is_some_and(|size| size <= SMALL) || has_this_copy(url, &standing) {
+        return Ok(None);
+    }
+    match Package::open(server, url, &standing).and_then(read) {
+        Ok(read) => Ok(Some(read)),
+        Err(Stop::Unfit(_)) if standing.size.is_some_and(|size| size <= FETCHED_UNASKED) => Ok(None),
+        Err(Stop::Unfit(why)) => Err(Fault::Failed(format!("{why} · {}: {}", megabytes(standing.size.unwrap_or(0)),
+            tr("zoveel wordt niet ongevraagd binnengehaald. Download het bestand zelf en open het als eigen bestand.", "that much is not downloaded unasked. Download the file yourself and open it as a file of your own.")))),
+        Err(Stop::Fault(fault)) => Err(fault),
+    }
+}
+
 pub(super) struct GridFile {
     pub name: String,
     pub path: PathBuf,
@@ -977,11 +1012,14 @@ pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> 
     Ok(found)
 }
 
+pub(super) fn names_no_crs(what: &str) -> String {
+    format!("{what} · {}", tr("het bestand zegt niet in welk coördinatenstelsel het staat; zet crs in het formulier met de woorden van de leverancier",
+        "the file does not say which coordinate system it is in; set crs in the form with the supplier's words"))
+}
+
 impl Opening<'_> {
     fn crs(&self) -> Result<String, String> {
-        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| format!("{} · {}", self.copy.failed("prj").unwrap_or(&self.layer.name),
-            tr("het bestand zegt niet in welk coördinatenstelsel het staat; zet crs in het formulier met de woorden van de leverancier",
-               "the file does not say which coordinate system it is in; set crs in the form with the supplier's words")))?;
+        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| names_no_crs(self.copy.failed("prj").unwrap_or(&self.layer.name)))?;
         crs::ensure(&code)?;
         Ok(code)
     }
@@ -1014,7 +1052,7 @@ impl Technique for Reader {
         let url = &server.form.url;
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
-        if size.is_some_and(|s| s > LISTED_UNASKED) && !cached {
+        if size.is_some_and(|s| s > FETCHED_UNASKED) && !cached && !is_package(url) {
             if let Some(names) = zipped::names(server, url)? {
                 let title = |name: &String| if suffix(name).as_deref() == Some("gpkg") { format!("{name}/…") } else { name.clone() };
                 return Ok(names.iter().filter(|name| suffix(name).is_some_and(|ending| READABLE.contains(&ending.as_str()))).map(|name| Offered { name: name.clone(), title: title(name), size, ..Offered::default() }).collect());
@@ -1044,20 +1082,75 @@ impl Technique for Reader {
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
-        let sheets = sheets_here(server)?;
-        let whole = sheets.is_none();
-        let urls = sheets.unwrap_or_else(|| vec![server.form.url.clone()]);
-        if urls.is_empty() {
-            return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
-        }
-        if urls.len() > MOST_FILES {
-            return Err(format!("{} {} {MOST_FILES}.", urls.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
-        }
-        Ok(Box::new(Several { whole, ..several(server, &urls)? }))
+        let mut several = several(server, &files_here(server)?)?;
+        several.whole = server.form.sheets.is_none() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
+        Ok(Box::new(several))
+    }
+
+    fn count(&self, server: &Server) -> Option<Result<Counted, Fault>> {
+        let counted = || {
+            let files = files_here(server)?;
+            if !files.iter().any(|url| is_package(url)) {
+                return Ok(None);
+            }
+            let several = several(server, &files)?;
+            if several.parts.iter().all(|part| matches!(part, Delivered::Whole(_))) {
+                return Ok(None);
+            }
+            let mut all = Counted { objects: Some(0), bytes: Some(0), coming: Some(0), ..Counted::default() };
+            for area in server.boxes(&several.crs)? {
+                for part in &several.parts {
+                    all = all.with(match part {
+                        Delivered::Whole(copied) => Counted { objects: copied.count_where(area, &[]), bytes: Some(0), coming: Some(0), ..Counted::default() },
+                        Delivered::InPieces(layer) => layer.counted(area)?,
+                    });
+                }
+            }
+            Ok(Some(all))
+        };
+        counted().transpose()
+    }
+}
+
+fn files_here(server: &Server) -> Result<Vec<String>, Fault> {
+    let files = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+    if files.is_empty() {
+        return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
+    }
+    if files.len() > MOST_FILES {
+        return Err(format!("{} {} {MOST_FILES}.", files.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
+    }
+    Ok(files)
+}
+
+fn in_degrees(b: [f64; 4], code: &str, north_first: bool) -> Option<[f64; 4]> {
+    let t = Transformer::new(code, "EPSG:4326").ok()?;
+    let flip = |p: [f64; 2]| if north_first { [p[1], p[0]] } else { p };
+    let corners: Vec<[f64; 2]> = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].into_iter().filter_map(|p| t.probe(flip(p)).ok()).collect();
+    (corners.len() == 4).then(|| [
+        corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
+        corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
+    ])
+}
+
+fn listed(table: &Table, size: u64) -> Offered {
+    Offered {
+        name: table.name.clone(),
+        title: table.name.clone(),
+        crs: table.crs.iter().cloned().collect(),
+        storage: table.crs.clone(),
+        extent: table.extent.zip(table.crs.as_deref()).and_then(|(b, crs)| in_degrees(b, crs, false)),
+        size: Some(size),
+        said: table.said.clone(),
+        ..Offered::default()
     }
 }
 
 pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, Fault> {
+    let tables = in_pieces(server, url, |package| Ok((package.tables()?, package.size())))?;
+    if let Some((tables, size)) = tables {
+        return Ok(tables.iter().map(|table| listed(table, size)).map(|o| Offered { title: named(&o.name), name: named(&o.name), ..o }).collect());
+    }
     let copy = copy(server, url)?;
     let (found, said) = layers(server, &copy)?;
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
@@ -1070,8 +1163,29 @@ fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
     Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
 }
 
+enum Delivered<'a> {
+    Whole(Download<'a>),
+    InPieces(RemoteLayer<'a>),
+}
+
+impl<'a> Delivered<'a> {
+    fn session(&self) -> &(dyn Session + 'a) {
+        match self {
+            Delivered::Whole(copied) => copied,
+            Delivered::InPieces(layer) => layer,
+        }
+    }
+
+    fn session_mut(&mut self) -> &mut (dyn Session + 'a) {
+        match self {
+            Delivered::Whole(copied) => copied,
+            Delivered::InPieces(layer) => layer,
+        }
+    }
+}
+
 pub(super) struct Several<'a> {
-    parts: Vec<Download<'a>>,
+    parts: Vec<Delivered<'a>>,
     crs: String,
     whole: bool,
 }
@@ -1079,16 +1193,20 @@ pub(super) struct Several<'a> {
 pub(super) fn several<'a>(server: &'a Server<'a>, urls: &[String]) -> Result<Several<'a>, Fault> {
     let mut parts = Vec::new();
     for url in urls {
+        if let Some(layers) = in_pieces(server, url, |package| package.layers(&server.layer.name))? {
+            parts.extend(layers.into_iter().map(Delivered::InPieces));
+            continue;
+        }
         for opening in openings(server, url)? {
             let crs = opening.crs()?;
-            parts.push(Download { server, opening, crs, nowhere: 0 });
+            parts.push(Delivered::Whole(Download { server, opening, crs, nowhere: 0 }));
         }
     }
-    let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
-    if let Some(other) = parts.iter().map(|p| &p.crs).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
+    let crs = parts.first().map(|p| p.session().crs().to_owned()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
+    if let Some(other) = parts.iter().map(|p| p.session().crs()).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
         return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
     }
-    if parts.iter().any(|p| p.north_first() != parts[0].north_first()) {
+    if parts.iter().any(|p| p.session().north_first() != parts[0].session().north_first()) {
         return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
     }
     Ok(Several { parts, crs, whole: false })
@@ -1100,7 +1218,15 @@ impl Session for Several<'_> {
     }
 
     fn north_first(&self) -> bool {
-        self.parts.first().is_some_and(|p| p.north_first())
+        self.parts.first().is_some_and(|p| p.session().north_first())
+    }
+
+    fn divisible(&self) -> bool {
+        self.parts.iter().all(|part| part.session().divisible())
+    }
+
+    fn updated(&self) -> Option<String> {
+        self.parts.iter().filter_map(|part| part.session().updated()).min()
     }
 
     fn has_the_whole_layer(&self) -> bool {
@@ -1114,7 +1240,7 @@ impl Session for Several<'_> {
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
         for part in &mut self.parts {
-            let got = part.fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
+            let got = part.session_mut().fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
             whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
             whole.features.extend(got.features);
             if got.end != End::All {
@@ -1131,7 +1257,7 @@ impl Session for Several<'_> {
         if !self.whole {
             return None;
         }
-        self.parts.iter().map(|part| part.count_where(bbox, filters)).sum()
+        self.parts.iter().map(|part| part.session().count_where(bbox, filters)).sum()
     }
 
     fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
@@ -1143,7 +1269,8 @@ impl Session for Several<'_> {
             let row: Map<String, Json> = fields.iter().map(|f| ((*f).to_owned(), properties.get(*f).cloned().unwrap_or_default())).collect();
             groups.entry(Json::Object(row.clone()).to_string()).or_insert((row, 0)).1 += 1;
         };
-        if let Err(error) = self.parts.iter().try_for_each(|part| part.each_passing(None, filters, &mut add)) {
+        let copied = self.parts.iter().filter_map(|part| if let Delivered::Whole(copied) = part { Some(copied) } else { None });
+        if let Err(error) = copied.into_iter().try_for_each(|part| part.each_passing(None, filters, &mut add)) {
             return Some(Err(error));
         }
         let mut rows: Vec<_> = groups.into_values().map(|(row, n)| (row, Some(n))).collect();
@@ -1155,7 +1282,7 @@ impl Session for Several<'_> {
 
     fn notes(&self) -> Vec<Note> {
         let mut notes: Vec<Note> = Vec::new();
-        for note in self.parts.iter().flat_map(Session::notes) {
+        for note in self.parts.iter().flat_map(|part| part.session().notes()) {
             if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
                 notes.push(note);
             }
@@ -1165,6 +1292,11 @@ impl Session for Several<'_> {
 }
 
 pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
+    let layers = in_pieces(server, url, |package| Ok((package.layers(&server.layer.name)?, package.size())))?;
+    if let Some((layer, size)) = layers.and_then(|(layers, size)| Some((layers.into_iter().next()?, size))) {
+        let crs = layer.crs().to_owned();
+        return Ok(Offered { fields: layer.fields()?, count: layer.count(), crs: vec![crs.clone()], storage: Some(crs), ..listed(&layer.table, size) });
+    }
     let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
@@ -1179,21 +1311,12 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
         }
         true
     })?;
-    let lonlat = bbox.and_then(|b| {
-        let t = Transformer::new(&code, "EPSG:4326").ok()?;
-        let flip = |p: [f64; 2]| if opening.opened.north_first { [p[1], p[0]] } else { p };
-        let corners: Vec<[f64; 2]> = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].into_iter().filter_map(|p| t.probe(flip(p)).ok()).collect();
-        (corners.len() == 4).then(|| [
-            corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
-            corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
-        ])
-    });
     Ok(Offered {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
+        extent: bbox.and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
         crs: vec![code.clone()],
         storage: Some(code),
-        extent: lonlat,
         fields: fields(&sample),
         count: Some(count),
         size: Some(opening.copy.about.size),

@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -533,6 +536,8 @@ pub enum Fault {
     Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
     Axes(String),
+    Renewed(String),
+    OnlyWhole(String),
     Failed(String),
 }
 
@@ -541,7 +546,7 @@ impl Fault {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
         }
     }
 
@@ -567,6 +572,8 @@ impl Fault {
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
             Fault::Axes(says) => Fault::Axes(change(&says)),
+            Fault::Renewed(says) => Fault::Renewed(change(&says)),
+            Fault::OnlyWhole(says) => Fault::OnlyWhole(change(&says)),
             Fault::Failed(says) => Fault::Failed(change(&says)),
         }
     }
@@ -706,12 +713,63 @@ impl<'a> Server<'a> {
         self.asked(url, ATTEMPTS, broke_off, || self.caller.standing(url))
     }
 
-    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
-        self.part_at(url, url, start, end)
-    }
-
-    pub fn part_at(&self, address: &str, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
-        self.asked(&format!("{url}#bytes={start}-{end}"), ATTEMPTS, broke_off, || self.caller.part(address, start, end))
+    pub fn parts(&self, url: &str, of: &http::Standing, asked: Vec<Vec<Range<u64>>>, mut settle: impl FnMut(Vec<Range<u64>>, http::Ranged) -> Result<Vec<Vec<Range<u64>>>, Fault>) -> Result<(), Fault> {
+        const LOOK_UP: Duration = Duration::from_millis(50);
+        struct Abandoned(Arc<AtomicBool>);
+        impl Drop for Abandoned {
+            fn drop(&mut self) {
+                self.0.store(true, atomic::Ordering::Relaxed);
+            }
+        }
+        let abandoned = Abandoned(Arc::default());
+        let straight = if self.caller.has_key() || of.address.is_empty() { url } else { &of.address };
+        let connections = if self.gap.is_zero() { downloads::CONNECTIONS } else { 1 };
+        let (answers, answered) = mpsc::channel();
+        let stop = crate::things::stop_button();
+        let mut waiting: VecDeque<(Vec<Range<u64>>, u32)> = asked.into_iter().map(|spans| (spans, 1)).collect();
+        let mut open = 0;
+        loop {
+            while open < connections {
+                let Some((spans, attempt)) = waiting.pop_front() else { break };
+                self.pace()?;
+                self.requests.set(self.requests.get() + 1);
+                if let ([first, ..], [.., last]) = (&spans[..], &spans[..]) {
+                    self.urls.borrow_mut().push(self.clean(&format!("{url}#bytes={}-{}{}", first.start, last.end - 1, if spans.len() > 1 { format!("&pieces={}", spans.len()) } else { String::new() })));
+                }
+                let (answers, abandoned, caller, straight, url, of, stop) = (answers.clone(), abandoned.0.clone(), self.caller.clone(), straight.to_owned(), url.to_owned(), of.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    crate::things::this_thread_heeds(stop);
+                    let parts = |address: &str| caller.parts(address, &spans, &of, &|| !abandoned.load(atomic::Ordering::Relaxed));
+                    let answer = catch_unwind(AssertUnwindSafe(|| match parts(&straight) {
+                        Err(error) if straight != url && (error.is_locked() || matches!(error.status, Some(400 | 404 | 410))) => parts(&url),
+                        answer => answer,
+                    }));
+                    let _ = answers.send((spans, attempt, answer));
+                });
+                open += 1;
+            }
+            if open == 0 {
+                return Ok(());
+            }
+            let (spans, attempt, answer) = loop {
+                if self.cancelled() {
+                    return Err(Fault::Cancelled);
+                }
+                if let Ok(answer) = answered.recv_timeout(LOOK_UP) {
+                    break answer;
+                }
+            };
+            open -= 1;
+            match answer.unwrap_or_else(|panic| resume_unwind(panic)) {
+                Ok(given) => waiting.extend(settle(spans, given)?.into_iter().map(|spans| (spans, 1))),
+                Err(error) if attempt < ATTEMPTS && broke_off(&error) && error.retry_after.is_none() => {
+                    self.wait(Duration::from_millis(250 << attempt))?;
+                    waiting.push_front((spans, attempt + 1));
+                }
+                Err(_) if self.cancelled() => return Err(Fault::Cancelled),
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {

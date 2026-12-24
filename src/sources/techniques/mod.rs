@@ -13,6 +13,9 @@ techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs
 pub const AREA_IN_ADDRESS: &str = "area_in_address";
 
 mod arcgis;
+mod geopackage;
+mod pages;
+mod ranges;
 pub(crate) mod geotiff;
 mod zipped;
 
