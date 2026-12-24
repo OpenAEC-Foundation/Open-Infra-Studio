@@ -306,7 +306,7 @@ pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, Stri
             _ => Err(tr("GEBIED: twee hoeken x,y;x,y of een veelhoek x,y;x,y;x,y;…", "GEBIED: two corners x,y;x,y or a polygon x,y;x,y;x,y;…").into()),
         };
     }
-    let sel = bridge::selection().unwrap_or_default();
+    let sel = bridge::selection()?;
     if sel.is_empty() {
         return Ok(None);
     }
