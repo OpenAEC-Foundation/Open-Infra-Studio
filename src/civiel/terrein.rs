@@ -289,36 +289,33 @@ impl Tin {
                 *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
             }
         }
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 if count[&(a.min(b), a.max(b))] == 1 {
-                    next.insert(a, b);
+                    next.entry(a).or_default().push(b);
                 }
             }
         }
-        let mut rings = Vec::new();
-        let mut done = HashSet::new();
         let mut starts: Vec<usize> = next.keys().copied().collect();
         starts.sort();
-        for s in starts {
-            if done.contains(&s) {
-                continue;
-            }
-            let mut ring = Vec::new();
-            let mut v = s;
-            while done.insert(v) {
-                ring.push(self.points[v]);
-                match next.get(&v) {
-                    Some(n) => v = *n,
-                    None => break,
+        let mut rings: Vec<Vec<usize>> = Vec::new();
+        for start in starts {
+            let mut path = vec![start];
+            let mut passed = HashMap::from([(start, 0)]);
+            while let Some(v) = path.last().and_then(|at| next.get_mut(at)).and_then(Vec::pop) {
+                if let Some(&at) = passed.get(&v) {
+                    let ring = path.split_off(at);
+                    ring.iter().for_each(|corner| { passed.remove(corner); });
+                    rings.push(ring);
                 }
+                passed.insert(v, path.len());
+                path.push(v);
             }
-            if ring.len() >= 3 {
-                rings.push(ring);
-            }
+            rings.push(path);
         }
-        rings
+        rings.retain(|ring| ring.len() >= 3);
+        rings.into_iter().map(|ring| ring.into_iter().map(|corner| self.points[corner]).collect()).collect()
     }
 }
 
@@ -487,7 +484,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
-        TinSource::Auto | TinSource::Selection => crate::bridge::selection().unwrap_or_default().into_iter().collect(),
+        TinSource::Auto | TinSource::Selection => crate::bridge::selection()?.into_iter().collect(),
         TinSource::Ahn | TinSource::Form(_) | TinSource::Puntenwolk(_) => HashSet::new(),
         TinSource::Points => doc
             .model_space_entities()
@@ -642,12 +639,13 @@ pub(crate) fn terrain_status(e: &EntityType) -> Option<char> {
     if prefix.len() == 1 && layer.contains(TRIANGULATION) { prefix.chars().next() } else { None }
 }
 
-fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    doc.model_space_entities()
+fn selected_faces(doc: &CadDocument) -> Result<HashSet<Handle>, String> {
+    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
+    Ok(doc
+        .model_space_entities()
         .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
         .map(|e| e.common().handle)
-        .collect()
+        .collect())
 }
 
 pub(super) struct Subject {
@@ -695,7 +693,7 @@ pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(T
         Ok(Some((c.tin, said, subject)))
     };
     let design = || -> Result<Option<(Tin, String, Subject)>, String> { Ok(Tin::design(doc)?.map(|t| (t, String::new(), Subject::of('N', [])))) };
-    let faces = selected_faces(doc);
+    let faces = selected_faces(doc)?;
     match which {
         Surface::Status('N') => design(),
         Surface::Status(c) => {
@@ -985,7 +983,7 @@ impl Comparison {
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
     use crate::lang::tr;
     let auto = matches!(against, Against::Selection);
-    let picked = if auto { selected_faces(doc) } else { HashSet::new() };
+    let picked = if auto { selected_faces(doc)? } else { HashSet::new() };
     let groups = TerrainGroups::new(doc);
     let face = |e: &&EntityType| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_));
     let delivery = |e: &EntityType| crate::object_data::value(e, TERRAIN_ID).map(|_| groups.key(e));

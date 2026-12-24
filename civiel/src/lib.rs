@@ -319,6 +319,8 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
         return;
     };
     let site = bridge::site();
+    let selected = host.selection();
+    let f = move |progress: &dyn Fn(String)| bridge::with_selection_at_the_start(Some(selected), || f(progress));
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
@@ -508,13 +510,8 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
     Ok(())
 }
 
-fn selected_axis(host: &mut dyn HostApi) -> Option<as_profiel::Alignment> {
-    let sel = host.selection();
-    if sel.len() != 1 {
-        return None;
-    }
-    let e = bridge::entities(&sel).ok()?.into_iter().next()??;
-    as_profiel::Alignment::from_entity(&e)
+fn selected_axis(host: &mut dyn HostApi) -> Option<Result<(as_profiel::Alignment, ocs_plugin_api::host::codec::Handle), String>> {
+    as_profiel::axis_among(&host.selection())
 }
 
 struct ReferenceDialog {
@@ -1141,14 +1138,20 @@ impl InteractiveCommand for RioolCmd {
         }
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        self.pts.push([pt[0], pt[1]]);
+        match riool::next_manhole(&self.opt, &self.pts, [pt[0], pt[1]]) {
+            Ok(()) => self.pts.push([pt[0], pt[1]]),
+            Err(why) => bridge::push_error(&format!("{}: {why}", open_infra::lang::tr("Riolering", "Sewers"))),
+        }
         CommandStep::NeedPoint
     }
     fn on_enter(&mut self) -> CommandStep {
         if self.pts.len() >= 2 {
             let (pts, design, opt) = (std::mem::take(&mut self.pts), self.design.clone(), self.opt.clone());
             let label = open_infra::lang::tr("Riool ontwerpen", "Design sewer");
-            job_after_pick(label, move |p| bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, p)));
+            job_after_pick(label, move |p| {
+                bridge::push_info(&format!("{label} …"));
+                bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, p))
+            });
         }
         CommandStep::Done
     }
@@ -1227,6 +1230,10 @@ impl BuiltinPlugin for OpenInfraCiviel {
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
         bridge::handle_document_notification(&notification);
+    }
+
+    fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
+        bridge::follow(host, &notification, bridge::handle_document_notification);
     }
 
     fn on_load(&mut self, host: &mut dyn HostApi) {
@@ -1572,6 +1579,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let Some(axis) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één as (polylijn, lijn of boog) en kies dan de opdracht, of geef AS=<handle>", "first select one axis (polyline, line or arc) and then choose the command, or give AS=<handle>").into());
             };
+            let (axis, _) = axis?;
             match verb {
                 "CIV_STATION" => bridge::start_interactive(host, Box::new(StationCmd { axis, f: unit })),
                 "CIV_LONG_PROFILE" => {
@@ -1928,14 +1936,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_SHEETS_PDF" => {
             opt(&["AS", "NAAM", "MAP"])?;
             let (h, name, dir) = (args.handle("AS")?, args.str("NAAM").map(str::to_string), args.str("MAP").map(std::path::PathBuf::from));
-            job(host, "PDF", id, move |p| {
-                let name = match (name, h) {
-                    (Some(n), _) => Some(n),
-                    (None, Some(h)) => bridge::entities(&[h])?.into_iter().flatten().next().and_then(|e| civiel::data_value(&e, "as")),
-                    (None, None) => None,
-                };
-                civiel::bladen::pdf(name, dir, p)
-            });
+            job(host, "PDF", id, move |p| civiel::bladen::pdf(name, h, dir, p));
         }
         "CIV_LABELS" => {
             use open_infra::lang::tr;
@@ -2130,11 +2131,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Wissel", "Turnout"), id, move |_| civiel::spoor::turnout(&o, h, st, &kind, left, forward, extra, name));
         }
         "CIV_TURNOUT" => {
-            let sel = host.selection();
             let Some(axis) = selected_axis(host) else {
                 return Err(tr("selecteer eerst één spooras en kies dan Wissel, of geef AS= STATION= TYPE= ZIJDE=", "select one track first, then Turnout, or give AS= STATION= TYPE= ZIJDE=").into());
             };
-            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle: sel[0], f: unit }));
+            let (axis, handle) = axis?;
+            bridge::start_interactive(host, Box::new(TurnoutCmd { axis, handle, f: unit }));
         }
         "CIV_INFO" => {
             opt(&[])?;
