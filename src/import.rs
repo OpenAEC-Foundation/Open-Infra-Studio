@@ -800,19 +800,27 @@ mod import_layer_tests {
     fn the_check_leaves_out_a_picture_with_its_own_caption_and_no_other_text() {
         use crate::bridge::replacement_test_host::Drawing as Host;
         use crate::nlcs_check::{check, Options, Rule};
+        use ocs_plugin_api::host::codec::tables::Layer;
         crate::settings::with_test_file(|| {
-            let host = Arc::new(Host::new(CadDocument::new(), false));
+            let layer = "TEKENING";
+            let mut doc = CadDocument::new();
+            doc.layers.add(Layer::new(layer)).unwrap();
+            let host = Arc::new(Host::new(doc, false));
+            let checked = || {
+                let doc = host.doc.lock().unwrap().clone();
+                check(&doc, &Options::default())
+            };
             let target = Target { sender: host.clone(), tab_id: 143_105, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             bridge::with_command_context(target, None, None, || {
-                let form = crate::sources::image::forms().into_iter().next().unwrap();
                 let image = raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                form_map(&Site::default(), &form, &[image], &[], 0, &crs::Placement::default()).unwrap();
-                let placed = check(&host.doc.lock().unwrap().clone(), &Options::default());
-                assert_eq!((placed.entities, placed.pictures.len(), placed.findings.len()), (0, 1, 0), "{:?}", placed.findings);
-                let layer = placed.pictures[0].clone();
-                let own = emit::text([5.0, 5.0], "own note", 1.25, 0.0, &layer, None);
+                let mut entities = emit::images(&Site::default(), &[image], layer, 1.0, 0);
+                entities.push(emit::text([0.0, -2.0], "attribution", 1.0, 0.0, layer, None));
+                bridge::with_import_layers("GIS photo", Some("FORM-photo"), |layers| layers.refresh_map_entities(entities, &Delivery::default())).unwrap();
+                let placed = checked();
+                assert_eq!((placed.entities, placed.pictures.as_slice(), placed.findings.len()), (0, &[layer.to_string()][..], 0), "{:?}", placed.findings);
+                let own = emit::text([5.0, 5.0], "own note", 1.25, 0.0, layer, None);
                 let own = host.doc.lock().unwrap().add_entity(own).unwrap();
-                let noted = check(&host.doc.lock().unwrap().clone(), &Options::default());
+                let noted = checked();
                 assert_eq!((noted.entities, noted.conform_entities), (1, 0));
                 assert!(noted.findings.iter().any(|f| f.rule == Rule::LayerName && f.layer == layer && f.handles == [own]), "{:?}", noted.findings);
             });

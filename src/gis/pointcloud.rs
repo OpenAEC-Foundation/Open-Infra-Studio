@@ -838,7 +838,13 @@ fn write_scan(dir: &Path, stem: &str, write: impl FnOnce(&mut crate::output::Out
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let taken: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     let (mut f, path) = create_scan(dir, stem, &stamp, &taken, &mut || format!("{:08x}", random_u64() as u32))?;
-    write(&mut f).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Err(e) = write(&mut f) {
+        return Err(if f.abandon() {
+            crate::lang::tr_format!("{}: {e}. Het lege bestand kan weg.", "{}: {e}. The empty file can be removed.", path.display())
+        } else {
+            format!("{}: {e}", path.display())
+        });
+    }
     f.finish()
 }
 

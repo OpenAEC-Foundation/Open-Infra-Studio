@@ -160,6 +160,18 @@ impl Output {
         }
         Ok(Complete { path: self.path, place: self.place })
     }
+
+    pub fn abandon(self) -> bool {
+        let (file, _) = self.file.into_parts();
+        match self.place {
+            Place::New(mut unfinished) => {
+                let _ = file.set_len(0);
+                unfinished.done = true;
+                true
+            }
+            Place::Here | Place::Over(_) | Place::Fresh(_) => false,
+        }
+    }
 }
 
 pub struct Complete {
