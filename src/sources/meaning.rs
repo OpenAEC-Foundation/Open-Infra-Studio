@@ -291,6 +291,12 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     }
 }
 
+pub(crate) fn reaches_the_drawing(source: &PropertySource, kind: &Kind, name: &str, raw: &Json) -> bool {
+    let props: Map<String, Json> = source.from.iter().map(|field| (field.clone(), raw.clone())).collect();
+    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new() };
+    !matches!(convert(source, kind, name, &mut reader, Ok(None)), Value::Unknown(_))
+}
+
 fn vertex(raw: &Json) -> Option<Vertex> {
     let c = raw.as_array()?;
     let at = |i: usize| c.get(i).and_then(Json::as_f64).filter(|v| v.is_finite());
@@ -535,11 +541,16 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
-    let parts: Vec<Option<String>> = meaning.identifier.iter().map(|field| id(&get(field))).collect();
-    if parts.is_empty() || parts.iter().any(Option::is_none) || unproven.contains("identifier") {
+    let parts: Vec<Json> = meaning.identifier.iter().map(|field| get(field)).collect();
+    if unproven.contains("identifier") {
         return None;
     }
-    Some(parts.into_iter().flatten().collect::<Vec<_>>().join("/"))
+    identifier_from(&parts)
+}
+
+pub fn identifier_from(parts: &[Json]) -> Option<String> {
+    let parts: Vec<String> = parts.iter().map(id).collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, String> {

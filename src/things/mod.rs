@@ -195,7 +195,7 @@ fn answer(outcome: Result<(Json, String), String>) {
     }
 }
 
-fn yes(a: &Args, key: &str) -> bool {
+pub(crate) fn yes(a: &Args, key: &str) -> bool {
     a.str(key).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"))
 }
 
@@ -577,10 +577,8 @@ fn view(a: &Args) -> Result<Json, String> {
         (Some(id), Some(_)) => {
             let frozen = yes(a, "FROZEN");
             let mut out = views::freeze(id, frozen)?;
-            match (frozen, views::is_plan(id)) {
-                (true, _) => {}
-                (false, true) => follow::thaw(),
-                (false, false) => out["redrawn"] = json!(views::redraw(Some(id))?),
+            if !frozen && !views::is_plan(id) {
+                out["redrawn"] = json!(views::redraw(Some(id))?);
             }
             Ok(out)
         }
