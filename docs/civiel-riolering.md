@@ -91,14 +91,14 @@ The check uses the saved pipe levels. It flags estimated manhole levels and plac
 - `OPPERVLAK=` (connected paved area, m², or ha with `ha`) × `REGEN=` (l/s/ha, default 60); and/or
 - `INWONERS=` × 12 l/h (dry weather peak).
 
-The flow is spread over the pipes in proportion to the pipe length upstream of each pipe. Water runs on into a pipe of the same system or one that receives it: a combined sewer receives foul and storm water, an infiltration sewer storm water, and foul and storm water never mix. Systems that run into each other in a network share the flow over their outlets; a system that stands apart gets the whole flow, as a network of its own would. Pipes of two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
+The flow is spread over the pipes in proportion to the pipe length upstream of each pipe. A pressure or vacuum main lets through what comes from above and adds no length of its own. Water runs on into a pipe of the same system or one that receives it: a combined sewer receives foul and storm water, an infiltration sewer storm water, and foul and storm water never mix. Systems that run into each other in a network share the flow over their outlets; a system that stands apart gets the whole flow, as a network of its own would. Pipes of two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
 
 What it checks:
 
 | Check | Severity | How |
 |---|---|---|
 | Cover | error | ground minus the outside top of the pipe, along the whole pipe, against the pipe's minimum |
-| Slope | error | flatter than the pipe's minimum, or adverse |
+| Slope | error | flatter than the pipe's minimum, or adverse. Not for a pressure or vacuum main, which may rise and gets no full-pipe velocity or capacity either. |
 | Manhole spacing | error | pipe longer than the maximum |
 | Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook). A pipe taken over from GWSW whose system is not given, and one that does not flow by gravity, gets a warning that its design flow has not been checked. |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
@@ -167,7 +167,7 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 - a manhole taken over before counts too, so a street can be taken over today and the next one later: a pipe that ends in it joins that network, which keeps its name and its choice of ground levels. Its length profile is drawn again at the same place and vertical scale (`OVERHOGING=` changes the scale); when its run is gone, it shows the longest run and the command says so;
 - a pipe the import area cut off is skipped and reported: enlarge the area and import again to get the whole pipe;
 - a manhole keeps the system its file gave it, and so its layer; a manhole whose file names no system (PDOK) takes the system of its pipe;
-- a pipe that rises from begin to end is turned, so pipes point downstream;
+- a pipe that rises from begin to end is turned, so pipes point downstream. A pressure or vacuum main keeps the direction of the source. A pipe without a stated system is turned too, and the answer names it;
 - each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; an existing pipe without BOB stays existing and its BOB stays unknown (`?` on the plan, empty in the exports), and the message says how many there are;
 - an existing pipe with one BOB keeps it, and the other end stays unknown; a design pipe gets what is missing calculated by the design rules;
 - design pipes without a BOB get one by the design rules (reported);
@@ -180,7 +180,7 @@ A new run that ends in one of these manholes joins the network. It is computed f
 
 ## How the invert levels are computed
 
-The network is a graph of manholes and pipes pointing downstream. The design pipes are computed in flow order (each after the pipes that flow into its upstream manhole); existing pipes keep their levels. For each pipe:
+The network is a graph of manholes and pipes pointing downstream. The design pipes are computed in flow order (each after the pipes that flow into its upstream manhole); existing pipes, and pressure and vacuum mains with both levels, keep their levels. For each pipe:
 
 1. The ground is sampled every `STAP=` m (default 1 m) along the pipe, and at both manholes. A manhole where the source has no height takes the mean ground in a ring of 0.5–3 m around it, else the nearest sample along its pipes (reported as an estimate).
 2. The highest allowed start is the lowest of:
