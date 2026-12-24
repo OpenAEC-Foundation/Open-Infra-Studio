@@ -329,9 +329,16 @@ fn megabytes(bytes: u64) -> String {
 impl Tally {
     fn missing(&self, asked: usize) -> Option<String> {
         (!self.failures.is_empty()).then(|| {
-            let named: Vec<String> = self.failures.iter().take(NAMED).map(|(object, why)| format!("{object}: {why}")).collect();
+            let mut by_reason: Vec<(&String, Vec<String>)> = Vec::new();
+            for (object, why) in &self.failures {
+                match by_reason.iter_mut().find(|(known, _)| *known == why) {
+                    Some((_, objects)) => objects.push(object.clone()),
+                    None => by_reason.push((why, vec![object.clone()])),
+                }
+            }
+            let named: Vec<String> = by_reason.iter().take(NAMED).map(|(why, objects)| format!("{}{}: {why}", objects[..objects.len().min(NAMED)].join(", "), if objects.len() > NAMED { ", …" } else { "" })).collect();
             format!("{} {} {} {}; {}: {}{}", tr("Van", "Of"), objects(self.failures.len()), tr("kwam de meetreeks niet, van de", "the series of measurements did not come, out of"), asked,
-                tr("hun meetwaarden zijn nu niet gelezen", "their measured values were not read now"), named.join("; "), if self.failures.len() > NAMED { "; …" } else { "" })
+                tr("hun meetwaarden zijn nu niet gelezen", "their measured values were not read now"), named.join("; "), if by_reason.len() > NAMED { "; …" } else { "" })
         })
     }
 

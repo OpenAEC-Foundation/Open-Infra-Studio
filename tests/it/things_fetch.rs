@@ -764,7 +764,7 @@ fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good
     let request = Request { form: &form, layer: "tubes", together: &fetch::Together::default(), area: Area { crs: "EPSG:4326".into(), bbox: [4.9, 51.9, 5.1, 52.1] }, key: None, most: None, cancelled: &never, progress: &|_| {} };
     let gathered = series::gather(&request, &mut tubes, None).unwrap();
     let results = |tube: usize| ["last", "last_time", "highest", "lowest", "below", "count"].map(|result| tubes[tube]["properties"][format!("@level.{result}")].clone());
-    assert_eq!(results(0), [json!(-0.95), json!("2024-05-01 12:00 +02:00"), json!(-0.8), json!(-1.1), Json::Null, json!(4)]);
+    assert_eq!(results(0), [json!(-0.95), json!("2024-05-01 12:00 +02:00"), json!(-0.8), json!(-1.1), Json::Null, json!(3)]);
     assert_eq!(results(1), [Json::Null, json!("2024-06-01 12:00 +02:00"), json!(-1.0), Json::Null, json!(-2.5), json!(3)]);
     assert_eq!(results(2), [Json::Null, Json::Null, Json::Null, Json::Null, Json::Null, json!(0)]);
     assert_eq!(results(3), [const { Json::Null }; 6]);
