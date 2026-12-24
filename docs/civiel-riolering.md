@@ -18,7 +18,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_CHECK` | Toetsen (Check) | Cover, slope, manhole spacing, capacity and velocity, crossings with KLIC and with other sewers. |
 | `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default for a project in the Netherlands), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`, the default for a sewer and a project elsewhere). |
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
-| `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. |
+| `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. A system or a manhole size that the source leaves out stays "not given", also in the exports, until `CIV_SEWER_UPDATE` gives it. |
 
 ### `CIV_SEWER` arguments
 
@@ -100,7 +100,7 @@ What it checks:
 | Cover | error | ground minus the outside top of the pipe, along the whole pipe, against the pipe's minimum |
 | Slope | error | flatter than the pipe's minimum, or adverse |
 | Manhole spacing | error | pipe longer than the maximum |
-| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook) |
+| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook). A pipe taken over from GWSW whose system is not given, and one that does not flow by gravity, gets a warning that its design flow has not been checked. |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
 | KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. |
 | Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
