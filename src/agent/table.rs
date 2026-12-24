@@ -772,7 +772,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_KLIC3D",
-        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (depth from the delivery, else the usual cover depth per network type), in IMKL colours. Without path the delivery imported last (not in managed mode).",
+        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the delivery imported last (not in managed mode).",
         args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {

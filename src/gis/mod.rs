@@ -16,6 +16,7 @@ pub mod gml_curve;
 pub mod ground_claim;
 pub mod gwsw;
 pub mod http;
+pub mod imkl;
 pub mod klic;
 pub mod klic_aanvraag;
 pub mod klic_extra;

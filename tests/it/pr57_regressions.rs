@@ -180,7 +180,7 @@ fn pr57_line_detail_keeps_its_geometry_and_openable_pdf() {
         features: Vec::new(),
         themes: Default::default(),
         operators: Vec::new(),
-        skipped: 0,
+        contents: Default::default(),
         extras,
         source: delivery,
     };

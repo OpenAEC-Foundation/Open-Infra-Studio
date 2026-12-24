@@ -2743,7 +2743,7 @@ impl App {
         if let Some(r) = poll(&mut self.nlcs.klic_job) {
             match r {
                 Ok((lev, preview)) => {
-                    self.message = Some((true, tr_format!("KLIC {}: {} objecten van {} netbeheerders.", "KLIC {}: {} features from {} network operators.", lev.meldnummer, lev.features.len(), lev.operators.len())));
+                    self.message = Some((true, tr_format!("KLIC {}: {} objecten van {} netbeheerders.", "KLIC {}: {} features from {} network operators.", lev.meldnummer, lev.with_a_place(), lev.operators.len())));
                     self.nlcs.klic_on = lev.themes.iter().map(|(t, n)| (t.clone(), *n, true)).collect();
                     self.nlcs.klic = Some(Arc::new(lev));
                     self.nlcs.klic_preview = preview;
@@ -2861,7 +2861,7 @@ impl App {
             });
             job_status(ui, &self.nlcs.klic_job);
             if let Some(lev) = self.nlcs.klic.clone() {
-                ui.label(RichText::new(tr_format!("Melding {} · {} objecten · {}", "Request {} · {} features · {}", lev.meldnummer, lev.features.len(), lev.operators.join(", "))).small());
+                ui.label(RichText::new(tr_format!("Melding {} · {} objecten · {}", "Request {} · {} features · {}", lev.meldnummer, lev.with_a_place(), lev.operators.join(", "))).small());
                 egui::Grid::new("klic_themes").num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
                     for (i, (t, n, on)) in self.nlcs.klic_on.iter_mut().enumerate() {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
@@ -2897,6 +2897,22 @@ impl App {
                         }
                     }
                 });
+                if !lev.contents.supplier_gave_everything() {
+                    ui.label(RichText::new(tr("Deze levering is niet compleet. Waar niets getekend is, kan toch iets liggen.", "This delivery is not complete. Where nothing is drawn, something may still lie.")).strong());
+                    if !lev.contents.silent_operators.is_empty() {
+                        ui.label(tr_format!("Geen gegevens gekregen van: {}", "No data received from: {}", lev.contents.silent_operators.join(", ")));
+                    }
+                }
+                if !lev.contents.left_out.is_empty() {
+                    egui::CollapsingHeader::new(tr_format!("Niet getekend ({})", "Not drawn ({})", lev.contents.left_out.len())).id_salt("klic_niet_getekend").show(ui, |ui| {
+                        let row = ui.text_style_height(&egui::TextStyle::Small);
+                        egui::ScrollArea::vertical().max_height(row * 14.0).auto_shrink([false, true]).show_rows(ui, row, lev.contents.left_out.len(), |ui, rows| {
+                            for left in &lev.contents.left_out[rows] {
+                                ui.label(RichText::new(format!("{} · {} · {}", left.label(), left.reason(), left.id)).small());
+                            }
+                        });
+                    });
+                }
                 if !lev.extras.attachments.is_empty() {
                     egui::CollapsingHeader::new(tr_format!("Bijlagen ({})", "Attachments ({})", lev.extras.attachments.len())).id_salt("klic_bijlagen").show(ui, |ui| {
                         egui::Grid::new("klic_attachments").num_columns(3).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {

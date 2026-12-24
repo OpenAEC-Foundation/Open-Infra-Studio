@@ -684,7 +684,11 @@ impl<'a> Rule<'a> {
                 if takes_over {
                     self.old[at] = Old::Replaced;
                 } else if news.iter().any(|&new| piece.same_object(&self.arriving[new])) {
-                    self.old[at] = if self.silent_label(at) { Old::Aside } else { Old::Uncertain };
+                    self.old[at] = match piece.text {
+                        Some(_) if self.silent_label(at) => Old::Aside,
+                        Some(_) => Old::Replaced,
+                        None => Old::Uncertain,
+                    };
                 }
             }
         }

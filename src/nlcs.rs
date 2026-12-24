@@ -483,9 +483,18 @@ pub fn bgt_lookup(collection: &str, props: &serde_json::Map<String, serde_json::
         .map(|r| (r.nlcs_object, r.symbol))
 }
 
+fn other_cable_or_pipe() -> &'static Object {
+    static OTHER: OnceLock<Object> = OnceLock::new();
+    OTHER.get_or_init(|| {
+        let orphan = object_by_name("KL", "WEESLEIDING").expect("KL-WEESLEIDING is in the NLCS table");
+        let neutral = |style: &Style| Style { color: Some(7), linetype: "CONTINUOUS".into(), ..style.clone() };
+        Object { id: 0, name: "OVERIG".into(), element: "G/S".into(), styles: orphan.styles.each_ref().map(neutral), ..orphan.clone() }
+    })
+}
+
 pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
     let point = kind == "Appurtenance";
-    let casing = kind == "Mantelbuis" || kind == "Kabelbed";
+    let casing = crate::gis::imkl::is_container(kind);
     let candidates: &[(&str, &str)] = match (thema, point, casing) {
         ("laagspanning", false, false) => &[("KL", "ET_LS")],
         ("middenspanning", false, false) => &[("KL", "ET_MS")],
@@ -509,11 +518,13 @@ pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", false, false) => &[("KL", "CHEMIE_LEIDING"), ("KL", "OLIE_LEIDING")],
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", true, _) => &[("KL", "CHEMIE_HULPSTUK")],
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", _, true) => &[("KL", "CHEMIE_MANTELBUIS")],
+        ("rioolVrijverval", _, true) => &[("RI", "GWA_MANTELBUIS")],
+        ("rioolOnderOverOfOnderdruk", _, true) => &[("RI", "PERSLEIDING_MANTELBUIS")],
         ("rioolVrijverval", false, _) => &[("RI", "GWA_RIOOLLEIDING"), ("RI", "GWA")],
         ("rioolOnderOverOfOnderdruk", false, _) => &[("RI", "PERSLEIDING_TRANSPORTLEIDING"), ("RI", "PERSLEIDING")],
         ("rioolVrijverval" | "rioolOnderOverOfOnderdruk", true, _) => &[("RI", "GWA_RIOOLPUT"), ("RI", "OVERIG_LOZEPUT")],
-        (_, true, _) => &[("KL", "DATA_HULPSTUK")],
-        _ => &[("KL", "DATA_ALGEMEEN")],
+        ("wees", _, _) => &[("KL", "WEESLEIDING")],
+        _ => return Some(other_cable_or_pipe()),
     };
     candidates.iter().find_map(|(g, n)| object_by_name(g, n))
 }
