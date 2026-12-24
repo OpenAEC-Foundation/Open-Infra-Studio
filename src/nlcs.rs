@@ -483,15 +483,6 @@ pub fn bgt_lookup(collection: &str, props: &serde_json::Map<String, serde_json::
         .map(|r| (r.nlcs_object, r.symbol))
 }
 
-fn other_cable_or_pipe() -> &'static Object {
-    static OTHER: OnceLock<Object> = OnceLock::new();
-    OTHER.get_or_init(|| {
-        let orphan = object_by_name("KL", "WEESLEIDING").expect("KL-WEESLEIDING is in the NLCS table");
-        let neutral = |style: &Style| Style { color: Some(7), linetype: "CONTINUOUS".into(), ..style.clone() };
-        Object { id: 0, name: "OVERIG".into(), element: "G/S".into(), styles: orphan.styles.each_ref().map(neutral), ..orphan.clone() }
-    })
-}
-
 pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
     let point = kind == "Appurtenance";
     let casing = crate::gis::imkl::is_container(kind);
@@ -524,7 +515,8 @@ pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
         ("rioolOnderOverOfOnderdruk", false, _) => &[("RI", "PERSLEIDING_TRANSPORTLEIDING"), ("RI", "PERSLEIDING")],
         ("rioolVrijverval" | "rioolOnderOverOfOnderdruk", true, _) => &[("RI", "GWA_RIOOLPUT"), ("RI", "OVERIG_LOZEPUT")],
         ("wees", _, _) => &[("KL", "WEESLEIDING")],
-        _ => return Some(other_cable_or_pipe()),
+        (_, _, true) => &[("KL", "MANTELBUIS")],
+        _ => &[("KL", "TRACE")],
     };
     candidates.iter().find_map(|(g, n)| object_by_name(g, n))
 }

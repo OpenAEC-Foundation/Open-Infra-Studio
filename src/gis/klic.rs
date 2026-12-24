@@ -16,6 +16,8 @@ pub struct Levering {
     pub contents: Contents,
     pub extras: super::klic_extra::Extras,
     pub source: std::path::PathBuf,
+    pub file: String,
+    pub not_read: Vec<String>,
 }
 
 fn notification_number(stem: &str) -> &str {
@@ -26,9 +28,9 @@ fn notification_number(stem: &str) -> &str {
 }
 
 pub fn read(path: &Path) -> Result<Levering, String> {
-    let (stem, xml) = super::klic_extra::gi_xml(path)?;
+    let super::klic_extra::GiFile { name: file, xml, not_read } = super::klic_extra::gi_xml(path)?;
     let doc = super::klic_extra::document(&xml)?;
-    let meldnummer = notification_number(&stem).to_string();
+    let meldnummer = notification_number(&file).to_string();
     let mut contents = imkl::read(&doc, &meldnummer);
     if contents.in_file.is_empty() {
         return Err(tr("geen KLIC-levering: er staan geen IMKL-objecten in het bestand", "not a KLIC delivery: there are no IMKL objects in the file").into());
@@ -41,7 +43,9 @@ pub fn read(path: &Path) -> Result<Levering, String> {
         if thema(f) != imkl::REQUEST_AREA_THEME {
             f.props.insert("status".into(), condition.in_words(attr(f, "currentStatus")).into());
         }
-        *themes.entry(thema(f).to_string()).or_insert(0) += 1;
+        for theme in self::themes(f) {
+            *themes.entry(theme.to_string()).or_insert(0) += 1;
+        }
         if let Some(op) = f.props.get("netbeheerder").and_then(Value::as_str) {
             if !operators.iter().any(|o| o == op) {
                 operators.push(op.to_string());
@@ -56,7 +60,7 @@ pub fn read(path: &Path) -> Result<Levering, String> {
             themes.insert(theme.to_string(), n);
         }
     }
-    Ok(Levering { meldnummer, features, themes, operators, contents, extras, source: path.to_path_buf() })
+    Ok(Levering { meldnummer, features, themes, operators, contents, extras, source: path.to_path_buf(), file, not_read })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -111,9 +115,12 @@ pub struct Drawn {
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
+    not_buried: usize,
+    orphans: usize,
     without_theme: usize,
+    several_themes: usize,
     without_operator: usize,
-    pub not_chosen: usize,
+    not_chosen: BTreeMap<String, usize>,
 }
 
 impl Drawn {
@@ -124,12 +131,19 @@ impl Drawn {
         }
         *self.conditions.entry(Condition::of(f)).or_default() += 1;
         self.with_depth += (depths_of_its_own(f) > 0) as usize;
+        self.not_buried += matches!(attr(f, "verticalPosition"), Some("onGroundSurface" | "suspendedOrElevated")) as usize;
+        self.orphans += themes(f).any(|theme| theme == "wees") as usize;
         self.without_theme += !imkl::is_theme(thema(f)) as usize;
+        self.several_themes += (themes(f).count() > 1) as usize;
         self.without_operator += attr(f, "netbeheerder").is_none() as usize;
     }
 
     pub fn add_kind(&mut self, kind: &str) {
         *self.kinds.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn not_chosen(&mut self, kind: &str) {
+        *self.not_chosen.entry(kind.to_string()).or_default() += 1;
     }
 
     pub fn total(&self) -> usize {
@@ -138,6 +152,10 @@ impl Drawn {
 }
 
 const ANY_LINE: &str = "cable or pipe";
+
+fn told_as(kind: &str) -> &str {
+    if imkl::is_line(kind) { ANY_LINE } else { kind }
+}
 
 fn kind_label(kind: &str) -> String {
     match kind {
@@ -214,6 +232,12 @@ impl Levering {
         let contents = &self.contents;
         let left = |why: Why| contents.left_out.iter().filter(move |left| left.why == why);
         let mut told = String::new();
+        if !self.not_read.is_empty() {
+            told.push_str(&tr_format!(" LET OP: in deze zip staan meer leveringen. Gelezen is {}; NIET gelezen: {}.", " NOTE: this zip holds more deliveries. Read: {}; NOT read: {}.", self.file, self.not_read.join(", ")));
+        }
+        if !contents.in_file.keys().any(|kind| imkl::is_on_the_network(kind)) {
+            told.push_str(tr(" LET OP: in deze levering staat geen enkele kabel of leiding.", " NOTE: there is not a single cable or pipe in this delivery."));
+        }
         if !contents.supplier_gave_everything() {
             told.push_str(tr(" LET OP: deze levering is niet compleet. Waar niets getekend is, kan toch iets liggen.", " NOTE: this delivery is not complete. Where nothing is drawn, something may still lie."));
             if !contents.silent_operators.is_empty() {
@@ -227,8 +251,7 @@ impl Levering {
         ] {
             let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
             for left in left(why) {
-                let kind = if LeftOut::is_line(left) { ANY_LINE } else { left.kind.as_str() };
-                *kinds.entry(kind).or_default() += 1;
+                *kinds.entry(told_as(&left.kind)).or_default() += 1;
             }
             if !kinds.is_empty() {
                 let ids: Vec<&str> = left(why).map(|left| left.id.as_str()).collect();
@@ -236,7 +259,7 @@ impl Levering {
             }
         }
         let mut not_read: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut outside = 0;
+        let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
         for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
             let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
             let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + explained);
@@ -246,18 +269,18 @@ impl Levering {
                     not_read.insert(kind, missing);
                 }
             } else {
-                outside += missing;
+                *outside.entry(told_as(kind)).or_default() += missing.saturating_sub(drawn.not_chosen.get(kind).copied().unwrap_or(0));
             }
         }
         if !not_read.is_empty() {
             told.push_str(&tr_format!(" Niet getekend, wel in de levering: {}.", " Not drawn, but in the delivery: {}.", listed(&not_read)));
         }
-        let outside = outside.saturating_sub(drawn.not_chosen);
-        if outside > 0 {
-            told.push_str(&tr_format!(" Niet getekend, want buiten het projectgebied: {outside}.", " Not drawn, because outside the project area: {outside}."));
+        if outside.values().any(|n| *n > 0) {
+            told.push_str(&tr_format!(" Niet getekend, want buiten het projectgebied: {}.", " Not drawn, because outside the project area: {}.", listed(&outside)));
         }
-        if drawn.not_chosen > 0 {
-            told.push_str(&tr_format!(" Niet getekend, want bij een thema dat u niet koos: {}.", " Not drawn, because of a theme you did not choose: {}.", drawn.not_chosen));
+        let not_chosen: usize = drawn.not_chosen.values().sum();
+        if not_chosen > 0 {
+            told.push_str(&tr_format!(" Niet getekend, want bij een thema dat u niet koos: {not_chosen}.", " Not drawn, because of a theme you did not choose: {not_chosen}."));
         }
         if !contents.partly_drawn.is_empty() {
             let ids: Vec<&str> = contents.partly_drawn.iter().map(String::as_str).collect();
@@ -279,8 +302,17 @@ impl Levering {
             ));
         }
         told.push_str(&self.told_of_depth(drawn, view));
+        if view == View::Model && drawn.not_buried > 0 {
+            told.push_str(&tr_format!(" LET OP: volgens de levering op of boven de grond, maar hier toch op de aangenomen diepte eronder: {}.", " NOTE: on or above the ground according to the delivery, but at the assumed depth below it here: {}.", drawn.not_buried));
+        }
+        if view == View::Plan && drawn.orphans > 0 {
+            told.push_str(&tr_format!(" LET OP: weesleidingen: {} (op KL-WEESLEIDING). NLCS tekent die als losse stippen, dus ze vallen in de tekening nauwelijks op.", " NOTE: orphan lines: {} (on KL-WEESLEIDING). NLCS draws them as loose dots, so they hardly stand out in the drawing.", drawn.orphans));
+        }
         if drawn.without_theme > 0 {
-            told.push_str(&tr_format!(" Thema onbekend: {} (op KL-OVERIG).", " Theme unknown: {} (on KL-OVERIG).", drawn.without_theme));
+            told.push_str(&tr_format!(" Thema onbekend: {} (op KL-TRACE of KL-MANTELBUIS).", " Theme unknown: {} (on KL-TRACE or KL-MANTELBUIS).", drawn.without_theme));
+        }
+        if drawn.several_themes > 0 {
+            told.push_str(&tr_format!(" Bij meer dan één thema: {}; ze staan allemaal in de objectgegevens.", " Belonging to more than one theme: {}; all are in the object data.", drawn.several_themes));
         }
         if drawn.without_operator > 0 {
             told.push_str(&tr_format!(" Netbeheerder onbekend: {}.", " Network operator unknown: {}.", drawn.without_operator));
@@ -318,6 +350,16 @@ impl Levering {
 
 pub fn thema(f: &Feature) -> &str {
     f.props.get("thema").and_then(Value::as_str).unwrap_or("onbekend")
+}
+
+pub fn themes(f: &Feature) -> impl Iterator<Item = &str> {
+    attr(f, imkl::ALL_THEMES).unwrap_or(thema(f)).split(", ")
+}
+
+pub fn object(f: &Feature) -> Option<&'static crate::nlcs::Object> {
+    let on = |theme| crate::nlcs::klic_object(theme, kind(f));
+    let shared = themes(f).skip(1).all(|theme| on(theme).map(|o| o.id) == on(thema(f)).map(|o| o.id));
+    on(if shared || !imkl::is_container(kind(f)) { thema(f) } else { imkl::UNKNOWN_THEME })
 }
 
 pub fn kind(f: &Feature) -> &str {

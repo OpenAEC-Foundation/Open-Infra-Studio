@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::{xdata::XDataValue, EntityType};
@@ -15,12 +16,15 @@ fn object_data(entity: &EntityType) -> BTreeMap<String, String> {
     texts.map(|(key, value)| (key.to_string(), value.to_string())).collect()
 }
 
-fn imported() -> (String, Vec<(BTreeMap<String, String>, String, Vec<Vertex>)>) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/klic/GI_gebiedsinformatielevering_99G0000001_1_V2.xml");
+fn delivery() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/klic/GI_gebiedsinformatielevering_99G0000001_1_V2.xml")
+}
+
+fn imported(path: &Path) -> (String, Vec<(BTreeMap<String, String>, String, Vec<Vertex>)>) {
     let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
     let drawing = Arc::new(Drawing::default());
     let target = bridge::Target { sender: drawing.clone(), tab_id: 74201, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-    let answer = bridge::with_command_context(target, Some(site.clone()), None, || basisdata::klic_place(&site, &klic::read(&path).unwrap(), &KlicOptions::default())).unwrap();
+    let answer = bridge::with_command_context(target, Some(site.clone()), None, || basisdata::klic_place(&site, &klic::read(path).unwrap(), &KlicOptions::default())).unwrap();
     let entities = drawing.entities.lock().unwrap();
     let lines = entities.iter().filter_map(|entity| match entity {
         EntityType::LwPolyline(line) => Some((object_data(entity), line.common.layer.clone(), line.vertices.iter().map(|v| (v.location.x.round() as i64, v.location.y.round() as i64)).collect())),
@@ -31,7 +35,7 @@ fn imported() -> (String, Vec<(BTreeMap<String, String>, String, Vec<Vertex>)>) 
 
 #[test]
 fn a_klic_delivery_is_drawn_or_named_down_to_a_kind_nobody_thought_of() {
-    let (answer, lines) = imported();
+    let (answer, lines) = imported(&delivery());
     let drawn = |id: &str| lines.iter().filter(|(data, _, _)| data.get("gmlId").is_some_and(|gml| gml.ends_with(id))).collect::<Vec<_>>();
 
     let water = drawn(".waterleiding");
@@ -56,4 +60,21 @@ fn a_klic_delivery_is_drawn_or_named_down_to_a_kind_nobody_thought_of() {
     ] {
         assert!(answer.contains(named), "{named}\n{answer}");
     }
+}
+
+#[test]
+fn a_delivery_as_the_zip_of_the_kadaster_gives_the_same_drawing() {
+    let delivery = delivery();
+    let folder = std::env::temp_dir().join(format!("oi-klic-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Levering_99G0000001_1.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    zip.start_file(delivery.file_name().unwrap().to_str().unwrap(), zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(&std::fs::read(&delivery).unwrap()).unwrap();
+    zip.finish().unwrap();
+
+    let from_zip = imported(&path);
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(from_zip.0.contains("KLIC 99G0000001:"), "{}", from_zip.0);
+    assert_eq!(from_zip, imported(&delivery));
 }

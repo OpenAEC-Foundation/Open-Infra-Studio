@@ -21,9 +21,14 @@ const THEMES: [&str; 15] = [
 ];
 pub const REQUEST_AREA_THEME: &str = "graafpolygoon";
 pub const UNKNOWN_THEME: &str = "onbekend";
+pub const ALL_THEMES: &str = "themas";
 
 pub fn is_on_the_network(kind: &str) -> bool {
     CABLES_AND_PIPES.contains(&kind) || is_container(kind) || kind == "Appurtenance"
+}
+
+pub fn is_line(kind: &str) -> bool {
+    CABLES_AND_PIPES.contains(&kind)
 }
 
 pub fn is_container(kind: &str) -> bool {
@@ -55,12 +60,6 @@ pub struct LeftOut {
     pub why: Why,
 }
 
-impl LeftOut {
-    pub fn is_line(&self) -> bool {
-        CABLES_AND_PIPES.contains(&self.kind.as_str())
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Contents {
     pub features: Vec<Feature>,
@@ -88,8 +87,16 @@ fn owner_code(id: &str) -> Option<&str> {
     id.split_once('-')?.1.split(|c: char| !c.is_ascii_alphanumeric()).next().filter(|c| !c.is_empty())
 }
 
+fn positions<'a>(n: Node<'a, 'a>) -> impl Iterator<Item = Node<'a, 'a>> {
+    n.descendants().filter(|d| matches!(d.tag_name().name(), "pos" | "posList" | "coordinates"))
+}
+
 fn has_place(n: Node) -> bool {
-    n.descendants().any(|d| matches!(d.tag_name().name(), "pos" | "posList" | "coordinates")) || hrefs(n, "link").next().is_some()
+    positions(n).next().is_some() || hrefs(n, "link").next().is_some()
+}
+
+fn why_nowhere(n: Node) -> Why {
+    if positions(n).all(stated_in_rd) { Why::NoPlace } else { Why::NotInRd }
 }
 
 struct Route {
@@ -99,8 +106,7 @@ struct Route {
 }
 
 fn route(n: Node) -> Route {
-    let parts = n.descendants().filter(|d| matches!(d.tag_name().name(), "posList" | "pos"));
-    let in_rd = parts.clone().all(stated_in_rd);
+    let in_rd = positions(n).all(stated_in_rd);
     let stretches = n.descendants().filter(|d| d.tag_name().name() == "segments").flat_map(|s| s.children()).filter(Node::is_element);
     let straight = stretches.clone().all(|s| s.tag_name().name() == "LineStringSegment");
     let all = lines(n);
@@ -134,14 +140,14 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    fn theme(&self, n: Node) -> String {
-        let mut stated: Vec<&String> = hrefs(n, "inNetwork").filter_map(|id| self.themes.get(id)).collect();
-        stated.sort();
-        stated.dedup();
-        match stated.as_slice() {
-            [only] => only.to_string(),
-            _ => UNKNOWN_THEME.into(),
+    fn themes(&self, n: Node) -> Vec<&str> {
+        let mut stated: Vec<&str> = Vec::new();
+        for theme in hrefs(n, "inNetwork").filter_map(|id| self.themes.get(id)) {
+            if !stated.contains(&theme.as_str()) {
+                stated.push(theme);
+            }
         }
+        stated
     }
 
     fn describe(&self, n: Node, meldnummer: &str) -> Map<String, Value> {
@@ -156,7 +162,9 @@ impl<'a> Lookup<'a> {
         let owner = owner_code(&id);
         let known = owner.and_then(|code| self.operators.get(code)).cloned();
         let looks_official = |c: &&str| c.len() == 6 && c[..2].bytes().all(|b| b.is_ascii_uppercase()) && c[2..].bytes().all(|b| b.is_ascii_digit());
-        put(&mut props, "thema", Some(self.theme(n)));
+        let themes = self.themes(n);
+        put(&mut props, "thema", Some(themes.first().copied().unwrap_or(UNKNOWN_THEME).into()));
+        put(&mut props, ALL_THEMES, (themes.len() > 1).then(|| themes.join(", ")));
         put(&mut props, "type", Some(n.tag_name().name().into()));
         put(&mut props, "netbeheerder", known.clone().or_else(|| owner.filter(looks_official).map(str::to_string)));
         put(&mut props, "diameter", n.children().find(|c| c.tag_name().name() == "pipeDiameter").and_then(|d| {
@@ -215,15 +223,14 @@ pub fn read(doc: &Document, meldnummer: &str) -> Contents {
         } else if kind == "Appurtenance" {
             let points = points(n);
             if points.is_empty() {
-                let in_rd = n.descendants().filter(|d| d.tag_name().name() == "pos").all(stated_in_rd);
-                leave_out(if in_rd { Why::NoPlace } else { Why::NotInRd });
+                leave_out(why_nowhere(n));
                 continue;
             }
             found.features.push(Feature { point_geometry: true, points, props: lookup.describe(n, meldnummer), ..Default::default() });
         } else if REQUEST_AREAS.contains(&kind) {
             let rings: Vec<(Vec<XY>, bool)> = polygons(n).into_iter().flatten().map(|ring| (ring, true)).collect();
             if rings.is_empty() {
-                leave_out(Why::NoPlace);
+                leave_out(why_nowhere(n));
                 continue;
             }
             let mut props = lookup.describe(n, meldnummer);
@@ -232,7 +239,7 @@ pub fn read(doc: &Document, meldnummer: &str) -> Contents {
             found.features.push(Feature { lines: rings, props, ..Default::default() });
         } else if MARKED_AREAS.contains(&kind) {
             if polygons(n).is_empty() && points(n).is_empty() && lines(n).is_empty() {
-                leave_out(Why::NoPlace);
+                leave_out(why_nowhere(n));
             }
         } else if READ_AS_DATA.contains(&kind) {
             found.usual_depths += n.children().any(|c| c.tag_name().name() == "standaardDieptelegging") as usize;

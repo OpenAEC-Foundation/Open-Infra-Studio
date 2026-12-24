@@ -332,16 +332,16 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     let ltscale = o.scale / 1000.0 * f;
     let mut batch = Batch::new();
     let mut drawn = klic::Drawn::default();
-    let mut placed: Vec<(String, Option<&str>, XY)> = Vec::new();
+    let mut placed: Vec<(String, &str, Option<&str>, XY)> = Vec::new();
     for feat in &lev.features {
         let thema = klic::thema(feat);
-        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| t == thema) {
-            drawn.not_chosen += 1;
+        let kind = klic::kind(feat);
+        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| klic::themes(feat).any(|of| of == t)) {
+            drawn.not_chosen(kind);
             continue;
         }
-        let kind = klic::kind(feat);
         let request_area = thema == imkl::REQUEST_AREA_THEME;
-        let obj = if request_area { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { nlcs::klic_object(thema, kind) };
+        let obj = if request_area { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { klic::object(feat) };
         let Some(obj) = obj else { continue };
         let paint = |mut spec: LayerSpec| {
             if opt.imkl_colors && !request_area {
@@ -371,9 +371,9 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
                         let off = [-angle.sin() * h * 0.9, angle.cos() * h * 0.9];
                         let spot = [at[0] + off[0], at[1] + off[1]];
                         let near = o.paper(20.0, f);
-                        let duplicate = placed.iter().any(|(t, by, p)| *t == text && *by == operator && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
+                        let duplicate = placed.iter().any(|(t, of, by, p)| *t == text && *of == thema && *by == operator && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
                         if !duplicate {
-                            placed.push((text.clone(), operator, spot));
+                            placed.push((text.clone(), thema, operator, spot));
                             let ents = vec![emit::text(spot, &text, h, emit::readable(angle), &spec.name, d.as_ref())];
                             batch.push(&spec, ents);
                         }
@@ -393,7 +393,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         asked: if opt.themes.is_empty() { vec![bridge::EVERYTHING.to_owned()] } else { opt.themes.clone() },
         complete: lev.contents.is_complete(),
         labels: o.labels,
-        area: (o.clip || !lev.extras.areas.is_empty()).then(|| site.drawing_rect(f)),
+        area: o.clip.then(|| site.drawing_rect(f)),
         clipped: o.clip,
         ..bridge::Delivery::default()
     };
@@ -418,8 +418,9 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
     let mut ev = 0;
     for a in &lev.extras.areas {
         let is_ev = a.kind == "eis_voorzorgsmaatregel";
+        let kind = if is_ev { "AanduidingEisVoorzorgsmaatregel" } else { "ExtraDetailinfo" };
         if !want(if is_ev { THEME_EV } else { THEME_DETAIL }) {
-            drawn.not_chosen += 1;
+            drawn.not_chosen(kind);
             continue;
         }
         let Some(obj) = nlcs::object_by_name("ZZ", if is_ev { "GRENS" } else { "DETAIL1" }) else { continue };
@@ -434,20 +435,17 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             pairs.push(("bijlage", p.clone()));
         }
         let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
-        let rect = site.drawing_rect(f);
-        let has_area = rect[2] > rect[0] && rect[3] > rect[1];
         let mut areas = Feature::default();
         for p in &a.polygons {
             areas.push_area(p.iter().cloned());
         }
-        let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
+        let polygons = vector::feature_polygons(site, &areas, to_site, f, o.clip);
         let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
         let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
         let lines: vector::Drawn = polygons.iter().flat_map(|rings| {
             let area = vector::AreaId::of(rings);
             rings.iter().enumerate().map(move |(i, r)| (r.clone(), vector::Stroke::of_ring(area, i)))
         }).chain(rest_lines).collect();
-        let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
         if lines.is_empty() && points.is_empty() {
             continue;
         }
@@ -472,7 +470,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             batch.push(&fill, hatches.collect());
             ev += 1;
         }
-        drawn.add_kind(if is_ev { "AanduidingEisVoorzorgsmaatregel" } else { "ExtraDetailinfo" });
+        drawn.add_kind(kind);
         if let (false, Some(name)) = (is_ev, &file) {
             let at = points.first().copied().or_else(|| lines.first().map(|(r, _)| [r.iter().map(|p| p[0]).sum::<f64>() / r.len() as f64, r.iter().map(|p| p[1]).sum::<f64>() / r.len() as f64]));
             if let Some(at) = at {
