@@ -244,7 +244,6 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
-    r.datum = datum_of(thing).0;
     r.origin = Some(origin);
     for (name, v) in &thing.properties {
         r.set(name, Layer::Supplied, v.clone());
@@ -291,7 +290,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     }
     let parts = shape::parts(&geometry, &look.layer.name, radius);
     r.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = r.encode()?;
+    let node = r.node(id, kind)?;
     let ltscale = looks.paper(1.0);
     let shapes = parts
         .into_iter()
@@ -301,10 +300,10 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             let c = e.common_mut();
             c.linetype_scale = ltscale;
             c.extended_data.add_record(crate::identity::thing_part(id, p.part, p.ring, p.path));
-            c.extended_data.add_record(data.clone());
-            (p.part, p.ring, e)
+            node.onto(&mut e)?;
+            Ok((p.part, p.ring, e))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
@@ -641,8 +640,7 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
     let mut found = Here::default();
     let mut by_another_revision: BTreeMap<Uuid, BTreeSet<(String, String, u32)>> = BTreeMap::new();
     for e in doc.entities() {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
-        if let Read::Thing(r) = Record::decode(data) {
+        if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
                 if another_revision(&o.form, form) {
@@ -718,9 +716,10 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             if let Some(o) = t.record.origin.as_mut() {
                 if o.row != row as u32 {
                     o.row = row as u32;
-                    let data = t.record.encode()?;
+                    let kind = p.kinds.iter().find(|k| k.id() == t.record.kind).ok_or_else(|| t.record.kind.clone())?;
+                    let node = t.record.node(t.id, kind)?;
                     for e in &mut t.shapes {
-                        e.common_mut().extended_data.upsert_record(data.clone());
+                        node.onto(e)?;
                     }
                 }
             }
@@ -822,6 +821,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     records.push(journal::change_record(&change)?);
     records.push(journal::head(change.seq + 1));
     puts.extend(records.into_iter().map(|(name, entries)| (path(journal::PATH), name, entries)));
+    puts.extend(super::schema::missing()?.map(|(name, entries)| (path(super::schema::PATH), name, entries)));
     let before = bridge::xrecords_present(&puts.iter().map(|(p, n, _)| (p.clone(), n.clone())).collect::<Vec<_>>())?;
     let mut back = bridge::Burst { label: tr("Open Infra: bron teruggenomen", "Open Infra: source taken back").into(), ..Default::default() };
     for ((at, name, entries), old) in puts.into_iter().zip(before) {

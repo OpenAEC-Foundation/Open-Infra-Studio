@@ -49,8 +49,7 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
             _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
             Value::Number(n) => across(n),
             Value::Elevation(e) => across(e.metres()),
-            Value::Text(t) => t,
-            Value::Term(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, language)),
+            Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
         rest = &rest[open + close + 1..];

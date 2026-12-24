@@ -215,7 +215,7 @@ impl Looks {
         let mut name = template.to_owned();
         for (property, unit) in kinds::placeholders(template).ok()? {
             let (mark, text) = match (said(&property)?, unit.as_deref()) {
-                (Value::Term(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
+                (Value::Text(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
                 (Value::Number(metres), Some("mm")) => (format!("{{{property}:mm}}"), format!("{:.0}", metres * 1000.0)),
                 _ => return None,
             };
@@ -229,7 +229,7 @@ impl Looks {
         let name = kind.split('@').next().unwrap_or(kind);
         let find = |v: View| rows().iter()
             .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
-            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Term(found)) if found == *t)))
+            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
             .find_map(|r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)));
         let shape = find(View::Shape);
         let own = find(view);
@@ -402,7 +402,7 @@ pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
     let ids = Identities::read(doc, Uuid::nil());
     let mut groups: BTreeMap<Uuid, (Uuid, Vec<(u32, Option<Ring>, &EntityType)>)> = BTreeMap::new();
     for e in doc.entities() {
-        if crate::identity::view_of(e).is_some() || e.common().extended_data.get_record(record::APP).is_none() {
+        if crate::identity::view_of(e).is_some() || !record::carried_by(e) {
             continue;
         }
         let id = ids.get(e.common().handle);
@@ -427,7 +427,7 @@ pub(super) fn fractions(parts: &[Vec<XY>]) -> Vec<Vec<f64>> {
 }
 
 pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) -> Option<Shown> {
-    let record = parts.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+    let record = parts.iter().find_map(|(_, _, e)| match record::of(e)? {
         Read::Thing(r) => Some(r),
         _ => None,
     })?;

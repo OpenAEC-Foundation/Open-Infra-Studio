@@ -25,6 +25,7 @@ pub enum Quantity {
     Elevation,
     Area,
     Angle,
+    Flow,
     Number,
 }
 
@@ -67,18 +68,31 @@ pub enum Unit {
     Gon,
     #[serde(rename = "rad")]
     Radian,
+    #[serde(rename = "m3/s")]
+    CubicMetrePerSecond,
+    #[serde(rename = "m3/h")]
+    CubicMetrePerHour,
+    #[serde(rename = "l/s")]
+    LitrePerSecond,
     #[serde(rename = "1")]
     One,
     #[serde(rename = "%")]
     Percent,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum PlainUnit {
+    #[serde(rename = "W")]
+    Watt,
+}
+
 impl Unit {
     pub fn to_si(self) -> f64 {
         match self {
-            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::One => 1.0,
+            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::CubicMetrePerSecond | Unit::One => 1.0,
             Unit::Centimetre | Unit::Percent => 0.01,
-            Unit::Millimetre => 0.001,
+            Unit::Millimetre | Unit::LitrePerSecond => 0.001,
+            Unit::CubicMetrePerHour => 1.0 / 3600.0,
             Unit::Kilometre => 1000.0,
             Unit::Inch => 0.0254,
             Unit::Foot => 0.3048,
@@ -98,7 +112,7 @@ impl Unit {
 
 impl Quantity {
     pub fn units(self) -> String {
-        const ALL: [Unit; 16] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
+        const ALL: [Unit; 19] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::CubicMetrePerSecond, Unit::CubicMetrePerHour, Unit::LitrePerSecond, Unit::One, Unit::Percent];
         ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
     }
 
@@ -108,6 +122,7 @@ impl Quantity {
             Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Inch | Foot | UsSurveyFoot),
             Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
             Quantity::Angle => matches!(unit, Degree | Gon | Radian),
+            Quantity::Flow => matches!(unit, CubicMetrePerSecond | CubicMetrePerHour | LitrePerSecond),
             Quantity::Number => matches!(unit, One | Percent),
         }
     }
@@ -125,6 +140,8 @@ pub enum LineEnd {
 pub struct Property {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<PlainUnit>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub value_type: Option<ValueType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -172,9 +189,48 @@ impl AtLeast {
     }
 }
 
+pub fn with_unit(number: &str, unit: &str) -> String {
+    match unit {
+        "" => number.to_owned(),
+        "°" => format!("{number}°"),
+        _ => format!("{number} {unit}"),
+    }
+}
+
 impl Property {
+    pub fn unit_for_people(&self) -> &'static str {
+        match (self.quantity, self.unit) {
+            (Some(Quantity::Length | Quantity::Elevation), _) => "m",
+            (Some(Quantity::Area), _) => "m²",
+            (Some(Quantity::Angle), _) => "°",
+            (Some(Quantity::Flow), _) => "m³/h",
+            (_, Some(PlainUnit::Watt)) => "W",
+            (Some(Quantity::Number) | None, None) => "",
+        }
+    }
+
+    pub fn for_people(&self, stored: f64) -> f64 {
+        match self.quantity {
+            Some(Quantity::Angle) => stored.to_degrees(),
+            Some(Quantity::Flow) => stored / Unit::CubicMetrePerHour.to_si(),
+            _ => stored,
+        }
+    }
+
+    pub fn from_people(&self, given: f64) -> f64 {
+        match self.quantity {
+            Some(Quantity::Angle) => given.to_radians().rem_euclid(std::f64::consts::TAU),
+            Some(Quantity::Flow) => given * Unit::CubicMetrePerHour.to_si(),
+            _ => given,
+        }
+    }
+
     pub fn value_type(&self) -> ValueType {
         self.value_type.unwrap_or(ValueType::Number)
+    }
+
+    pub fn text_name(&self, text: &str, language: &str) -> String {
+        if self.value_type() == ValueType::Term { self.term_name(text, language) } else { text.to_string() }
     }
 
     pub fn term_name(&self, term: &str, language: &str) -> String {
@@ -606,7 +662,7 @@ impl Kind {
     pub fn holds(&self, name: &str, value: &Value) -> bool {
         match (self.property(name), value) {
             (_, Value::Unknown(_)) => true,
-            (Some(p), Value::Term(term)) => p.terms.contains(term),
+            (Some(p), Value::Text(term)) if p.value_type() == ValueType::Term => p.terms.contains(term),
             (p, _) => p.is_some(),
         }
     }
@@ -734,6 +790,9 @@ impl Kind {
         }
         if property.quantity.is_some() != (value_type == ValueType::Number) {
             return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
+        }
+        if property.unit.is_some() && property.quantity != Some(Quantity::Number) {
+            return Err(at(tr("unit hoort alleen bij quantity number; de andere hebben hun eigen eenheid.", "unit goes only with quantity number; the others have their own unit.")));
         }
         if (value_type == ValueType::Term) != !property.terms.is_empty() {
             return Err(at(tr("Een term heeft een lijst terms; andere eigenschappen niet.", "A term has a list of terms; other properties do not.")));
@@ -931,7 +990,7 @@ impl Kind {
         let along = rotation.as_deref().and_then(|r| value(r).number()).map(|(v, _)| v).filter(|v| v.is_finite());
         let metres = |n: &Option<String>| n.as_deref().and_then(|n| value(n).number()).map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
         let shape = outline.as_deref().and_then(|o| match value(o) {
-            crate::things::record::Value::Term(t) => Some(t),
+            crate::things::record::Value::Text(t) => Some(t),
             _ => None,
         });
         match shape.as_deref() {
@@ -953,8 +1012,8 @@ impl Kind {
         let Some(Opening { shape, width, height }) = opening else { return round().ok_or_else(|| size.clone()) };
         let (across, high) = (metres(width), metres(height));
         match value(shape) {
-            crate::things::record::Value::Term(t) if t == ROUND => round().or(across.map(Bore::round)).or(high.map(Bore::round)).ok_or_else(|| size.clone()),
-            crate::things::record::Value::Term(shape) => Ok(Bore { shape, width: across.ok_or_else(|| width.clone())?, height: high.ok_or_else(|| height.clone())? }),
+            crate::things::record::Value::Text(t) if t == ROUND => round().or(across.map(Bore::round)).or(high.map(Bore::round)).ok_or_else(|| size.clone()),
+            crate::things::record::Value::Text(shape) => Ok(Bore { shape, width: across.ok_or_else(|| width.clone())?, height: high.ok_or_else(|| height.clone())? }),
             _ => match (round(), across.or(high)) {
                 (Some(bore), _) => Ok(bore),
                 (None, Some(_)) => Err(shape.clone()),
