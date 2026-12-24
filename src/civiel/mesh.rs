@@ -215,7 +215,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
         true
     })?;
     if pts.len() < 50 {
-        return Err(bron.way_out_after(trf!("{} punten in het gebied: te weinig voor een mesh", "{} points in the area: too few for a mesh", pts.len()), COMMAND));
+        return Err(bron.too_few(trf!("{} punten in het gebied ({}): te weinig voor een mesh", "{} points in the area ({}): too few for a mesh", pts.len(), bron.label()), COMMAND));
     }
     let plan = polygon_area(&polygon) / (f * f);
     let voxel = v.voxel.unwrap_or_else(|| {

@@ -8,7 +8,7 @@ pub(crate) use trf;
 pub mod dunnen;
 pub mod grondfilter;
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -237,13 +237,22 @@ impl Bron {
 
     pub fn label(&self) -> String {
         match &self.invoer {
-            Invoer::Ahn(asked) => trf!("{}-puntenwolk", "{} point cloud", self.edition(*asked)),
+            Invoer::Ahn(_) => trf!("{}-puntenwolk", "{} point cloud", self.edition()),
             Invoer::Bestand(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
 
-    fn edition(&self, asked: Edition) -> String {
-        [&self.used, &self.read].into_iter().map(RefCell::borrow).find(|editions| !editions.is_empty()).map_or_else(|| asked.short().into(), |editions| editions.name())
+    fn known_editions(&self) -> Option<Ref<'_, Editions>> {
+        [&self.used, &self.read].into_iter().map(RefCell::borrow).find(|editions| !editions.is_empty())
+    }
+
+    fn edition(&self) -> String {
+        self.known_editions().map_or_else(|| "AHN".into(), |editions| editions.name())
+    }
+
+    fn older_edition(&self) -> Option<&'static str> {
+        let Invoer::Ahn(asked) = self.invoer else { return None };
+        self.known_editions()?.older_than(asked)
     }
 
     pub fn use_points_of(&self, editions: impl IntoIterator<Item = Edition>) {
@@ -251,11 +260,13 @@ impl Bron {
     }
 
     pub fn note_older_edition(&self) {
-        if let Invoer::Ahn(asked) = self.invoer {
-            if let Some(said) = self.used.borrow().older_than(asked) {
-                api::note(api::OLDER_EDITION, said);
-            }
+        if let Some(said) = self.older_edition() {
+            api::note(api::OLDER_EDITION, said);
         }
+    }
+
+    pub fn too_few(&self, said: String, command: &str) -> String {
+        crate::import::followed_by(self.way_out_after(said, command), self.older_edition().unwrap_or_default())
     }
 
     pub fn crs_label(&self) -> String {
@@ -272,7 +283,7 @@ impl Bron {
 
     pub fn attribution(&self) -> Option<String> {
         match &self.invoer {
-            Invoer::Ahn(asked) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", self.edition(*asked))),
+            Invoer::Ahn(_) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", self.edition())),
             Invoer::Bestand(_) => None,
         }
     }
@@ -441,7 +452,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     let (points, editions): (Vec<P3>, Vec<Option<Edition>>) = g.points.into_iter().unzip();
     bron.use_points_of(editions.into_iter().flatten());
     if points.len() < 3 {
-        return Err(bron.way_out_after(trf!(
+        return Err(bron.too_few(trf!(
             "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO)",
             "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO)",
             points.len(),
