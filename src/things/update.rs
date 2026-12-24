@@ -219,7 +219,7 @@ fn edited_unanswered(t: &Thing) -> bool {
     t.findings.iter().any(|f| matches!(f, Finding::ShapeEdited { .. } | Finding::BoundEdited { .. }))
 }
 
-fn areas_of(text: &str) -> Vec<Area> {
+pub(crate) fn areas_of(text: &str) -> Vec<Area> {
     serde_json::from_str::<Vec<AreaText>>(text).map(|a| a.into_iter().map(AreaText::area).collect()).or_else(|_| serde_json::from_str::<AreaText>(text).map(|a| vec![a.area()])).unwrap_or_default()
 }
 
@@ -351,7 +351,10 @@ fn stands_apart(drawn: &[[f64; 2]], now: &[[f64; 2]], made_by_the_cut: &dyn Fn(&
 fn drawn_elsewhere(drawn: &[[f64; 2]], shape: &Shape, kind: &Kind, areas: &[Area], borders: &Borders, metres_per_unit: f64) -> Option<f64> {
     let placed = placed_of(shape, borders.site, borders.unit);
     let border = if kind.cut_at_area { Some(borders.around(areas, &placed).ok()??) } else { None };
-    let (_, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area).ok()?;
+    let (_, placed, _) = place::fitted(placed, border.as_deref(), kind).ok()?;
+    if matches!(placed, Placed::Point { .. }) && drawn.len() > 1 {
+        return None;
+    }
     let [from, to] = [0.0, 1.0].map(|x| borders.site.from_drawing([x, 0.0], borders.unit)[0]);
     stands_apart(drawn, &corners_of(placed), &|p| border.as_ref().is_some_and(|b| b.runs_through(*p)), (to - from) * metres_per_unit)
 }
@@ -790,7 +793,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let placed = placed_of(&shapes[j], &site, here.unit_factor);
                 let within = it.thing.and_then(|t| bounds.get(&t)).map_or(areas.as_slice(), Vec::as_slice);
                 let border = borders.around(within, &placed)?;
-                if place::fitted(placed, border.as_deref(), true).is_ok() {
+                if place::fitted(placed, border.as_deref(), kind).is_ok() {
                     continue;
                 }
                 if it.what == What::New {
@@ -1200,7 +1203,7 @@ fn placed_of(shape: &Shape, site: &Site, unit: f64) -> Placed {
 fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Looks, borders: &Borders) -> Result<place::Built, String> {
     let placed = placed_of(&g.shapes[j], borders.site, borders.unit);
     let border = if kind.cut_at_area { borders.around(g.bounds_of(id), &placed)? } else { None };
-    let (geometry, placed, _) = place::fitted(placed, border.as_deref(), kind.cut_at_area)?;
+    let (geometry, placed, _) = place::fitted(placed, border.as_deref(), kind)?;
     place::build(kind, id, r, geometry, placed, looks, borders.unit)
 }
 

@@ -10,11 +10,14 @@ use uuid::Uuid;
 use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::sources::fetch::Area;
 use crate::sources::meaning::undotted;
+use crate::things::shape::Geometry;
 use crate::things::copies::FORM_PATH;
 use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
-use crate::things::place::status_of;
+use crate::things::border::Borders;
+use crate::things::place::{placed_in, runs_on, status_of};
 use crate::things::record::{Layer, Value};
 
 pub const WHAT: &str = "quantities";
@@ -87,6 +90,7 @@ impl Key {
 pub(crate) struct Rows {
     pub(crate) entries: Vec<Row>,
     things: usize,
+    cut: usize,
     facts: u64,
 }
 
@@ -204,20 +208,24 @@ pub(crate) fn needs_levels(view: &Stored, kinds: &Kinds) -> bool {
 
 pub fn rows<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, wanted: &[String], looks: &Looks, marked: &HashSet<Uuid>) -> Vec<Row> {
     let selected: Vec<_> = wanted.iter().filter_map(|s| s.split('@').next()).collect();
-    grouped(shown, kinds, &selected, looks, marked, true).entries
+    grouped(shown, kinds, &selected, looks, marked, &|_, _| false, true).entries
 }
 
-fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, selected: &[&str], looks: &Looks, marked: &HashSet<Uuid>, details: bool) -> Rows {
+fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, selected: &[&str], looks: &Looks, marked: &HashSet<Uuid>, runs_on: &dyn Fn(&Kind, &Shown) -> bool, details: bool) -> Rows {
     let mut found = Vec::new();
     let mut at = HashMap::new();
-    let mut things = 0;
+    let (mut things, mut cut) = (0, 0);
     for s in shown {
         let Some(kind) = kinds.get(&s.record.kind) else { continue };
         if kind.count.is_empty() || !(selected.is_empty() || selected.contains(&kind.kind.as_str())) {
             continue;
         }
         things += 1;
+        cut += usize::from(runs_on(kind, s));
         for (n, count) in kind.count.iter().enumerate() {
+            if matches!(count, Count::Area { .. }) && !matches!(s.geometry, Geometry::Areas(_)) {
+                continue;
+            }
             let (rule, by, amount) = match count {
                 Count::Count { by } => (Rule::Count, by, 1.0),
                 Count::Length { by, .. } => (Rule::Length, by, s.length / looks.unit_factor),
@@ -256,7 +264,7 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
         })
     });
     let facts = facts(&found);
-    Rows { entries: found, things, facts }
+    Rows { entries: found, things, cut, facts }
 }
 
 fn facts(rows: &[Row]) -> u64 {
@@ -264,7 +272,7 @@ fn facts(rows: &[Row]) -> u64 {
 }
 
 pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, ground: u64) -> Result<u64, String> {
-    Ok(prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, false)?.0.facts)
+    Ok(prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, &[], false)?.0.facts)
 }
 
 pub(crate) fn report(rows: &[Row], looks: &Looks) -> Json {
@@ -314,13 +322,16 @@ pub(crate) fn sources_credited() -> Vec<String> {
     out
 }
 
-pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, details: bool) -> Result<(Rows, Looks), String> {
+pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, placed_in: &[Area], details: bool) -> Result<(Rows, Looks), String> {
     let scale = view.spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(500.0);
     let looks = super::looks(scale)?;
     let selected = wanted(view);
-    let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, details);
+    let site = bridge::site().filter(|_| !placed_in.is_empty());
+    let borders = site.as_ref().map(|site| Borders::new(site, looks.unit_factor));
+    let runs_on = |kind: &Kind, s: &Shown| s.record.origin.is_some() && borders.as_ref().is_some_and(|borders| runs_on(&s.geometry, kind, placed_in, borders));
+    let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, &runs_on, details);
     if !marked.is_empty() {
-        rows.facts = grouped(shown, kinds, &selected, &looks, &HashSet::new(), false).facts;
+        rows.facts = grouped(shown, kinds, &selected, &looks, &HashSet::new(), &|_, _| false, false).facts;
     }
     if needs_levels(view, kinds) {
         rows.facts = rows.facts.wrapping_add(*ground);
@@ -336,11 +347,12 @@ pub(crate) fn layout(view: &Stored, rows: &Rows, looks: &Looks, credits: &[Strin
 pub(crate) fn complete(view: &Stored, rows: &Rows, looks: &Looks) -> Drawn {
     let mut drawn = layout(view, rows, looks, &sources_credited());
     drawn.report["rows"] = report(&rows.entries, looks);
+    drawn.report["cut_at_area"] = json!(rows.cut);
     drawn
 }
 
 pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, levels: &Levels) -> Result<Drawn, String> {
-    let (rows, looks) = prepare(view, shown, kinds, levels, true)?;
+    let (rows, looks) = prepare(view, shown, kinds, levels, &placed_in(), true)?;
     Ok(complete(view, &rows, &looks))
 }
 
@@ -370,12 +382,12 @@ fn description_lines(mut words: &str, columns: usize) -> Vec<&str> {
 
 pub fn table(view: Uuid, rows: &[Row], looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let things = rows.iter().flat_map(|r| r.things.iter()).collect::<HashSet<_>>().len();
-    let mut drawn = render(view, &Rows { entries: rows.to_vec(), things, facts: facts(rows) }, looks, at, credits);
+    let mut drawn = render(view, &Rows { entries: rows.to_vec(), things, cut: 0, facts: facts(rows) }, looks, at, credits);
     drawn.report["rows"] = report(rows, looks);
     drawn
 }
 
-fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
+fn render(view: Uuid, Rows { entries: rows, things, cut, facts }: &Rows, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let lines = looks.sheet(Sheet::Table, false);
     let texts = looks.sheet(Sheet::Table, true);
     let k = looks.paper(1.0);
@@ -465,6 +477,10 @@ fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Look
     let made = chrono::Local::now().format("%Y-%m-%d").to_string();
     let note = format!("{} {} · {} {made}", things, looks.words("objecten geteld uit de tekening", "things counted from the drawing"), looks.words("stand", "as of"));
     let noted = text(0.0, foot, &note, 1.8, Left, view, "quantity-frame");
+    if *cut > 0 {
+        foot += row_h * 0.6;
+        text(0.0, foot, &format!("{cut} {}", looks.words("afgesneden op de rand van het projectgebied; alleen het deel erbinnen telt mee", "cut at the edge of the project area; only the part inside is counted")), 1.8, Left, view, "quantity-frame");
+    }
     if !credits.is_empty() {
         foot += row_h * 0.6;
         text(0.0, foot, &format!("{}: {}", looks.words("Bronnen", "Sources"), credits.join("; ")), 1.8, Left, view, "quantity-frame");
