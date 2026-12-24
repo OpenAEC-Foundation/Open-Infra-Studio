@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.52.1"
+version = "2026.52.2"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -102,3 +102,8 @@ opt-level = 3
 [profile.ui-test]
 inherits = "release"
 debug = "line-tables-only"
+
+[profile.try]
+inherits = "release"
+incremental = true
+lto = "off"

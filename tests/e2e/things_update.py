@@ -3,6 +3,7 @@ import json
 import math
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -561,6 +562,158 @@ def a_property_taken_while_the_shape_stays(root):
         replay.close()
 
 
+def trees_moved_over_the_edge_are_followed(root):
+    things_on()
+    settings(root)
+    served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+    recorded = promised(json.loads((FORMS / "lyon-trees.json").read_text()), identity="stable_across_deliveries", complete="yes")
+    asked_by_place = (recorded, lambda trees: Ogc(trees, recorded["request_crs"]), 60.0)
+    asked_by_identifier = ({**recorded, "technique": "arcgis_layer", "layers": [{"name": "0"}]}, lambda trees: Arcgis.of(trees, 2154), 3000.0)
+    for name, (form, source, metres) in {"place": asked_by_place, "identifier": asked_by_identifier}.items():
+        replay = Replay()
+        try:
+            saved = root / f"{name}.dwg"
+            with drawing(root) as (send, command):
+                site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+                place(command, replay.form(form, "lyon", source(served), root / name))
+                trees = originals_by_source(inspect_things(command, "placed"))
+                moved, gone, beside = sorted(trees)[:3]
+                later = copy.deepcopy(served)
+                by = {str(f["properties"]["identifiant"]): f for f in later["features"]}
+                planted = copy.deepcopy(by[beside])
+                planted["id"], planted["properties"]["identifiant"] = "abr_arbres_alignement.abrarbre.999999", 999999
+                later["features"] = [f for f in later["features"] if f is not by[gone]] + [planted]
+                for tree, beyond in ((by[moved], metres), (planted, 30.0)):
+                    x, y = tree["geometry"]["coordinates"]
+                    lon, lat = served["lonlat"][by[beside]["id"] if tree is planted else tree["id"]]
+                    east = site["x"] + 100 + beyond
+                    tree["geometry"]["coordinates"] = [east, y]
+                    later["lonlat"][tree["id"]] = [lon + (east - x) / (111320 * math.cos(math.radians(45.75))), lat]
+                replay.sources["lyon"] = source(later)
+                looked = command("GIS_UPDATE", "look", part="things", wait=120)
+                items = {i["source"]: i["what"] for g in looked["forms"] for i in g["items"]}
+                assert items == {moved: "changed", gone: "gone"}, (name, "a tree that moved out of the area is changed, only the one the supplier no longer has is gone, and a new one outside is not offered", items, looked["says"])
+                command("GIS_UPDATE TAKE=all", "take", part="things", wait=120)
+                send("save", path=str(saved))
+            with drawing(root, saved) as (send, command):
+                now = originals_by_source(inspect_things(command, "reopened"))
+                assert set(now) == set(trees) - {gone}, (name, set(now) ^ set(trees))
+                at = center(send, now[moved])
+                assert math.dist(at, by[moved]["geometry"]["coordinates"]) < 0.002, (name, "the tree stands where the supplier has it now", at)
+                again = command("GIS_UPDATE", "again", part="things", wait=120)
+                assert (again["new"], again["changed"], again["gone"]) == (0, 0, 0), (name, "a tree outside its area stays followed", again["says"])
+        finally:
+            replay.close()
+
+
+class RefusesOneObject(Arcgis):
+    def answer(self, replay, base, path, query):
+        return (503, {}, {}) if " IN (" in query.get("where", "") else super().answer(replay, base, path, query)
+
+
+@contextmanager
+def three_trees_asked_by_identifier(root):
+    things_on()
+    settings(root)
+    replay = Replay()
+    try:
+        recorded = promised(json.loads((FORMS / "lyon-trees.json").read_text()), identity="stable_across_deliveries", complete="yes")
+        form = {**recorded, "technique": "arcgis_layer", "layers": [{"name": "0"}]}
+        served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        trees = [f for f in served["features"] if isinstance(f["properties"]["hauteurtotale_m"], (int, float)) and f["properties"]["hauteurtotale_m"] > 0][:3]
+        with drawing(root) as (send, command):
+            site = command(AREAS["lyon-trees"]["site"], "site", part=None)["projectlocatie"]
+            for i, tree in enumerate(trees):
+                tree["properties"]["identifiant"] = i + 1
+                tree["geometry"]["coordinates"] = [site["x"] + 20.0 * i, site["y"]]
+            source = lambda features, kind=Arcgis: kind.of({"type": "FeatureCollection", "features": features}, 2154)
+            place(command, replay.form(form, "trees", source(trees), root / "forms"))
+            assert set(originals_by_source(inspect_things(command, "placed"))) == {"1", "2", "3"}
+
+            def look(name, line="GIS_UPDATE"):
+                looked = command(line, name, part="things", wait=180)
+                return {i["source"]: i["what"] for g in looked["forms"] for i in g["items"]}, looked["says"]
+            yield replay, form, trees, source, look, send, command
+    finally:
+        replay.close()
+
+
+def moved_east(tree, metres):
+    x, y = tree["geometry"]["coordinates"]
+    return {**tree, "geometry": {"type": "Point", "coordinates": [x + metres, y]}}
+
+
+def a_failed_question_calls_no_tree_gone(root):
+    with three_trees_asked_by_identifier(root) as (replay, form, trees, source, look, send, command):
+        later = [moved_east(trees[0], 3000.0), *trees[1:]]
+        replay.sources["trees"] = source(later, RefusesOneObject)
+        items, says = look("failed")
+        assert items == {} and localized("looking outside the area failed", "zoeken buiten het gebied lukte niet") in says, ("a supplier that does not answer has not said that a tree is gone", items, says)
+        replay.sources["trees"] = source(later)
+        items, says = look("answered")
+        assert items == {"1": "changed"}, ("the tree is followed as soon as the supplier answers", items, says)
+
+
+def a_tree_is_followed_after_its_identifier_field_was_renamed(root):
+    with three_trees_asked_by_identifier(root) as (replay, form, trees, source, look, send, command):
+        renamed = [{**t, "properties": {("tree_number" if k == "identifiant" else k): v for k, v in t["properties"].items()}} for t in (moved_east(trees[0], 3000.0), trees[1])]
+        path = replay.form(promised({**form, "revision": form["revision"] + 1}, identifier=["tree_number"]), "trees", source(renamed), root / "renamed")
+        items, says = look("renamed", f"GIS_UPDATE FORM={path}")
+        assert items == {"1": "changed", "3": "gone"}, ("a tree is looked for by the identifier in the drawing, whatever the supplier calls the field now", items, says)
+
+
+def two_of_three_trees_moved_far(root):
+    with three_trees_asked_by_identifier(root) as (replay, form, trees, source, look, send, command):
+        taller = copy.deepcopy(trees[2])
+        taller["properties"]["hauteurtotale_m"] += 4
+        later = [moved_east(trees[0], 3000.0), moved_east(trees[1], 3000.0), taller]
+        replay.sources["trees"] = source(later)
+        items, says = look("moved")
+        assert items == {"1": "changed", "2": "changed", "3": "changed"}, ("trees that moved far do not make the update refuse the whole form", items, says)
+        command("GIS_UPDATE TAKE=all", "take", part="things", wait=180)
+        now = originals_by_source(inspect_things(command, "now"))
+        assert value(now["3"], "height")["value"] == taller["properties"]["hauteurtotale_m"], now["3"]["record"]
+        assert all(math.dist(center(send, now[str(i + 1)]), t["geometry"]["coordinates"]) < 0.002 for i, t in enumerate(later)), "each tree stands where the supplier has it now"
+
+
+def an_identifier_is_asked_for_with_the_values_the_drawing_keeps(root):
+    with three_trees_asked_by_identifier(root) as (replay, form, trees, source, look, send, command):
+        parcels = [{**t, "properties": {**t["properties"], "district": "610003", "number": number}} for t, number in zip(trees, ("527/2", "528", "529/1"))]
+        in_parts = promised({**form, "id": "parcels"}, identifier=["district", "number"])
+        place(command, replay.form(in_parts, "parcels", source(parcels), root / "parcels"), "parcels")
+        replay.sources["parcels"] = source([moved_east(parcels[0], 3000.0), parcels[1]])
+        items, says = look("slash", "GIS_UPDATE FORM=parcels")
+        assert items == {"610003/527/2": "changed", "610003/529/1": "gone"}, ("a number with a slash is asked for as the supplier writes it", items, says)
+
+        lettered = [{**t, "properties": {**t["properties"], "identifiant": number}} for t, number in zip(trees, ("1", "A2", "3"))]
+        place(command, replay.form({**form, "id": "lettered"}, "lettered", source(lettered), root / "lettered"), "lettered")
+        replay.sources["lettered"] = source([moved_east(trees[0], 3000.0), trees[2]])
+        items, says = look("number", "GIS_UPDATE FORM=lettered")
+        assert items == {"1": "changed"} and localized("cannot be asked for by identifier", "niet op kenmerk op te vragen") in says and "A2" in says, ("a number the supplier's field can no longer hold is not gone, and the others are still asked for", items, says)
+
+
+def every_tree_shifted_is_told_from_trees_that_moved(root):
+    with three_trees_asked_by_identifier(root) as (replay, form, trees, source, look, send, command):
+        def tree(number, east, north):
+            x, y = trees[0]["geometry"]["coordinates"]
+            return {**trees[0], "properties": {**trees[0]["properties"], "identifiant": number}, "geometry": {"type": "Point", "coordinates": [x + east, y + north]}}
+        here_now = [tree(100 + i, 5.0 * i, 10.0) for i in range(4)]
+        few = localized("With so few it cannot be told", "Bij zo weinig is niet te zien")
+
+        replay.sources["trees"] = source([moved_east(t, 3000.0 + 0.01 * i) for i, t in enumerate(trees)] + here_now)
+        command("GIS_UPDATE", "shifted", part="things", wait=180, success=False)
+        said = json.loads((root / "OpenCADStudio/open-infra/api/shifted.json").read_text(encoding="utf-8"))["message"]
+        assert localized("probably in another coordinate system", "waarschijnlijk in een ander stelsel") in said, said
+
+        replay.sources["trees"] = source([tree(1, 3000.0, 0.0), tree(2, -1500.0, 700.0), tree(3, 40.0, 2500.0)] + here_now)
+        items, says = look("each")
+        assert {k: items.get(k) for k in "123"} == dict.fromkeys("123", "changed") and few not in says, ("trees that each went their own way moved", items, says)
+
+        replay.sources["trees"] = source([moved_east(t, 3000.0) for t in trees[:2]] + here_now)
+        items, says = look("two")
+        assert {k: items.get(k) for k in "123"} == {"1": "changed", "2": "changed", "3": "gone"} and few in says, ("with two trees the update says that it cannot tell", items, says)
+
+
 def table_count(send):
     said = localized("things counted from the drawing", "objecten geteld uit de tekening")
     counts = [int(t.split()[0]) for e in drawn(send, all_handles(send)) if e["layer"] == "QUANTITIES" for t in [str(e.get("text") or e.get("value") or "")] if said in t]
@@ -672,7 +825,9 @@ def pipe_links_updated_from_the_source(root):
 
 
 SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pipes_updated_without_lasting_identifiers, overlapping_deliveries_updated_once, refused_when_the_source_can_no_longer_answer,
-             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
+             two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, trees_moved_over_the_edge_are_followed, a_failed_question_calls_no_tree_gone,
+             a_tree_is_followed_after_its_identifier_field_was_renamed, two_of_three_trees_moved_far, an_identifier_is_asked_for_with_the_values_the_drawing_keeps,
+             every_tree_shifted_is_told_from_trees_that_moved, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
              a_drawn_table_counts_a_tree_gone_at_the_source)
 
 

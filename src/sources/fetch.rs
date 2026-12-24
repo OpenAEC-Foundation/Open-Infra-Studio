@@ -61,6 +61,24 @@ impl Area {
         }
         crate::gis::site::envelope(self.bbox, &Transformer::new(&self.crs, to)?)
     }
+
+    fn around(areas: &[Area]) -> Result<Area, String> {
+        let crs = areas.first().map(|a| a.crs.clone()).unwrap_or_default();
+        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for area in areas {
+            let [w, s, e, n] = area.within(&crs)?;
+            bbox = [bbox[0].min(w), bbox[1].min(s), bbox[2].max(e), bbox[3].max(n)];
+        }
+        Ok(Area { crs, bbox })
+    }
+
+    fn grown(&self, metres: f64) -> Area {
+        let Some(metres_per_unit) = crs::metres_per_unit(&self.crs) else { return self.clone() };
+        let [w, s, e, n] = self.bbox;
+        let up = metres / metres_per_unit;
+        let across = if crs::is_geographic(&self.crs) { up / ((s + n) / 2.0).to_radians().cos().max(0.01) } else { up };
+        Area { crs: self.crs.clone(), bbox: [w - across, s - up, e + across, n + up] }
+    }
 }
 
 #[derive(Default)]
@@ -1190,9 +1208,7 @@ fn reach(request: &Request, served: crs::Served) -> Area {
     let doubt = placing.as_ref().map_or(0.0, |t| t.doubt_near(at));
     let published = placing.and_then(|t| t.probe(at))
         .map_or(0.0, |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) * metres_per_unit);
-    let margin = doubt.max(published) / metres_per_unit;
-    let across = if crs::is_geographic(&area.crs) { margin / centre[1].to_radians().cos().max(0.01) } else { margin };
-    Area { crs: area.crs.clone(), bbox: [w - across, s - margin, e + across, n + margin] }
+    area.grown(doubt.max(published))
 }
 
 fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
@@ -1666,6 +1682,122 @@ impl Counted {
 pub fn megabytes(bytes: u64) -> String {
     let text = format!("{:.1} MB", bytes as f64 / 1e6);
     if crate::lang::current() == crate::lang::Lang::Nl { text.replace('.', ",") } else { text }
+}
+
+pub const LOOKED_AROUND_METRES: f64 = 100.0;
+
+pub type Sought = BTreeMap<String, Vec<Json>>;
+
+pub struct Traced {
+    pub features: Vec<Json>,
+    pub anywhere: bool,
+    pub unasked: BTreeSet<String>,
+}
+
+pub fn trace(request: &Request, areas: &[Area], sought: &Sought, delivered: Option<&Json>) -> Result<Traced, Fault> {
+    let named = |f: &Json| meaning::identifier_of(request.form, request.layer, f);
+    let is_sought = |f: &Json| named(f).is_some_and(|id| sought.contains_key(&id));
+    let mut around = Vec::new();
+    let delivered = match delivered {
+        Some(delivered) => delivered.clone(),
+        None => {
+            around = delivered_around(request, areas)?;
+            around.iter().find(|f| named(f).is_some()).cloned().ok_or_else(|| tr("de bron leverde ook rondom het gebied niets met een kenmerk", "the source delivered nothing with an identifier around the area either"))?
+        }
+    };
+    if let Some(Answered { mut features, unasked }) = asked_by_identifier(request, areas, sought, &delivered)? {
+        features.retain(is_sought);
+        return Ok(Traced { features, anywhere: true, unasked });
+    }
+    if around.is_empty() {
+        around = delivered_around(request, areas)?;
+    }
+    around.retain(is_sought);
+    Ok(Traced { features: around, anywhere: false, unasked: BTreeSet::new() })
+}
+
+fn whole(answer: Delivery) -> Result<Vec<Json>, Fault> {
+    match answer.short.first() {
+        Some(short) => Err(short.says().into()),
+        None if !answer.complete => Err(tr("het antwoord van de bron was niet compleet", "the source's answer was not complete").into()),
+        None => Ok(answer.features),
+    }
+}
+
+fn delivered_around(request: &Request, areas: &[Area]) -> Result<Vec<Json>, Fault> {
+    let mut features = Vec::new();
+    for area in areas {
+        features.extend(whole(fetch(Request { area: area.grown(LOOKED_AROUND_METRES), ..*request })?)?);
+    }
+    Ok(features)
+}
+
+fn filters_there(request: &Request, fields: &[String]) -> Result<bool, Fault> {
+    let server = server(request)?;
+    let session = server.open()?;
+    let there = session.filtered_there();
+    Ok(session.divisible() && fields.iter().all(|field| there.iter().any(|f| f.field == *field)))
+}
+
+fn written_like(value: &Json, delivered: &Json) -> Option<Json> {
+    match (value.is_number(), delivered.is_number()) {
+        (false, true) => serde_json::from_str(&meaning::id(value)?).ok().filter(Json::is_number),
+        (true, false) => meaning::id(value).map(Json::from),
+        _ => (!value.is_null()).then(|| value.clone()),
+    }
+}
+
+struct Answered {
+    features: Vec<Json>,
+    unasked: BTreeSet<String>,
+}
+
+fn asked_by_identifier(request: &Request, areas: &[Area], sought: &Sought, delivered: &Json) -> Result<Option<Answered>, Fault> {
+    const FAR_METRES: f64 = 100_000.0;
+    const AT_ONCE: usize = 50;
+    let named = |f: &Json| meaning::identifier_of(request.form, request.layer, f);
+    let fields = request.form.meaning(request.layer).map(|m| m.identifier.clone()).unwrap_or_default();
+    if request.form.limits.max_area.is_some() || fields.iter().any(|field| field == form::OWN_ID) {
+        return Ok(None);
+    }
+    let control: Vec<Json> = fields.iter().map(|field| delivered["properties"][field].clone()).collect();
+    let mut unasked = BTreeSet::new();
+    let mut askable: Vec<Vec<Json>> = Vec::new();
+    for (identifier, parts) in sought {
+        let stored = parts.len() == fields.len() && meaning::identifier_from(parts).as_ref() == Some(identifier);
+        match parts.iter().zip(&control).map(|(part, delivered)| written_like(part, delivered)).collect::<Option<Vec<_>>>().filter(|_| stored) {
+            Some(parts) => askable.push(parts),
+            None => {
+                unasked.insert(identifier.clone());
+            }
+        }
+    }
+    let asking_for = |some: &[Vec<Json>]| {
+        let mut form = request.form.clone();
+        form.filter.extend(fields.iter().enumerate().map(|(at, field)| {
+            let mut values: Vec<Json> = Vec::new();
+            for value in some.iter().chain([&control]).map(|parts| &parts[at]) {
+                if !values.contains(value) {
+                    values.push(value.clone());
+                }
+            }
+            Filter { field: field.clone(), op: Op::In, value: Some(Json::Array(values)) }
+        }));
+        form
+    };
+    let area = Area::around(areas)?.grown(FAR_METRES);
+    if !filters_there(&Request { form: &asking_for(&[]), area: area.clone(), ..*request }, &fields)? {
+        return Ok(None);
+    }
+    let mut features = Vec::new();
+    for some in askable.chunks(AT_ONCE) {
+        let answer = whole(fetch(Request { form: &asking_for(some), area: area.clone(), ..*request })?)?;
+        if !answer.iter().any(|f| named(f) == named(delivered)) {
+            return Err(tr("de bron gaf een object dat net geleverd is niet terug toen ernaar gevraagd werd", "the source did not return an object it had just delivered when asked for it").into());
+        }
+        features.extend(answer);
+    }
+    Ok(Some(Answered { features, unasked }))
 }
 
 pub fn count(request: Request) -> Result<Counted, Fault> {
