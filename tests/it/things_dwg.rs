@@ -3,6 +3,7 @@ use std::path::Path;
 
 use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
 use ocs_plugin_api::host::XDataValue;
+use serde_json::{json, Map};
 use uuid::Uuid;
 
 use open_infra::datum::Datum;
@@ -69,10 +70,23 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
     Placed { id, record: with_the_class_of_its_kind(record), handles }
 }
 
+fn with_what_a_later_version_says(mut r: Record) -> Record {
+    let fields = |json| serde_json::from_value(json).unwrap();
+    r.origin.as_mut().unwrap().more = fields(json!({"heightOrder": "-1"}));
+    r.others = fields(json!({
+        "openaec::infra::vertical_position": "on_ground_surface",
+        "openaec::infra::statements": [
+            {"property": "openaec::infra::vertical_position", "layer": "supplied", "text": "underground"},
+            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"}
+        ]
+    }));
+    r
+}
+
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
+    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()), more: Map::new() });
     r.set("height", Layer::Supplied, Value::Number(6.0));
     r.set("height", Layer::Corrected, Value::Number(6.5));
     r.set("height", Layer::Designed, Value::Number(0.0));
@@ -92,7 +106,7 @@ fn every_kind_of_value(delivery: Uuid) -> Record {
 fn plain(kind: &str, delivery: Uuid, source: &str) -> Record {
     let mut r = Record::new(kind);
     r.status = vec![(Layer::Supplied, Status::Existing)];
-    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None });
+    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None, more: Map::new() });
     r
 }
 
@@ -109,7 +123,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     }
     let delivery = Uuid::new_v4();
     let mut things = Vec::new();
-    let tree = every_kind_of_value(delivery);
+    let tree = with_what_a_later_version_says(every_kind_of_value(delivery));
     things.push(put(doc, &Geometry::Point([852128.17193845, 6514386.46496959, 0.0]), tree, Some(1.5), Some("Pirus calleryana")));
     let mut placeholder = plain("tree@1", delivery, "87762");
     placeholder.set("crown_diameter", Layer::Supplied, Value::Unknown(Reason::Placeholder));

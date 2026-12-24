@@ -93,6 +93,8 @@ struct Source {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quality: Option<String>,
     content: String,
+    #[serde(flatten)]
+    more: Map<String, Json>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -321,6 +323,13 @@ fn value_of(attribute: Json) -> Result<Value, Json> {
     }
 }
 
+fn kept(out: &mut Map<String, Json>, name: &str) -> Vec<Json> {
+    match out.remove(name) {
+        Some(Json::Array(theirs)) => theirs,
+        _ => Vec::new(),
+    }
+}
+
 fn space(kind: &str) -> String {
     format!("openaec::infra::{}::", kind.split('@').next().unwrap_or(kind))
 }
@@ -354,7 +363,7 @@ impl Record {
         out.insert(REVISION.into(), json!(self.rev));
         out.insert(FINGERPRINT.into(), json!(format!("{:016x}", self.fp)));
         if let Some(o) = &self.origin {
-            let source = Source { delivery: o.delivery, form: o.form.clone(), layer: o.layer.clone(), row: o.row, id: o.source.clone(), version: o.version.clone(), quality: o.quality.clone(), content: format!("{:016x}", o.content) };
+            let source = Source { delivery: o.delivery, form: o.form.clone(), layer: o.layer.clone(), row: o.row, id: o.source.clone(), version: o.version.clone(), quality: o.quality.clone(), content: format!("{:016x}", o.content), more: o.more.clone() };
             out.insert(ORIGIN.into(), serde_json::to_value(source).map_err(|e| e.to_string())?);
         }
         let counting = self.status.iter().map(|(layer, _)| *layer).max();
@@ -386,10 +395,7 @@ impl Record {
                 }
             }
         }
-        let mut links = match out.remove(LINKS) {
-            Some(Json::Array(links)) => links,
-            _ => Vec::new(),
-        };
+        let mut links = kept(&mut out, LINKS);
         for (role, target) in &self.relations {
             match target {
                 Target::Thing(id) => links.push(json!({"relation": role, "target": id})),
@@ -399,8 +405,10 @@ impl Record {
         if !links.is_empty() {
             out.insert(LINKS.into(), Json::Array(links));
         }
-        if !statements.is_empty() {
-            out.insert(STATEMENTS.into(), serde_json::to_value(statements).map_err(|e| e.to_string())?);
+        let mut said = statements.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        said.extend(kept(&mut out, STATEMENTS));
+        if !said.is_empty() {
+            out.insert(STATEMENTS.into(), Json::Array(said));
         }
         Ok(out)
     }
@@ -424,7 +432,7 @@ fn read(text: &str) -> Result<Record, String> {
     }
     if let Some(origin) = attributes.remove(ORIGIN) {
         let s: Source = meaning(ORIGIN, origin)?;
-        record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality });
+        record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality, more: s.more });
     }
     if let Some(class) = attributes.get(CLASS).and_then(|v| meaning::<Class>(CLASS, v).ok()).filter(|c| c.uri.strip_prefix(CLASSES) == Some(c.code.as_str())) {
         attributes.remove(CLASS);
@@ -441,10 +449,16 @@ fn read(text: &str) -> Result<Record, String> {
             record.others.insert(LINKS.into(), theirs.into_iter().map(|(_, link)| link).collect());
         }
     }
-    let statements: Vec<Statement> = attributes.remove(STATEMENTS).map(|v| meaning(STATEMENTS, v)).transpose()?.unwrap_or_default();
     let space = space(&kind);
+    let known = |property: &str| property == STATUS || property.starts_with(LINKED) || property.starts_with(&space);
+    let statements: Vec<Json> = attributes.remove(STATEMENTS).map(|v| meaning(STATEMENTS, v)).transpose()?.unwrap_or_default();
+    let (statements, theirs): (Vec<_>, Vec<_>) = statements.into_iter().partition(|s| s.get("property").and_then(Json::as_str).is_some_and(known));
+    if !theirs.is_empty() {
+        record.others.insert(STATEMENTS.into(), Json::Array(theirs));
+    }
     let mut counting: BTreeMap<String, Layer> = BTreeMap::new();
-    for mut s in statements {
+    for s in statements {
+        let mut s: Statement = serde_json::from_value(s).map_err(|e| format!("{STATEMENTS}: {e}"))?;
         let (property, layer) = (s.property.clone(), s.layer);
         if let Some(role) = property.strip_prefix(LINKED) {
             record.relations.push((role.into(), Target::Source(s.text.unwrap_or_default())));

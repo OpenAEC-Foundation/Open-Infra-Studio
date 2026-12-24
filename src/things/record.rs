@@ -143,6 +143,8 @@ pub struct Origin {
     pub source: Option<String>,
     pub version: Option<String>,
     pub quality: Option<String>,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub more: Map<String, Json>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
