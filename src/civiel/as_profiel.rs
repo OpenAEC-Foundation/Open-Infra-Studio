@@ -305,6 +305,15 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
+    fn runs_along(&self, other: &Alignment) -> bool {
+        let slack = 1e-5 * self.length();
+        self.seg_starts().into_iter().chain([self.length()]).all(|s| {
+            let p = self.at(s).0;
+            let foot = other.at(other.station_offset(p).0).0;
+            (foot[0] - p[0]).hypot(foot[1] - p[1]) <= slack
+        })
+    }
+
     pub fn same_line(&self, other: &Alignment, slack: f64) -> bool {
         const PARTS: usize = 64;
         (0..=PARTS).map(|part| part as f64 / PARTS as f64).all(|part| {
@@ -785,23 +794,43 @@ fn line_name(e: &EntityType) -> String {
 }
 
 pub(super) fn axis_behind(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
-    if !stands_for_axis(line) {
-        return None;
+    let mut passed = vec![line.common().handle];
+    let mut last = line.clone();
+    while stands_for_axis(&last) {
+        last = recorded_line(doc, &last).filter(|e| !passed.contains(&e.common().handle)).or_else(|| line_by_name(doc, &last))?;
+        passed.push(last.common().handle);
     }
-    let read = |h: Handle| doc.get_entity(h).cloned().or_else(|| crate::bridge::entities(&[h]).ok()?.into_iter().flatten().next());
-    let name = super::data_value(line, "as").unwrap_or_default();
-    let recorded = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).and_then(read);
-    recorded.filter(|e| as_drawn(e).is_some() && !stands_for_axis(e) && !belongs_to_a_view(e)).or_else(|| match axes_named(doc, &name).as_slice() {
-        [(h, _, _)] => read(*h),
-        _ => None,
-    })
+    (passed.len() > 1).then_some(last)
+}
+
+fn recorded_line(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    let recorded = super::api::parse_handle(&super::data_value(line, "as_handle")?).ok()?;
+    let read = || doc.get_entity(recorded).cloned().or_else(|| crate::bridge::entities(&[recorded]).ok()?.into_iter().flatten().next());
+    drawn_here(line).then(read)?.filter(|e| as_drawn(e).is_some() && !belongs_to_a_view(e))
+}
+
+fn line_by_name(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    let name = super::data_value(line, "as").filter(|name| !name.is_empty())?;
+    let named = |e: &EntityType| line_name(e) == name || super::data_value(e, "as").as_ref() == Some(&name);
+    let mut lines: Vec<EntityType> = ["AS", "STRING_HULP"].iter().flat_map(|object| lines_on(doc, object, |e| named(e) && !stands_for_axis(e) && !belongs_to_a_view(e))).collect();
+    if has_any(line, &["corridor"]) {
+        let road = as_drawn(line)?.0;
+        lines.retain(|e| as_drawn(e).is_some_and(|(al, _, _)| road.runs_along(&al)));
+    }
+    lines.pop().filter(|_| lines.is_empty())
 }
 
 pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
+    let named = super::data_value(e, "as").as_deref() == Some(name);
     match super::data_value(e, "as_handle") {
-        Some(h) => super::api::parse_handle(&h).ok() == Some(axis),
-        None => super::data_value(e, "as").as_deref() == Some(name),
+        Some(h) => super::api::parse_handle(&h).ok() == Some(axis) && (named || drawn_here(e)),
+        None => named,
     }
+}
+
+pub(super) fn drawn_here(e: &EntityType) -> bool {
+    let handle = e.common().handle;
+    crate::bridge::index_read().iter().any(|(_, _, drawn)| drawn.contains(&handle))
 }
 
 fn next_name(doc: &CadDocument) -> String {
@@ -1177,25 +1206,33 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
-    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == "AS" && l.element == "G").map(|l| l.status)
+    status_on(layer, "AS")
+}
+
+fn status_on(layer: &str, object: &str) -> Option<crate::nlcs::Status> {
+    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == object && l.element == "G").map(|l| l.status)
 }
 
 pub(super) fn axes_named(doc: &CadDocument, name: &str) -> Vec<(Handle, String, Alignment)> {
-    let named = |e: &EntityType| is_axis(e) && super::data_value(e, "as").as_deref() == Some(name) && axis_status(&e.common().layer).is_some();
+    let named = |e: &EntityType| is_axis(e) && super::data_value(e, "as").as_deref() == Some(name);
+    lines_on(doc, "AS", named).iter().filter_map(as_drawn).map(|(al, h, layer)| (h, layer, al)).collect()
+}
+
+fn lines_on(doc: &CadDocument, object: &str, wanted: impl Fn(&EntityType) -> bool) -> Vec<EntityType> {
+    let wanted = |e: &EntityType| status_on(&e.common().layer, object).is_some() && wanted(e) && as_drawn(e).is_some();
     let mut found: Vec<EntityType> = Vec::new();
-    let queried = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
-        if named(&e) {
+    let queried = crate::bridge::visit_query_pages(serde_json::json!({ "layer": format!("*-AM-{object}-G") }), 500, |e| {
+        if wanted(&e) {
             found.push(e);
         }
         Ok(())
     });
     if queried.is_err() {
-        found = doc.model_space_entities().filter(|e| named(e)).cloned().collect();
+        found = doc.model_space_entities().filter(|e| wanted(e)).cloned().collect();
     }
-    let mut axes: Vec<(Handle, String, Alignment)> = found.iter().filter_map(|e| Alignment::from_entity(e).map(|a| (e.common().handle, e.common().layer.clone(), a))).collect();
-    axes.sort_by_key(|a| u64::from(a.0));
-    axes.dedup_by_key(|a| a.0);
-    axes
+    found.sort_by_key(|e| u64::from(e.common().handle));
+    found.dedup_by_key(|e| e.common().handle);
+    found
 }
 
 fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
