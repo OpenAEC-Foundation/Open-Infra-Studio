@@ -8,6 +8,7 @@ pub(crate) use trf;
 pub mod dunnen;
 pub mod grondfilter;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -20,7 +21,7 @@ use super::{terrein, CivielOptions, Ctx, Out};
 use crate::bridge;
 use crate::gis::crs::{self, XY};
 use crate::gis::ground_claim::{GroundClaim, GROUND_CLASSES};
-use crate::gis::pointcloud::{self, Edition, Pass, Sample};
+use crate::gis::pointcloud::{self, Edition, Editions, Pass, Sample};
 use crate::gis::site::Site;
 use crate::hoogte::nap;
 use crate::lang::tr;
@@ -61,12 +62,6 @@ impl Invoer {
         }
     }
 
-    pub fn label(&self) -> String {
-        match self {
-            Invoer::Ahn(e) => trf!("{}-puntenwolk", "{} point cloud", e.short()),
-            Invoer::Bestand(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +147,7 @@ pub struct Bron {
     to_site: Option<crs::Transformer>,
     height_unit: crs::HeightUnit,
     copc: bool,
+    editions: RefCell<Editions>,
 }
 
 impl Bron {
@@ -163,7 +159,7 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true, editions: RefCell::default() })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
@@ -173,9 +169,9 @@ impl Bron {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given)?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc })
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, editions: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, editions: RefCell::default() }),
                 }
             }
         }
@@ -215,7 +211,7 @@ impl Bron {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
         let place = self.placing();
         let mut read_any = false;
-        let mut v = |s: &Sample| -> bool {
+        let mut v = |s: &Sample, edition: Option<Edition>| -> bool {
             let Some(d) = place(s.xyz) else { return true };
             if let Some(r) = rect {
                 if d[0] < r[0] || d[0] > r[2] || d[1] < r[1] || d[1] > r[3] {
@@ -223,11 +219,16 @@ impl Bron {
                 }
             }
             read_any = true;
+            if let Some(edition) = edition {
+                self.editions.borrow_mut().add(edition);
+            }
             visit(d, s.class)
         };
         let pass = match &self.invoer {
-            Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut v),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut v),
+            Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
+                v(s, Some(edition))
+            }),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut |s| v(s, None)),
         }?;
         if read_any {
             api::note_height_unit(&self.height_unit);
@@ -236,7 +237,15 @@ impl Bron {
     }
 
     pub fn label(&self) -> String {
-        self.invoer.label()
+        match &self.invoer {
+            Invoer::Ahn(asked) => trf!("{}-puntenwolk", "{} point cloud", self.edition(*asked)),
+            Invoer::Bestand(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        }
+    }
+
+    fn edition(&self, asked: Edition) -> String {
+        let read = self.editions.borrow();
+        if read.is_empty() { asked.short().into() } else { read.name() }
     }
 
     pub fn crs_label(&self) -> String {
@@ -246,6 +255,7 @@ impl Bron {
     pub fn way_out_after(&self, said: String, command: &str) -> String {
         let way_out = match (&self.invoer, &self.site) {
             (Invoer::Bestand(_), Some(site)) if self.crs_from != "opdracht" => crate::import::way_out(command, &self.crs, site),
+            (Invoer::Ahn(asked), _) => self.editions.borrow().older_than(*asked).unwrap_or_default().into(),
             _ => String::new(),
         };
         crate::import::followed_by(said, &way_out)
@@ -253,7 +263,7 @@ impl Bron {
 
     pub fn attribution(&self) -> Option<String> {
         match &self.invoer {
-            Invoer::Ahn(e) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", e.short())),
+            Invoer::Ahn(asked) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", self.edition(*asked))),
             Invoer::Bestand(_) => None,
         }
     }

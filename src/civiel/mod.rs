@@ -819,8 +819,8 @@ impl Hoogtebron {
         let grid = LABELS_BEFORE_NAMES.into_iter().any(|(label, _)| {
             bron.strip_prefix(label).and_then(|r| r.strip_prefix(" om de ").or_else(|| r.strip_prefix(" every "))).and_then(|r| r.strip_suffix(" m")).is_some_and(number)
         });
-        let cloud = crate::gis::pointcloud::Edition::ALL.into_iter().any(|e| {
-            [(format!("{}-puntenwolk, ", e.short()), ", cel "), (format!("{} point cloud, ", e.short()), ", cell ")].into_iter().any(|(head, cell)| {
+        let cloud = crate::gis::pointcloud::Editions::every_name().iter().any(|edition| {
+            [(format!("{edition}-puntenwolk, "), ", cel "), (format!("{edition} point cloud, "), ", cell ")].into_iter().any(|(head, cell)| {
                 bron.strip_prefix(head.as_str()).and_then(|r| r.rsplit_once(cell)).and_then(|(_, r)| r.split_once(" m, tol ")).is_some_and(|(c, t)| number(c) && t.strip_suffix(" m").is_some_and(number))
             })
         });
