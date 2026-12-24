@@ -2,26 +2,26 @@
   "attribution": "Bordeaux Métropole, canalisation des réseaux de chaleur urbain (Licence Ouverte)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west30",
-    "checked": "2026-12-22T20:27:17.635547726+01:00",
-    "digest": "695332a2f9fcd77d",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:02:08.541438139+01:00",
+    "digest": "996aa2018473dbd9",
     "expect": {
       "values": [
         {
           "equals": "-0.5531975 44.862244",
           "id": "3410",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "-0.5581661 44.8625043",
           "id": "3418",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
-    "result": "47 objects, 3 pieces of evidence found",
+    "result": "47 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         -0.56,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-bordeaux-heat-pipe",
   "label": {
@@ -67,10 +67,6 @@
       "kind": {
         "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
         "says": "les canalisations des réseaux de chaleur urbain sur le territoire métropolitain"
-      },
-      "status": {
-        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/eg_reseau_chaleur_l",
-        "says": "les canalisations des réseaux de chaleur urbain sur le territoire métropolitain"
       }
     },
     "identifier": [
@@ -79,17 +75,14 @@
     "identity": "unknown",
     "kind": "heat_pipe",
     "position": null,
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "District heating pipes of Bordeaux Métropole",
     "fr": "Canalisations des réseaux de chaleur urbain de Bordeaux Métropole"
   },
   "provider": "Bordeaux Métropole",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "opendatasoft",
   "terms": {

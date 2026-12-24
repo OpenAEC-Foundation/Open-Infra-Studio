@@ -2,9 +2,9 @@
   "attribution": "Državna geodetska uprava. Sadrži informacije tijela javne vlasti u skladu s Otvorenom dozvolom, https://data.gov.hr/otvorena-dozvola",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-bghr",
-    "checked": "2026-12-22T19:01:13.948500431+01:00",
-    "digest": "d37ecad19249f252",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:11:24.073615574+01:00",
+    "digest": "d340ad2c53c9b1a4",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "49 objects, 8 pieces of evidence found",
+    "result": "49 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         459000,
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "hr-dgu-parcel",
   "label": {
@@ -98,10 +98,6 @@
       "properties.official_area.unit": {
         "at": "page https://api.uredjenazemlja.hr/services/inspire/cp/wfs?service=WFS&version=2.0.0&request=GetFeature&typeNames=cp:CadastralParcel&count=3&bbox=459000,5074000,459200,5074200&outputFormat=application/json",
         "says": "@uom m2"
-      },
-      "status": {
-        "at": "page https://data.gov.hr/ckan/dataset/katastarske-cestice-i-katastarske-opcine-inspire",
-        "says": "Osnovna prostorna jedinica katastra nekretnina je katastarska čestica."
       }
     },
     "identifier": [
@@ -117,9 +113,6 @@
         "from": "areaValue.value",
         "unit": "m2"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -128,7 +121,7 @@
   },
   "provider": "Državna geodetska uprava",
   "request_crs": "EPSG:3765",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "Datenquelle: Land Tirol - data.tirol.gv.at; © BEV",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-two",
-    "checked": "2026-12-22T20:00:31.112271599+01:00",
-    "digest": "201e782c258acfd4",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:37:04.933919175+01:00",
+    "digest": "af10ca53bd4a738a",
     "expect": {
       "values": [
         {
@@ -45,7 +45,7 @@
         }
       ]
     },
-    "result": "55 objects, 5 pieces of evidence found",
+    "result": "55 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         80000,
@@ -68,7 +68,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-ceuk",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "at-tirol-parcel",
   "label": {
@@ -98,10 +98,6 @@
       "properties.number": {
         "at": "field GNR",
         "says": "Grundstücks-Nr."
-      },
-      "status": {
-        "at": "layer",
-        "says": "Grundstücke"
       }
     },
     "identifier": [
@@ -116,9 +112,6 @@
       "number": {
         "from": "GNR"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -126,7 +119,7 @@
     "en": "Cadastral parcels (Tyrol, Austria)"
   },
   "provider": "Amt der Tiroler Landesregierung (tiris)",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {

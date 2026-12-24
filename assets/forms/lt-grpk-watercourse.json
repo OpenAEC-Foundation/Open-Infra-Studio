@@ -2,9 +2,9 @@
   "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord5",
-    "checked": "2026-12-22T18:59:14.763555544+01:00",
-    "digest": "69ee04da0df7778f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:23:45.326953670+01:00",
+    "digest": "a035ceb14221d0d6",
     "expect": {
       "count": [
         38,
@@ -49,7 +49,7 @@
         }
       ]
     },
-    "result": "41 objects, 6 pieces of evidence found",
+    "result": "41 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         500000,
@@ -72,7 +72,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-nordics",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lt-grpk-watercourse",
   "label": {
@@ -120,10 +120,6 @@
       "properties.water_type": {
         "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
         "says": "Vandentakio tipas (įvedama skaitinė reikšmė)"
-      },
-      "status": {
-        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
-        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
       }
     },
     "identifier": [
@@ -144,9 +140,6 @@
           "3": "ditch"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -154,7 +147,7 @@
     "lt": "Vandentakių ašinės linijos (GRPK)"
   },
   "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "arcgis_layer",
   "terms": {

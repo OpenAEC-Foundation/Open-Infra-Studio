@@ -2,9 +2,9 @@
   "attribution": "GeoSN, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:29:51.867157592+01:00",
-    "digest": "661fba6c223b6140",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:08:55.889805536+01:00",
+    "digest": "d19e1ac54809c10b",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "23 objects, 3 pieces of evidence found",
+    "result": "23 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         411500,
@@ -26,6 +26,9 @@
       "crs": "EPSG:25833"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       11.8,
@@ -34,11 +37,14 @@
       51.7
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "de-sn-alkis-building",
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "layers": [
     {
       "filter": [
@@ -62,10 +68,6 @@
       "kind": {
         "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -73,14 +75,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
-  },
-  "label": {
-    "en": "Buildings",
-    "nl": "Gebouwen"
+    "properties": {}
   },
   "name": {
     "de": "Gebäude (Sachsen, ALKIS)",
@@ -88,7 +83,7 @@
   },
   "provider": "Landesamt für Geobasisinformation Sachsen (GeoSN)",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

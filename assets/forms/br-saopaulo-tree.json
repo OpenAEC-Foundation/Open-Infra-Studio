@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:36:26.515333923+01:00",
-    "digest": "358dd0aee2f30667",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:00:05.665841413+01:00",
+    "digest": "3ee0e0974dd2f067",
     "expect": {
       "count": [
         184,
@@ -25,7 +25,7 @@
         }
       ]
     },
-    "result": "212 objects, 3 pieces of evidence found",
+    "result": "212 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         332150.0,
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "br-saopaulo-tree",
   "label": {
@@ -71,10 +71,6 @@
       "kind": {
         "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=6c4db956-6522-4630-bbb1-631bc3def5ea&elementSetName=full",
         "says": "Indivíduos arbóreos localizados no sistema viário do Município de São Paulo"
-      },
-      "status": {
-        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=6c4db956-6522-4630-bbb1-631bc3def5ea&elementSetName=full",
-        "says": "Indivíduos arbóreos localizados no sistema viário do Município de São Paulo"
       }
     },
     "identifier": [
@@ -83,17 +79,14 @@
     "identity": "unknown",
     "kind": "tree",
     "position": null,
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Street trees, São Paulo",
     "pt": "Arborização viária, São Paulo"
   },
   "provider": "Prefeitura do Município de São Paulo, GeoSampa",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

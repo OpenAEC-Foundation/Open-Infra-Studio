@@ -2,9 +2,9 @@
   "attribution": "Métropole de Lyon, data.grandlyon.com",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west32",
-    "checked": "2026-12-22T20:27:19.704798009+01:00",
-    "digest": "477cdbce37bac82d",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:03:15.662446031+01:00",
+    "digest": "85c29201d9f29314",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "18 objects, 5 pieces of evidence found",
+    "result": "18 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         1845700,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-lyon-heat-pipe",
   "label": {
@@ -75,10 +75,6 @@
       "properties.medium": {
         "at": "field fluide",
         "says": "Eau chaude <110°C"
-      },
-      "status": {
-        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22nrj_energie.rcu_canalisation%22&size=1",
-        "says": "Canalisations des réseaux de chaleur et de froid"
       }
     },
     "identifier": [
@@ -106,9 +102,6 @@
           "Vapeur": "steam"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -117,7 +110,7 @@
   },
   "provider": "Métropole de Lyon",
   "request_crs": "EPSG:3946",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {
