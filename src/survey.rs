@@ -108,7 +108,7 @@ pub(crate) fn stored_value(value: &Value) -> String {
 }
 
 fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
-    bridge::visit_query(serde_json::json!({"type": "POINT", "xdata_app": bridge::XDATA_APP}), |e| {
+    bridge::visit_query_pages(serde_json::json!({"type": "POINT", "xdata_app": bridge::XDATA_APP}), 5000, |e| {
         if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) {
             return Ok(());
         }
