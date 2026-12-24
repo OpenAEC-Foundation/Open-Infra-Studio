@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::Handle;
 use super::model::{self, Model};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, unit_line, SoilArgs};
 use crate::civiel::as_profiel::{self, Alignment};
-use crate::civiel::{api, nice_step, record, station, Ctx, Maaiveld, Out};
+use crate::civiel::{api, nice_step, record, rerun, station, Ctx, Maaiveld, Out};
 use crate::gis::bro::Kind;
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
@@ -84,13 +84,14 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let head = 30.0 * k;
     let legend_w = 120.0 * k;
     let height = row + (zhi - zlo) * v * f + 26.0 * k;
-    let at = req.at.unwrap_or_else(|| {
+    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let own = rerun::key("grondprofiel", &format!("{} {}", api::handle_text(axis), rerun::question((&req.name, &req.kinds, req.radius, req.max, req.min_layer, &req.soil))));
+    let at = req.at.or(rerun::place_of(&own, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", [head + len * f + legend_w, height], as_profiel::clear_area(&ctx, &al), 30.0 * k);
         [spot[0] + head, spot[1]]
     });
     let gx = |s: f64| at[0] + s * f;
     let gy = |z: f64| at[1] + row + (z - zlo) * v * f;
-    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let fill = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::A)?;
     let bounds = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::G)?;
@@ -192,7 +193,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 10.0 * k], &sub, 1.8, &frame_t, false)]);
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 5.0 * k], disclaimer(), 1.8, &frame_t, false)]);
     progress(tr("Grondprofiel tekenen…", "Drawing the soil profile…").into());
-    let handles = out.write_handles(&name)?;
+    let handles = rerun::replace_each(&name, vec![(own, out)])?;
     model::save(&m)?;
     if let Some(h) = handles.first() {
         crate::bridge::index_add("grondprofiel", &name, &[*h], true);

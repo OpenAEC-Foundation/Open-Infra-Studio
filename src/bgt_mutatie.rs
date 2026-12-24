@@ -423,7 +423,7 @@ fn bulged(v: &[(XY, f64)], closed: bool) -> Vec<XY> {
     for i in 1..v.len() {
         bulge_points(v[i - 1].0, v[i].0, v[i - 1].1, &mut out);
     }
-    if closed && v.len() > 2 {
+    if closed && v.len() > 1 {
         bulge_points(v[v.len() - 1].0, v[0].0, v[v.len() - 1].1, &mut out);
         out.pop();
     }
