@@ -74,6 +74,18 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
     placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
 }
 
+pub fn on_the_dotted_layer<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> Behind {
+    let mut behind = Behind::default();
+    for e in entities.into_iter().filter(|e| views::on_the_dotted_layer(&e.common().layer)) {
+        match (identity::view_of(e).filter(|(_, tag)| plan::followed(tag)), identity::view_record_of(e)) {
+            (Some((thing, _)), _) => drop(behind.things.insert(thing)),
+            (None, Some(view)) => drop(behind.views.insert(view)),
+            (None, None) => behind.things.extend(identity::part_of(e).map(|(thing, _)| thing)),
+        }
+    }
+    behind
+}
+
 pub fn placed<'a>(shapes: impl IntoIterator<Item = &'a EntityType>) -> Option<Placed> {
     let parts = shapes.into_iter().filter_map(|e| Some((identity::part_of(e)?.1, identity::ring_of(e), e))).collect();
     let placement = Placement { parts, views: Vec::new() };

@@ -33,6 +33,10 @@ pub enum Status {
     UnderConstruction,
 }
 
+impl Status {
+    pub const ALL: [Status; 7] = [Status::Existing, Status::Planned, Status::Removed, Status::Unknown, Status::Disused, Status::Temporary, Status::UnderConstruction];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {

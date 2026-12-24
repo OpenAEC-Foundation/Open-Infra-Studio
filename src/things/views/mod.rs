@@ -263,6 +263,13 @@ impl Looks {
         }
     }
 
+    pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
+        on_the_dotted_layer(layer)
+            || [Standard::Nlcs, Standard::Neutral].into_iter().any(|standard| {
+                Status::ALL.into_iter().any(|status| Looks { standard, ..*self }.look(kind, View::Shape, status, said).layer.name.eq_ignore_ascii_case(layer))
+            })
+    }
+
     pub fn sheet(&self, sheet: Sheet, text: bool) -> Look {
         let row = rows().iter().find(|r| r.standard == self.standard.code() && r.kind == "*" && r.view == sheet.code());
         let paper = row.and_then(|r| r.paper).unwrap_or(2.0);
@@ -313,7 +320,13 @@ impl Looks {
     }
 }
 
-fn status_word(status: Status, language: &str) -> &'static str {
+pub fn on_the_dotted_layer(layer: &str) -> bool {
+    let name = layer.to_ascii_uppercase();
+    let subject = [View::Label, View::Hatch].into_iter().find_map(|view| name.strip_suffix(view.suffix())).unwrap_or(&name);
+    subject.ends_with("-UNKN")
+}
+
+pub fn status_word(status: Status, language: &str) -> &'static str {
     let (nl, en) = match status {
         Status::Existing => ("bestaand", "existing"),
         Status::Planned => ("nieuw", "planned"),
@@ -321,7 +334,7 @@ fn status_word(status: Status, language: &str) -> &'static str {
         Status::Removed => ("te verwijderen", "to be removed"),
         Status::Disused => ("buiten gebruik", "out of use"),
         Status::Temporary => ("tijdelijk", "temporary"),
-        Status::Unknown => ("status onbekend", "status unknown"),
+        Status::Unknown => ("niet vermeld", "not stated"),
     };
     if language == "nl" { nl } else { en }
 }

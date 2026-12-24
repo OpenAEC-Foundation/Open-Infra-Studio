@@ -259,6 +259,26 @@ pub(crate) fn wear(e: &mut EntityType, look: &Look) {
     }
 }
 
+pub(crate) fn layer_of_the_user(kind: &Kind, before: Option<&Record>, looks: &Looks, e: &EntityType) -> Option<String> {
+    let layer = &e.common().layer;
+    let given = looks.gives(&kind.kind, &|p| before.and_then(|r| r.effective(p)).cloned(), layer);
+    (!given).then(|| layer.clone())
+}
+
+pub(crate) fn wear_again(e: &mut EntityType, kind: &Kind, before: Option<&Record>, look: &Look, looks: &Looks) -> bool {
+    if e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+        wear(e, look);
+        return false;
+    }
+    let own = layer_of_the_user(kind, before, looks, e);
+    wear(e, look);
+    let given = own.is_none();
+    if let Some(layer) = own {
+        e.common_mut().layer = layer;
+    }
+    given
+}
+
 pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, mut placed: Placed, looks: &Looks, unit_factor: f64) -> Result<Built, String> {
     let look = shape_look(kind, r, looks);
     let radius = match (&kind.bind, &geometry) {
@@ -506,8 +526,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(answered) = request.form.answered_for() {
             report["use_answered_by"] = json!(answered);
         }
-        if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
-            report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
+        if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
+            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
         let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {

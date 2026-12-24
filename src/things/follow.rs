@@ -718,6 +718,8 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     };
     let all = || entities.iter().map(|(e, _)| e);
     let sheets = looking.as_ref().filter(|s| behind::followed(&s.views).next().is_some());
+    let dotted_is_free = || bridge::hand_locked(all().filter(|e| views::on_the_dotted_layer(&e.common().layer))).is_ok_and(|probed| probed.locked.is_empty());
+    let dotted = looking.as_ref().filter(|setup| !setup.frozen && dotted_is_free()).map(|_| behind::on_the_dotted_layer(all())).unwrap_or_default();
     let (index, count, behind) = std::thread::scope(|s| {
         let labels = looking.as_ref().map(|setup| s.spawn(move || (if setup.frozen { BTreeSet::new() } else { behind::labels(all()) }, behind::stated(all()))));
         let counted = (wanted || sheets.is_some()).then(|| s.spawn(bridge::carried(move || {
@@ -731,7 +733,11 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
         }
         let (count, now) = counted.and_then(|c| c.join().ok()).unzip();
         let now = now.unwrap_or_default();
-        let behind = labels.and_then(|l| l.join().ok()).map(|(things, stated)| (behind::compared(things, &stated, &now), behind::met(now)));
+        let behind = labels.and_then(|l| l.join().ok()).map(|(things, stated)| {
+            let mut behind = behind::compared(things, &stated, &now);
+            behind.extend(dotted);
+            (behind, behind::met(now))
+        });
         (index, count.filter(|_| wanted).map(Arc::new), behind)
     });
     let mut tabs = TABS.lock().unwrap();
@@ -1319,15 +1325,19 @@ fn counted(tab: u64, due: &BTreeSet<Uuid>, drawn: &HashMap<Handle, EntityType>, 
 struct Told {
     moved: usize,
     kept: usize,
+    solid: usize,
     removed: usize,
     hatched: usize,
 }
 
 impl Told {
     fn of(drawn: &HashMap<Handle, EntityType>, update: &[EntityType], remove: &[Handle]) -> Told {
-        let mut told = Told::default();
+        let was_dotted = |e: &&EntityType| drawn.get(&e.common().handle).is_some_and(|then| views::on_the_dotted_layer(&then.common().layer));
+        let mut told = Told { solid: update.iter().filter(was_dotted).filter_map(|e| thing_of(e)).map(|(thing, _)| thing).collect::<BTreeSet<_>>().len(), ..Told::default() };
         for e in update.iter().filter(|e| plan_view(e)) {
             match (views::plan::spot(e), drawn.get(&e.common().handle).and_then(views::plan::spot)) {
+                (Some(now), Some(then)) if now == then && was_dotted(&e) => {}
+                (None, _) if was_dotted(&e) => {}
                 (Some(now), Some(then)) if now == then => told.kept += 1,
                 (Some(_), _) => told.moved += 1,
                 _ => told.hatched += 1,
@@ -1343,14 +1353,20 @@ impl Told {
     }
 
     fn says(&self, sheets: usize) -> String {
-        let parts: Vec<String> = [
+        let counted = |counts: &[(usize, &str)]| counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect::<Vec<_>>().join("; ");
+        let sheets = (sheets, tr("doorsnede(n) of hoeveelhedenstaat bijgewerkt", "section(s) or quantity table(s) updated"));
+        let solid = (self.solid, tr("object(en) zonder vermelde status van de gestippelde laag naar de gewone laag gezet", "object(s) without a stated status moved from the dotted layer to the ordinary layer"));
+        let followed = [
             (self.moved, tr("label(s) meegezet met het object", "label(s) moved along with the object")),
             (self.removed, tr("label(s) weggehaald, het object is weg", "label(s) removed, the object is gone")),
             (self.kept, tr("label(s) gelaten waar u ze zette", "label(s) left where you put them")),
             (self.hatched, tr("arcering(en) of omtrek(ken) aangepast", "hatch(es) or outline(s) adjusted")),
-            (sheets, tr("doorsnede(n) of hoeveelhedenstaat bijgewerkt", "section(s) or quantity table(s) updated")),
-        ].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
-        format!("{}: {}. {}", tr("Deze tekening is veranderd terwijl Open Infra de objecten niet volgde", "This drawing changed while Open Infra did not follow the objects"), parts.join("; "), tr("Met U draait u dit in één keer terug.", "U takes this back in one go."))
+        ];
+        if self.solid > 0 && followed.iter().all(|(n, _)| *n == 0) {
+            return format!("{}.", counted(&[solid, sheets]));
+        }
+        let [moved, removed, kept, hatched] = followed;
+        format!("{}: {}. {}", tr("Deze tekening is veranderd terwijl Open Infra de objecten niet volgde", "This drawing changed while Open Infra did not follow the objects"), counted(&[moved, removed, kept, hatched, solid, sheets]), tr("Met U draait u dit in één keer terug.", "U takes this back in one go."))
     }
 }
 
@@ -1645,12 +1661,20 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if setup.frozen {
             continue;
         }
+        let Some(kind) = setup.kinds.get(&r.kind) else { continue };
+        let look = place::shape_look(kind, &r, &looks);
+        let own_or_copied: Vec<&EntityType> = if catching_up { entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect() } else { parts.values().copied().collect() };
+        for e in own_or_copied.into_iter().filter(|e| views::on_the_dotted_layer(&e.common().layer)) {
+            let mut moved = e.clone();
+            place::wear(&mut moved, &look);
+            update.push(moved);
+            layers.push(look.layer.clone());
+        }
         let restoring = shown.is_empty();
         if restoring {
             let Some(saved) = TABS.lock().unwrap().get(&tab).and_then(|t| t.removed.plan.get(thing).cloned()) else { continue };
             shown = saved;
         }
-        let Some(kind) = setup.kinds.get(&r.kind) else { continue };
         let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
         let value = |n: &str| r.value(kind, n);
         let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));

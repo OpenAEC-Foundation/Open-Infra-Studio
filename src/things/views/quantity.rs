@@ -15,7 +15,7 @@ use crate::things::copies::FORM_PATH;
 use crate::things::kinds::{Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
 use crate::things::place::status_of;
-use crate::things::record::{Layer, Value};
+use crate::things::record::{Layer, Status, Value};
 
 pub const WHAT: &str = "quantities";
 
@@ -169,7 +169,10 @@ fn label(kind: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -
         return format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend, hoogtes spreken elkaar tegen", "unknown, levels contradict each other"));
     }
     let text = if property == "status" {
-        looks.status_word(status_of(&shown.record)).to_string()
+        match status_of(&shown.record) {
+            Status::Unknown => looks.words("status niet vermeld", "status not stated").to_string(),
+            status => looks.status_word(status).to_string(),
+        }
     } else {
         match shown.record.value(kind, property) {
             Value::Term(t) => kind.property(property).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, looks.language)),
