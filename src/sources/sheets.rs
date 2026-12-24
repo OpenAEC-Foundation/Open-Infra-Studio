@@ -104,7 +104,7 @@ fn look_in(server: &Server, asked: &Sheets, form: &Form, layer: &Layer, area: &A
 
 fn crs_named(by: &FieldMap<String>, properties: &Json) -> Result<String, Fault> {
     let word = meaning::text(&properties[&by.field]).unwrap_or_default();
-    by.map.get(&word).cloned().ok_or_else(|| Fault::Failed(format!("sheets.sheet_crs · {} «{word}» · {}", by.field, tr("staat niet in map; zet het erbij, of laat die bladen weg met sheets.filter", "is not in map; add it, or leave those sheets out with sheets.filter"))))
+    meaning::listed(&by.map, &word).cloned().ok_or_else(|| Fault::Failed(format!("sheets.sheet_crs · {} «{word}» · {}", by.field, tr("staat niet in map; zet het erbij, of laat die bladen weg met sheets.filter", "is not in map; add it, or leave those sheets out with sheets.filter"))))
 }
 
 fn too_many(count: usize) -> Fault {

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::sources::meaning::{Geometry as Meant, Thing};
+use crate::sources::meaning::{undotted, Geometry as Meant, Thing};
 use crate::things::kinds::without_revision;
 use crate::things::record::{Reason, Status, Value};
 
@@ -110,7 +110,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => close(*x, *y),
         (Some(Value::Elevation(x)), Some(Value::Elevation(y))) => x.datum() == y.datum() && close(x.metres(), y.metres()),
-        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => x.trim() == y.trim(),
+        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => undotted(x.trim()) == undotted(y.trim()),
         (Some(Value::Table(x)), Some(Value::Table(y))) => x == y,
         (Some(Value::Unknown(x)), Some(Value::Unknown(y))) => x == y,
         _ => false,
