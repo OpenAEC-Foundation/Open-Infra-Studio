@@ -148,7 +148,7 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
     })
 }
 
-const COMMAND: &str = "CIV_LANDXML <file>";
+const COMMAND: &str = "CIV_LANDXML ";
 
 fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Option<String>, String> {
     let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
@@ -165,7 +165,7 @@ fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Optio
                 site.crs
             ),
         };
-        return Ok(Some(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", COMMAND))));
+        return Ok(Some(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
     };
     if system == crs::without_height(&site.crs) {
         return Ok(given.map(|given| trf!("Gelezen als {}, zoals opgegeven.", "Read as {}, as given.", given)));

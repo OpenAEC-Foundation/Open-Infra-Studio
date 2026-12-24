@@ -398,7 +398,7 @@ pub fn ground_points(
     Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass })
 }
 
-const COMMAND: &str = "CIV_TIN BESTAND=<file>";
+const COMMAND: &str = "CIV_TIN BESTAND=";
 
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;

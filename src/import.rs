@@ -176,11 +176,16 @@ pub(crate) fn way_out(command: &str, stated: &str, site: &Site) -> String {
     if crs::without_height(stated) == crs::without_height(&site.crs) {
         return String::new();
     }
+    let command = with_file(command);
     crate::lang::tr_format!(
         "Is {stated} niet het stelsel van dit bestand, geef dan het juiste mee: {command} EPSG:code. Met {} blijven de getallen zoals ze in het bestand staan.",
         "If {stated} is not the system of this file, give the right one: {command} EPSG:code. {} takes the numbers as they stand in the file.",
         site.crs
     )
+}
+
+pub(crate) fn with_file(command: &str) -> String {
+    format!("{command}{}", crate::lang::tr("<bestand>", "<file>"))
 }
 
 pub(crate) fn followed_by(said: String, way_out: &str) -> String {

@@ -165,7 +165,7 @@ pub fn mesh_points(pts: &[[f64; 3]], voxel: f64, gap: f64, side: MeshOrientation
     }
 }
 
-const COMMAND: &str = "CIV_MESH BESTAND=<file>";
+const COMMAND: &str = "CIV_MESH BESTAND=";
 
 pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;

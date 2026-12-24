@@ -492,7 +492,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
         return Err(crate::lang::tr("Het bestand bevat geen IMRO-plangegevens", "The file contains no IMRO plan data").into());
     }
     let data = Data::from_file_data(&file)?;
-    let way_out = if chosen.is_some() { String::new() } else { crate::import::way_out("GIS_PLAN_GML <file>", &data.crs, site) };
+    let way_out = if chosen.is_some() { String::new() } else { crate::import::way_out("GIS_PLAN_GML ", &data.crs, site) };
     place_with_text(site, &data, &bridge::file_name(path), &bridge::file_source(path), 1., progress)
         .map(|said| crate::import::followed_by(said, &way_out))
         .map_err(|e| crate::import::followed_by(e, &way_out))

@@ -97,7 +97,7 @@ fn a_landxml_that_states_the_wrong_system_is_read_in_the_one_the_user_gives() {
     let (stated, says_how_to_overrule) = import("overruled.xml");
     let (given, _) = import("overruled.xml EPSG:28992");
     std::fs::remove_file(&path).unwrap();
-    assert!(stated != [105000.0, 425000.0] && says_how_to_overrule.contains("CIV_LANDXML <file> EPSG:code"), "{stated:?} {says_how_to_overrule}");
+    assert!(stated != [105000.0, 425000.0] && says_how_to_overrule.contains(open_infra::lang::tr("CIV_LANDXML <bestand> EPSG:code", "CIV_LANDXML <file> EPSG:code")), "{stated:?} {says_how_to_overrule}");
     assert_eq!(given, [105000.0, 425000.0]);
 }
 

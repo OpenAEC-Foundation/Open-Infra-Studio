@@ -1200,7 +1200,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         progress,
     )?;
     let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
-    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML <file>", &crs, &site) };
+    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
     let height_unit = site.height_unit(None, &crs);

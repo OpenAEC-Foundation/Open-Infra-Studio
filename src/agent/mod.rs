@@ -243,7 +243,7 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             .iter()
             .find(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
             .map(|(_, v)| v)
-            .filter(|v| !(matches!(a.ty, Ty::Path) && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
+            .filter(|v| !((matches!(a.ty, Ty::Path) || a.name == "crs") && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
         let Some(value) = value else {
             if let Some(token) = a.default {
                 out.push(token.to_string());
