@@ -10,6 +10,7 @@ use crate::gis::crs::XY;
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature, Rect};
 use crate::gis::{bgt, imkl, klic, ogcapi};
+use crate::klic_unrecorded;
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
 #[derive(Clone, Debug)]
@@ -388,6 +389,9 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
     let label = lev.import_label();
+    let standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev))?;
+    let unrecorded = klic_unrecorded::in_plan(standing, &batch.entities, site.drawing_rect(f), o.clip, f);
+    klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, batch.entities.iter())?;
     let delivery = bridge::Delivery {
         service: bridge::Service::Named(label.clone()),
         once_named: lev.once_labelled(),
@@ -396,6 +400,8 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         labels: o.labels,
         area: o.clip.then(|| site.drawing_rect(f)),
         clipped: o.clip,
+        unrecorded,
+        on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
         ..bridge::Delivery::default()
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;

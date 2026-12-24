@@ -17,7 +17,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{extent, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+pub(crate) use refresh::{cut, extent, outline, same_pen, Found, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -1329,6 +1329,32 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
     let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
     Some((entities, layers, size))
+}
+
+pub(crate) fn without_record(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
+    let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
+        Some(payload) => {
+            let mark = format!("bron={KLIC_GROUP}");
+            let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
+            let of_klic = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, of_klic).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+        }
+        None => query(in_model.clone())?.into_iter().filter(&ours).collect(),
+    };
+    if found.is_empty() {
+        return Ok(found);
+    }
+    let mut first = in_model;
+    first["limit"] = 1.into();
+    let model = query_page(&first)?.entities.first().map(|entity| entity.common().owner_handle);
+    let recorded: HashSet<Handle> = ImportRecord::all().iter().flat_map(ImportRecord::handles).collect();
+    found.retain(|entity| Some(entity.common().owner_handle) == model && !recorded.contains(&entity.common().handle));
+    Ok(found)
+}
+
+pub(crate) fn is_recorded(label: &str) -> bool {
+    ImportRecord::all().iter().any(|import| import.service().is_some_and(|service| service == label))
 }
 
 fn print(bytes: &[u8]) -> u64 {
@@ -3140,6 +3166,8 @@ pub(crate) struct ImportRecord {
     asked: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service: Option<String>,
+    #[serde(skip)]
+    unrecorded: bool,
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
@@ -3235,6 +3263,41 @@ impl ImportRecord {
 
     fn delete(&self) -> Result<(), String> {
         json_record_delete(&format!("{IMPORT_RECORD}{}", self.id))
+    }
+
+    pub(crate) fn id_without_record(entity: &EntityType) -> String {
+        let read = |key| crate::object_data::value(entity, key).unwrap_or_default();
+        let number = Some(read("meldnummer")).filter(|number| !number.is_empty()).unwrap_or(KLIC_GROUP).split_whitespace().collect::<Vec<_>>().join("-");
+        match read("bron") {
+            crate::klic_unrecorded::IN_MODEL => format!("{number}-3D"),
+            _ => number,
+        }
+    }
+
+    pub(crate) fn without_record() -> Vec<ImportRecord> {
+        let of_klic = |entity: &EntityType| [crate::klic_unrecorded::IN_PLAN, crate::klic_unrecorded::IN_MODEL].contains(&crate::object_data::value(entity, "bron").unwrap_or_default());
+        let mut imports: BTreeMap<String, Vec<EntityType>> = BTreeMap::new();
+        for entity in without_record(of_klic).unwrap_or_default() {
+            imports.entry(Self::id_without_record(&entity)).or_default().push(entity);
+        }
+        imports.into_iter().map(|(id, entities)| {
+            let mut import = ImportRecord {
+                source: KLIC_GROUP.to_owned(),
+                label: match id.strip_suffix("-3D") {
+                    Some(number) => format!("KLIC {number} in 3D"),
+                    None => format!("KLIC {id}"),
+                },
+                id,
+                unrecorded: true,
+                ..Self::default()
+            };
+            let elements: Vec<_> = entities.iter().map(|entity| {
+                let size = bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize);
+                (entity.common().handle, Some((geometry_print(entity), size)))
+            }).collect();
+            import.set_elements(&elements);
+            import
+        }).collect()
     }
 
     pub(crate) fn all() -> Vec<ImportRecord> {
@@ -3392,6 +3455,9 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         let left: Vec<(Handle, Option<(u64, usize)>)> = erased.linked.into_iter().chain(erased.refused).collect();
         let kept: HashSet<Handle> = left.iter().map(|(handle, _)| *handle).collect();
         index_drop("codes", &elements.iter().map(|(handle, _)| *handle).filter(|handle| !kept.contains(handle)).collect());
+        if import.unrecorded {
+            return Ok(removal);
+        }
         if left.is_empty() {
             import.delete()?;
         } else {

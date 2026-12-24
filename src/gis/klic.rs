@@ -343,7 +343,11 @@ impl Levering {
     }
 
     pub fn once_labelled(&self) -> Option<String> {
-        Some(format!("KLIC {}", notification_number(&self.file))).filter(|label| *label != self.import_label())
+        Some(format!("KLIC {}", self.number_of_the_file())).filter(|label| *label != self.import_label())
+    }
+
+    pub fn number_of_the_file(&self) -> &str {
+        notification_number(&self.file)
     }
 
     pub fn with_a_place(&self) -> usize {
@@ -570,10 +574,36 @@ pub fn label(f: &Feature) -> String {
     parts.join(" ")
 }
 
+fn drawn_as_other_before_records(thema: &str) -> bool {
+    matches!(abbreviation(thema), "WEES" | "OVERIG" | "?")
+}
+
+pub(crate) fn label_before_records(data: &std::collections::BTreeMap<String, String>) -> String {
+    let read = |key: &str| data.get(key).map_or("", String::as_str);
+    let thema = read("thema");
+    let named = Some(abbreviation(thema)).filter(|_| !drawn_as_other_before_records(thema)).unwrap_or_default();
+    let operator = distinctive_words(read("netbeheerder")).next().unwrap_or(read("netbeheerder"));
+    let made_of = Some(read("materiaal")).filter(|m| *m != "onbekend").map(material).unwrap_or_default();
+    [named, operator, read("diameter"), made_of].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn object_before_records(thema: &str, kind: &str) -> Option<&'static crate::nlcs::Object> {
+    match thema {
+        imkl::REQUEST_AREA_THEME => crate::nlcs::object_by_name("ZZ", "GRENS_WERK"),
+        _ if drawn_as_other_before_records(thema) => crate::nlcs::object_by_name("KL", if kind == "Appurtenance" { "DATA_HULPSTUK" } else { "DATA_ALGEMEEN" }),
+        "rioolVrijverval" | "rioolOnderOverOfOnderdruk" if imkl::is_container(kind) => crate::nlcs::klic_object(thema, ""),
+        _ => crate::nlcs::klic_object(thema, kind),
+    }
+}
+
+fn distinctive_words(name: &str) -> impl Iterator<Item = &str> {
+    const SKIPPED: [&str; 9] = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
+    name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !SKIPPED.contains(w))
+}
+
 fn short_operator(name: &str) -> String {
-    let skip = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
     let sorts = ["Gemeente", "Waterschap", "Hoogheemraadschap", "Provincie", "Netbeheerder", "Beheerder"];
-    let mut words = name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !skip.contains(w));
+    let mut words = distinctive_words(name);
     let first = words.next().unwrap_or(name);
     match words.next().filter(|_| sorts.contains(&first)) {
         Some(_) => name.to_string(),

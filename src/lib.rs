@@ -11,6 +11,7 @@ pub mod nlcspp_host;
 pub mod hoeveelheden;
 pub mod hoogte;
 pub mod klic_map;
+mod klic_unrecorded;
 pub mod ifc;
 pub mod identity;
 pub mod compare;
@@ -1326,7 +1327,7 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
             Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
         }),
         Some(id) => bridge::spawn_command(move || {
-            let import = bridge::ImportRecord::all().into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
+            let import = bridge::ImportRecord::all().into_iter().chain(bridge::ImportRecord::without_record()).find(|import| import.id.eq_ignore_ascii_case(&id));
             match import {
                 Some(import) => import_remove_report(&import),
                 None => bridge::error(&lang::tr_format!(
@@ -1374,7 +1375,8 @@ impl InteractiveCommand for ImportPickCmd {
 
 fn import_list() -> String {
     let all = bridge::ImportRecord::all();
-    if all.is_empty() {
+    let unrecorded = bridge::ImportRecord::without_record();
+    if all.is_empty() && unrecorded.is_empty() {
         return std::iter::once(lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").to_owned())
             .chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
     }
@@ -1388,6 +1390,14 @@ fn import_list() -> String {
             "{}  {}, {count} elementen, laaggroep {}, {when}",
             "{}  {}, {count} elements, layer group {}, {when}",
             import.id, import.name(), import.group,
+        ));
+    }
+    for import in &unrecorded {
+        let count = import.handles().len();
+        lines.push(lang::tr_format!(
+            "{}  {}, {count} elementen zonder vastgelegde import: getekend met v2026.49.0 of ouder, of door u gekopieerd of geknipt; verwijderen wist ze allemaal, ook wat u eraan hebt veranderd",
+            "{}  {}, {count} elements without a recorded import: drawn with v2026.49.0 or older, or copied or cut by you; removing erases them all, also what you changed on them",
+            import.id, import.name(),
         ));
     }
     lines.extend(bridge::folders_still_inside());
