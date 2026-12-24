@@ -1,7 +1,7 @@
 **New in 2026.52.2 — Open CAD Studio v2026.52**
 
 - **3D buildings from the 3D BAG work again** (#333). The 3D BAG moved to a new address on 23 December 2026, and since then `CIV_BAG3D` and `CIV_3DMODEL` got no buildings in any earlier version. Buildings you already have in a drawing are not affected.
-- **Building heights in new CityJSON files from the 3D BAG** (#333). Files the 3D BAG published since that day name the ground and roof level differently, so the object data of an imported building had no height. If you imported such a file, import it again. Files from before that day work as they did.
+- **Building heights in new CityJSON files from the 3D BAG** (#333). Files the 3D BAG published since that day name the ground and roof level differently, so the object data of an imported building had no height. If you imported such a file and need the heights, erase those buildings first and then import the file again; otherwise every building stands there twice. Files from before that day work as they did.
 - Nothing else changed since v2026.52.1. If you come from an older version, read the notes of v2026.52.1 below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
 
 **New in 2026.52.1 — Open CAD Studio v2026.52**
