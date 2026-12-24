@@ -218,7 +218,7 @@ impl Border {
         let close = |q: XY| apart(p, q) <= 2.0 * self.seen;
         match &self.outline {
             Outline::Straight(r) => onto_the_sides(p, *r).into_iter().any(close),
-            Outline::Bent(b) => b.there(p).is_ok_and(|there| onto_the_sides(there, b.rect).into_iter().any(|q| b.drawn(q).is_ok_and(close))),
+            Outline::Bent(b) => !b.is_surely_inside(p) && b.there(p).is_ok_and(|there| onto_the_sides(there, b.rect).into_iter().any(|q| b.drawn(q).is_ok_and(close))),
         }
     }
 
@@ -261,6 +261,20 @@ impl Border {
             };
             cut.retain(|r| r.len() > 2 && mean_width(r) > self.seen);
             out.extend(vector::polygons_of(cut));
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn outline_within(&self, polygons: &[Vec<Vec<XY>>]) -> Result<Vec<Vec<XY>>, String> {
+        let mut out = Vec::new();
+        for ring in polygons.iter().flat_map(|rings| vector::oriented(rings)) {
+            let closed: Vec<XY> = ring.iter().chain(ring.first()).copied().collect();
+            let mut pieces = self.cut_lines(&[closed])?;
+            if pieces.len() > 1 && pieces[0].first() == pieces[pieces.len() - 1].last() {
+                let onwards = pieces.remove(0);
+                pieces.last_mut().into_iter().for_each(|piece| piece.extend(&onwards[1..]));
+            }
+            out.append(&mut pieces);
         }
         Ok(out)
     }
@@ -321,5 +335,38 @@ impl<'a> Borders<'a> {
             });
         }
         self.of(together.as_ref().unwrap_or(first)).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::things::kinds::Kinds;
+    use crate::things::place;
+
+    #[test]
+    fn no_drawn_boundary_lies_on_the_edge_of_the_project_area() {
+        let site = Site { crs: "EPSG:28992".into(), origin_e: 203_000.0, origin_n: 503_000.0, ..Site::default() };
+        let kinds = Kinds::shipped().unwrap();
+        let boundary = kinds.get("boundary").unwrap();
+        let rd = Area { crs: "EPSG:28992".into(), bbox: [202_900.0, 502_900.0, 203_100.0, 503_100.0] };
+        let degrees = Area { crs: "EPSG:4326".into(), bbox: [6.09, 52.51, 6.093, 52.512] };
+        for area in [rd, degrees] {
+            let border = Border::new(&area, &site, 1.0, &Transformer::new).unwrap();
+            let to = Transformer::new(&area.crs, &site.crs).unwrap();
+            let [x0, y0, x1, y1] = area.bbox;
+            let at = |x: f64, y: f64| site.to_drawing(to.apply([x0 + (x1 - x0) * x, y0 + (y1 - y0) * y]).unwrap(), 1.0);
+            let placed = |ring: &[XY]| place::fitted(Placed::Areas(vec![vec![ring.iter().map(|p| at(p[0], p[1])).collect()]]), Some(&border), boundary).unwrap().1;
+
+            let around = placed(&[[-9.0, -9.0], [9.0, -9.0], [9.0, 9.0], [-9.0, 9.0]]);
+            assert!(matches!(around, Placed::Point { at, .. } if border.holds(&Placed::Point { at, radius: 0.0 }).unwrap()), "{}", area.crs);
+
+            let Placed::Lines(lines) = placed(&[[0.5, 0.5], [0.4, 9.0], [-9.0, 9.0], [-9.0, -9.0], [0.6, -9.0]]) else { panic!("{}", area.crs) };
+            assert_eq!(lines.len(), 1, "{}", area.crs);
+            let length: f64 = length(&lines[0]);
+            let real = apart(at(0.5, 0.5), at(0.5 - 0.1 * 0.5 / 8.5, 1.0)) + apart(at(0.5, 0.5), at(0.5 + 0.1 * 0.5 / 9.5, 0.0));
+            assert!((length - real).abs() < 0.1, "{} {length} {real}", area.crs);
+            assert!(lines[0].windows(2).all(|w| !border.runs_through(middle(w[0], w[1]))), "{}", area.crs);
+        }
     }
 }

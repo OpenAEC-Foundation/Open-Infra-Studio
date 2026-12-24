@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, Mesh};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use uuid::Uuid;
@@ -236,6 +236,18 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         }
         _ => None,
     }
+}
+
+fn block_key(i: &Insert, f: f64) -> Vec<i64> {
+    use std::hash::{Hash, Hasher};
+    let mut written = std::collections::hash_map::DefaultHasher::new();
+    i.block_name.hash(&mut written);
+    i.attributes.iter().for_each(|a| (&a.tag, &a.value).hash(&mut written));
+    let (at, normal) = (i.insert_point, i.normal);
+    let mut key = vec![7, written.finish() as i64, i.column_count.into(), i.row_count.into()];
+    key.extend([at.x, at.y, at.z, i.column_spacing, i.row_spacing].map(|v| millimetres(v, f)));
+    key.extend([i.x_scale(), i.y_scale(), i.z_scale(), i.rotation, normal.x, normal.y, normal.z].map(|v| (v * 1e4).round() as i64));
+    key
 }
 
 fn boundary_hatch(e: &EntityType) -> Option<&Hatch> {
@@ -545,7 +557,7 @@ fn ring_measure(pts: &[([f64; 2], f64)], closed: bool) -> (f64, f64, bool) {
             twice_area += 2.0 * segment * bulge.signum();
         }
     }
-    let area = if closed && n > 2 { (twice_area / 2.0).abs() } else { 0.0 };
+    let area = if closed { (twice_area / 2.0).abs() } else { 0.0 };
     (len, area, closed)
 }
 
@@ -601,7 +613,7 @@ fn hatch_paths(h: &Hatch) -> Vec<(Vec<([f64; 2], f64)>, bool)> {
                 }
             }
         }
-        if pts.len() > 2 {
+        if pts.len() > 1 {
             let outer = path.flags.is_external() || path.flags.is_outermost();
             paths.push((pts, outer));
         }
@@ -705,7 +717,7 @@ fn closed_ring(e: &EntityType) -> Option<Ring> {
 fn hash_of_data(e: &EntityType) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for record in e.common().extended_data.records().iter().filter(|r| r.application_name != identity::APP) {
+    for record in e.common().extended_data.records().iter().filter(|r| ![identity::APP, crate::object_data::PART_APP].contains(&r.application_name.as_str())) {
         format!("{record:?}").hash(&mut h);
     }
     h.finish()
@@ -902,6 +914,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let key = match e {
             EntityType::Hatch(_) if boundary_hatch(e).is_none() => None,
+            EntityType::Insert(i) => Some(block_key(i, f)),
             _ => shape_key(e, f),
         };
         if let Some(key) = key {
@@ -1139,6 +1152,12 @@ mod tests {
         assert!((a - (100.0 - PI * 12.5)).abs() < 1e-6, "{a}");
         let (l, a, _) = measure(&EntityType::Circle(Circle::from_center_radius(Vector3::new(0.0, 0.0, 0.0), 2.0)));
         assert!((l - 4.0 * PI).abs() < 1e-9 && (a - 4.0 * PI).abs() < 1e-9);
+        let mut two_halves = LwPolyline::new();
+        two_halves.add_point_with_bulge(Vector2::new(0.0, 0.0), 1.0);
+        two_halves.add_point_with_bulge(Vector2::new(10.0, 0.0), 1.0);
+        two_halves.is_closed = true;
+        let (l, a, _) = measure(&EntityType::LwPolyline(two_halves));
+        assert!((l - 10.0 * PI).abs() < 1e-9 && (a - 25.0 * PI).abs() < 1e-9);
     }
 
     #[test]
