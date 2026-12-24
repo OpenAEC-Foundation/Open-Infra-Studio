@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:02:07.287513788+01:00",
-    "digest": "c4c81a2f9cfea35e",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:25.623694938+01:00",
+    "digest": "91ce920d45f71737",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "23 objects, 3 pieces of evidence found",
+    "result": "23 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         658049,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-rail",
   "label": {
@@ -87,6 +87,10 @@
       "properties.rail_type": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "10 – normal/broad gauge railway line"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -104,6 +108,9 @@
           "40": "tram"
         }
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {

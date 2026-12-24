@@ -2,9 +2,9 @@
   "attribution": "Ajuntament de València (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:21:04.457574269+01:00",
-    "digest": "90e4c92da651d3af",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:59:22.497422193+01:00",
+    "digest": "ffa67fd104c32477",
     "expect": {
       "values": [
         {
@@ -46,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "es-valencia-spot-height",
   "label": {
@@ -554,7 +554,7 @@
       },
       "status": {
         "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
-        "says": "Serie cartográfica vectorial oficial de referencia a escala 1:500, 1:1000 y 1:2000 en 2D, elaborada por la Sección de Cartografia del Servicio de Planeamiento., que representa la realidad topográfica del TM de Valencia."
+        "says": "Es una combinación de restituciones fotogramétrica del vuelo de agosto 2018, vuelos de 2006 y mediciones GNSS."
       }
     },
     "identifier": [

@@ -2,9 +2,9 @@
   "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T16:03:55.615633870+01:00",
-    "digest": "bd293a3826f4d96b",
+    "by": "checker-middle",
+    "checked": "2026-12-22T11:29:37.353949696+01:00",
+    "digest": "6287fa0a5ad8d642",
     "expect": {
       "values": [
         {
@@ -66,9 +66,6 @@
       "crs": "EPSG:31256"
     }
   },
-  "countries": [
-    "AT"
-  ],
   "coverage": {
     "box": [
       16.18,
@@ -77,14 +74,11 @@
       48.33
     ]
   },
+  "countries": ["AT"],
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "agent-central-north",
   "form": 1,
   "id": "at-vienna-tree",
-  "label": {
-    "en": "Trees",
-    "nl": "Bomen"
-  },
   "layers": [
     {
       "filter": [
@@ -131,7 +125,7 @@
       },
       "status": {
         "at": "page https://www.data.gv.at/api/hub/search/datasets/c91a4635-8b7d-43fe-9b27-d95dec8392a7",
-        "says": "Neben Bäumen in Straßenzügen umfasst der Baumkataster auch Bäume in Parks und waldähnlichen Flächen in Wien. Die Bäume in Straßenzügen sind komplett erfasst, da sie der MA 42 als Arbeitsbehelf dienen."
+        "says": "Neben Bäumen in Straßenzügen umfasst der Baumkataster auch Bäume in Parks und waldähnlichen Flächen in Wien"
       }
     },
     "identifier": [
@@ -160,13 +154,17 @@
       "all": "existing"
     }
   },
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "name": {
     "de": "Baumkataster Wien",
     "en": "Trees (Vienna)"
   },
   "provider": "Stadt Wien",
   "request_crs": "EPSG:31256",
-  "revision": 2,
+  "revision": 1,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

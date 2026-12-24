@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:01:25.147931466+01:00",
-    "digest": "5107c780b12fdcb8",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:56:42.463521750+01:00",
+    "digest": "ab8cc8ffd8f8f1eb",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "12 objects, 2 pieces of evidence found",
+    "result": "12 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         482300,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-culvert",
   "label": {
@@ -61,6 +61,10 @@
       "kind": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "LAYER E_206_truup_j kood: 206 – culvert"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -68,7 +72,10 @@
     ],
     "identity": "unknown",
     "kind": "culvert",
-    "properties": {}
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
   },
   "name": {
     "en": "Culverts (Estonia, ETAK)",

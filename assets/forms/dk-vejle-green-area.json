@@ -2,9 +2,9 @@
   "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:17:57.796724818+01:00",
-    "digest": "454876e0fe743e56",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:08:52.781161233+01:00",
+    "digest": "535047018f437321",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "24 objects, 4 pieces of evidence found",
+    "result": "24 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         533651,
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "dk-vejle-green-area",
   "label": {
@@ -116,10 +116,6 @@
       "properties.cover": {
         "at": "field ELTTYPE",
         "says": "ELTTYPE"
-      },
-      "status": {
-        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
-        "says": "Datasættet viser parkelementer (flader), som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
       }
     },
     "identifier": [
@@ -160,9 +156,6 @@
           "Timianslette": "grass"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {

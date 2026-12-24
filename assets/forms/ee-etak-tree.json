@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:03:51.425677607+01:00",
-    "digest": "fc65bb0c00d47381",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:03:19.883301258+01:00",
+    "digest": "7df80232e24cf1a4",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "2 objects, 2 pieces of evidence found",
+    "result": "2 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         658672,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-tree",
   "label": {
@@ -67,6 +67,10 @@
       "kind": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "50 – single tree"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -74,7 +78,10 @@
     ],
     "identity": "unknown",
     "kind": "tree",
-    "position": null
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
   },
   "name": {
     "en": "Single trees (Estonia, ETAK)",

@@ -2,9 +2,9 @@
   "attribution": "GeoSN, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:17:58.494460801+01:00",
-    "digest": "912ce78cd04f9f45",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:08:55.889805536+01:00",
+    "digest": "d19e1ac54809c10b",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "23 objects, 3 pieces of evidence found",
+    "result": "23 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         411500,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "de-sn-alkis-building",
   "label": {
@@ -68,10 +68,6 @@
       "kind": {
         "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://www.revosax.sachsen.de/vorschrift/9851-Saechsisches-Vermessungs-und-Katastergesetz",
-        "says": "spätestens zwei Monate nach Abschluss der Maßnahme, die Aufnahme des veränderten Zustandes in das Liegenschaftskataster"
       }
     },
     "identifier": [
@@ -79,10 +75,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "de": "Gebäude (Sachsen, ALKIS)",

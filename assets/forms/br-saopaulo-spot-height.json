@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T14:58:02.874616924+01:00",
-    "digest": "b82e9803b49e337b",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:56:44.813308342+01:00",
+    "digest": "34c9584ee79bb3cd",
     "expect": {
       "count": [
         65,
@@ -107,7 +107,7 @@
         }
       ]
     },
-    "result": "66 objects, 7 pieces of evidence found",
+    "result": "66 objects, 8 pieces of evidence found",
     "sample": {
       "area": [
         334000.0,
@@ -130,7 +130,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "br-saopaulo-spot-height",
   "label": {
@@ -781,6 +781,10 @@
       "properties.point_type": {
         "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
         "says": "Ponto Cotado"
+      },
+      "status": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
+        "says": "A geocodificação é resultado do processo de restituição fotogramétrica por recobrimentos aéreo nas escalas 1:5.000 e 1:20.000."
       }
     },
     "identifier": [
@@ -798,6 +802,9 @@
       "point_type": {
         "value": "spot"
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {

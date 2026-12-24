@@ -2,9 +2,9 @@
   "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:18:38.337967067+01:00",
-    "digest": "66461f70d1f02bbf",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:09:11.675193761+01:00",
+    "digest": "d8196188e3789a2f",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "4 objects, 4 pieces of evidence found",
+    "result": "4 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         533146,
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "dk-vejle-park-furniture",
   "label": {
@@ -97,10 +97,6 @@
       "properties.furniture_type": {
         "at": "field ELTTYPE",
         "says": "ELTTYPE"
-      },
-      "status": {
-        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
-        "says": "Datasættet viser parkelementer (punkter) , som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
       }
     },
     "identifier": [
@@ -122,9 +118,6 @@
           "legeudstyr": "play_equipment"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {

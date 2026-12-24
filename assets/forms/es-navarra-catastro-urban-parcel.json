@@ -2,9 +2,9 @@
   "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
   "axis_order": "east-north",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:26:23.135169074+01:00",
-    "digest": "49b8383f3c874b98",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:03:35.160162609+01:00",
+    "digest": "ef431d8070cac439",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "es-navarra-catastro-urban-parcel",
   "label": {
@@ -85,7 +85,7 @@
       },
       "status": {
         "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaUrba.xml",
-        "says": "El propósito de esta capa es contener y mantener al día la información gráfica correspondiente a los distintos elementos que constituyen el Catastro de Navarra, entre ellos los recintos de parcela urbana."
+        "says": "los distintos elementos que constituyen el Catastro de Navarra, entre ellos los recintos de parcela urbana"
       }
     },
     "identifier": [

@@ -2,9 +2,9 @@
   "attribution": "Métropole de Lyon",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:26:39.460645600+01:00",
-    "digest": "d40c0dae73550a45",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:28.377771399+01:00",
+    "digest": "be194abc64d3052f",
     "expect": {
       "count": [
         72,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "lyon-parcel",
   "label": {
@@ -92,7 +92,7 @@
       },
       "status": {
         "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22cad_cadastre.cadparcelle%22&size=1",
-        "says": "Elles sont aujourd’hui mises à jour au fil des mutations cadastrales sur le territoire."
+        "says": "Parcelle cadastrale (Plan cadastral informatisé du Grand Lyon)"
       }
     },
     "identifier": [

@@ -2,9 +2,9 @@
   "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T14:53:12.787042663+01:00",
-    "digest": "c72e502960875eb9",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:57:16.054165204+01:00",
+    "digest": "b04337cf55804a76",
     "expect": {
       "values": [
         {
@@ -39,7 +39,7 @@
         }
       ]
     },
-    "result": "16 objects, 8 pieces of evidence found",
+    "result": "16 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
         367000,
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "de-bb-alkis-parcel",
   "label": {
@@ -108,6 +108,10 @@
       "properties.official_area.unit": {
         "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt. Der vorliegende Web Feature Service ermöglicht das gezielte Herunterladen von in ALKIS geführten Geo-Objekten"
       }
     },
     "identifier": [
@@ -127,6 +131,9 @@
         "from": "flaeche",
         "unit": "m2"
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {

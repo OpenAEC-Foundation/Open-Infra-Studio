@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:20:50.156159302+01:00",
-    "digest": "5212476474cc77b9",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:08.122367201+01:00",
+    "digest": "2acea389e5758a0c",
     "expect": {
       "values": [
         {
@@ -54,7 +54,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "cz-zabaged-spot-height",
   "label": {
@@ -98,8 +98,8 @@
         "says": "TERRAIN POINT WITH ELEVATION"
       },
       "status": {
-        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
-        "says": "periodic updates of confrontations with the content of the current Orthophoto of the Czech Republic, verified by field local inspection"
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
+        "says": "Geometric data source: aerial survey photos, LLS"
       }
     },
     "identifier": [

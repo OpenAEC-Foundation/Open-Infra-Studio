@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T14:51:29.617493337+01:00",
-    "digest": "ab407b178bd0951b",
+    "by": "checker-pipes2",
+    "checked": "2026-12-22T18:49:36.674457958+01:00",
+    "digest": "d0c060d90b0a204e",
     "expect": {
       "values": [
         {
@@ -25,7 +25,7 @@
         }
       ]
     },
-    "result": "8 objects, 12 pieces of evidence found",
+    "result": "8 objects, 14 pieces of evidence found",
     "sample": {
       "area": [
         334000,
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "agent-pipes",
   "form": 1,
   "id": "br-saopaulo-contour",
   "label": {
@@ -749,6 +749,10 @@
       "properties.interval": {
         "at": "field cd_tipo_curva_nivel",
         "says": "cd_tipo_curva_nivel"
+      },
+      "status": {
+        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=0905b1f1-e2d5-4274-8909-feed415f87cf&elementSetName=full",
+        "says": "Representação das Curvas Mestras do Município de São Paulo, conforme a escala e relevo"
       }
     },
     "identifier": [
@@ -770,13 +774,16 @@
           "M": "major"
         }
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {
     "en": "Contour lines per metre, São Paulo"
   },
   "provider": "Prefeitura do Município de São Paulo, GeoSampa",
-  "revision": 2,
+  "revision": 1,
   "subject": "height",
   "technique": "wfs",
   "terms": {

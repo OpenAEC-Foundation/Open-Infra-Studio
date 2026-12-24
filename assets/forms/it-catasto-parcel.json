@@ -2,9 +2,9 @@
   "attribution": "Agenzia delle Entrate, cartografia catastale (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:25:55.527469604+01:00",
-    "digest": "d61419a6ce762398",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:59:19.977685695+01:00",
+    "digest": "81d86cd01d6ab3da",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "it-catasto-parcel",
   "label": {
@@ -82,7 +82,7 @@
       },
       "status": {
         "at": "page https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php?service=WFS&request=GetCapabilities&language=ita",
-        "says": "Le informazioni sono allineate con la banca dati cartografica del Catasto, costantemente aggiornata in modalità automatica mediante gli atti tecnici predisposti dai professionisti abilitati."
+        "says": "Servizio di download della cartografia catastale WFS (particelle e mappe catastali). Le informazioni sono allineate con la banca dati cartografica del Catasto"
       }
     },
     "identifier": [

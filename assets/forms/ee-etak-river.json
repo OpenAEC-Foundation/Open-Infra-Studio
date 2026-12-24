@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:02:56.519774817+01:00",
-    "digest": "120fddba959bd533",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:01:18.649410201+01:00",
+    "digest": "f1cff1fea3e44eca",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "3 objects, 3 pieces of evidence found",
+    "result": "3 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         660892,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-river",
   "label": {
@@ -76,6 +76,10 @@
       "properties.name": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "nimetus – name of the object"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -88,6 +92,9 @@
       "name": {
         "from": "nimetus"
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {

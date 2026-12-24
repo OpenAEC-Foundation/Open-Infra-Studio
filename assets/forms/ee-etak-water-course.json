@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:06:07.125927288+01:00",
-    "digest": "96fa7666ac0b2d50",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:07:39.349072736+01:00",
+    "digest": "896b4599d9e634f9",
     "expect": {
       "values": [
         {
@@ -39,7 +39,7 @@
         }
       ]
     },
-    "result": "6 objects, 4 pieces of evidence found",
+    "result": "6 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         663080,
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-water-course",
   "label": {
@@ -111,6 +111,10 @@
       "properties.water_type": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "40 – main ditch"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -133,6 +137,9 @@
           "50": "ditch"
         }
       }
+    },
+    "status": {
+      "all": "existing"
     }
   },
   "name": {

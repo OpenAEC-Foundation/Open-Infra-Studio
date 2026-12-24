@@ -2,9 +2,9 @@
   "attribution": "Carta Cadastral Digital – Sistema Nacional de Informação Cadastral, Direção-Geral do Território (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:27:22.769159676+01:00",
-    "digest": "187f0b540b093d9d",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:22.231519317+01:00",
+    "digest": "1f3748cf347983ad",
     "expect": {
       "count": [
         10,
@@ -54,7 +54,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "pt-cadastro-parcel",
   "label": {
@@ -102,7 +102,7 @@
       },
       "status": {
         "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
-        "says": "O Cadastro Predial promove o conhecimento do território, nomeadamente na localização administrativa e geográfica,  delimitação e dimensão dos prédios inscritos na Carta Cadastral"
+        "says": "integrados na base de dados nacional de cadastro predial (BDNCP) e inscritos na Carta Cadastral tendo sido atribuído a cada prédio um identificador único"
       }
     },
     "identifier": [
