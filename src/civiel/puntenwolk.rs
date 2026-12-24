@@ -167,9 +167,10 @@ impl Bron {
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
+                let given = ctx.given_system()?;
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, ctx.opt.source_crs.as_deref())?;
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given)?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc })

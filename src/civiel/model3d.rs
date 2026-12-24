@@ -1182,6 +1182,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     use crate::gis::citygml::{self, Part, Theme};
     use crate::gis::units::Stated;
     let ctx = Ctx::new(opt)?;
+    let given = ctx.given_system()?.map(crate::gis::crs::without_height);
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
@@ -1190,7 +1191,6 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         let to_site = crate::gis::vector::data_to_site(&s, crs, &[])?;
         Ok(Box::new(move |p: XY| to_site(p).map(|q| s.to_drawing(q, f))))
     };
-    let given = opt.source_crs.as_deref().map(crate::gis::crs::without_height);
     let model = citygml::read_file(
         path,
         &|crs| {

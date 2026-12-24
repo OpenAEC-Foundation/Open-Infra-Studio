@@ -177,8 +177,8 @@ fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Optio
 fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<String, String> {
     let placement = crs::Placement::start();
     let to_site = placement.transformer(system, &site.crs)?;
-    let (from, to) = (crs::plane_unit_in_metres(system), crs::plane_unit_in_metres(&site.crs));
-    let place = |p: XY| to_site.apply(p.map(|v| v / from)).map(|q| q.map(|v| v * to));
+    let unit = crs::plane_unit_in_metres(system);
+    let place = |p: XY| to_site.apply(p.map(|v| v / unit)).map(|q| site.metric(q).metres());
     for p in &mut x.points {
         [p.e, p.n] = place([p.e, p.n])?;
         placement.end_object(true);
@@ -388,11 +388,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             x.surfaces.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", ")
         ));
     }
-    let system = match &ctx.site {
-        Some(site) => convert_to(site, opt.source_crs.as_deref(), &mut x)?,
-        None if opt.source_crs.is_some() => return Err(tr("stel eerst de projectlocatie in: zonder is er geen stelsel om naar om te rekenen", "set the project location first: without one there is no system to convert to").into()),
-        None => None,
-    };
+    let given = ctx.given_system()?;
+    let system = ctx.site.as_ref().map(|site| convert_to(site, given, &mut x)).transpose()?.flatten();
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -590,7 +587,8 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
         return Vec::new();
     }
     let Some(mut x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
-    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, opt.source_crs.as_deref(), &mut x)).is_err()) {
+    let Ok(given) = ctx.given_system() else { return Vec::new() };
+    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, given, &mut x)).is_err()) {
         return Vec::new();
     }
     let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();

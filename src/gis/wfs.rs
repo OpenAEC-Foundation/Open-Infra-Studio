@@ -13,6 +13,7 @@ pub struct WfsResult {
     pub features: Vec<Feature>,
     pub data_crs: String,
     pub truncated: bool,
+    pub gaps: Vec<String>,
     pub address: String,
     pub placement: Placement,
 }
@@ -42,11 +43,22 @@ fn bbox_in(b: [f64; 4], identifier: &str) -> String {
     format!("{x0},{y0},{x1},{y1},{name}")
 }
 
+impl WfsResult {
+    pub fn is_complete(&self) -> bool {
+        !self.truncated && self.gaps.is_empty()
+    }
+
+    pub fn with_gaps(&self, said: String) -> String {
+        self.gaps.iter().fold(said, |said, gap| format!("{said} {gap}"))
+    }
+}
+
 struct Page {
     features: Vec<Feature>,
     received: usize,
     more: bool,
-    unread: Option<String>,
+    unread: Vec<String>,
+    content: u64,
 }
 
 struct Asked<'a> {
@@ -58,15 +70,17 @@ struct Asked<'a> {
 
 fn read_page(body: &str, asked: &Asked) -> Result<Page, String> {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
-        let received = json["features"].as_array().map_or(0, Vec::len);
-        return Ok(Page { features: parse_geojson(&json), received, more: more_results(&json, asked.already + received), unread: None });
+        let objects = json["features"].as_array().map_or(&[][..], Vec::as_slice);
+        let received = objects.len();
+        return Ok(Page { features: parse_geojson(&json), received, more: more_results(&json, asked.already + received), unread: Vec::new(), content: content_of(objects) });
     }
     if !body.contains("FeatureCollection") {
         return Err(http::service_error(body).unwrap_or_else(|| crate::lang::tr("server gaf geen GeoJSON of GML terug", "the server returned no GeoJSON or GML").into()));
     }
-    let gml::Page { mut features, matched, .. } = gml::read(body, &super::files::metres_once(Some(asked.crs.to_owned())), None)?;
+    let gml::Page { mut features, matched, more, .. } = gml::read(body, &super::files::metres_once(Some(asked.crs.to_owned())), None)?;
     let received = features.len();
-    let unread = features.iter().find_map(|f| f["properties"][gml::UNREAD].as_str().map(str::to_owned));
+    let content = content_of(&features);
+    let unread = features.iter().filter_map(|f| f["properties"][gml::UNREAD].as_str().map(str::to_owned)).collect();
     let stated = names_axis_order(asked.identifier) && super::crs::northing_first(asked.crs);
     if read_north_first(&features, widened(asked.extent)).unwrap_or(stated) {
         for geometry in features.iter_mut().filter_map(|f| f.get_mut("geometry")) {
@@ -76,9 +90,14 @@ fn read_page(body: &str, asked: &Asked) -> Result<Page, String> {
     Ok(Page {
         features: features.into_iter().filter(|f| f["geometry"].is_object()).map(owned_geojson_feature).collect(),
         received,
-        more: matched.is_some_and(|m| m > (asked.already + received) as u64),
+        more: more || matched.is_some_and(|m| m > (asked.already + received) as u64),
         unread,
+        content,
     })
+}
+
+fn content_of(objects: &[Value]) -> u64 {
+    crate::identity::hash(&objects.iter().map(|o| format!("{}{}", o["geometry"], o["properties"])).collect::<String>())
 }
 
 fn turn_axes(geometry: &mut Value) {
@@ -108,7 +127,9 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     let page = limit.min(1000);
     let mut features = Vec::new();
     let mut truncated = false;
-    let mut unread = None;
+    let mut unread = Vec::new();
+    let mut gaps = Vec::new();
+    let mut previous = None;
     let mut start = 0;
     let mut received = 0;
     while start < limit {
@@ -145,24 +166,28 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         };
         formats.truncate(1);
         let n = page.received;
+        if n > 0 && previous.replace(page.content) == Some(page.content) {
+            truncated = false;
+            gaps.push(crate::lang::tr_format!("De server stuurt steeds dezelfde {n} objecten; er kunnen er meer zijn.", "The server keeps sending the same {n} objects; there may be more."));
+            break;
+        }
         features.extend(page.features);
         received += n;
-        unread = unread.or(page.unread);
+        unread.extend(page.unread);
         truncated = n >= want || page.more;
         if !v2 || n == 0 || !truncated {
             break;
         }
         start = received;
     }
-    if let Some(why) = unread {
+    if let Some(why) = unread.first() {
         if features.is_empty() {
-            return Err(why);
+            return Err(why.clone());
         }
-        truncated = true;
-        progress(why);
+        gaps.push(crate::lang::tr_format!("Weggelaten: {} ({why}).", "Left out: {} ({why}).", unread.len()));
     }
     super::vector::keep_reaching_the_area(&placement, site, &data_crs, &mut features)?;
-    Ok(WfsResult { features, data_crs, truncated, address: caps.get_feature_url.clone(), placement })
+    Ok(WfsResult { features, data_crs, truncated, gaps, address: caps.get_feature_url.clone(), placement })
 }
 
 #[cfg(test)]
