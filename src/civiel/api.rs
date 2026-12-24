@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::landmeten::Format;
 use super::CivielOptions;
-use crate::gis::crs::XY;
+use crate::gis::crs::{self, XY};
 
 #[derive(Clone)]
 pub struct Args {
@@ -162,12 +162,21 @@ impl Args {
         self.words.iter().filter(|w| w.contains(',')).map(|w| point(w)).collect()
     }
 
+    pub fn source_crs(&self) -> Option<String> {
+        self.words.iter().rfind(|w| crs::is_code(w)).map(|code| crs::normalize(code))
+    }
+
+    pub fn loose_path(&self) -> Option<String> {
+        let path = self.words.iter().filter(|w| !crs::is_code(w)).map(String::as_str).collect::<Vec<_>>().join(" ");
+        (!path.trim().is_empty()).then_some(path)
+    }
+
     pub fn id(&self) -> Option<String> {
         self.str("ID").filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(str::to_string)
     }
 
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
-        let mut o = base.clone();
+        let mut o = CivielOptions { source_crs: self.source_crs(), ..base.clone() };
         for (k, v) in &self.kv {
             let k = k.as_str();
             let f = || num(v).map_err(|e| format!("{k}: {e}"));

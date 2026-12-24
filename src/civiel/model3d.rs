@@ -1182,6 +1182,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     use crate::gis::citygml::{self, Part, Theme};
     use crate::gis::units::Stated;
     let ctx = Ctx::new(opt)?;
+    let given = ctx.given_system()?.map(crate::gis::crs::without_height);
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
@@ -1193,12 +1194,13 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let model = citygml::read_file(
         path,
         &|crs| {
-            let to = drawing(crs.unwrap_or(&site.crs))?;
+            let to = drawing(given.as_deref().or(crs).unwrap_or(&site.crs))?;
             Ok(Box::new(move |o: &citygml::CityObject| o.surfaces.iter().flat_map(|(_, r)| r.iter().flatten()).any(|p| to([p[0], p[1]]).is_some_and(|q| crate::gis::vector::inside(q, area)))))
         },
         progress,
     )?;
-    let crs = model.crs.clone().unwrap_or_else(|| site.crs.clone());
+    let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
+    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
     let height_unit = site.height_unit(None, &crs);
@@ -1360,10 +1362,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     }
     let done: usize = per_theme.values().sum();
     if done == 0 {
-        return Err(crate::lang::tr_format!(
+        return Err(crate::import::followed_by(crate::lang::tr_format!(
             "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
             if skipped > 0 { crate::lang::tr_format!(" ({skipped} zonder bruikbare geometrie)", " ({skipped} without usable geometry)") } else { String::new() }
-        ));
+        ), &way_out));
     }
     progress(crate::lang::tr("CityGML tekenen…", "Drawing the CityGML…").into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
@@ -1408,14 +1410,14 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(crate::lang::tr_format!(
+    Ok(crate::import::followed_by(crate::lang::tr_format!(
         "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
         if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
-    ))
+    ), &way_out))
 }
 
 pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
