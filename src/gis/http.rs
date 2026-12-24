@@ -32,6 +32,7 @@ fn default_agent() -> &'static Agent {
     AGENT.get_or_init(|| agent(120))
 }
 
+#[derive(Clone)]
 pub struct Fetched {
     pub content_type: String,
     pub content_crs: Option<String>,

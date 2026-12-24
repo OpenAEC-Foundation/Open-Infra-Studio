@@ -284,11 +284,15 @@ pub fn place_now(host: &mut dyn HostApi) {
     };
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return fail(host, no_site()) };
     if kept.delivery != Delivery::Objects {
-        let resolution = PANEL.lock().unwrap().resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+        let choices = {
+            let panel = PANEL.lock().unwrap();
+            let resolution = panel.resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+            format!("{resolution}{}", if panel.legend { " LEGEND=yes" } else { "" })
+        };
         let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
         return match asked {
             Ok(Area { crs, bbox: [w, s, e, n] }) => {
-                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}", kept.id));
+                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{choices}", kept.id));
                 PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));
                 redraw(Some(host));
             }
