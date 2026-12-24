@@ -20,6 +20,10 @@ pub struct Levering {
     pub not_read: Vec<String>,
 }
 
+fn is_a_request_number(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 fn notification_number(stem: &str) -> &str {
     match stem.strip_prefix("GI_gebiedsinformatielevering_") {
         Some(rest) => rest.split('_').next().unwrap_or(""),
@@ -30,8 +34,9 @@ fn notification_number(stem: &str) -> &str {
 pub fn read(path: &Path) -> Result<Levering, String> {
     let super::klic_extra::GiFile { name: file, xml, not_read } = super::klic_extra::gi_xml(path)?;
     let doc = super::klic_extra::document(&xml)?;
-    let in_the_file = doc.descendants().find(|n| n.tag_name().name() == "klicMeldnummer").and_then(|n| n.text()).map(str::trim).filter(|n| !n.is_empty());
-    let meldnummer = in_the_file.unwrap_or_else(|| notification_number(&file)).to_string();
+    let in_the_file = doc.descendants().find(|n| n.tag_name().name() == "klicMeldnummer").and_then(|n| n.text()).map(str::trim);
+    let of_the_name = notification_number(&file);
+    let meldnummer = in_the_file.into_iter().chain([of_the_name]).find(|text| is_a_request_number(text)).unwrap_or_default().to_string();
     let mut contents = imkl::read(&doc, &meldnummer);
     if contents.in_file.is_empty() {
         return Err(tr("geen KLIC-levering: er staan geen IMKL-objecten in het bestand", "not a KLIC delivery: there are no IMKL objects in the file").into());
@@ -126,15 +131,39 @@ pub fn depths_of_its_own(f: &Feature) -> usize {
     f.props.get(imkl::DEPTHS_OF_ITS_OWN).and_then(Value::as_u64).unwrap_or(0) as usize
 }
 
-pub fn diameter_m(stated: &str) -> Option<f64> {
-    let (number, unit) = stated.trim().split_at(stated.trim().find(|c: char| !matches!(c, '0'..='9' | '.' | ','))?);
-    let in_metres = match unit.trim() {
+const WIDEST_M: f64 = 3.0;
+
+fn number_and_rest(stated: &str) -> (Option<f64>, &str) {
+    let stated = stated.trim();
+    let (number, rest) = stated.split_at(stated.find(|c: char| !matches!(c, '0'..='9' | '.' | ',')).unwrap_or(stated.len()));
+    (number.replace(',', ".").parse().ok(), rest.trim_start())
+}
+
+fn width_in(number: f64, unit: &str) -> Option<f64> {
+    let in_metres = match unit {
         "mm" => 0.001,
         "cm" => 0.01,
         "m" => 1.0,
         _ => return None,
     };
-    number.replace(',', ".").parse::<f64>().ok().map(|n| n * in_metres).filter(|d| *d > 0.0)
+    Some(number * in_metres).filter(|width| *width > 0.0 && *width <= WIDEST_M)
+}
+
+pub fn width_with_its_unit(stated: &str) -> Option<f64> {
+    let (number, unit) = number_and_rest(stated);
+    width_in(number?, unit)
+}
+
+pub fn width_as_written_by_hand(stated: &str) -> Option<f64> {
+    const LARGEST_IN_METRES: f64 = 5.0;
+    let (number, rest) = number_and_rest(stated);
+    let number = number?;
+    let word: String = rest.chars().take_while(|c| c.is_alphabetic() || matches!(c, '"' | '\'' | '″' | '′')).collect::<String>().to_lowercase();
+    match word.as_str() {
+        "mm" | "cm" | "m" => width_in(number, &word),
+        "dm" | "km" | "in" | "inch" | "inches" | "duim" | "ft" | "foot" | "feet" | "voet" | "\"" | "''" | "'" | "″" | "′" => None,
+        _ => width_in(number, if number > LARGEST_IN_METRES { "mm" } else { "m" }),
+    }
 }
 
 #[derive(Default)]
@@ -145,10 +174,8 @@ pub struct Widths {
 }
 
 impl Widths {
-    const WIDEST_M: f64 = 3.0;
-
     pub fn stated(f: &Feature) -> Option<f64> {
-        attr(f, "diameter").and_then(diameter_m).filter(|d| *d <= Self::WIDEST_M)
+        attr(f, "diameter").and_then(width_with_its_unit)
     }
 
     pub fn add(&mut self, f: &Feature) {

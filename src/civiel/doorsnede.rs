@@ -237,7 +237,7 @@ pub fn cut_fingerprints<'a>(things: impl IntoIterator<Item = &'a Cuttable>, line
         .collect()
 }
 
-fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
+fn ground_nearby(v: &SectionView, d: f64) -> Option<f64> {
     let g: Vec<(f64, f64)> = v.ground.iter().filter_map(|(o, z)| z.map(|z| (*o, z))).collect();
     let i = g.partition_point(|p| p.0 < d);
     if i == 0 || i == g.len() {
@@ -245,6 +245,14 @@ fn ground_at(v: &SectionView, d: f64) -> Option<f64> {
     }
     let (p, q) = (g[i - 1], g[i]);
     Some(if (q.0 - p.0).abs() < 1e-12 { q.1 } else { p.1 + (q.1 - p.1) * (d - p.0) / (q.0 - p.0) })
+}
+
+fn ground_within_the_measured(v: &SectionView, d: f64) -> Option<f64> {
+    const SAME: f64 = 1e-9;
+    let mut measured = v.ground.iter().filter(|(_, z)| z.is_some()).map(|(o, _)| *o);
+    let first = measured.next()?;
+    let last = measured.next_back().unwrap_or(first);
+    (first - SAME..=last + SAME).contains(&d).then(|| ground_nearby(v, d)).flatten()
 }
 
 fn is_ground_measured_at(v: &SectionView, d: f64) -> bool {
@@ -486,7 +494,7 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
                         let mut pts: Vec<(f64, f64)> = std::iter::once(d0)
                             .chain(v.ground.iter().map(|g| g.0).filter(|d| *d > d0 && *d < d1))
                             .chain(std::iter::once(d1))
-                            .filter_map(|d| ground_at(v, d).map(|z| (d, z + 0.05)))
+                            .filter_map(|d| ground_within_the_measured(v, d).map(|z| (d, z + 0.05)))
                             .collect();
                         pts.dedup_by(|x, y| (x.0 - y.0).abs() < 1e-9);
                         if pts.len() >= 2 {
@@ -500,7 +508,7 @@ pub fn section_cuts(things: &[Cuttable], views: &[SectionView], left: f64, right
                     for t in crossings(a, b, &c.pts) {
                         let d = d_of(t);
                         let above = if matches!(buried.known_from, DepthFrom::NotBuried { .. }) { radius } else { -buried.depth };
-                        let Some(z) = ground_at(v, d).map(|z| z + above) else {
+                        let Some(z) = ground_nearby(v, d).map(|z| z + above) else {
                             counts.without_ground += 1;
                             continue;
                         };

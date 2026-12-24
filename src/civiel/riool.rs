@@ -2989,12 +2989,33 @@ struct Kabel {
     pts: Vec<(Metric, Option<f64>)>,
     references: HeightReferences,
     diepte: Option<f64>,
-    d: f64,
+    stated_width: Option<String>,
 }
 
-fn cable_width(stated: &str) -> Option<f64> {
-    let without_unit = || stated.trim().replace(',', ".").parse::<f64>().ok().map(|v| if v > 5.0 { v / 1000.0 } else { v });
-    crate::gis::klic::diameter_m(stated).or_else(without_unit)
+impl Kabel {
+    fn width(&self) -> Option<f64> {
+        self.stated_width.as_deref().and_then(crate::gis::klic::width_as_written_by_hand)
+    }
+
+    fn why_no_width(&self) -> String {
+        match &self.stated_width {
+            Some(stated) => t!("de diameter \"{}\" is niet te gebruiken", "the diameter \"{}\" cannot be used", stated),
+            None => tr("er staat geen diameter bij", "no diameter is given").into(),
+        }
+    }
+}
+
+struct Clearance {
+    metres: f64,
+    without_the_width: bool,
+}
+
+impl Clearance {
+    fn between(cable_top: f64, cable_width: Option<f64>, (pipe_top, pipe_bottom): (f64, f64)) -> Clearance {
+        let cable_below = pipe_bottom - cable_top;
+        let cable_above = cable_top - cable_width.unwrap_or(0.0) - pipe_top;
+        Clearance { metres: cable_above.max(cable_below), without_the_width: cable_width.is_none() && cable_above > cable_below }
+    }
 }
 
 fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
@@ -3023,7 +3044,7 @@ fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
             references.add(HeightReference::nap());
         }
         let diepte = ["diepte", "diepte_m", "diepteTovMaaiveld", "diepte_tov_maaiveld", "dekking"].iter().find_map(|k| num(e, k));
-        let d = data_value(e, "diameter").and_then(|s| cable_width(&s)).unwrap_or(0.0);
+        let stated_width = data_value(e, "diameter").filter(|stated| !stated.trim().is_empty());
         let label = match data_value(e, "thema") {
             Some(_) => {
                 let mut l = format!("KLIC {}", data_value(e, "thema").unwrap_or_default());
@@ -3034,7 +3055,7 @@ fn klic_cables(doc: &CadDocument, ctx: &Ctx) -> Vec<Kabel> {
             }
             None => t!("KLIC-laag {}", "KLIC layer {}", layer),
         };
-        out.push(Kabel { label, pts, references, diepte, d });
+        out.push(Kabel { label, pts, references, diepte, stated_width });
     }
     out
 }
@@ -3222,14 +3243,21 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                     };
                     let mut row = json!({"riool": net.naam, "leiding": name, "met": c.label, "x": shown[0], "y": shown[1], "afstand_van": x, "bob": l.bob_at(x, len), "bovenkant_riool": top_and_bottom(x).map(|p| p.0), "maaiveld": g_here});
                     match (top, top_and_bottom(x)) {
-                        (Some(top), Some((pipe_top, pipe_bottom))) => {
-                            let bottom = top - c.d;
-                            let clear = (bottom - pipe_top).max(pipe_bottom - top);
+                        (Some(top), Some(pipe)) => {
+                            let Clearance { metres: clear, without_the_width } = Clearance::between(top, c.width(), pipe);
                             row["bovenkant_kabel"] = json!(top);
-                            row["vrije_ruimte"] = json!(clear);
+                            if without_the_width && clear >= vrij_k {
+                                row["vrije_ruimte"] = Value::Null;
+                                row["ok"] = Value::Null;
+                                add(Bevinding { soort: "klic", ernst: "waarschuwing", object: name.clone(), xy: at, tekst: t!("leiding {} kruist {} op {} m van {}: vrije ruimte niet te bepalen, want {}; zonder de dikte van de kabel/leiding is het {} m, eis {} m", "pipe {} crosses {} at {} m from {}: clearance unknown, because {}; without the thickness of the cable/pipe it is {} m, required {} m", name, c.label, dec(x, 1), net.putten[l.van].naam, c.why_no_width(), dec(clear, 2), dec(vrij_k, 2)), kort: tr("KLIC: dikte onbekend", "KLIC: thickness unknown").into() });
+                                crossings.push(row);
+                                continue;
+                            }
+                            row["vrije_ruimte"] = json!((!without_the_width).then_some(clear));
                             row["ok"] = json!(clear >= vrij_k);
                             if clear < vrij_k {
-                                add(Bevinding { soort: "klic", ernst: "fout", object: name.clone(), xy: at, tekst: t!("leiding {} kruist {} op {} m van {}: vrije ruimte {} m, eis {} m", "pipe {} crosses {} at {} m from {}: clearance {} m, required {} m", name, c.label, dec(x, 1), net.putten[l.van].naam, dec(clear, 2), dec(vrij_k, 2)), kort: t!("KLIC: vrij {} < {}", "KLIC: clear {} < {}", dec(clear, 2), dec(vrij_k, 2)) });
+                                let at_most = if without_the_width { tr("hoogstens ", "at most ") } else { "" };
+                                add(Bevinding { soort: "klic", ernst: "fout", object: name.clone(), xy: at, tekst: t!("leiding {} kruist {} op {} m van {}: vrije ruimte {}{} m, eis {} m", "pipe {} crosses {} at {} m from {}: clearance {}{} m, required {} m", name, c.label, dec(x, 1), net.putten[l.van].naam, at_most, dec(clear, 2), dec(vrij_k, 2)), kort: t!("KLIC: vrij {} < {}", "KLIC: clear {} < {}", dec(clear, 2), dec(vrij_k, 2)) });
                             }
                         }
                         (Some(top), None) => {
