@@ -305,6 +305,14 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
+    pub fn same_line(&self, other: &Alignment, slack: f64) -> bool {
+        const PARTS: usize = 64;
+        (0..=PARTS).map(|part| part as f64 / PARTS as f64).all(|part| {
+            let (a, b) = (self.at(part * self.length()).0, other.at(part * other.length()).0);
+            (a[0] - b[0]).hypot(a[1] - b[1]) <= slack
+        })
+    }
+
     pub fn length(&self) -> f64 {
         self.segs.iter().map(Seg::length).sum()
     }
@@ -838,14 +846,9 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
 }
 
 pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>, status: Option<crate::nlcs::Status>) -> Result<String, String> {
-    use crate::lang::tr;
     let extra: Vec<Handle> = match &input {
         AxisInput::Line(Some(h)) => vec![*h],
         _ => Vec::new(),
-    };
-    let input_handle = match &input {
-        AxisInput::Line(h) => *h,
-        AxisInput::Pis(..) | AxisInput::Layout(..) => None,
     };
     let doc = super::document(&["as"], &extra)?;
     let (mut al, layer, input_axis) = match input {
@@ -875,7 +878,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
             return Err(crate::lang::tr_format!(
                 "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
                 "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
-                super::api::handle_text(input_handle.unwrap_or_default()),
+                input_axis.as_ref().map(|(h, _)| super::api::handle_text(*h)).unwrap_or_default(),
                 own.code()
             ));
         }
@@ -898,36 +901,8 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
-    let update = match (&old, drawn) {
-        (Some(old), true) => {
-            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
-            Some(revise_axis(old, new))
-        }
-        _ => None,
-    };
-    let changed = match (&update, &old) {
-        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
-        _ => false,
-    };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let ((handles, axis_h), unmatched) = match &revised {
-        Some(r) => {
-            let (marks, unmatched) = revise_in_place(&ctx, &al.name, r, old.as_ref(), update, out, false)?;
-            ((marks, Some(r.0)), unmatched)
-        }
-        None => {
-            let (made, _, _) = super::rerun::replace(&al.name, None, |_| Ok(Vec::new()), || {
-                let handles = out.write_handles(&al.name)?;
-                let axis_h = if drawn { handles.first().copied() } else { input_handle };
-                if let Some(h) = axis_h {
-                    crate::bridge::index_add("as", &al.name, &[h], false);
-                    super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
-                }
-                Ok((handles, axis_h))
-            })?;
-            (made, 0)
-        }
-    };
+    let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {
@@ -969,18 +944,54 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
+pub(super) struct Laid {
+    pub handles: Vec<Handle>,
+    pub axis: Option<Handle>,
+    pub changed: bool,
+    pub unmatched: usize,
+}
+
+pub(super) fn lay(
+    ctx: &Ctx, name: &str, on: (&LayerSpec, &LayerSpec), revised: Option<&(Handle, Alignment)>, old: Option<&EntityType>, along: Option<Handle>, mut out: Out,
+) -> Result<Laid, String> {
+    let update = match (old, along) {
+        (Some(old), None) => {
+            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == on.0.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
+            Some(revise_axis(old, new))
+        }
+        _ => None,
+    };
+    let changed = match (&update, old) {
+        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
+        _ => false,
+    };
+    if let Some(revised) = revised {
+        let (handles, unmatched) = revise_in_place(ctx, name, on, revised, old, update, out, false)?;
+        return Ok(Laid { handles, axis: Some(revised.0), changed, unmatched });
+    }
+    let ((handles, axis), _, _) = super::rerun::replace(name, None, |_| Ok(Vec::new()), || {
+        let handles = out.write_handles(name)?;
+        let axis = along.or(handles.first().copied());
+        if let Some(h) = axis {
+            crate::bridge::index_add("as", name, &[h], false);
+            super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
+        }
+        Ok((handles, axis))
+    })?;
+    Ok(Laid { handles, axis, changed, unmatched: 0 })
+}
+
 fn axis_run(h: Handle) -> String {
     super::rerun::key("as", &super::api::handle_text(h))
 }
 
-pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
-    let axis = ctx.layer("AM", "AS", Element::G)?;
-    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+#[allow(clippy::too_many_arguments)]
+pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec, &LayerSpec), (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
     let unmatched = std::cell::Cell::new(0);
     let marked = std::cell::Cell::new(!only_where_marked);
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
-            let (found, missing) = drawn_beside(ctx, *h, old_al, &axis, &axis_t)?;
+            let (found, missing) = drawn_beside(ctx, *h, old_al, axis, axis_t)?;
             earlier = found;
             unmatched.set(missing);
         }
@@ -1142,7 +1153,7 @@ pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     e
 }
 
-fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
+pub(super) fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
     let hex = super::api::handle_text(h);
     let stale = if changed { drawn_on(h, &hex, name) } else { Vec::new() };
     super::api::note("herzien", hex.clone());
@@ -1773,15 +1784,16 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&[], &handle.into_iter().collect::<Vec<_>>())?;
-    let (al, _, _) = axis(&doc, handle)?;
+    let (al, h, _) = axis(&doc, handle)?;
     if opt.offsets.is_empty() {
         return Err(tr("geen afstanden ingesteld (Instellingen → As verschuiven)", "no distances set (Settings → Offset alignment)").into());
     }
     let spec = ctx.layer("AM", "STRING_HULP", Element::G)?;
     let spec_t = ctx.layer("AM", "STRING_HULP", Element::T)?;
-    let mut out = Out::default();
+    let mut runs: Vec<(String, Out)> = Vec::new();
     let mut made = Vec::new();
     for d in &opt.offsets {
+        let mut out = Out::default();
         let Some(lw) = al.offset_polyline(d * ctx.f) else { continue };
         let side = if *d < 0.0 { tr("links", "left") } else { tr("rechts", "right") };
         let label = format!("{} m {side}", format!("{:.2}", d.abs()).with_decimal_mark());
@@ -1792,11 +1804,12 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         made.push(label);
+        runs.push((super::rerun::key("verschuiving", &format!("{} {d:.3}", super::api::handle_text(h))), out));
     }
-    if out.is_empty() {
+    if runs.is_empty() {
         return Err(tr("de verschuivingen vallen binnen de kleinste boogstraal", "the offsets fall inside the smallest curve radius").into());
     }
-    let handles = out.write_handles(tr("As verschuiven", "Offset alignment"))?;
+    let handles = super::rerun::replace_each(tr("As verschuiven", "Offset alignment"), runs)?;
     let n = handles.len();
     super::api::note("lijnen", handles.iter().take(made.len()).map(|h| super::api::handle_text(*h)).collect::<Vec<_>>());
     Ok(tr_format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", "{}: {} offset line(s) ({}) — {n} elements on {}.", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, made.len(), made.join(", "), spec.name))

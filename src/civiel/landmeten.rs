@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument, EntityType, Handle, Line, Point};
 
 use super::heights::{HeightReference, HeightReferences};
-use super::{record, v3, Ctx, Maaiveld, Out};
+use super::{data_value, record, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::{HeightUnit, XY};
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
@@ -129,6 +129,7 @@ pub struct Parsed {
     pub points: Vec<SurveyPoint>,
     pub format: Format,
     pub skipped: usize,
+    pub every_line_read: bool,
 }
 
 pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
@@ -138,8 +139,9 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
         let l = line.trim_start();
         !l.is_empty() && !l.starts_with('#') && !l.starts_with("//")
     });
+    let header = lines.clone().next().and_then(Format::from_header);
     let format = match format {
-        Format::Auto => lines.clone().next().and_then(Format::from_header).unwrap_or(Format::Auto),
+        Format::Auto => header.unwrap_or(Format::Auto),
         selected => selected,
     };
     let numbered = std::cell::LazyCell::new(|| {
@@ -183,7 +185,7 @@ pub fn parse(text: &str, format: Format) -> Result<Parsed, String> {
             SurveyPoint { name: name.unwrap_or_else(|| (i + 1).to_string()), e, n, z, code }
         })
         .collect();
-    Ok(Parsed { points, format: used, skipped })
+    Ok(Parsed { points, format: used, skipped, every_line_read: skipped <= usize::from(header.is_some()) })
 }
 
 pub fn write(points: &[SurveyPoint], format: Format) -> String {
@@ -293,6 +295,14 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
+pub(super) fn from_a_file(complete: bool, labels: bool) -> crate::bridge::Delivery {
+    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles, complete, labels, ..Default::default() }
+}
+
+fn from_codes(e: &EntityType) -> bool {
+    data_value(e, "code").is_some() && data_value(e, "x").is_none()
+}
+
 pub fn index_points(handles: &[Handle], n: usize) -> Vec<Handle> {
     let points: Vec<Handle> = handles.iter().step_by(3).take(n).copied().collect();
     crate::bridge::index_add("punten", "", &points, false);
@@ -331,14 +341,15 @@ pub fn import_referenced(
     let mut out = Out::default();
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
-    let (written, coded) = crate::bridge::with_import_undo(&label, || {
-        let handles = out.write_import(&label, "Landmeten")?;
-        let points = index_points(&handles, n);
+    let (refreshed, coded) = crate::bridge::with_import_undo(&label, || {
+        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(parsed.every_line_read, ctx.opt.point_labels) };
+        let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
+        let points = index_points(&refreshed.placed, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, None, &|i| (reference.clone(), points.get(i).copied()))?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, Before::Compared { complete: parsed.every_line_read }, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
-        Ok((handles.len(), coded))
+        Ok((refreshed, coded))
     })?;
     super::api::note("punten", n);
     super::api::note("formaat", parsed.format.short());
@@ -353,14 +364,15 @@ pub fn import_referenced(
         let (lo, hi) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
         tr_format!(", {} tot {} m", ", {} to {} m", nap(lo, 2), nap(hi, 2))
     };
-    Ok(tr_format!(
-        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.{coded}",
-        "{n} points from {name} ({}{range}){}{} — {written} elements{}.{coded}",
+    let written = refreshed.in_drawing();
+    Ok(refreshed.tell(tr_format!(
+        "{n} punten uit {name} ({}{range}){}{} — {written} elementen{}.",
+        "{n} points from {name} ({}{range}){}{} — {written} elements{}.",
         parsed.format.short(),
         if reference.known() { format!(" · {}", reference.label()) } else { String::new() },
         if parsed.skipped > 0 { tr_format!(", {} regels overgeslagen", ", {} lines skipped", parsed.skipped) } else { String::new() },
         if ctx.site.is_none() { tr("; zonder projectlocatie: coördinaten zoals ze zijn", "; without a project location: coordinates as they are") } else { "" }
-    ))
+    )) + &coded)
 }
 
 pub fn collect(doc: &CadDocument, ctx: &Ctx, selection: &HashSet<Handle>) -> Vec<SurveyPoint> {
@@ -1095,11 +1107,17 @@ fn draw_codes_from(
 
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
     let earlier: Option<Vec<EarlierPoint>> = replace.then(|| points.iter().map(EarlierPoint::unmoved).collect());
-    apply_codes_from(ctx, table, points, source, earlier.as_deref(), &|_| (HeightReference::default(), None))
+    apply_codes_from(ctx, table, points, source, earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced), &|_| (HeightReference::default(), None))
+}
+
+#[derive(Clone, Copy)]
+enum Before<'a> {
+    Replaced(&'a [EarlierPoint<'a>]),
+    Compared { complete: bool },
 }
 
 fn apply_codes_from(
-    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: Option<&[EarlierPoint]>,
+    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, before: Before,
     observation: &Observation,
 ) -> Result<String, String> {
     let lw = linework(table, points);
@@ -1107,21 +1125,29 @@ fn apply_codes_from(
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
         let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
-        let old: Vec<Handle> = if replace.is_some() {
-            crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
-        } else {
-            Vec::new()
+        let old: Vec<Handle> = match before {
+            Before::Replaced(_) => crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect(),
+            Before::Compared { .. } => Vec::new(),
         };
-        let mut index = if out.is_empty() { Vec::new() } else { out.write_from(&label, "Landmeten")? };
-        let replaced = match replace {
-            Some(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
-            None => Ok(crate::bridge::Replaced::default()),
+        let mut index = match before {
+            Before::Compared { complete } => {
+                let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(complete, true) };
+                let refreshed = crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?;
+                super::api::note("elementen", refreshed.in_drawing());
+                refreshed.placed
+            }
+            Before::Replaced(_) if out.is_empty() => Vec::new(),
+            Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
+        };
+        let replaced = match before {
+            Before::Replaced(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
+            Before::Compared { .. } => Ok(crate::bridge::Replaced::default()),
         };
         match &replaced {
             Ok(replaced) => index.extend(replaced.kept.iter().chain(&replaced.unsure)),
             Err(_) => index.extend(&old),
         }
-        crate::bridge::index_add("codes", "", &index, replace.is_some());
+        crate::bridge::index_add("codes", "", &index, matches!(before, Before::Replaced(_)));
         replaced.map(|replaced| (n, replaced))
     })?;
     let mut per_code: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -1203,7 +1229,7 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
-    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref(),
+    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced),
         &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 

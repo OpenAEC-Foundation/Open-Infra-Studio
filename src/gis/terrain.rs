@@ -206,7 +206,7 @@ impl Source {
     }
 
     fn silent(source: &str, why: &str) -> String {
-        format!("{source} {} ({why}). {}", tr("geeft nu geen hoogtes", "gives no heights now"),
+        format!("{} '{source}' {} ({why}). {}", tr("hoogtebron", "height source"), tr("geeft nu geen hoogtes", "gives no heights now"),
             tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
     }
 

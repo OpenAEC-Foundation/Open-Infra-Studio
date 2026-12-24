@@ -7,7 +7,7 @@ use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
 use crate::civiel::as_profiel;
 use crate::civiel::terrein::Tin;
-use crate::civiel::{api, nice_step, record, Ctx, Maaiveld, Out};
+use crate::civiel::{api, nice_step, record, rerun, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
 use crate::hoogte::nap;
@@ -81,6 +81,10 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     };
     let doc = crate::civiel::document(&["tin", "as"], &extra)?;
     let (plan, where_) = plan_points(&ctx, &doc, &req.place, 0.25)?;
+    let along = match &req.place {
+        Place::Line(h) => api::handle_text(as_profiel::axis(&doc, *h)?.1),
+        Place::Axis { axis, station, .. } => format!("{} {station:.3}", api::handle_text(as_profiel::axis(&doc, *axis)?.1)),
+    };
     let design = if req.surface == Surface::Existing { None } else { Tin::design(&doc)? };
     if req.surface == Surface::Design && design.is_none() {
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
@@ -176,13 +180,14 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             None => b,
         }
     };
-    let at = req.at.unwrap_or_else(|| {
+    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let own = rerun::key("stabiliteit", &format!("{along} {}", req.name.as_deref().unwrap_or_default()));
+    let at = req.at.or(rerun::place_of(&own, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", size, area, 30.0 * k);
         [spot[0] + head, spot[1]]
     });
     let gx = |x: f64| at[0] + (x - x0) * f;
     let gy = |z: f64| at[1] + (z - zlo) * f;
-    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let fill = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::A)?;
     let bounds = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::G)?;
@@ -283,7 +288,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     for (i, n) in notes.iter().enumerate() {
         out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k], n, 1.8, &frame_t, false)]);
     }
-    let handles = out.write_handles(&name)?;
+    let handles = rerun::replace_each(&name, vec![(own, out)])?;
     let mut codes = vec![String::new(); units.len()];
     for (c, i) in &index {
         codes[*i] = c.clone();

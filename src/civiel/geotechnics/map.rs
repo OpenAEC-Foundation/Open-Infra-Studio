@@ -5,7 +5,7 @@ use super::model::{self, Subsoil};
 use super::settlement::{self, Method, Rect, DAY, YEAR};
 use super::{coloured, disclaimer, num, side_text, tf, SoilArgs};
 use crate::civiel::terrein::Tin;
-use crate::civiel::{api, nice_step, record, v3, Ctx, Out};
+use crate::civiel::{api, nice_step, record, rerun, v3, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
 use crate::lang::tr;
@@ -351,6 +351,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     }
     let pd = ctx.drawn_at(cp);
     out.put(&g_l, crate::emit::markers(&[pd], &g_l.name, 1.5 * k, None));
+    let lo = ctx.drawn_at(origin);
     let right = ctx.drawn_at(Metric::from_metres([ext[2] + margin, ext[3] + margin]));
     let clear = ctx.site.as_ref().map(|site| site.drawing_rect(f)).filter(|r| right[0] <= r[2] && right[1] <= r[3] + 1.0);
     let lx = clear.map(|r| r[2]).unwrap_or(right[0]).max(right[0]) + 12.0 * k;
@@ -395,7 +396,8 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     }
     out.put(&g_l, [coloured(curve.iter().map(|(d, s)| [tx(*d), ty(*s)]).collect(), false, &g_l, k, Some((200, 30, 30)), None)]);
     out.put(&t_l, [side_text(&ctx, [g0x, g0y + gh + 4.0 * k], &tf!("Zetting – tijd in {}, {}", "Settlement – time at {}, {}", format!("{cx:.0}, {cy:.0}"), format!("{} mm", num(detail.total * 1000.0, 0))), 2.0, &t_l, false)]);
-    let handles = out.write_handles(tr("Zettingskaart", "Settlement map"))?;
+    let run = rerun::over("zettingskaart", reach.unwrap_or([lo[0], lo[1], right[0], right[1]]));
+    let handles = rerun::replace_each(tr("Zettingskaart", "Settlement map"), vec![(run, out)])?;
     api::note("method", format!("{:?}", req.method));
     api::note("years", req.years);
     api::note("gamma_fill", req.gamma);
@@ -411,7 +413,6 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     api::note("curve", curve.iter().map(|(d, s)| serde_json::json!({"days": d, "settlement_m": s})).collect::<Vec<_>>());
     api::note("soil", sub.describe());
     api::note("units", serde_json::to_value(sub.units()).unwrap_or_default());
-    let lo = ctx.drawn_at(origin);
     api::note("extent", serde_json::json!([lo[0], (g0y - 8.0 * k).min(lo[1]), (g0x + gw).max(lx + 110.0 * k), right[1] + 6.0 * k]));
     api::note("map_extent", serde_json::json!([lo[0], lo[1], right[0], right[1]]));
     api::note("graph_extent", serde_json::json!([g0x - 15.0 * k, g0y - 8.0 * k, g0x + gw + 4.0 * k, g0y + gh + 8.0 * k]));
