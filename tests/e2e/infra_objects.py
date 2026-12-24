@@ -695,6 +695,12 @@ def updated_sewer_keeps_its_ids(root):
         redone = sewer_objects(send)
         assert redone == after_enlarge, ("redo", after_enlarge, redone)
         assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
+        send("run", cmd="CIV_SEWER PUNTEN=5,15;35,15 ID=at-once")
+        command("CIV_SEWER PUNTEN=5,25;35,25", "at-once-too", part=None)
+        drawn = sewer_objects(send)
+        assert len(drawn) == len(NETWORK) + 6, ("two at once share a number", drawn)
+        command("CIV_SEWER PUNTEN=5,28;143723,440774", "far", success=False, part=None)
+        assert sewer_objects(send) == drawn
 
 
 def inserted_manhole(root):
@@ -1105,6 +1111,22 @@ def corridor_drawn_again(root):
     assert len(reopened) == len(first) and reopened_ids == first_ids and total == len(now), (len(reopened), total, len(now))
 
 
+def gullies_left_by_the_kerb(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} PROFIELTYPE=stadsstraat RIJSTROOK=2.5", "street", part=None)
+        for name, y in (("left", 17.5), ("right", 12.5), ("carriageway", 15.5)):
+            command(f"GIS_INFRA_PLACE ITEM=slokop AT=30,{y} LENGTH=0.45 WIDTH=0.45", name)
+        named = {}
+        for lane in (2.75, 2.35, 2.5):
+            command(f"CIV_CORRIDOR AS={axis} RIJSTROOK={lane}", "street_again", part=None)
+            named[lane] = len(command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None).get("naast_band", []))
+    assert named == {2.75: 2, 2.35: 2, 2.5: 0}, ("the check names the gullies the kerb moved away from", named)
+
+
 def grading_drawn_again(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1479,7 +1501,7 @@ SHEETS = (sheet_active_draws_in_model,)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
-            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions, gullies_left_by_the_kerb)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 
