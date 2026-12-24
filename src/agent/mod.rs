@@ -16,7 +16,7 @@ pub struct Call {
 
 pub fn tools(prefix: &str) -> Vec<PluginTool> {
     let names: Vec<&str> = table::of(prefix).map(|c| c.name).collect();
-    let tab = if prefix == "CIV_" { "Civiel (civil design: terrain, alignments, profiles, corridors, grading, 3D model, geotechnics)" } else { "GIS (project location, map and data services, Dutch base registers, NLCS, infra library, exchange)" };
+    let tab = if prefix == "CIV_" { "Civil design (Dutch: Civiel; terrain, alignments, profiles, corridors, grading, 3D model, geotechnics)" } else { "GIS (project location, map and data services, Dutch base registers, NLCS, infra library, exchange)" };
     vec![
         PluginTool {
             name: "commands".into(),
