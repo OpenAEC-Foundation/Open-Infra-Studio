@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +12,8 @@ use crate::gis::http;
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Technique, flat};
+use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
+use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
 use crate::sources::{gml, recognise};
 
@@ -162,6 +165,9 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let about_path = folder.join("about.json");
     let known: Option<About> = std::fs::read(&about_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
+    if let Some(about) = known.clone().filter(|_| server.has_file(&url)) {
+        return Ok(Copy { folder, about, fresh: false });
+    }
     let mut headers = Vec::new();
     if let Some(about) = &known {
         if let Some(etag) = &about.etag {
@@ -174,6 +180,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let partial = folder.join("download.part");
     let got = server.download(&url, &headers, &partial)?;
     if let (true, Some(about)) = (got.unchanged, known.clone()) {
+        server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
     }
     let mut head = [0u8; 4096];
@@ -228,6 +235,7 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         companions_refused,
     };
     std::fs::write(&about_path, serde_json::to_vec_pretty(&about).map_err(fault)?).map_err(fault)?;
+    server.keep_file(&url);
     Ok(Copy { folder, about, fresh: true })
 }
 
@@ -592,12 +600,17 @@ fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -> rusqlite:
     Ok((known > 0).then_some(index))
 }
 
-fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>) -> Result<u64, String> {
-    let count = || -> rusqlite::Result<u64> {
+fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, going: &mut dyn FnMut() -> bool) -> Result<u64, String> {
+    let mut count = || -> rusqlite::Result<u64> {
         let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let Some(index) = index_of(&db, table, geometry)?.filter(|_| area.is_some()) else { return Ok(0) };
-        let sql = format!("SELECT count(*) FROM {} WHERE rowid NOT IN (SELECT id FROM {})", files::sql_name(table), files::sql_name(&index));
-        db.query_row(&sql, [], |r| r.get::<_, i64>(0)).map(i64::unsigned_abs)
+        let mut statement = db.prepare(&format!("SELECT rowid NOT IN (SELECT id FROM {}) FROM {}", files::sql_name(&index), files::sql_name(table)))?;
+        let mut rows = statement.query([])?;
+        let mut nowhere = 0;
+        while let Some(row) = rows.next()?.filter(|_| going()) {
+            nowhere += u64::from(row.get::<_, bool>(0)?);
+        }
+        Ok(nowhere)
     };
     count().map_err(|e| format!("GeoPackage: {e}"))
 }
@@ -687,15 +700,23 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
     Ok(())
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, String> {
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
     let mut nowhere = 0;
+    let stopped = Cell::new(false);
+    let going = || {
+        stopped.set(stopped.get() || cancelled());
+        !stopped.get()
+    };
     let mut within = |feature: Json| {
+        if !going() {
+            return false;
+        }
         let bounds = bounds(&feature["geometry"]);
         nowhere += u64::from(bounds.is_none());
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
-    match source {
-        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area).and_then(|unread| {
+    let read = match source {
+        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area, &mut { going }).and_then(|unread| {
             package(path, table, geometry, area, &mut within)?;
             Ok(unread)
         }),
@@ -709,7 +730,8 @@ fn read(source: &Source, area: Option<[f64; 4]>, each: &mut dyn FnMut(Json) -> b
             }
             Ok(*unread)
         }
-    }.map(|unread| unread + nowhere)
+    };
+    if stopped.get() { Err(Fault::Cancelled) } else { Ok(read? + nowhere) }
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -786,6 +808,7 @@ impl Opening<'_> {
 }
 
 struct Download<'a> {
+    server: &'a Server<'a>,
     opening: Opening<'a>,
     crs: String,
     nowhere: u64,
@@ -833,14 +856,16 @@ impl Technique for Reader {
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
-        let urls = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+        let sheets = sheets_here(server)?;
+        let whole = sheets.is_none();
+        let urls = sheets.unwrap_or_else(|| vec![server.form.url.clone()]);
         if urls.is_empty() {
             return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
         }
         if urls.len() > MOST_FILES {
             return Err(format!("{} {} {MOST_FILES}.", urls.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
         }
-        Ok(Box::new(several(server, &urls)?))
+        Ok(Box::new(Several { whole, ..several(server, &urls)? }))
     }
 }
 
@@ -860,14 +885,15 @@ fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
 pub(super) struct Several<'a> {
     parts: Vec<Download<'a>>,
     crs: String,
+    whole: bool,
 }
 
-pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several<'a>, Fault> {
+pub(super) fn several<'a>(server: &'a Server<'a>, urls: &[String]) -> Result<Several<'a>, Fault> {
     let mut parts = Vec::new();
     for url in urls {
         for opening in openings(server, url)? {
             let crs = opening.crs()?;
-            parts.push(Download { opening, crs, nowhere: 0 });
+            parts.push(Download { server, opening, crs, nowhere: 0 });
         }
     }
     let crs = parts.first().map(|p| p.crs.clone()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
@@ -877,7 +903,7 @@ pub(super) fn several<'a>(server: &'a Server, urls: &[String]) -> Result<Several
     if parts.iter().any(|p| p.north_first() != parts[0].north_first()) {
         return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
     }
-    Ok(Several { parts, crs })
+    Ok(Several { parts, crs, whole: false })
 }
 
 impl Session for Several<'_> {
@@ -889,10 +915,18 @@ impl Session for Several<'_> {
         self.parts.first().is_some_and(|p| p.north_first())
     }
 
+    fn has_the_whole_layer(&self) -> bool {
+        self.whole
+    }
+
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        self.fetch_where(bbox, room, &[])
+    }
+
+    fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
         for part in &mut self.parts {
-            let got = part.fetch(bbox, room.saturating_sub(whole.features.len() as u64));
+            let got = part.fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
             whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
             whole.features.extend(got.features);
             if got.end != End::All {
@@ -903,6 +937,32 @@ impl Session for Several<'_> {
             }
         }
         whole
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        if !self.whole {
+            return None;
+        }
+        self.parts.iter().map(|part| part.count_where(bbox, filters)).sum()
+    }
+
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        if !self.whole {
+            return None;
+        }
+        let mut groups: BTreeMap<String, (Map<String, Json>, u64)> = BTreeMap::new();
+        let mut add = |properties: Map<String, Json>| {
+            let row: Map<String, Json> = fields.iter().map(|f| ((*f).to_owned(), properties.get(*f).cloned().unwrap_or_default())).collect();
+            groups.entry(Json::Object(row.clone()).to_string()).or_insert((row, 0)).1 += 1;
+        };
+        if let Err(error) = self.parts.iter().try_for_each(|part| part.each_passing(None, filters, &mut add)) {
+            return Some(Err(error));
+        }
+        let mut rows: Vec<_> = groups.into_values().map(|(row, n)| (row, Some(n))).collect();
+        rows.sort_by(|a, b| b.1.cmp(&a.1));
+        let whole = rows.len() as u64 <= most;
+        rows.truncate(usize::try_from(most).unwrap_or(usize::MAX));
+        Some(Ok(Tally { rows, whole }))
     }
 
     fn notes(&self) -> Vec<Note> {
@@ -920,7 +980,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
     let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
-    read(&opening.opened.source, None, &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
         count += 1;
         if let Some(b) = bounds(&feature["geometry"]) {
             let a = bbox.get_or_insert(b);
@@ -954,6 +1014,18 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     })
 }
 
+impl Download<'_> {
+    fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
+            let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+            if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
+                each(properties);
+            }
+            true
+        }).map(drop)
+    }
+}
+
 impl Session for Download<'_> {
     fn crs(&self) -> &str {
         &self.crs
@@ -964,23 +1036,40 @@ impl Session for Download<'_> {
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
+        self.fetch_where(bbox, room, &[])
+    }
+
+    fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched) = (Vec::new(), 0u64);
-        let read = read(&self.opening.opened.source, Some(bbox), &mut |feature| {
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |mut feature| {
+            if !filters.is_empty() {
+                let properties = fetch::flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+                if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
+                    return true;
+                }
+                feature["properties"] = properties.into();
+            }
             matched += 1;
             if (features.len() as u64) < room {
                 features.push(feature);
             }
             true
         });
-        let end = match read {
-            Err(error) => End::Failed(error.into()),
+        match read {
+            Err(fault) => Part { features, matched: None, end: fault.into() },
             Ok(nowhere) => {
                 self.nowhere = nowhere;
-                if matched > room { End::Capped } else { End::All }
+                Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
             }
-        };
-        Part { features, matched: Some(matched), end }
+        }
+    }
+
+    fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
+        let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
+        let mut counted = 0;
+        self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        Some(counted)
     }
 
     fn notes(&self) -> Vec<Note> {
