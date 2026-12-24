@@ -334,6 +334,11 @@ fn home(panel: &Panel, out: &mut Out) {
             "Kies een bron en zet hem in de tekening. Elk object krijgt mee wat de leverancier erover zegt; wat hij niet aantoonbaar zegt, blijft onbekend.",
             "Choose a source and put it in the drawing. Each object takes along what the supplier says about it; what it does not demonstrably say stays unknown.")));
     }
+    if let Some(supplier) = store::asked_for_key() {
+        out.controls.push(said(TextStyle::Warning, format!("{supplier} {}", tr("vraagt een sleutel. Je krijgt hem bij de leverancier. Hij blijft op deze computer, alleen voor jou leesbaar.", "asks for a key. You get it from the supplier. It stays on this computer, readable only by you."))));
+        out.controls.push(DialogControl::Password { id: "supplier_key".into(), label: tr("Sleutel", "Key").into(), default: String::new() });
+        out.controls.push(button("supplier_key_save", tr("Sleutel bewaren", "Keep the key"), true));
+    }
     if mine.len() > 1 {
         filters(panel, out);
     }
@@ -359,7 +364,7 @@ fn home(panel: &Panel, out: &mut Out) {
             out.controls.push(said(TextStyle::Warning, tr("Deze bron is nog niet af en nog niet gecontroleerd; plaatsen kan pas daarna.", "This source is not finished and not checked yet; it can be placed only then.")));
         } else if let Some(saved_key) = &saved_key {
             if *saved_key == store::SavedKey::ForOtherAddresses {
-                out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor deze bron, maar niet zeker is dat hij bij dit adres hoort. Typ hem opnieuw.", "You saved a key for this source, but it is not certain that it belongs to this address. Type it again.")));
+                out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor een deel van de adressen van deze bron, niet voor alle. Typ hem opnieuw.", "You saved a key for some of the addresses of this source, not for all. Type it again.")));
             }
             out.controls.push(said(TextStyle::Warning, format!("{} «{}». {}", tr("De leverancier vraagt een sleutel:", "The supplier asks for a key:"), kept.key.clone().unwrap_or_default(), tr("Je krijgt hem bij de leverancier. Hij blijft op deze computer en komt niet in het formulier.", "You get it from the supplier. It stays on this computer and does not go into the form."))));
             out.controls.push(DialogControl::Password { id: "key".into(), label: tr("Sleutel", "Key").into(), default: String::new() });

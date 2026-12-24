@@ -236,7 +236,7 @@ fn open(form: &Form) -> Form {
 
 fn unreachable(form: &Form, fault: &Fault) -> String {
     let what = match fault {
-        Fault::Keyless(_) | Fault::Locked => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in bij het formulier (KEY=…) of vraag de leverancier om toegang.", "The source now asks for a key or a login. Give the key with the form (KEY=…) or ask the supplier for access."),
+        Fault::Keyless(_) | Fault::Locked => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
         Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
         Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
         _ => tr("De bron gaf geen bruikbaar antwoord.", "The source gave no usable answer."),
@@ -499,7 +499,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
-                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: a.str("KEY"), most: None, cancelled }).map_err(|e| unreachable(&form, &e))?;
+                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
                 *timings.entry("fetch_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
                     return Err(place::cancelled_text());

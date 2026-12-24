@@ -16,6 +16,7 @@ use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Note, Offered
 use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
 use crate::sources::{gml, recognise};
+use crate::things::kinds::Shape;
 
 pub struct Reader;
 
@@ -28,6 +29,7 @@ const LISTED_UNASKED: u64 = 200 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
 const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
+const ABOUT: &str = "about.json";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct About {
@@ -40,7 +42,14 @@ struct About {
     modified: Option<String>,
     content_type: String,
     #[serde(default)]
-    companions_refused: Vec<String>,
+    companions: BTreeMap<String, Companion>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+enum Companion {
+    Here { etag: Option<String>, modified: Option<String> },
+    Absent,
+    Failed(String),
 }
 
 #[derive(Clone)]
@@ -55,10 +64,27 @@ impl Copy {
         self.folder.join(&self.about.file)
     }
 
-    fn notes(&self) -> Vec<Note> {
-        let copy = Note::Copy { from: self.about.from.clone(), at: self.about.at.clone(), size: self.about.size, fresh: self.fresh };
-        let refused = Some(self.about.companions_refused.clone()).filter(|files| !files.is_empty());
-        std::iter::once(copy).chain(refused.map(|files| Note::CompanionsRefused { files })).collect()
+    fn failed(&self, ending: &str) -> Option<&str> {
+        match self.about.companions.get(ending) {
+            Some(Companion::Failed(says)) => Some(says),
+            _ => None,
+        }
+    }
+
+    fn readable(&self) -> Result<(), String> {
+        let why = match self.about.companions.get("dbf") {
+            Some(Companion::Failed(says)) => says.clone(),
+            Some(Companion::Absent) => {
+                let table = [&self.about.url, &self.about.from].into_iter().find_map(|address| companion(address, "dbf")).unwrap_or_default();
+                format!("{} · {}", file_name(&table), tr("de server heeft dit bestand niet", "the server does not have this file"))
+            }
+            _ => return Ok(()),
+        };
+        Err(format!("{why} · {}", tr("zonder dit bestand is de shapefile niet te lezen", "the shapefile cannot be read without this file")))
+    }
+
+    fn note(&self) -> Note {
+        Note::Copy { from: self.about.from.clone(), at: self.about.at.clone(), size: self.about.size, fresh: self.fresh }
     }
 }
 
@@ -128,7 +154,7 @@ fn unreadable(head: &[u8]) -> Option<String> {
     Some(what.to_owned())
 }
 
-fn folder_for(url: &str) -> PathBuf {
+pub(super) fn folder_for(url: &str) -> PathBuf {
     let digest = ring::digest::digest(&ring::digest::SHA256, url.as_bytes());
     crate::gis::servers::config_dir().join("downloads").join(hex::encode(&digest.as_ref()[..12]))
 }
@@ -144,44 +170,88 @@ fn companion(shapefile: &str, ending: &str) -> Option<String> {
     Some(format!("{stem}.{ending}{}", &shapefile[path.len()..]))
 }
 
-fn fetch_companions(server: &Server, shapefile: &str, folder: &Path) -> Result<Vec<String>, Fault> {
-    let mut refused = Vec::new();
+fn since<'a>(etag: &'a Option<String>, modified: &'a Option<String>) -> Vec<(&'static str, &'a str)> {
+    let etag = etag.as_deref().map(|etag| ("If-None-Match", etag));
+    etag.into_iter().chain(modified.as_deref().map(|modified| ("If-Modified-Since", modified))).collect()
+}
+
+fn fetch_companion(server: &Server, address: &str, known: Option<&Companion>, arriving: &Path) -> Result<Companion, Fault> {
+    let headers = match known {
+        Some(Companion::Here { etag, modified }) => since(etag, modified),
+        _ => Vec::new(),
+    };
+    match server.download(address, &headers, arriving) {
+        Ok(got) if got.unchanged => Ok(known.cloned().unwrap_or(Companion::Absent)),
+        Ok(got) => Ok(Companion::Here { etag: got.etag, modified: got.modified }),
+        Err(Fault::Cancelled) => Err(Fault::Cancelled),
+        Err(Fault::Answered { status: 404 | 410, .. }) => Ok(Companion::Absent),
+        Err(fault) => Ok(Companion::Failed(format!("{} · {}", file_name(address), fault.message().trim_end_matches('.')))),
+    }
+}
+
+fn beside(folder: &Path, ending: &str) -> PathBuf {
+    folder.join(format!("data.{ending}"))
+}
+
+fn arriving(folder: &Path, ending: &str) -> PathBuf {
+    folder.join(format!("arriving.{ending}"))
+}
+
+fn fetch_companions(server: &Server, addresses: [&str; 2], folder: &Path, known: &BTreeMap<String, Companion>) -> Result<BTreeMap<String, Companion>, Fault> {
+    let mut companions = BTreeMap::new();
     for ending in COMPANIONS {
-        let Some(address) = companion(shapefile, ending) else { continue };
-        let arriving = folder.join(format!("arriving.{ending}"));
+        let Some(address) = addresses.into_iter().find_map(|shapefile| companion(shapefile, ending)) else { continue };
+        let arriving = arriving(folder, ending);
         let _ = std::fs::remove_file(&arriving);
-        match server.download(&address, &[], &arriving) {
-            Ok(_) | Err(Fault::Answered { status: 404 | 410, .. }) => {}
-            Err(Fault::Locked | Fault::Withheld(_)) => refused.push(file_name(&address)),
-            Err(fault) => return Err(fault.told(|says| format!("{} · {says}", file_name(&address)))),
+        let known = known.get(ending).filter(|_| beside(folder, ending).exists());
+        companions.insert(ending.to_owned(), fetch_companion(server, &address, known, &arriving)?);
+    }
+    Ok(companions)
+}
+
+fn keep(folder: &Path, about: &About) -> Result<(), String> {
+    for ending in COMPANIONS {
+        let (arriving, beside) = (arriving(folder, ending), beside(folder, ending));
+        if !matches!(about.companions.get(ending), Some(Companion::Here { .. })) {
+            let _ = std::fs::remove_file(beside);
+        } else if arriving.exists() {
+            std::fs::rename(arriving, beside).map_err(fault)?;
         }
     }
-    Ok(refused)
+    std::fs::write(folder.join(ABOUT), serde_json::to_vec_pretty(about).map_err(fault)?).map_err(fault)
+}
+
+fn now() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
     let folder = folder_for(&url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
-    let about_path = folder.join("about.json");
-    let known: Option<About> = std::fs::read(&about_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
+    let known: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|a: &About| folder.join(&a.file).exists());
     if let Some(about) = known.clone().filter(|_| server.has_file(&url)) {
         return Ok(Copy { folder, about, fresh: false });
     }
-    let mut headers = Vec::new();
-    if let Some(about) = &known {
-        if let Some(etag) = &about.etag {
-            headers.push(("If-None-Match", etag.as_str()));
-        }
-        if let Some(modified) = &about.modified {
-            headers.push(("If-Modified-Since", modified.as_str()));
-        }
-    }
+    let headers = known.as_ref().map(|about| since(&about.etag, &about.modified)).unwrap_or_default();
     let partial = folder.join("download.part");
     let got = server.download(&url, &headers, &partial)?;
-    if let (true, Some(about)) = (got.unchanged, known.clone()) {
+    let beside_it = |kind: &str, known: Option<&About>| match kind {
+        "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default()),
+        _ => Ok(BTreeMap::new()),
+    };
+    if let (true, Some(mut about)) = (got.unchanged, known.clone()) {
+        let companions = beside_it(&suffix(&about.file).unwrap_or_default(), Some(&about))?;
+        let fresh = companions.keys().any(|ending| arriving(&folder, ending).exists());
+        if fresh {
+            about.at = now();
+        }
+        if fresh || companions != about.companions {
+            about.companions = companions;
+            keep(&folder, &about)?;
+        }
         server.keep_file(&url);
-        return Ok(Copy { folder, about, fresh: false });
+        return Ok(Copy { folder, about, fresh });
     }
     let mut head = [0u8; 4096];
     let head_of = |head: &mut [u8]| std::fs::File::open(&partial).and_then(|mut f| f.read(head)).unwrap_or(0);
@@ -206,35 +276,26 @@ fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         (None, Some(named), None) => named,
         (None, None, None) => return Err(format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")).into()),
     };
-    let beside = [&url, &got.from].into_iter().find(|address| kind == "shp" && companion(address, "dbf").is_some());
-    let companions_refused = beside.map(|shapefile| fetch_companions(server, shapefile, &folder)).transpose()?.unwrap_or_default();
+    let companions = beside_it(&kind, known.as_ref())?;
     if let Some(old) = known {
         let _ = std::fs::remove_file(folder.join(&old.file));
     }
     let _ = std::fs::remove_dir_all(folder.join("unpacked"));
     let file = format!("data.{kind}");
     std::fs::rename(&partial, folder.join(&file)).map_err(fault)?;
-    for ending in COMPANIONS {
-        let kept = folder.join(format!("data.{ending}"));
-        let _ = std::fs::remove_file(&kept);
-        let arrived = folder.join(format!("arriving.{ending}"));
-        if beside.is_some() && arrived.exists() {
-            std::fs::rename(arrived, kept).map_err(fault)?;
-        }
-    }
     let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
     let about = About {
         url: server.caller().without_key(&url),
         from,
-        at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        at: now(),
         size: got.size,
         file,
         etag: got.etag,
         modified: got.modified,
         content_type: got.content_type,
-        companions_refused,
+        companions,
     };
-    std::fs::write(&about_path, serde_json::to_vec_pretty(&about).map_err(fault)?).map_err(fault)?;
+    keep(&folder, &about)?;
     server.keep_file(&url);
     Ok(Copy { folder, about, fresh: true })
 }
@@ -446,7 +507,7 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
+fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> Result<Opened, String> {
     let ext = kind_of(&layer.path);
     let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
     let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false });
@@ -470,7 +531,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>) -> Result<Opened, String> {
             let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
             let code = named.as_deref().map(crs::normalize);
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
-            let page = gml::read(&text, &metres, None)?;
+            let page = gml::read(&text, &metres, wanted)?;
             let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
         }
@@ -584,7 +645,7 @@ fn sql_value(v: rusqlite::types::ValueRef) -> Option<Json> {
     })
 }
 
-fn package_shape(blob: &[u8]) -> Result<Json, String> {
+pub(super) fn package_shape(blob: &[u8]) -> Result<Json, String> {
     let shapes = files::gpkg_shapes(blob)?;
     let line = |l: &Vec<[f64; 3]>| Json::Array(l.iter().map(|p| position(p)).collect());
     Ok(shape_json(
@@ -763,10 +824,11 @@ struct Opening<'a> {
 
 fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault> {
     let copy = copy(server, url)?;
+    copy.readable()?;
     let (layers, said) = layers_called(&copy, &server.layer.name)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
-        let opened = open_layer(&layer, form_crs)?;
+        let opened = open_layer(&layer, form_crs, server.shape())?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
 }
@@ -799,7 +861,7 @@ pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> 
 
 impl Opening<'_> {
     fn crs(&self) -> Result<String, String> {
-        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| format!("{} · {}", self.layer.name,
+        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| format!("{} · {}", self.copy.failed("prj").unwrap_or(&self.layer.name),
             tr("het bestand zegt niet in welk coördinatenstelsel het staat; zet crs in het formulier met de woorden van de leverancier",
                "the file does not say which coordinate system it is in; set crs in the form with the supplier's words")))?;
         crs::ensure(&code)?;
@@ -833,7 +895,7 @@ impl Technique for Reader {
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
         let size = server.caller().content_length(url).ok();
-        let cached = std::fs::read(folder_for(url).join("about.json")).is_ok();
+        let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
         if size.is_some_and(|s| s > LISTED_UNASKED) && !cached {
             let mb = size.unwrap_or(0) / (1024 * 1024);
             return Ok(vec![Offered {
@@ -1073,11 +1135,12 @@ impl Session for Download<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
+        let copy = &self.opening.copy;
         let assumed = match &self.opening.opened.source {
-            Source::Shapes { text, .. } => text.assumed.clone(),
+            Source::Shapes { text, .. } => text.assumed.as_ref().map(|says| copy.failed("cpg").into_iter().chain([says.as_str()]).collect::<Vec<_>>().join(" · ")),
             _ => None,
         };
         let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
-        self.opening.copy.notes().into_iter().chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        std::iter::once(copy.note()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

@@ -96,6 +96,7 @@ pub struct Request<'a> {
     pub key: Option<&'a str>,
     pub most: Option<u64>,
     pub cancelled: &'a dyn Fn() -> bool,
+    pub progress: &'a dyn Fn(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -150,7 +151,7 @@ pub enum Note {
     PassingIds { example: String },
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize },
     EnclosingAreaUnseen,
-    CompanionsRefused { files: Vec<String> },
+    ReadParts { release: Option<String>, bytes: u64 },
     WithoutPosition { rows: u64 },
     CodePageAssumed { says: String },
 }
@@ -187,15 +188,6 @@ impl Delivery {
     pub fn code_page_assumed(&self) -> Option<String> {
         self.notes.iter().find_map(|note| match note {
             Note::CodePageAssumed { says } => Some(says.clone()),
-            _ => None,
-        })
-    }
-
-    pub fn companions_refused(&self) -> Option<String> {
-        self.notes.iter().find_map(|note| match note {
-            Note::CompanionsRefused { files } => Some(format!("{}: {}", files.join(", "), tr(
-                "de server weigert dit of heeft het niet. Wat erin hoort (.dbf de eigenschappen, .prj het coördinatenstelsel, .cpg de tekenset) ontbreekt hier.",
-                "the server refuses this or does not have it. What belongs in it (.dbf the properties, .prj the coordinate system, .cpg the character set) is missing here."))),
             _ => None,
         })
     }
@@ -320,8 +312,14 @@ pub trait Technique: Sync {
     fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
         None
     }
+    fn answers_about_a_whole_layer(&self) -> bool {
+        true
+    }
     fn key(&self) -> Option<form::Key> {
         None
+    }
+    fn own_ids_last(&self) -> bool {
+        true
     }
     fn capabilities(&self) -> Option<&'static str> {
         None
@@ -366,6 +364,9 @@ pub trait Session {
     }
     fn misses_enclosing_areas(&self) -> bool {
         false
+    }
+    fn empty_is_an_omission(&self) -> bool {
+        true
     }
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part;
     fn has_the_whole_layer(&self) -> bool {
@@ -537,6 +538,7 @@ pub struct Server<'a> {
     kept: Option<&'a Kept>,
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
+    progress: Option<&'a dyn Fn(String)>,
     gap: Duration,
     last: Cell<Option<Instant>>,
     requests: Cell<usize>,
@@ -569,6 +571,7 @@ impl<'a> Server<'a> {
             kept: None,
             caller: caller(form, key),
             cancelled,
+            progress: None,
             gap: form.limits.requests_per_minute.filter(|r| *r > 0).map_or(Duration::ZERO, |r| Duration::from_secs_f64(60.0 / r as f64)),
             last: Cell::new(None),
             requests: Cell::new(0),
@@ -587,6 +590,24 @@ impl<'a> Server<'a> {
 
     pub fn within(self, area: Option<Area>) -> Self {
         Server { area, ..self }
+    }
+
+    fn telling(self, progress: &'a dyn Fn(String)) -> Self {
+        Server { progress: Some(progress), ..self }
+    }
+
+    pub fn tell(&self, text: String) {
+        if let Some(progress) = self.progress {
+            progress(text);
+        }
+    }
+
+    pub fn standing(&self, url: &str) -> Result<http::Standing, Fault> {
+        self.asked(url, ATTEMPTS, broke_off, || self.caller.standing(url))
+    }
+
+    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
+        self.asked(&format!("{url}#bytes={start}-{end}"), ATTEMPTS, broke_off, || self.caller.part(url, start, end))
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
@@ -682,12 +703,20 @@ impl<'a> Server<'a> {
         }
     }
 
+    fn reads_the_same_in(&self, one: &Json, other: &Json) -> bool {
+        let (one, other) = (&one["properties"], &other["properties"]);
+        one == other || self.form.meaning(&self.layer.name).is_some_and(|meaning| {
+            meaning.fields_read().iter().chain(self.filters().iter().map(|filter| &filter.field)).all(|field| one.get(field) == other.get(field))
+        })
+    }
+
     pub fn objects_only(&self) -> Result<(), String> {
         let form = self.form;
         let unused = [
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some()),
+            ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("cell", form.cell.is_some()),
@@ -715,7 +744,7 @@ impl<'a> Server<'a> {
         let technique = techniques::find(&self.form.technique)?;
         match &self.form.key {
             Some(key) if !self.caller.has_key() => Err(Fault::Keyless(format!("{} · {}", key.name, match store::key_for(self.form) {
-                store::SavedKey::ForOtherAddresses => tr("deze bron vraagt een sleutel. Je bewaarde er een onder deze naam, maar niet zeker is dat hij bij dit adres hoort; hij is daarom niet meegestuurd. Geef hem opnieuw op", "this source needs a key. You saved one under this name, but it is not certain that it belongs to this address, so it was not sent. Give it again"),
+                store::SavedKey::ForOtherAddresses => tr("deze bron vraagt een sleutel. Je bewaarde er een voor een deel van de adressen van deze bron; hij is daarom niet meegestuurd. Vul hem opnieuw in op het paneel Bronnen", "this source needs a key. You saved one for some of the addresses of this source, so it was not sent. Fill it in again on the Sources panel"),
                 _ => tr("deze bron vraagt een sleutel", "this source needs a key"),
             }))),
             _ => Ok(technique),
@@ -724,6 +753,10 @@ impl<'a> Server<'a> {
 
     pub fn open(&'a self) -> Result<Box<dyn Session + 'a>, Fault> {
         self.technique()?.open(self).map_err(|f| self.told(f))
+    }
+
+    pub fn open_the_whole_layer(&'a self) -> Result<Option<Box<dyn Session + 'a>>, Fault> {
+        self.technique()?.answers_about_a_whole_layer().then(|| self.open()).transpose()
     }
 
     pub fn offer(&self, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
@@ -1310,16 +1343,27 @@ impl Run<'_> {
         }
     }
 
-    fn held_under(&self, number: &str, feature: &Json, own: Option<&str>) -> String {
-        let with_id = own.filter(|_| !self.apart.is_empty()).map(|own| format!("{number}\u{1e}{own}"));
-        with_id.filter(|key| self.seen.get(key).is_some_and(|held| self.features[held.at]["properties"] == feature["properties"])).unwrap_or_else(|| number.to_owned())
+    fn is_told_again(&self, held: &Held, feature: &Json) -> bool {
+        let first = &self.features[held.at];
+        let same_id = first["id"] == feature["id"];
+        let lasting = same_id && !feature["id"].is_null() && !self.renumbers;
+        let in_another_answer = held.answer != self.answers && (same_id || self.renumbers);
+        (lasting || in_another_answer) && self.server.reads_the_same_in(first, feature)
     }
 
-    fn take(&mut self, feature: Json) -> String {
+    fn held_under(&self, number: &str, feature: &Json, own: Option<&str>) -> String {
+        let with_id = own.filter(|_| !self.apart.is_empty()).map(|own| format!("{number}\u{1e}{own}"));
+        with_id.filter(|key| self.seen.get(key).is_some_and(|held| self.features[held.at]["properties"] == feature["properties"] || self.is_told_again(held, feature))).unwrap_or_else(|| number.to_owned())
+    }
+
+    fn take(&mut self, mut feature: Json) -> String {
         let number = self.server.known_as(&feature);
         let own = meaning::text(&feature["id"]);
         self.renumbers |= own.as_deref().is_some_and(made_up_for_this_answer);
         let key = self.held_under(&number, &feature, own.as_deref());
+        if let Some(held) = self.seen.get(&key).filter(|held| self.is_told_again(held, &feature)) {
+            feature["properties"] = self.features[held.at]["properties"].clone();
+        }
         let Some(known) = self.seen.get_mut(&key) else {
             self.seen.insert(key, Held { at: self.features.len(), answer: self.answers, called: number.clone() });
             self.features.push(feature);
@@ -1570,19 +1614,37 @@ fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();
         format!("{} · {} {}", request.layer, tr("geen laag van dit formulier; het kent", "not a layer of this form; it knows"), names.join(", "))
     })?;
-    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together))
+    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together).telling(request.progress))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counted {
     pub objects: Option<u64>,
     pub before_filter: bool,
+    pub bytes: Option<u64>,
+    pub coming: Option<u64>,
 }
 
 impl Counted {
     pub fn with(self, other: Counted) -> Counted {
-        Counted { objects: self.objects.zip(other.objects).map(|(a, b)| a + b), before_filter: self.before_filter || other.before_filter }
+        let sum = |a: Option<u64>, b: Option<u64>| a.zip(b).map(|(a, b)| a + b);
+        Counted { objects: sum(self.objects, other.objects), before_filter: self.before_filter || other.before_filter, bytes: sum(self.bytes, other.bytes), coming: sum(self.coming, other.coming) }
     }
+
+    pub fn size_says(&self) -> Option<String> {
+        let (bytes, coming) = self.bytes.zip(self.coming)?;
+        Some(format!("{} {}, {} {}", megabytes(bytes), tr("uit de bron nodig", "needed from the source"), tr("waarvan nog op te halen:", "still to fetch:"), megabytes(coming)))
+    }
+
+    pub fn says(&self) -> String {
+        let objects = self.objects.map(|n| format!("{n} {}", tr("objecten", "objects")));
+        objects.into_iter().chain(self.size_says()).collect::<Vec<_>>().join("; ")
+    }
+}
+
+pub fn megabytes(bytes: u64) -> String {
+    let text = format!("{:.1} MB", bytes as f64 / 1e6);
+    if crate::lang::current() == crate::lang::Lang::Nl { text.replace('.', ",") } else { text }
 }
 
 pub fn count(request: Request) -> Result<Counted, Fault> {
@@ -1592,7 +1654,7 @@ pub fn count(request: Request) -> Result<Counted, Fault> {
         None => fetch(Request { most: Some(1), ..request }).map(|delivery| {
             let there = |filter: &Filter| delivery.notes.iter().any(|n| matches!(n, Note::FilteredThere { fields } if fields.contains(&filter.field)));
             let counted_all = !delivery.short.iter().any(|s| matches!(s, Short::Limit { .. }));
-            Counted { objects: delivery.count, before_filter: !counted_all && !delivery.asked.filter.iter().all(there) }
+            Counted { objects: delivery.count, before_filter: !counted_all && !delivery.asked.filter.iter().all(there), ..Counted::default() }
         }),
     }
 }
@@ -1738,7 +1800,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     }
     cut += filtered;
     let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
-    if !struggled && !run.stopped && honoured {
+    if !struggled && !run.stopped && honoured && session.empty_is_an_omission() {
         notes.extend(left_out_for_being_empty(session.as_ref(), &there, &boxes));
     }
     if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {

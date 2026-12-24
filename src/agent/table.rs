@@ -414,7 +414,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "GIS_FORM_FIND",
         doc: "What a web address is: a service with its layers and how many objects each has in the project area, or a data portal or dataset page with its datasets and the addresses this program can read. The first step of a new source.",
-        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them")],
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
@@ -428,7 +428,6 @@ pub static COMMANDS: &[Cmd] = &[
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
         ],
     },
     Cmd {
@@ -444,7 +443,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "GIS_FORM_CHECK",
         doc: "Check a form as somebody who did not fill it in: every piece of evidence is read again where it says it stands, the sample is fetched and read, and every expected value compared. A passed check is written into the form. All faults come at once.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in"))],
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in")), k("values", "VALUES", Ty::Text, "Path of a file with the expected values, outside the git folder; only for a form whose expected values have no equals")],
     },
     Cmd {
         name: "GIS_FORM_SAVE",
@@ -465,7 +464,6 @@ pub static COMMANDS: &[Cmd] = &[
             k("form", "FORM", Ty::Text, "Id of a source from GIS_FORM_LIST, or the path of a form file"),
             k("layer", "LAYER", Ty::Text, "Only these layers of the form, with ; between them; default every layer with a meaning"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; without a code in the drawing's coordinate system; default the project area. Images: cuts the image to that part of the project area"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
             k("incomplete", "INCOMPLETE", Ty::Bool, "Objects: true places a delivery that is not complete, marked as such"),
             k("again", "AGAIN", Ty::Bool, "Objects: true places what is already there a second time"),
             k("datum", "DATUM", Ty::Text, "Objects: vertical datum of the project as EPSG:code"),
@@ -484,7 +482,6 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("form", "FORM", Ty::Text, "Only this source"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
             k("take", "TAKE", Ty::Text, "all, new, changed, gone, shape, kind:<kind> or property:<name>, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
 
@@ -157,27 +157,24 @@ pub fn copy(id: &str) -> Result<String, String> {
         name.push_str(" (copy)");
     }
     write(&file(&form.id, finished)?, &form)?;
-    if let SavedKey::Released(value) = own_key(id) {
-        save_key(&form, &value)?;
-    }
     Ok(form.id)
 }
 
 pub fn delete(id: &str) -> Result<(), String> {
+    let deleted = open(id).map(|(form, _)| form);
     for finished in [true, false] {
         let path = file(id, finished)?;
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
-    if saved(id).is_some() {
-        crate::settings::update(&crate::settings::path(), |settings| {
-            if let Some(keys) = settings.get_mut("keys").and_then(|k| k.as_object_mut()) {
-                keys.remove(id);
-            }
-        })?;
+    let keyed = |form: &Form| if form.key.is_some() { form.named_origins() } else { Vec::new() };
+    let mut unused = deleted.as_ref().map(keyed).unwrap_or_default();
+    if !unused.is_empty() {
+        let used: BTreeSet<String> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).flat_map(|(form, _)| keyed(&form)).collect();
+        unused.retain(|origin| !used.contains(origin));
     }
-    Ok(())
+    if unused.is_empty() { Ok(()) } else { change_keys(|keys| keys.retain(|origin, _| !unused.contains(origin))) }
 }
 
 pub fn list() -> Vec<Kept> {
@@ -216,35 +213,99 @@ impl SavedKey {
     }
 }
 
-fn saved(id: &str) -> Option<serde_json::Value> {
-    let text = std::fs::read_to_string(crate::settings::path()).ok()?;
-    let mut settings: serde_json::Value = serde_json::from_str(&text).ok()?;
-    settings.get_mut("keys")?.get_mut(id).map(serde_json::Value::take)
+type Keys = BTreeMap<String, String>;
+
+static ASKED_FOR: Mutex<Option<String>> = Mutex::new(None);
+
+fn key_file() -> PathBuf {
+    crate::settings::path().with_file_name("keys.json")
+}
+
+fn read_keys() -> Result<Keys, String> {
+    let path = key_file();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{} · {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Keys::new()),
+        Err(e) => Err(format!("{} · {e}", path.display())),
+    }
+}
+
+fn change_keys(edit: impl FnOnce(&mut Keys)) -> Result<(), String> {
+    let path = key_file();
+    let _lock = crate::settings::hold(&path)?;
+    let mut keys = read_keys()?;
+    edit(&mut keys);
+    crate::settings::write_private(&path, &serde_json::to_vec_pretty(&keys).map_err(|e| e.to_string())?)
+}
+
+fn take_keys_out_of_settings() -> Result<(), String> {
+    let settings = crate::settings::path();
+    let Some(serde_json::Value::Object(old)) = std::fs::read_to_string(&settings).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|mut settings| settings.get_mut("keys").map(serde_json::Value::take)) else { return Ok(()) };
+    change_keys(|keys| {
+        for (id, saved) in &old {
+            let (value, origins) = match saved.as_str() {
+                Some(value) => (value, open(id).map(|(form, _)| form.named_origins()).unwrap_or_default()),
+                None => (saved["value"].as_str().unwrap_or_default(), saved["origins"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_owned)).collect()),
+            };
+            for origin in origins.into_iter().filter(|_| !value.is_empty()) {
+                keys.entry(origin).or_insert_with(|| value.to_owned());
+            }
+        }
+    })?;
+    crate::settings::update(&settings, |settings| {
+        settings.remove("keys");
+    })
+}
+
+fn keys() -> Keys {
+    let _ = take_keys_out_of_settings();
+    read_keys().unwrap_or_default()
 }
 
 pub fn key_for(form: &Form) -> SavedKey {
-    let saved = saved(&form.id).unwrap_or_default();
-    let (value, trusted) = match saved.as_str() {
-        Some(value) => (value, open(&form.id).map(|(own, _)| own.named_origins()).unwrap_or_default()),
-        None => (saved["value"].as_str().unwrap_or_default(), saved["origins"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_owned)).collect()),
-    };
+    let keys = keys();
     let named = form.named_origins();
-    match value {
-        "" => SavedKey::None,
-        _ if named.is_empty() || named.iter().any(|o| !trusted.contains(o)) => SavedKey::ForOtherAddresses,
-        value => SavedKey::Released(value.to_owned()),
+    let given: BTreeSet<Option<&String>> = named.iter().map(|origin| keys.get(origin)).collect();
+    match given.first() {
+        Some(Some(value)) if given.len() == 1 => SavedKey::Released((*value).clone()),
+        _ if given.iter().any(Option::is_some) => SavedKey::ForOtherAddresses,
+        _ => SavedKey::None,
     }
+}
+
+pub fn key_at(address: &str) -> Option<String> {
+    keys().remove(&crate::gis::http::origin(address)?)
 }
 
 pub fn own_key(id: &str) -> SavedKey {
     open(id).map_or(SavedKey::None, |(form, _)| key_for(&form))
 }
 
-pub fn save_key(form: &Form, value: &str) -> Result<(), String> {
-    crate::settings::update(&crate::settings::path(), |settings| {
-        let keys = settings.entry("keys").or_insert_with(|| serde_json::json!({}));
-        if let Some(keys) = keys.as_object_mut() {
-            keys.insert(form.id.clone(), serde_json::json!({"value": value, "origins": form.named_origins()}));
-        }
-    })
+pub fn save_key(origins: Vec<String>, value: &str) -> Result<(), String> {
+    take_keys_out_of_settings()?;
+    change_keys(|keys| keys.extend(origins.into_iter().map(|origin| (origin, value.to_owned()))))
+}
+
+pub fn ask_for_key(address: &str) {
+    *ASKED_FOR.lock().unwrap() = crate::gis::http::origin(address);
+}
+
+pub fn asked_for_key() -> Option<String> {
+    ASKED_FOR.lock().unwrap().clone()
+}
+
+pub fn key_asked_for_is_given(value: &str) -> Result<(), String> {
+    let origin = asked_for_key();
+    save_key(origin.into_iter().collect(), value)?;
+    ASKED_FOR.lock().unwrap().take();
+    Ok(())
+}
+
+pub fn no_key_in(args: &crate::civiel::api::Args) -> Result<(), String> {
+    match args.str("KEY") {
+        Some(_) => Err(tr("Een sleutel hoort niet in een opdracht: daar blijft hij in de geschiedenis staan. Vul hem in het paneel Bronnen in (GIS_SOURCE).", "A key does not belong in a command: it would stay in the history. Fill it in on the Sources panel (GIS_SOURCE).").into()),
+        None => Ok(()),
+    }
 }

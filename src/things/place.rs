@@ -21,7 +21,7 @@ use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area};
-use crate::sources::form::Form;
+use crate::sources::form::{Form, OWN_ID};
 use crate::sources::meaning::{self, Part, Thing};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
@@ -32,7 +32,6 @@ pub struct Request {
     pub kinds: Kinds,
     pub layers: Vec<String>,
     pub area: Area,
-    pub key: Option<String>,
     pub incomplete: bool,
     pub again: bool,
 }
@@ -174,6 +173,12 @@ pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Resu
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
     thing.identifier.clone().or_else(|| meaning::id(&feature["id"]))
+}
+
+fn without_its_id(mut feature: Json) -> Json {
+    feature.as_object_mut().map(|f| f.remove("id"));
+    feature["properties"].as_object_mut().map(|p| p.remove(OWN_ID));
+    feature
 }
 
 fn content(text: &str) -> u64 {
@@ -338,7 +343,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
+        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress })?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -362,11 +367,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(assumed) = delivery.code_page_assumed() {
             report["code_page_assumed"] = json!(assumed);
         }
-        if let Some(missing) = delivery.companions_refused() {
-            report["companions_refused"] = json!(missing);
-        }
         if let Some(why) = delivery.nothing_here() {
             report["nothing_here"] = json!(why);
+        }
+        if let Some(release) = delivery.notes.iter().find_map(|n| if let fetch::Note::ReadParts { release, .. } = n { release.as_ref() } else { None }) {
+            report["release"] = json!(release);
         }
         if left_out > 0 {
             report["left_out"] = json!(left_out);
@@ -390,6 +395,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
+        let passing_ids = request.form.has_passing_ids(layer);
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
         for identifier in outcome.things.iter().filter_map(|t| t.identifier.as_deref()) {
             *seen.entry(identifier).or_default() += 1;
@@ -418,7 +424,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = std::mem::take(&mut features[thing.row]);
             let source = source_of(thing, &feature);
             let original = feature.to_string();
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content: content(&original), source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone() };
+            let content = if passing_ids { content(&without_its_id(feature).to_string()) } else { content(&original) };
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
@@ -849,7 +856,7 @@ pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    distinct(["companions_refused", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
+    distinct(["code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
 pub fn says(report: &Json) -> String {
@@ -902,6 +909,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
+    parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
     parts.extend(["reading", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };

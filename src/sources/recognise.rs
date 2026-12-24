@@ -5,7 +5,7 @@ use crate::gis::secret::Secret;
 use crate::lang::tr;
 use crate::sources::portals::{self, Listing};
 use crate::sources::fetch::Answer;
-use crate::sources::techniques;
+use crate::sources::{store, techniques};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
@@ -35,7 +35,7 @@ impl Found {
             Found::Recognised(_) => tr("Herkend.", "Recognised.").into(),
             Found::Choose(spots) => format!("{} {}", spots.len(), tr("diensten gevonden; kies er één.", "services found; choose one.")),
             Found::Dataset(listing) => format!("{} {}", tr("Dit is een dataset in een portaal; GIS_FORM_FIND noemt wat ze aanbiedt:", "This is a dataset in a portal; GIS_FORM_FIND names what it offers:"), listing.entries.len()),
-            Found::NeedsKey(_) => tr("Deze bron vraagt een sleutel. Geef hem mee met KEY; hij komt niet in het formulier.", "This source needs a key. Pass it with KEY; it does not go into the form.").into(),
+            Found::NeedsKey(_) => tr("Deze bron vraagt een sleutel. De gebruiker vult hem zelf in op het paneel Bronnen; hij komt niet in het formulier en niet in een opdracht.", "This source needs a key. The person fills it in on the Sources panel; it goes neither into the form nor into a command.").into(),
             Found::BrowserOnly => tr("Dit adres werkt alleen in een browser (inloggen of een cookie). Zoek bij de leverancier het adres van de dienst zelf.", "This address only works in a browser (a login or a cookie). Ask the supplier for the address of the service itself.").into(),
             Found::NotRecognised(got) => format!("{} {got}", tr("Niet herkend: dit adres geeft geen kaartdienst of bestand dat we kunnen lezen. Er kwam:", "Not recognised: this address gives no map service or file we can read. What came back:")),
             Found::Unreachable(error) => format!("{} {error}", tr("Het adres gaf geen antwoord. Controleer het adres en de verbinding:", "The address did not answer. Check the address and the connection:")),
@@ -167,7 +167,7 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
 
 pub const KEY_NAME: &str = "token";
 
-pub fn recognise(text: &str, key: Option<&str>) -> Found {
+pub fn recognise(text: &str) -> Found {
     let (addresses, layer) = clean(text);
     let with_layer = |mut spot: Spot| {
         if spot.layer.is_none() {
@@ -186,7 +186,8 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
         return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None }).collect());
     }
     let address = &addresses[0];
-    let caller = Caller::with(key.filter(|k| !k.trim().is_empty()).map(|k| http::Credential {
+    let key = store::key_at(address);
+    let caller = Caller::with(key.as_deref().map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
         in_query: true,
@@ -197,9 +198,13 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
         None if address.contains('?') || !address.to_ascii_lowercase().contains("/rest/services") => address.clone(),
         None => format!("{address}?f=json"),
     };
+    let needs_key = |spot: Option<Spot>| {
+        store::ask_for_key(address);
+        Found::NeedsKey(spot)
+    };
     let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
         Ok(fetched) => fetched,
-        Err(error) if error.is_locked() && !error.withheld && !error.is_closed_page() => return Found::NeedsKey(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
+        Err(error) if error.is_locked() && !error.withheld && !error.is_closed_page() => return needs_key(known(address, Some(&Answer { json: &Json::Null, text: "" })).map(with_layer)),
         Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
             return by_capabilities(&caller, address).map_or_else(|| refused(error), |spot| Found::Recognised(with_layer(spot)));
         }
@@ -207,7 +212,7 @@ pub fn recognise(text: &str, key: Option<&str>) -> Found {
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();
     if matches!(json.as_ref().and_then(|j| j["error"]["code"].as_i64()), Some(401 | 403 | 498 | 499)) {
-        return Found::NeedsKey(None);
+        return needs_key(None);
     }
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {

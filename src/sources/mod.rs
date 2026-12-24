@@ -1,5 +1,5 @@
+pub mod apart;
 pub mod beyond;
-mod strict;
 pub mod draft;
 pub mod fetch;
 pub mod form;
@@ -15,5 +15,6 @@ pub mod propose;
 pub mod recognise;
 pub mod sheets;
 pub mod store;
+mod strict;
 pub mod techniques;
 pub mod update;

@@ -4,6 +4,7 @@ pub const LENGTHS: &[(&str, f64)] = &[
     ("cm", 0.01), ("centimetre", 0.01), ("centimetres", 0.01), ("centimeter", 0.01), ("centimeters", 0.01),
     ("mm", 0.001), ("millimetre", 0.001), ("millimetres", 0.001), ("millimeter", 0.001), ("millimeters", 0.001),
     ("km", 1000.0), ("kilometre", 1000.0), ("kilometres", 1000.0), ("kilometer", 1000.0), ("kilometers", 1000.0),
+    ("inch", 0.0254), ("inches", 0.0254),
     ("ft", 0.3048), ("foot", 0.3048), ("feet", 0.3048), ("usft", US_SURVEY_FOOT),
 ];
 

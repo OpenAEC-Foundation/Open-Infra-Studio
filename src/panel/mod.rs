@@ -50,6 +50,7 @@ pub struct Panel {
     subject: usize,
     covering: usize,
     key_typed: String,
+    supplier_key_typed: String,
     view_known: bool,
     site: Option<[f64; 4]>,
     counted: Option<(TextStyle, String)>,
@@ -369,12 +370,27 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 panel.message = Some((TextStyle::Warning, tr("Typ eerst de sleutel.", "Type the key first.").into()));
                 return Next::Redraw;
             }
-            panel.message = Some(match store::open(&kept.id).and_then(|(form, _)| store::save_key(&form, &typed)) {
+            panel.message = Some(match store::open(&kept.id).and_then(|(form, _)| store::save_key(form.named_origins(), &typed)) {
                 Ok(()) => (TextStyle::Success, tr("Sleutel bewaard op deze computer; hij staat niet in het formulier.", "Key kept on this computer; it is not in the form.").into()),
                 Err(e) => (TextStyle::Danger, e),
             });
             panel.key_typed.clear();
             Next::Count
+        }
+        ("supplier_key", "change") => {
+            panel.supplier_key_typed = text_of(value);
+            Next::Nothing
+        }
+        ("supplier_key_save", "click") => {
+            let typed = std::mem::take(&mut panel.supplier_key_typed).trim().to_owned();
+            panel.message = Some(match typed.as_str() {
+                "" => (TextStyle::Warning, tr("Typ eerst de sleutel.", "Type the key first.").into()),
+                key => match store::key_asked_for_is_given(key) {
+                    Ok(()) => (TextStyle::Success, tr("Sleutel bewaard op deze computer. Zoek het adres nu opnieuw op.", "Key kept on this computer. Now look the address up again.").into()),
+                    Err(e) => (TextStyle::Danger, e),
+                },
+            });
+            Next::Redraw
         }
         ("cancel", "click") if !panel.writing => {
             panel.cancel.store(true, Ordering::SeqCst);

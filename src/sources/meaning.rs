@@ -3,7 +3,9 @@ use std::f64::consts::TAU;
 
 use serde_json::{json, Map, Value as Json};
 
+use crate::gis::crs;
 use crate::lang::tr;
+use crate::sources::apart;
 use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, StatusSource, Zero};
 
 pub const STATUS: &str = "status";
@@ -127,6 +129,13 @@ pub fn names(given: &str, identifier: &str) -> bool {
     given == identifier || given.split('/').map(undotted).eq(identifier.split('/'))
 }
 
+pub(crate) fn as_number(raw: &Json) -> Option<Json> {
+    match raw {
+        Json::Number(_) => Some(raw.clone()),
+        _ => raw.as_str()?.trim().parse::<i64>().ok().map(Json::from).or_else(|| number(raw).map(Json::from)),
+    }
+}
+
 pub(crate) fn number(raw: &Json) -> Option<f64> {
     match raw {
         Json::Number(n) => n.as_f64(),
@@ -150,9 +159,22 @@ pub(crate) fn blank(raw: &Json) -> bool {
     raw.is_null() || raw.as_str().is_some_and(|s| s.trim().is_empty())
 }
 
+fn whole(raw: &Json) -> Option<i128> {
+    const EXACT_BELOW: f64 = 9_007_199_254_740_992.0;
+    let written = match raw {
+        Json::Number(n) => n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from)),
+        Json::String(s) => s.trim().parse().ok(),
+        _ => None,
+    };
+    written.or_else(|| number(raw).filter(|v| v.fract() == 0.0 && v.abs() < EXACT_BELOW).map(|v| v as i128))
+}
+
 pub(crate) fn same(marker: &Json, raw: &Json) -> bool {
     match marker {
-        Json::Number(m) => m.as_f64().zip(number(raw)).is_some_and(|(m, r)| (m - r).abs() <= 1e-6 * m.abs().max(1.0)),
+        Json::Number(m) => match (whole(marker), whole(raw)) {
+            (Some(m), Some(r)) => m == r,
+            _ => m.as_f64().zip(number(raw)).is_some_and(|(m, r)| (m - r).abs() <= 1e-6 * m.abs().max(1.0)),
+        },
         Json::String(m) => raw.as_str().is_some_and(|r| r.trim() == m.trim()),
         Json::Bool(_) => marker == raw,
         _ => false,
@@ -194,8 +216,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     for missing in &source.missing {
         match missing {
             Missing::When(when) => {
-                let flag = reader.get(&when.field).clone();
-                if when.values.iter().any(|v| same(v, &flag)) {
+                if when.holds(reader.get(&when.field)) {
                     return Value::Unknown(Reason::DeclaredEmpty);
                 }
             }
@@ -746,7 +767,8 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
         } else {
             thing.value(kind, &expected.property)
         };
-        let ok = match (&expected.equals, &found) {
+        let Some(equals) = &expected.equals else { continue };
+        let ok = match (equals, &found) {
             (Expectation::Number(want), Value::Number(value)) => expected.datum.is_none() && (want - value).abs() <= expected.tolerance,
             (Expectation::Number(want), Value::Elevation(e)) => {
                 let value = match expected.datum.as_deref() {
@@ -764,6 +786,23 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
         }
     }
     failures
+}
+
+pub fn seen(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<String, Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
+    check.expect.values.iter().filter_map(|expected| {
+        let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
+        let thing = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref() == Some(expected.id.as_str()))?;
+        let value = match expected.property.as_str() {
+            POSITION => json!(null),
+            STATUS => json!(thing.status),
+            name => apart::spelled(&thing.value(kinds.get(&thing.kind)?, name)),
+        };
+        let in_degrees = crs::metres_per_unit(delivered.get(layer)?).is_some_and(|metres| metres > 1000.0);
+        let digits = if in_degrees { 8 } else { 3 };
+        let spelled = |v: f64| format!("{v:.digits$}");
+        let corner = |choose: fn(f64, f64) -> f64| thing.vertices().map(|v| [v.x, v.y]).reduce(|a, b| [choose(a[0], b[0]), choose(a[1], b[1])]).map(|c| c.map(spelled));
+        Some(apart::line(layer, expected, value, json!([corner(f64::min), corner(f64::max)])))
+    }).collect()
 }
 
 impl Thing {

@@ -166,9 +166,9 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
         };
         let legend = crate::things::yes(a, "LEGEND") && form.subject != Some(Subject::Aerial);
         let within = site.cut_to(crate::things::area(a, &site)?.within(&site.crs)?)?;
-        Ok((form, within, resolution, fade, legend, a.str("KEY").map(str::to_owned)))
+        Ok((form, within, resolution, fade, legend))
     })();
-    let (form, within, resolution, fade, legend, key) = match asked {
+    let (form, within, resolution, fade, legend) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
@@ -186,7 +186,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             let chosen = resolution.is_some();
             let resolution = resolution.or_else(|| form.finest.map(|finest| crate::gis::raster::map_resolution(within.size_in_metres(), finest))).map(|metres| site.metres_to_crs(metres));
             let asked = Asked { placement: &placement, site: &within, resolution, out_dir: &out_dir, progress: &progress };
-            let outcome = server(&form, key.as_deref(), &crate::things::stopping).and_then(|server| {
+            let outcome = server(&form, None, &crate::things::stopping).and_then(|server| {
                 let mut pictured = fetch(&server, &asked)?;
                 if !chosen {
                     pictured.notes.retain(|note| *note != Note::TileLimit);
@@ -346,7 +346,7 @@ fn compare(ours: &image::RgbaImage, theirs: &image::RgbaImage) -> Compared {
 
 fn compared_at(form: &Form, key: Option<&str>, e: &crate::sources::form::Expected, area_crs: &str, out_dir: &Path, cancelled: &dyn Fn() -> bool, things: &mut Vec<serde_json::Value>) -> Result<String, String> {
     let within = box_of(&e.id).ok_or_else(|| tr("geef het vak als \"west zuid oost noord\" in het stelsel van check.sample", "give the box as \"west south east north\" in the CRS of check.sample").to_owned())?;
-    let crate::sources::form::Expectation::Text(url) = &e.equals else {
+    let Some(crate::sources::form::Expectation::Text(url)) = &e.equals else {
         return Err(tr("equals is het adres waarop de leverancier zelf dit vak als beeld geeft", "equals is the address at which the supplier itself gives this box as an image").into());
     };
     let server = server(form, key, cancelled)?;
@@ -402,5 +402,5 @@ pub fn verdict(form: &Form, area_crs: &str, key: Option<&str>, cancelled: &dyn F
         lines.push((TextStyle::Danger, tr("check.expect.values noemt geen beeld: geef een vak en het adres waarop de leverancier zelf dat vak geeft", "check.expect.values names no image: give a box and the address at which the supplier itself gives that box").into()));
     }
     let green = !lines.iter().any(|(s, _)| *s == TextStyle::Danger);
-    crate::sources::forms::Verdict { green, count: things.len(), things, lines, known: std::collections::BTreeMap::new() }
+    crate::sources::forms::Verdict { green, count: things.len(), things, lines, seen: Vec::new(), known: std::collections::BTreeMap::new() }
 }
