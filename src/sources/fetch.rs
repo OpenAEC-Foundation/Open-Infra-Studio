@@ -132,9 +132,17 @@ pub enum Short {
     Cancelled,
     Limit { most: u64 },
     Conflict { id: String },
+    Without { file: String, error: Fault },
 }
 
 impl Short {
+    fn told(self, server: &Server) -> Short {
+        match self {
+            Short::Without { file, error } => Short::Without { file: server.clean(&file), error: server.told(error) },
+            other => other,
+        }
+    }
+
     pub fn says(&self) -> String {
         let fill = |text: &str, values: &[(&str, String)]| values.iter().fold(text.to_owned(), |t, (k, v)| t.replace(k, v));
         match self {
@@ -148,6 +156,7 @@ impl Short {
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
             Short::Conflict { id } => fill(tr("Object {i} kwam twee keer met verschillende inhoud; het eerste is gehouden.", "Object {i} came twice with different content; the first is kept."), &[("{i}", id.clone())]),
+            Short::Without { file, error } => format!("{file} {} {error}", tr("is niet gelezen; wat daarin staat ontbreekt.", "was not read; what it holds is missing.")),
         }
     }
 }
@@ -174,6 +183,7 @@ pub enum Note {
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
     WithoutPosition { rows: u64 },
+    TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
 }
@@ -262,6 +272,17 @@ impl Delivery {
             1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
             rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
         }
+    }
+
+    pub fn two_shapes(&self) -> Option<String> {
+        const NAMED: usize = 3;
+        self.notes.iter().find_map(|note| match note {
+            Note::TwoShapes { objects } => Some(format!("{} {}{}",
+                tr("Hetzelfde nummer met een andere vorm in twee bestanden, beide vormen getekend:", "The same number with a different shape in two files, both shapes drawn:"),
+                objects.iter().take(NAMED).map(|number| number.replace('\u{1f}', "/")).collect::<Vec<_>>().join(", "),
+                objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
+            _ => None,
+        })
     }
 
     pub fn earlier_companion(&self) -> Option<String> {
@@ -465,6 +486,9 @@ pub trait Session {
         self.fetch(bbox, room)
     }
     fn notes(&self) -> Vec<Note> {
+        Vec::new()
+    }
+    fn left_out(&self) -> Vec<Short> {
         Vec::new()
     }
     fn updated(&self) -> Option<String> {
@@ -855,14 +879,20 @@ impl<'a> Server<'a> {
         told.finish()
     }
 
+    fn numbered_by(&self) -> &[String] {
+        self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default()
+    }
+
+    pub fn number_of(&self, feature: &Json) -> Option<String> {
+        let parts: Option<Vec<String>> = self.numbered_by().iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        parts.filter(|parts| !parts.is_empty()).map(|parts| parts.join("\u{1f}"))
+    }
+
     fn known_as(&self, feature: &Json) -> String {
-        let fields = self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default();
-        let parts: Option<Vec<String>> = fields.iter().map(|f| meaning::text(&feature["properties"][f])).collect();
-        match parts {
-            Some(parts) if !parts.is_empty() => parts.join("\u{1f}"),
-            _ if fields.is_empty() => self.identity(feature),
+        self.number_of(feature).unwrap_or_else(|| match self.numbered_by() {
+            [] => self.identity(feature),
             _ => format!("{WITHOUT_ITS_NUMBER}{}", self.identity(feature)),
-        }
+        })
     }
 
     fn reads_the_same_in(&self, one: &Json, other: &Json) -> bool {
@@ -877,7 +907,7 @@ impl<'a> Server<'a> {
         let unused = [
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
-            ("tiles", form.tiles.is_some()),
+            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
@@ -996,6 +1026,12 @@ impl<'a> Server<'a> {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
+        }
+    }
+
+    pub fn forget(&self, url: &str) {
+        if let Some(kept) = self.kept {
+            kept.answers.borrow_mut().remove(url);
         }
     }
 
@@ -1238,7 +1274,7 @@ pub fn rounding(features: &[Json], crs: &str) -> f64 {
     crs::rounding(&found, crs)
 }
 
-fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
+pub fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
     e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1]
 }
 
@@ -2005,6 +2041,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     run.join_what_was_renumbered();
+    run.short.extend(session.left_out().into_iter().map(|short| short.told(&server)));
     let mut notes = Vec::new();
     let there = session.filtered_there();
     if !there.is_empty() {

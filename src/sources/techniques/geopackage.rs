@@ -314,7 +314,7 @@ impl<'a> Package<'a> {
 
 pub struct RemoteLayer<'a> {
     server: &'a Server<'a>,
-    url: String,
+    pub url: String,
     book: Rc<Book<'a>>,
     pub table: Table,
     crs: String,

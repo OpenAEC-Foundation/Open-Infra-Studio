@@ -1,5 +1,6 @@
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -13,9 +14,10 @@ use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Tally, Technique, flat};
+use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
 use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
+use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{gml, recognise};
 use crate::things::kinds::Shape;
@@ -951,7 +953,7 @@ fn has_this_copy(url: &str, standing: &Standing) -> bool {
     about.is_some_and(|about| folder.join(&about.file).exists() && standing.names_a_version() && standing.is_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
 }
 
-fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
+fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
     if !is_package(url) || server.has_file(url) {
         return Ok(None);
     }
@@ -961,8 +963,9 @@ fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, read: impl Fn(Package<'a>
     }
     match Package::open(server, url, &standing).and_then(read) {
         Ok(read) => Ok(Some(read)),
-        Err(Stop::Unfit(_)) if standing.size.is_some_and(|size| size <= FETCHED_UNASKED) => Ok(None),
-        Err(Stop::Unfit(why)) => Err(Fault::Failed(format!("{why} · {}: {}", megabytes(standing.size.unwrap_or(0)),
+        Err(Stop::Unfit(_)) if standing.size.is_some_and(|size| size.saturating_add(others) <= FETCHED_UNASKED) => Ok(None),
+        Err(Stop::Unfit(why)) => Err(Fault::Failed(format!("{why} · {}{}: {}", megabytes(standing.size.unwrap_or(0)),
+            if others == 0 { String::new() } else { format!(" {} {}", tr("naast andere bestanden van samen", "besides other files of together"), megabytes(others)) },
             tr("zoveel wordt niet ongevraagd binnengehaald. Download het bestand zelf en open het als eigen bestand.", "that much is not downloaded unasked. Download the file yourself and open it as a file of your own.")))),
         Err(Stop::Fault(fault)) => Err(fault),
     }
@@ -1049,7 +1052,8 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let url = &server.form.url;
+        let first = listed_here(server, None)?.map(first_of).transpose()?;
+        let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
         if size.is_some_and(|s| s > FETCHED_UNASKED) && !cached && !is_package(url) {
@@ -1071,6 +1075,9 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let asked = Some(server.layer.name.clone()).filter(|name| !name.is_empty());
+        if let Some(first) = listed_here(server, server.area.as_ref())?.map(first_of).transpose()? {
+            return Ok(Offered { count: None, extent: None, ..described(server, &first)? });
+        }
         let Some(first) = sheets_here(server)? else {
             let described = described(server, &server.form.url)?;
             return Ok(Offered { name: asked.unwrap_or_else(|| described.name.clone()), ..described });
@@ -1082,6 +1089,21 @@ impl Technique for Reader {
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
+        let area = server.area.clone().or_else(|| sample_of(server));
+        if server.form.names_come_from_a_list() {
+            let read = || listed_here(server, area.as_ref())?.ok_or_else(names_no_file).and_then(|listed| Several::of_a_list(server, listed));
+            let is_gone = |error: &Fault| matches!(error, Fault::Answered { status: 404 | 410, .. });
+            let first = read();
+            let list_is_old = match &first {
+                Ok(several) => several.left_out.iter().any(|short| matches!(short, Short::Without { error, .. } if is_gone(error))),
+                Err(error) => is_gone(error),
+            };
+            if list_is_old {
+                listing::forget(server);
+                return Ok(Box::new(read()?));
+            }
+            return Ok(Box::new(first?));
+        }
         let mut several = several(server, &files_here(server)?)?;
         several.whole = server.form.sheets.is_none() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
         Ok(Box::new(several))
@@ -1089,11 +1111,17 @@ impl Technique for Reader {
 
     fn count(&self, server: &Server) -> Option<Result<Counted, Fault>> {
         let counted = || {
-            let files = files_here(server)?;
-            if !files.iter().any(|url| is_package(url)) {
-                return Ok(None);
-            }
-            let several = several(server, &files)?;
+            let several = match listed_here(server, server.area.as_ref())? {
+                Some(listed) if listed.urls.iter().any(|url| is_package(url)) => Several::of_a_list(server, listed)?,
+                Some(_) => return Ok(None),
+                None => {
+                    let files = files_here(server)?;
+                    if !files.iter().any(|url| is_package(url)) {
+                        return Ok(None);
+                    }
+                    several(server, &files)?
+                }
+            };
             if several.parts.iter().all(|part| matches!(part, Delivered::Whole(_))) {
                 return Ok(None);
             }
@@ -1112,15 +1140,35 @@ impl Technique for Reader {
     }
 }
 
-fn files_here(server: &Server) -> Result<Vec<String>, Fault> {
-    let files = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
-    if files.is_empty() {
-        return Err(tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into());
-    }
+fn names_no_file() -> Fault {
+    tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into()
+}
+
+fn not_too_many(files: Vec<String>) -> Result<Vec<String>, Fault> {
     if files.len() > MOST_FILES {
         return Err(format!("{} {} {MOST_FILES}.", files.len(), tr("bestanden van de index raken het gebied; maak het gebied kleiner, tot hoogstens", "files of the index touch the area; make the area smaller, to at most")).into());
     }
     Ok(files)
+}
+
+fn files_here(server: &Server) -> Result<Vec<String>, Fault> {
+    let files = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+    if files.is_empty() {
+        return Err(names_no_file());
+    }
+    not_too_many(files)
+}
+
+fn sample_of(server: &Server) -> Option<Area> {
+    server.form.check.as_ref().and_then(|c| c.sample.as_ref()).map(|s| Area { crs: s.crs.clone(), bbox: s.area })
+}
+
+fn listed_here(server: &Server, area: Option<&Area>) -> Result<Option<listing::Here>, Fault> {
+    server.form.names_come_from_a_list().then(|| listing::here(server, area.and_then(Area::lonlat))).transpose()
+}
+
+fn first_of(listed: listing::Here) -> Result<String, Fault> {
+    listed.urls.into_iter().next().ok_or_else(names_no_file)
 }
 
 fn in_degrees(b: [f64; 4], code: &str, north_first: bool) -> Option<[f64; 4]> {
@@ -1147,7 +1195,7 @@ fn listed(table: &Table, size: u64) -> Offered {
 }
 
 pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String) -> Result<Vec<Offered>, Fault> {
-    let tables = in_pieces(server, url, |package| Ok((package.tables()?, package.size())))?;
+    let tables = in_pieces(server, url, 0, |package| Ok((package.tables()?, package.size())))?;
     if let Some((tables, size)) = tables {
         return Ok(tables.iter().map(|table| listed(table, size)).map(|o| Offered { title: named(&o.name), name: named(&o.name), ..o }).collect());
     }
@@ -1158,8 +1206,7 @@ pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String
 
 fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
     let Some(sheets) = &server.form.sheets else { return Ok(None) };
-    let sample = || server.form.check.as_ref().and_then(|c| c.sample.as_ref()).map(|s| Area { crs: s.crs.clone(), bbox: s.area });
-    let area = server.area.clone().or_else(sample).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
+    let area = server.area.clone().or_else(|| sample_of(server)).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
     Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
 }
 
@@ -1176,6 +1223,20 @@ impl<'a> Delivered<'a> {
         }
     }
 
+    fn just_downloaded(&self) -> u64 {
+        match self {
+            Delivered::Whole(copied) if copied.opening.copy.fresh => copied.opening.copy.about.size,
+            _ => 0,
+        }
+    }
+
+    fn called(&self) -> String {
+        file_name(match self {
+            Delivered::Whole(copied) => &copied.opening.copy.about.from,
+            Delivered::InPieces(layer) => &layer.url,
+        })
+    }
+
     fn session_mut(&mut self) -> &mut (dyn Session + 'a) {
         match self {
             Delivered::Whole(copied) => copied,
@@ -1188,20 +1249,33 @@ pub(super) struct Several<'a> {
     parts: Vec<Delivered<'a>>,
     crs: String,
     whole: bool,
+    server: &'a Server<'a>,
+    listed: bool,
+    left_out: Vec<Short>,
+    told: HashMap<String, Vec<(usize, u64)>>,
+    two_shapes: BTreeSet<String>,
+    dropped: usize,
+}
+
+fn delivered<'a>(server: &'a Server<'a>, url: &str, others: u64) -> Result<Vec<Delivered<'a>>, Fault> {
+    if let Some(layers) = in_pieces(server, url, others, |package| package.layers(&server.layer.name))? {
+        return Ok(layers.into_iter().map(Delivered::InPieces).collect());
+    }
+    openings(server, url)?.into_iter().map(|opening| {
+        let crs = opening.crs()?;
+        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: 0 }))
+    }).collect()
 }
 
 pub(super) fn several<'a>(server: &'a Server<'a>, urls: &[String]) -> Result<Several<'a>, Fault> {
     let mut parts = Vec::new();
     for url in urls {
-        if let Some(layers) = in_pieces(server, url, |package| package.layers(&server.layer.name))? {
-            parts.extend(layers.into_iter().map(Delivered::InPieces));
-            continue;
-        }
-        for opening in openings(server, url)? {
-            let crs = opening.crs()?;
-            parts.push(Delivered::Whole(Download { server, opening, crs, nowhere: 0 }));
-        }
+        parts.extend(delivered(server, url, 0)?);
     }
+    together(server, parts)
+}
+
+fn together<'a>(server: &'a Server<'a>, parts: Vec<Delivered<'a>>) -> Result<Several<'a>, Fault> {
     let crs = parts.first().map(|p| p.session().crs().to_owned()).ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     if let Some(other) = parts.iter().map(|p| p.session().crs()).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
         return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
@@ -1209,7 +1283,57 @@ pub(super) fn several<'a>(server: &'a Server<'a>, urls: &[String]) -> Result<Sev
     if parts.iter().any(|p| p.session().north_first() != parts[0].session().north_first()) {
         return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
     }
-    Ok(Several { parts, crs, whole: false })
+    Ok(Several { parts, crs, whole: false, server, listed: false, left_out: Vec::new(), told: HashMap::new(), two_shapes: BTreeSet::new(), dropped: 0 })
+}
+
+impl<'a> Several<'a> {
+    fn of_a_list(server: &'a Server<'a>, listed: listing::Here) -> Result<Several<'a>, Fault> {
+        let absent = |called: String| Short::Without { file: called, error: tr("de lijst van de leverancier noemt het bestand niet", "the supplier's list does not name the file").into() };
+        let mut left_out: Vec<Short> = listed.absent.into_iter().map(absent).collect();
+        let mut parts = Vec::new();
+        let mut downloaded = 0;
+        for url in not_too_many(listed.urls)? {
+            match delivered(server, &url, downloaded) {
+                Ok(read) => {
+                    downloaded += read.iter().map(Delivered::just_downloaded).max().unwrap_or(0);
+                    parts.extend(read);
+                }
+                Err(Fault::Cancelled) => return Err(Fault::Cancelled),
+                Err(error) => left_out.push(Short::Without { file: file_name(&url), error }),
+            }
+        }
+        if parts.is_empty() {
+            return Err(left_out.into_iter().next().map_or_else(names_no_file, |short| match short {
+                Short::Without { file, error } => error.told(|says| if says.contains(&file) { says.to_owned() } else { format!("{file} · {says}") }),
+                other => other.says().into(),
+            }));
+        }
+        Ok(Several { listed: true, left_out, ..together(server, parts)? })
+    }
+
+    fn is_told_elsewhere(&mut self, file: usize, feature: &Json) -> bool {
+        let Some(number) = self.server.number_of(feature) else { return false };
+        let mut shape = DefaultHasher::new();
+        feature["geometry"].to_string().hash(&mut shape);
+        let shape = shape.finish();
+        let told = self.told.entry(number.clone()).or_default();
+        if told.iter().any(|(other, same)| *other != file && *same == shape) {
+            self.dropped += 1;
+            return true;
+        }
+        if told.iter().any(|(other, _)| *other != file) {
+            self.two_shapes.insert(number);
+        }
+        told.push((file, shape));
+        false
+    }
+
+    fn without_what_others_told(&mut self, file: usize, got: Part) -> Part {
+        let before = got.features.len();
+        let features: Vec<Json> = got.features.into_iter().filter(|feature| !self.is_told_elsewhere(file, feature)).collect();
+        let dropped = (before - features.len()) as u64;
+        Part { matched: got.matched.map(|n| n.saturating_sub(dropped)), features, ..got }
+    }
 }
 
 impl Session for Several<'_> {
@@ -1239,8 +1363,20 @@ impl Session for Several<'_> {
 
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
-        for part in &mut self.parts {
-            let got = part.session_mut().fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
+        let mut answered = 0;
+        for i in 0..self.parts.len() {
+            let mut got = self.parts[i].session_mut().fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
+            if self.listed {
+                if let (End::Failed(error), true) = (&got.end, answered > 0 || i + 1 < self.parts.len()) {
+                    let left_out = Short::Without { file: self.parts[i].called(), error: error.clone() };
+                    if !self.left_out.contains(&left_out) {
+                        self.left_out.push(left_out);
+                    }
+                    continue;
+                }
+                got = self.without_what_others_told(i, got);
+            }
+            answered += 1;
             whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
             whole.features.extend(got.features);
             if got.end != End::All {
@@ -1280,19 +1416,37 @@ impl Session for Several<'_> {
         Some(Ok(Tally { rows, whole }))
     }
 
+    fn left_out(&self) -> Vec<Short> {
+        self.left_out.clone()
+    }
+
     fn notes(&self) -> Vec<Note> {
         let mut notes: Vec<Note> = Vec::new();
+        if self.dropped > 0 {
+            notes.push(Note::Duplicates { dropped: self.dropped });
+        }
+        if !self.two_shapes.is_empty() {
+            notes.push(Note::TwoShapes { objects: self.two_shapes.iter().cloned().collect() });
+        }
+        let mut read: Option<(Vec<String>, u64)> = None;
         for note in self.parts.iter().flat_map(|part| part.session().notes()) {
+            if let Note::ReadParts { release, bytes } = note {
+                let (releases, total) = read.get_or_insert_default();
+                releases.extend(release);
+                *total += bytes;
+                continue;
+            }
             if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
                 notes.push(note);
             }
         }
+        notes.extend(read.map(|(releases, bytes)| Note::ReadParts { release: (!releases.is_empty()).then(|| releases.join(", ")), bytes }));
         notes
     }
 }
 
 pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
-    let layers = in_pieces(server, url, |package| Ok((package.layers(&server.layer.name)?, package.size())))?;
+    let layers = in_pieces(server, url, 0, |package| Ok((package.layers(&server.layer.name)?, package.size())))?;
     if let Some((layer, size)) = layers.and_then(|(layers, size)| Some((layers.into_iter().next()?, size))) {
         let crs = layer.crs().to_owned();
         return Ok(Offered { fields: layer.fields()?, count: layer.count(), crs: vec![crs.clone()], storage: Some(crs), ..listed(&layer.table, size) });
