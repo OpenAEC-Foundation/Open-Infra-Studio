@@ -2,9 +2,9 @@
   "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nlg",
-    "checked": "2026-12-22T12:13:11.194779966+01:00",
-    "digest": "5629e6d9c9a0dff6",
+    "by": "checker-gap-39",
+    "checked": "2026-12-24T15:41:35.904546990+01:00",
+    "digest": "bb5e500027d17974",
     "expect": {
       "values": [
         {
@@ -34,6 +34,9 @@
       "crs": "EPSG:28992"
     }
   },
+  "countries": [
+    "NL"
+  ],
   "coverage": {
     "box": [
       3.2,
@@ -43,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "filler",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "nl-bgt-road-surface",
   "label": {
@@ -134,6 +137,9 @@
       "lokaal_id"
     ],
     "identity": "stable_across_deliveries",
+    "keep": [
+      "relatieve_hoogteligging"
+    ],
     "kind_from": {
       "field": "status",
       "map": {
@@ -203,13 +209,16 @@
       }
     }
   },
-  "countries": ["NL"],
   "name": {
     "en": "Road surfaces (BGT wegdeel)",
     "nl": "Wegdeel (BGT)"
   },
+  "note": {
+    "en": "Roads in a tunnel, on a viaduct or under a deck are drawn and counted as if they belong to the street. Click a surface and look for relatieve_hoogteligging in what the source says: below 0 lies under something else, above 0 lies over it, and 0 is usually ground level, but not always on a bridge or deck. Count each level separately. In a section and in IFC the height comes from the ground in the drawing; in a tunnel, under a deck or on a viaduct it can be wrong or missing. For a public transport lane (OV-baan), a home zone (woonerf) or a bridleway (ruiterpad) the function stays unknown. Railway beds, runways, taxiways and paved verges are missing. We do not know whether the source is complete.",
+    "nl": "Wegen in een tunnel, op een viaduct of onder een dek worden getekend en geteld alsof ze bij de straat horen. Klik een vlak aan en zoek bij wat de bron zegt naar relatieve_hoogteligging: lager dan 0 ligt onder iets anders, hoger dan 0 erboven, en 0 is meestal maaiveld, maar op een brug of dek niet altijd. Tel elk niveau apart. In een doorsnede en in IFC komt de hoogte uit het maaiveld in de tekening; in een tunnel, onder een dek of op een viaduct kan die fout zijn of ontbreken. Bij een OV-baan, woonerf of ruiterpad blijft de functie onbekend. Spoorbanen, start- en taxibanen en verharde bermen ontbreken. Of de bron volledig is, weten we niet."
+  },
   "request_crs": "EPSG:28992",
-  "revision": 5,
+  "revision": 6,
   "subject": "roads",
   "technique": "ogcapi_features",
   "terms": {

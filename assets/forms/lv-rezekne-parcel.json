@@ -2,55 +2,83 @@
   "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord4",
-    "checked": "2026-12-22T18:47:42.873296759+01:00",
-    "digest": "07634a3938cdebc9",
+    "by": "checker-gap-40",
+    "checked": "2026-12-24T14:40:08.698845396+01:00",
+    "digest": "ad529ce7c43eda97",
     "expect": {
       "values": [
         {
-          "equals": "21000151514",
-          "id": "21000151514",
-          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "equals": "78560010776",
+          "id": "78560010776",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "21000151512",
-          "id": "21000151512",
-          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "equals": "78560010074",
+          "id": "78560010074",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "21000151511",
-          "id": "21000151511",
-          "layer": "ExportCadGroup_2100015/KKParcel.shp",
-          "property": "number",
-          "tolerance": 0
-        },
-        {
-          "equals": "705820.623 266041.502",
-          "id": "21000151514",
-          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "equals": "707965.902 268461.387",
+          "id": "78560010776",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
           "property": "position",
           "tolerance": 0.02
         },
         {
-          "equals": "705791.709 266082.724",
-          "id": "21000151512",
-          "layer": "ExportCadGroup_2100015/KKParcel.shp",
+          "equals": "707909.847 268577.679",
+          "id": "78560010074",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
           "property": "position",
           "tolerance": 0.02
+        },
+        {
+          "equals": "707864.266 268623.322",
+          "id": "21000100013",
+          "layer": "ExportCadGroup_2100010/KKParcel.shp",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "existing",
+          "id": "78560010776",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "78560010074",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "21000100013",
+          "layer": "ExportCadGroup_2100010/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "78560010785",
+          "layer": "ExportCadGroup_7856001/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
         }
       ]
     },
-    "result": "81 objects, 110 pieces of evidence found",
+    "result": "52 objects, 198 pieces of evidence found",
     "sample": {
       "area": [
-        705595,
-        265837,
-        705895,
-        266137
+        707700,
+        268350,
+        708000,
+        268650
       ],
       "crs": "EPSG:10306"
     }
@@ -162,15 +190,22 @@
         "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
         "says": "kadastra objekta kadastra apzīmējumu"
       },
+      "quality": {
+        "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+        "says": "7201060310 (3) Projektēta zemes vienība"
+      },
       "status": {
-        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
-        "says": "publicēti aktuālie dati par kadastra objektiem"
+        "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+        "says": "7201060110 (1) Uzmērīta zemes vienība"
       }
     },
     "identifier": [
       "CODE"
     ],
     "identity": "unknown",
+    "keep": [
+      "OBJECTCODE"
+    ],
     "kind": "parcel",
     "position": null,
     "properties": {
@@ -178,16 +213,40 @@
         "from": "CODE"
       }
     },
+    "quality": {
+      "from": "OBJECTCODE",
+      "says": [
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "7201060110 (1) Uzmērīta zemes vienība"
+        },
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "7201060210 (2) Ierādīta zemes vienība"
+        },
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "7201060310 (3) Projektēta zemes vienība"
+        }
+      ]
+    },
     "status": {
-      "all": "existing"
+      "field": "OBJECTCODE",
+      "map": {
+        "7201060110": "existing"
+      }
     }
   },
   "name": {
     "en": "Parcels of Rēzekne (cadastral map)",
     "lv": "Zemes vienības Rēzeknē (Kadastra karte)"
   },
+  "note": {
+    "en": "Status unknown means: the boundary was never surveyed and can still shift. That holds for about one in eight parcels. The State Land Service calls such a parcel 'designed' (code 7201060310) or 'allotted' (code 7201060210). Only surveyed parcels count as existing.",
+    "nl": "Status onbekend betekent: de grens is nooit ingemeten en kan nog verschuiven. Dat geldt voor ongeveer een op de acht percelen. De Letse kadasterdienst noemt zo'n perceel 'ontworpen' (code 7201060310) of 'toegewezen' (code 7201060210). Alleen ingemeten percelen tellen als bestaand."
+  },
   "provider": "Valsts zemes dienests",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "file",
   "terms": {
