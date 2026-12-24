@@ -2,6 +2,8 @@ use std::path::Path;
 
 use open_infra::gis::files;
 
+const PARCEL: f64 = 123456789.25;
+const CADASTRE: i64 = 123456789012345678;
 const TWO_POINTS: [[f64; 2]; 2] = [[2600010.0, 1200010.0], [2600030.0, 1200030.0]];
 
 fn write_streets(shp: &Path, language: u8, width: u8, names: [&[u8]; 2]) {
@@ -18,16 +20,21 @@ fn write_streets(shp: &Path, language: u8, width: u8, names: [&[u8]; 2]) {
         shapes.extend(point.iter().flat_map(|n| n.to_le_bytes()));
         index.extend([50 + 14 * i as i32, 10].iter().flat_map(|n| n.to_be_bytes()));
     }
-    let mut table = vec![3, 126, 12, 22, 2, 0, 0, 0, 65, 0, width + 1, 0];
+    let mut table = vec![3, 126, 12, 22, 2, 0, 0, 0, 129, 0, width + 31, 0];
     table.resize(29, 0);
     table.extend([language, 0, 0]);
     table.extend(b"STREET\0\0\0\0\0C\0\0\0\0");
     table.extend([width, 0]);
     table.resize(64, 0);
+    table.extend(b"PARCEL\0\0\0\0\0F\0\0\0\0\x0c\x02");
+    table.resize(96, 0);
+    table.extend(b"CADASTRE\0\0\0N\0\0\0\0\x12\0");
+    table.resize(128, 0);
     table.push(b'\r');
     for name in names {
         table.push(b' ');
         table.extend(name.iter().copied().chain(std::iter::repeat(b' ')).take(width.into()));
+        table.extend(format!("{PARCEL:>12}{CADASTRE:>18}").bytes());
     }
     std::fs::write(shp, shapes).unwrap();
     std::fs::write(shp.with_extension("shx"), index).unwrap();
@@ -65,6 +72,7 @@ fn a_shapefile_gives_its_street_names_in_whatever_code_page_it_was_written() {
         let read = files::read(&shp, None).unwrap();
         let names: Vec<_> = read.features.iter().map(|f| f.props["STREET"].as_str().unwrap()).collect();
         assert_eq!(names, expected, "{case}");
+        assert!(read.features.iter().all(|f| f.props["PARCEL"] == PARCEL && f.props["CADASTRE"] == CADASTRE), "{case}: {:?}", read.features[0].props);
         assert_eq!(!read.warnings.is_empty(), assumed, "{case}: {:?}", read.warnings);
     }
     std::fs::remove_dir_all(&dir).unwrap();
