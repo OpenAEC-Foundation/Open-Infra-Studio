@@ -428,6 +428,39 @@ pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || with_command_context(target, site, reply, || with_selection_at_the_start(selected, f)));
 }
 
+pub struct Opener(DrawingSender);
+
+pub fn opener(host: &mut dyn HostApi) -> Option<Opener> {
+    let tab_id = host.tab_id();
+    host.plugin_request_sender().map(|sender| Opener(DrawingSender::new(sender, tab_id)))
+}
+
+impl Opener {
+    pub fn continue_in(self, path: &std::path::Path) -> Result<(), String> {
+        let ask = |request| match self.0.request(request).map_err(|e| e.to_string())? {
+            PluginResponse::Error(e) | PluginResponse::TableResult(Err(e)) => Err(e),
+            answer => Ok(answer),
+        };
+        ask(PluginRequest::TableOperation { operation: TableOperation::DrawingOpen { path: path.to_string_lossy().into_owned(), layout: None } })?;
+        let tab_id = match ask(PluginRequest::GetTabId)? {
+            PluginResponse::TabId(id) => id,
+            other => return Err(format!("{other:?}")),
+        };
+        let sender = Arc::new(DrawingSender::new(self.0.sender, tab_id));
+        let mut target = Target { sender, tab_id, unit_factor: 1.0, doc_path: Some(path.to_path_buf()), writes: Writes::Replace };
+        if let Ok(PluginResponse::SystemVariable(Some(units))) = send_on(&target, PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
+            target.unit_factor = unit_factor_from_variable(units).unwrap_or(target.unit_factor);
+        }
+        COMMAND_CONTEXT.with(|c| {
+            if let Some(context) = c.borrow_mut().as_mut() {
+                context.target = Some(target);
+                context.site = None;
+            }
+        });
+        Ok(())
+    }
+}
+
 pub fn take_reply_id() -> Option<Reply> {
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     bound.unwrap_or_else(|| pending_reply().lock().unwrap().take())
@@ -668,11 +701,7 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
         let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
         let site = records.remove(SITE_RECORD).and_then(stored_site);
         crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
-        let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
-            Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
-            _ => None,
-        };
-        Some((site, unit_factor))
+        Some((site, variable("INSUNITS").and_then(unit_factor_from_variable)))
     })?;
     let mut s = shared().lock().unwrap();
     let front = s.target.as_mut().filter(|t| t.tab_id == tab)?;

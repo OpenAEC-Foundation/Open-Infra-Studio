@@ -7,6 +7,7 @@ use encoding_rs::Encoding;
 use serde_json::{Map, Value};
 use shapefile::dbase::{encoding::EncodingRs, FieldValue, ReaderBuilder, Record};
 
+use super::files::beside;
 use crate::lang::tr;
 
 const HEADER: usize = 32;
@@ -57,13 +58,13 @@ struct Fit {
 
 pub(crate) fn open(path: &Path) -> Result<Reader, shapefile::Error> {
     let shapes = shapefile::ShapeReader::from_path(path)?;
-    let table = path.with_extension("dbf");
+    let table = beside(path, "dbf");
     if !table.exists() {
         return Err(shapefile::Error::MissingDbf);
     }
     let (table, has_memo) = NumbersInFull::of(File::open(&table)?);
     let builder = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED));
-    let memo = ["dbt", "fpt"].iter().filter(|_| has_memo).find_map(|ending| File::open(path.with_extension(ending)).ok());
+    let memo = ["dbt", "fpt"].iter().filter(|_| has_memo).find_map(|ending| File::open(beside(path, ending)).ok());
     let records = match memo {
         Some(memo) => builder.build_with_memo(table, NumbersInFull { file: BufReader::new(memo), at: 0, read_as: Vec::new() })?,
         None => builder.build(table)?,
@@ -104,7 +105,7 @@ impl Seek for NumbersInFull {
 
 impl Text {
     pub(crate) fn of(shapefile: &Path) -> Text {
-        let mut table = File::open(shapefile.with_extension("dbf")).ok();
+        let mut table = File::open(beside(shapefile, "dbf")).ok();
         let claims: Vec<Claim> = claim_beside(shapefile).into_iter().chain(table.as_mut().and_then(claim_inside)).collect();
         let samples = table.as_mut().and_then(|t| accented(t).ok()).unwrap_or_default();
         let unicode = CodePage::Web(encoding_rs::UTF_8);
@@ -288,7 +289,7 @@ fn dos(number: u16) -> Option<&'static oem_cp::code_table_type::TableType> {
 
 fn claim_beside(shapefile: &Path) -> Option<Claim> {
     let mut start = Vec::new();
-    ["cpg", "CPG"].iter().find_map(|ending| File::open(shapefile.with_extension(ending)).ok())?.take(4 * LONGEST_LABEL as u64).read_to_end(&mut start).ok()?;
+    File::open(beside(shapefile, "cpg")).ok()?.take(4 * LONGEST_LABEL as u64).read_to_end(&mut start).ok()?;
     let text = String::from_utf8_lossy(&start);
     let label = text.trim_start_matches('\u{feff}').trim();
     if label.is_empty() {

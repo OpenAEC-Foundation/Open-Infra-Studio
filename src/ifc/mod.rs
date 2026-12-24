@@ -140,7 +140,7 @@ fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::out
 }
 
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
-    let plan = opt.things && src.doc.model_space_entities().any(|e| e.common().extended_data.get_record(crate::things::record::APP).is_some());
+    let plan = opt.things && src.doc.model_space_entities().any(|e| crate::things::record::carried_by(e));
     let mut x = Exporter::new(src, out, plan)?;
     x.run(opt, report)?;
     report.instances = x.step.count();

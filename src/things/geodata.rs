@@ -79,7 +79,7 @@ pub fn gather(doc: &CadDocument, chosen: &dyn Fn(&EntityType) -> bool, to_map: &
             if chosen(e) {
                 chosen_by_view.insert(thing);
             }
-        } else if e.common().extended_data.get_record(super::record::APP).is_some() {
+        } else if super::record::carried_by(e) {
             let id = ids.get(e.common().handle);
             parts_of.entry(id.object).or_default().push((id.part, identity::ring_of(e), e));
         }
@@ -175,24 +175,20 @@ fn add(fields: &mut Vec<Field>, mut field: Field) {
 
 fn property(record: &Record, kind: Option<&Kind>, name: &str) -> Field {
     let told = kind.and_then(|k| k.property(name));
-    let quantity = told.and_then(|p| p.quantity);
     let value = match value_of(record, kind, name) {
-        Value::Number(n) if quantity == Some(Quantity::Angle) => Some(Cell::Number(n.to_degrees())),
-        Value::Number(n) => Some(Cell::Number(n)),
+        Value::Number(n) => Some(Cell::Number(told.map_or(n, |p| p.for_people(n)))),
         Value::Elevation(e) => Some(Cell::Number(e.metres())),
-        Value::Text(t) | Value::Term(t) => Some(Cell::Text(t)),
+        Value::Text(t) => Some(Cell::Text(t)),
         Value::Table(rows) => Some(Cell::Text(things_ifc::table_text(&rows))),
         Value::Unknown(_) => None,
     };
     Field {
         key: name.to_owned(),
         title: kind.map_or_else(|| name.to_owned(), |k| k.property_name(name, language())),
-        unit: match quantity {
-            Some(Quantity::Length) => "m",
-            Some(Quantity::Elevation) => tr("m, hoogte ten opzichte van het peil", "m, height above the datum"),
-            Some(Quantity::Area) => "m²",
-            Some(Quantity::Angle) => "°",
-            Some(Quantity::Number) | None => "",
+        unit: match told {
+            Some(p) if p.quantity == Some(Quantity::Elevation) => tr("m, hoogte ten opzichte van het peil", "m, height above the datum"),
+            Some(p) => p.unit_for_people(),
+            None => "",
         },
         numeric: told.is_some_and(|p| p.value_type() == ValueType::Number),
         value,
