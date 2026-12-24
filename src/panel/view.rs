@@ -378,6 +378,9 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.controls.push(choice("resolution", tr("Fijnheid", "Detail"), options, at));
                 out.tooltips.insert("resolution".into(), tr("De maat van een pixel van het beeld, of de afstand tussen de hoogtepunten.", "The size of a pixel of the image, or the distance between the height points.").into());
             }
+            if kept.delivery == Delivery::Image && kept.subject != Some(Subject::Aerial) {
+                out.controls.push(DialogControl::Checkbox { id: "legend".into(), label: tr("Legenda van de leverancier ernaast", "The supplier's legend beside it").into(), default: panel.legend });
+            }
             if let Some((style, line)) = &panel.counted {
                 out.controls.push(said(*style, line.clone()));
             }

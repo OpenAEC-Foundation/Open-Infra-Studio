@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::form::Filter;
-use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Tally, Technique};
 use crate::sources::meaning;
 
 pub struct Reader;
@@ -94,6 +94,7 @@ impl View {
                 number: c["dataTypeName"].as_str().is_some_and(|t| NUMBERS.contains(&t)),
                 date: c["dataTypeName"].as_str().is_some_and(|t| DATES.contains(&t)),
                 values: Vec::new(),
+                labels: BTreeMap::new(),
             }).collect(),
             identifier,
             said: self.said(),
@@ -241,6 +242,27 @@ impl Session for Dataset<'_> {
 
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
         self.count(&self.query(bbox, condition(filters).as_deref())).ok()
+    }
+
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        const COUNTED: &str = "ois_n";
+        let mut params = vec![
+            ("$select", format!("{},count(*) AS {COUNTED}", fields.join(","))),
+            ("$group", fields.join(",")),
+            ("$order", format!("{COUNTED} DESC")),
+            ("$limit", most.to_string()),
+        ];
+        params.extend(condition(filters).map(|c| ("$where", c)));
+        Some(self.server.json(&http::with_params(&format!("{}.json", self.resource), &params)).map(|answer| {
+            let rows: Vec<_> = answer.as_array().into_iter().flatten().map(|given| {
+                let counted = meaning::number(&given[COUNTED]).map(|n| n as u64);
+                let mut row = json!({"properties": given});
+                self.typed(&mut row);
+                (row["properties"].as_object().cloned().unwrap_or_default(), counted)
+            }).collect();
+            let whole = (rows.len() as u64) < most;
+            Tally { rows, whole }
+        }))
     }
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
