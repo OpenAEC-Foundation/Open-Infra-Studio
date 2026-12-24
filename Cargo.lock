@@ -3000,7 +3000,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.52.1"
+version = "2026.52.2"
 dependencies = [
  "bincode",
  "chrono",
@@ -3046,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.52.1"
+version = "2026.52.2"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3055,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.52.1"
+version = "2026.52.2"
 dependencies = [
  "open-infra",
 ]
