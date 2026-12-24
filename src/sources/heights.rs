@@ -3,13 +3,14 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+use crate::datum::Datum;
 use crate::gis::terrain::Grid;
 use crate::gis::crs::{self, Transformer, XY};
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Fault, Server};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
-use crate::sources::store;
+use crate::sources::{apart, store};
 
 pub(crate) const SIDE: usize = 2000;
 const READS: usize = 3;
@@ -363,6 +364,23 @@ impl Ground {
         }
     }
 
+    fn cells_around(&mut self, place: XY) -> Result<Vec<Option<f64>>, String> {
+        let cell = self.native_in_crs();
+        if cell <= 0.0 {
+            return Err(tr("de dienst zegt niet hoe groot zijn cellen zijn; zet cell in het formulier", "the service does not say how large its cells are; set cell in the form").into());
+        }
+        let reach = (apart::AROUND + 2) as f64 * cell;
+        let pieces = self.read([place[0] - reach, place[1] - reach, place[0] + reach, place[1] + reach], cell, &never)?;
+        let Some(at) = pieces.iter().find(|p| p.holds(place[0], place[1])).map(|p| p.at) else { return Ok(Vec::new()) };
+        let middle = |v: f64, from: f64, step: f64| ((v - from) / step).floor() + 0.5;
+        let (c, r) = (middle(place[0], at.x0, at.dx), middle(at.y1, place[1], at.dy));
+        let along = || (-apart::AROUND..apart::AROUND).map(|n| n as f64);
+        Ok(along().flat_map(|dr| along().map(move |dc| [dc, dr])).map(|[dc, dr]| {
+            let (x, y) = (at.x0 + (c + dc) * at.dx, at.y1 - (r + dr) * at.dy);
+            pieces.iter().find_map(|p| p.nearest(x, y))
+        }).collect())
+    }
+
     pub fn grid(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Grid, String> {
         let cell = cell.max(self.native);
         let snap = |v: f64, up: bool| if up { (v / cell).ceil() * cell } else { (v / cell).floor() * cell };
@@ -599,6 +617,14 @@ impl Sampler {
         }
         height_in(&self.blocks.get(&self.key(at))?.pieces, at[0], at[1], self.joined)
     }
+
+    fn cells_around(&self, [x, y]: XY) -> Result<Vec<Option<f64>>, String> {
+        let place = match &self.to_native {
+            Some(t) => t.apply([x, y])?,
+            None => [x, y],
+        };
+        self.ground.lock().unwrap().cells_around(place)
+    }
 }
 
 pub fn form_name(form: &Form) -> String {
@@ -611,7 +637,8 @@ pub fn name_of(id: &str) -> Option<String> {
 }
 
 pub fn datum_name(code: u32) -> Option<String> {
-    include_str!("../../assets/kinds/datums.tsv").lines().skip(1).filter_map(|l| l.split_once('\t')).find(|(c, _)| c.parse() == Ok(code)).map(|(_, n)| n.trim().to_owned())
+    let datum = Datum::known(code);
+    Some(datum.name()).filter(|name| *name != datum.to_string())
 }
 
 pub fn delivers(name: &str) -> bool {
@@ -743,6 +770,7 @@ pub struct Verdict {
     pub known: usize,
     pub range: Option<(f64, f64)>,
     pub values: Vec<serde_json::Value>,
+    pub seen: Vec<String>,
 }
 
 fn point_of(id: &str) -> Option<XY> {
@@ -753,8 +781,8 @@ fn point_of(id: &str) -> Option<XY> {
     }
 }
 
-pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>) -> Verdict {
-    let mut v = Verdict { green: false, lines: Vec::new(), failures: Vec::new(), cells: 0, known: 0, range: None, values: Vec::new() };
+pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>, apart: bool) -> Verdict {
+    let mut v = Verdict { green: false, lines: Vec::new(), failures: Vec::new(), cells: 0, known: 0, range: None, values: Vec::new(), seen: Vec::new() };
     let mut failures = Vec::new();
     for layer in &form.layers {
         let mut ground = match Ground::open(form, Some(&layer.name), key) {
@@ -796,9 +824,17 @@ pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>) -
                 continue;
             };
             let found = sampler.height(x, y);
+            if apart {
+                match sampler.cells_around([x, y]) {
+                    Ok(cells) if cells.iter().all(|z| *z == cells[0]) => failures.push(format!("{} {} · {}", tr("hoogte bij", "height at"), e.id, tr("rondom deze plek is elke cel gelijk; kies een andere plek", "every cell around this place is the same; choose another place"))),
+                    Ok(cells) => v.seen.push(apart::line(&layer.name, e, serde_json::json!(found), serde_json::json!(cells))),
+                    Err(why) => failures.push(why),
+                }
+            }
             let wanted = match &e.equals {
-                form::Expectation::Number(n) => Some(*n),
-                _ => None,
+                None => continue,
+                Some(form::Expectation::Number(n)) => Some(*n),
+                Some(_) => None,
             };
             let datum_ok = e.datum.as_deref().and_then(form::epsg).is_none_or(|d| Some(d) == datum);
             let ok = match (found, wanted) {
@@ -861,7 +897,7 @@ impl From<Verdict> for crate::sources::forms::Verdict {
         if let Some((lo, hi)) = v.range {
             lines.push((TextStyle::Muted, format!("{} {lo:.2} … {hi:.2} m", tr("Hoogtes", "Heights"))));
         }
-        crate::sources::forms::Verdict { green: v.green, lines, things: v.values, count: v.cells, known: std::collections::BTreeMap::from([("height".to_owned(), v.known)]) }
+        crate::sources::forms::Verdict { green: v.green, lines, things: v.values, seen: v.seen, count: v.cells, known: std::collections::BTreeMap::from([("height".to_owned(), v.known)]) }
     }
 }
 

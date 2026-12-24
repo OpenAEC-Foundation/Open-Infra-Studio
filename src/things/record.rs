@@ -4,10 +4,12 @@ use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::lang::tr;
 
 pub const APP: &str = "OPENINFRA_THING";
 pub const MARK: &str = "OIT1";
+const MARK_WITH_NAMED_DATUM: &str = "OIT2";
 pub const BUDGET: usize = 4096;
 const CHUNK: usize = 127;
 
@@ -60,11 +62,11 @@ impl Reason {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Elevation {
     metres: f64,
-    datum: Option<u32>,
+    datum: Option<Datum>,
 }
 
 impl Elevation {
-    pub fn new(metres: f64, datum: Option<u32>) -> Elevation {
+    pub fn new(metres: f64, datum: Option<Datum>) -> Elevation {
         Elevation { metres, datum }
     }
 
@@ -72,12 +74,12 @@ impl Elevation {
         self.metres
     }
 
-    pub fn datum(&self) -> Option<u32> {
+    pub fn datum(&self) -> Option<Datum> {
         self.datum
     }
 
-    pub fn in_datum(&self, epsg: u32) -> Option<f64> {
-        (self.datum == Some(epsg)).then_some(self.metres)
+    pub fn in_datum(&self, datum: Datum) -> Option<f64> {
+        (self.datum == Some(datum)).then_some(self.metres)
     }
 
     pub fn without_reference(&self) -> Option<f64> {
@@ -88,7 +90,7 @@ impl Elevation {
 impl std::fmt::Display for Elevation {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self.datum {
-            Some(epsg) => write!(f, "{:.3} m EPSG:{epsg}", self.metres),
+            Some(datum) => write!(f, "{:.3} m {datum}", self.metres),
             None => write!(f, "{:.3} m {}", self.metres, tr("zonder peil", "without datum")),
         }
     }
@@ -113,7 +115,7 @@ pub enum Value {
 }
 
 impl Value {
-    pub fn number(&self) -> Option<(f64, Option<u32>)> {
+    pub fn number(&self) -> Option<(f64, Option<Datum>)> {
         match self {
             Value::Number(value) => Some((*value, None)),
             Value::Elevation(e) => Some((e.metres, e.datum)),
@@ -147,7 +149,7 @@ pub struct Record {
     pub rev: u32,
     pub fp: u64,
     pub status: Vec<(Layer, Status)>,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub origin: Option<Origin>,
     pub owner: Option<(Uuid, u32)>,
     pub properties: BTreeMap<String, Vec<(Layer, Value)>>,
@@ -231,10 +233,15 @@ impl Record {
         self.properties.get(property)?.iter().map(|(l, _)| *l).max()
     }
 
+    fn names_a_datum(&self) -> bool {
+        let elevations = self.properties.values().flatten().filter_map(|(_, v)| if let Value::Elevation(e) = v { e.datum } else { None });
+        elevations.chain(self.datum).any(|d| matches!(d, Datum::Named(_)))
+    }
+
     pub fn encode(&self) -> Result<ExtendedDataRecord, String> {
         let mut r = ExtendedDataRecord::new(APP);
         let mut put = |v: XDataValue| r.add_value(v);
-        put(XDataValue::String(MARK.into()));
+        put(XDataValue::String(if self.names_a_datum() { MARK_WITH_NAMED_DATUM } else { MARK }.into()));
         put(text(&self.kind)?);
         put(XDataValue::Integer32(self.rev as i32));
         put(XDataValue::BinaryData(self.fp.to_le_bytes().to_vec()));
@@ -244,7 +251,7 @@ impl Record {
         }
         if let Some(datum) = self.datum {
             put(XDataValue::String("z".into()));
-            put(XDataValue::Integer32(datum as i32));
+            put(datum_value(Some(datum))?);
         }
         if let Some(o) = &self.origin {
             put(XDataValue::String("o".into()));
@@ -290,7 +297,7 @@ impl Record {
                     Value::Elevation(e) => {
                         put(XDataValue::Integer16(l + 5));
                         put(XDataValue::Real(e.metres));
-                        put(XDataValue::Integer32(e.datum.unwrap_or(0) as i32));
+                        put(datum_value(e.datum)?);
                     }
                     Value::Text(t) => {
                         put(XDataValue::Integer16(l + 1));
@@ -333,7 +340,7 @@ impl Record {
 
     pub fn decode(r: &ExtendedDataRecord) -> Read {
         match r.values.first() {
-            Some(XDataValue::String(m)) if m == MARK => {}
+            Some(XDataValue::String(m)) if m == MARK || m == MARK_WITH_NAMED_DATUM => {}
             Some(XDataValue::String(m)) if m.starts_with("OIT") => return Read::Newer(m.clone()),
             _ => return Read::Broken("no mark".into()),
         }
@@ -375,7 +382,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                 let code = int16(get(&mut i)?)?;
                 record.status.push((layer_from(code / 16)?, status_from(code % 16)?));
             }
-            "z" => record.datum = Some(int32(get(&mut i)?)? as u32),
+            "z" => record.datum = datum_from(get(&mut i)?)?,
             "o" => {
                 let form = string(get(&mut i)?)?;
                 let layer = string(get(&mut i)?)?;
@@ -431,8 +438,7 @@ fn decode(v: &[XDataValue]) -> Result<Record, String> {
                         4 => Value::Elevation(Elevation::new(real(get(&mut i)?)?, record.datum)),
                         5 => {
                             let metres = real(get(&mut i)?)?;
-                            let datum = int32(get(&mut i)?)?;
-                            Value::Elevation(Elevation::new(metres, (datum != 0).then_some(datum as u32)))
+                            Value::Elevation(Elevation::new(metres, datum_from(get(&mut i)?)?))
                         }
                         r => Value::Unknown(Reason::from_code((r - 6) as u8)?),
                     };
@@ -470,6 +476,21 @@ fn value_bytes(v: &XDataValue) -> usize {
         XDataValue::Real(_) | XDataValue::Distance(_) | XDataValue::ScaleFactor(_) => 8,
         XDataValue::Integer16(_) => 2,
         XDataValue::Integer32(_) => 4,
+    }
+}
+
+fn datum_value(datum: Option<Datum>) -> Result<XDataValue, String> {
+    match datum {
+        Some(Datum::Named(name)) => text(name),
+        Some(Datum::Known(code)) => Ok(XDataValue::Integer32(code as i32)),
+        None => Ok(XDataValue::Integer32(0)),
+    }
+}
+
+fn datum_from(v: &XDataValue) -> Result<Option<Datum>, String> {
+    match v {
+        XDataValue::String(name) => Datum::named(name).map(Some).ok_or_else(|| "datum without a name".into()),
+        other => int32(other).map(|code| (code != 0).then(|| Datum::known(code as u32))),
     }
 }
 

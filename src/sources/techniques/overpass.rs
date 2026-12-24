@@ -87,7 +87,7 @@ fn counts(server: &Server) -> Result<Counted, Fault> {
         let total = &answer["elements"][own]["tags"]["total"];
         meaning::number(total).map(|n| n as u64).ok_or_else(|| tr("de server telt niet", "the server does not count").into())
     }).sum::<Result<u64, Fault>>()?;
-    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there) })
+    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there), ..Counted::default() })
 }
 
 fn filters_of<'a>(form: &'a Form, layer: &'a Layer) -> Vec<&'a Filter> {
@@ -316,6 +316,10 @@ impl Session for Extract<'_> {
 
     fn misses_enclosing_areas(&self) -> bool {
         matches!(self.chosen.shape, Some(Shape::Area | Shape::Surface))
+    }
+
+    fn empty_is_an_omission(&self) -> bool {
+        false
     }
 
     fn updated(&self) -> Option<String> {

@@ -189,3 +189,48 @@ map_text	en	street names;house numbers;labels;text;addresses
 map_text	fr	noms de rue;numéros;adresses
 map_text	de	Straßennamen;Hausnummern;Beschriftung
 map_text	es	nombres de calles;números;rótulos
+survey_mark	nl	peilmerken;meetmerken;grondslag
+survey_mark	en	benchmarks;survey marks;control points
+survey_mark	fr	repères;points géodésiques
+survey_mark	de	Festpunkte;Höhenfestpunkte
+survey_mark	es	señales geodésicas;vértices geodésicos
+bridge_line	nl	bruggen;viaduct
+bridge_line	en	bridges;overpass
+bridge_line	fr	ponts;viaduc
+bridge_line	de	Brücken
+bridge_line	es	puentes;viaducto
+bridge_point	nl	bruggen;viaduct
+bridge_point	en	bridges;overpass
+bridge_point	fr	ponts;viaduc
+bridge_point	de	Brücken
+bridge_point	es	puentes;viaducto
+culvert_point	nl	duikers
+culvert_point	en	culverts
+culvert_point	fr	buses;ponceau
+culvert_point	de	Durchlässe
+culvert_point	es	alcantarillas
+outfall	nl	uitlaat;overstort;lozingspunten
+outfall	en	outfalls;outlet;overflow
+outfall	fr	exutoires;déversoir
+outfall	de	Auslässe;Überlauf
+outfall	es	vertidos;aliviadero
+weir	nl	stuwen
+weir	en	weirs
+weir	fr	seuils;barrage
+weir	de	Wehre
+weir	es	azudes
+pumping_station	nl	gemalen;rioolgemaal
+pumping_station	en	pumping stations;lift station
+pumping_station	fr	stations de pompage;poste de relevage
+pumping_station	de	Pumpwerke
+pumping_station	es	estaciones de bombeo
+drain	nl	drains;drainage;drainageleiding
+drain	en	drains;subsoil drain;land drainage
+drain	fr	drains;drainage
+drain	de	Dränage;Dräne
+drain	es	drenes;drenaje
+parcel_boundary	nl	perceelsgrenzen;erfgrens;kadastrale grens
+parcel_boundary	en	parcel boundaries;lot lines;property lines
+parcel_boundary	fr	limites de parcelles;limites cadastrales
+parcel_boundary	de	Flurstücksgrenzen;Grundstücksgrenzen
+parcel_boundary	es	linderos;límites de parcelas

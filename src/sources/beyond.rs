@@ -283,6 +283,10 @@ fn stands_for_nothing(raw: &Json) -> bool {
     WORDS.contains(&text.as_str()) || DAYS.iter().any(|day| text.starts_with(day))
 }
 
+fn named<T: Serialize>(map: &BTreeMap<String, T>) -> BTreeMap<String, String> {
+    map.iter().filter_map(|(word, to)| Some((word.clone(), meaning::text(&serde_json::to_value(to).ok()?)?))).collect()
+}
+
 impl Question {
     fn knows(&self, word: &Json, raw: &Json) -> bool {
         let ending = || meaning::text(raw).and_then(|text| text.rsplit(['/', '#']).next().map(str::to_owned));
@@ -308,9 +312,10 @@ impl Look<'_> {
         let markers = || source.missing.iter().filter_map(|m| m.marker()).filter_map(|m| serde_json::to_value(m).ok());
         if let Some(field) = &source.from {
             let claim = format!("properties.{name}");
-            if !source.map.is_empty() {
-                let known = source.map.keys().cloned().chain(markers().filter_map(|m| meaning::text(&m)));
-                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false, becomes: source.map.clone(), addresses: source.uri_term });
+            if !source.map.is_empty() || !source.classes.is_empty() {
+                let becomes: BTreeMap<String, String> = source.map.clone().into_iter().chain(named(&source.classes)).collect();
+                let known = source.map.keys().chain(source.classes.keys()).cloned().chain(markers().filter_map(|m| meaning::text(&m)));
+                questions.push(Question { claim, field: field.clone(), wanted: Wanted::Words(self.typed(field, known)), past_the_filter: false, becomes, addresses: source.uri_term });
             } else {
                 let seen: Vec<&Json> = self.sample.iter().map(|f| &f["properties"][field.as_str()]).filter(|raw| raw.is_number() || day(raw)).collect();
                 let ends = seen.iter().min_by(|a, b| ordered(a, b)).zip(seen.iter().max_by(|a, b| ordered(a, b)));
@@ -333,9 +338,6 @@ impl Look<'_> {
         let mut words = |claim: String, field: &str, known: Vec<String>, past_the_filter: bool, becomes: BTreeMap<String, String>| {
             questions.push(Question { claim, field: field.to_owned(), wanted: Wanted::Words(self.typed(field, known.into_iter())), past_the_filter, becomes, addresses: false });
         };
-        fn named<T: Serialize>(map: &BTreeMap<String, T>) -> BTreeMap<String, String> {
-            map.iter().filter_map(|(word, to)| Some((word.clone(), meaning::text(&serde_json::to_value(to).ok()?)?))).collect()
-        }
         if let Some(from) = &meaning.kind_from {
             words("kind".into(), &from.field, from.map.keys().cloned().collect(), false, named(&from.map));
         }
@@ -388,7 +390,7 @@ impl Look<'_> {
     fn read_now(&self, form: &Form) -> Result<Option<Rows>, Fault> {
         let layer = form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(form, layer, self.key, self.stop).remembering(self.together);
-        let mut session = server.open()?;
+        let Some(mut session) = server.open_the_whole_layer()? else { return Ok(None) };
         if session.filtered_there().is_empty() && !session.has_the_whole_layer() || !session.divisible() || form.limits.max_area.is_some() {
             return Ok(None);
         }
@@ -415,7 +417,7 @@ impl Look<'_> {
     fn left_out_of_the_layer(&self) -> Result<Option<LeftOut>, Fault> {
         let layer = self.form.layer(self.layer).ok_or(self.layer)?;
         let server = Server::new(self.form, layer, self.key, self.stop).remembering(self.together);
-        let session = server.open()?;
+        let Some(session) = server.open_the_whole_layer()? else { return Ok(None) };
         let filters = server.filters();
         if !session.has_the_whole_layer() && !filters.iter().all(|f| session.filtered_there().contains(f)) || self.form.limits.max_area.is_some() {
             return Ok(None);
@@ -473,7 +475,7 @@ impl Look<'_> {
         if fetch::askable(&filters).len() < filters.len() {
             return None;
         }
-        let tallied = self.clock.time(|| server.open()?.tally(fields, &filters, most).transpose());
+        let tallied = self.clock.time(|| server.open_the_whole_layer()?.and_then(|session| session.tally(fields, &filters, most)).transpose());
         tallied.map_err(|fault| fault.told(|says| server.clean(says))).transpose()
     }
 
@@ -675,7 +677,7 @@ impl Look<'_> {
         if self.clock.is_over() {
             return Err(Clock::too_slow().into());
         }
-        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &stop });
+        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &stop, progress: &|_| {} });
         let read = match read {
             Err(Fault::Cancelled) if too_long() => return Err(Clock::too_slow().into()),
             read => read.map_err(|fault| self.why(&fault))?,
@@ -752,7 +754,11 @@ impl Look<'_> {
         let mut form = self.form.clone();
         form.filter.clear();
         form.layers.iter_mut().for_each(|l| l.filter.clear());
-        let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.stop }).map_err(|fault| self.why(&fault))?;
+        let judged_by: Vec<String> = self.filters().map(|f| f.field.clone()).filter(|field| !field.starts_with('@')).collect();
+        for meaning in form.meaning.iter_mut().chain(form.layers.iter_mut().filter_map(|l| l.meaning.as_mut())) {
+            meaning.keep.get_or_insert_default().extend(judged_by.iter().cloned());
+        }
+        let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.stop, progress: &|_| {} }).map_err(|fault| self.why(&fault))?;
         match read.short.iter().find(|short| matches!(short, Short::Cancelled | Short::Failed { .. })) {
             Some(Short::Cancelled) => Err(self.why(&Fault::Cancelled)),
             Some(short) => Err(short.says()),

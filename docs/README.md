@@ -24,8 +24,8 @@ For your own road, first define the existing ground, alignment and design profil
 |---|---|
 | Set up Open Infra Studio | [Install the GIS and Civiel plugins](../README.md#installing) and [choose the interface language](../README.md#language-and-dutch-modules) |
 | Put my project on the map | [Choose coordinates and units](../README.md#coordinate-systems-and-units), then [find a local map service](../README.md#service-browser-wms-wfs-and-tiles-worldwide) |
-| Model the existing ground | [Use survey points](../README.md#the-civiel-tab-civil-design) or [build a terrain surface from a point cloud](civiel-puntenwolk.md) |
-| Design a road | [Lay out the alignment and profiles](../README.md#the-civiel-tab-civil-design), then [choose a cross section and build the corridor](civiel-corridor.md) |
+| Model the existing ground | [Use survey points](../README.md#the-civil-design-tab) or [build a terrain surface from a point cloud](civiel-puntenwolk.md) |
+| Design a road | [Lay out the alignment and profiles](../README.md#the-civil-design-tab), then [choose a cross section and build the corridor](civiel-corridor.md) |
 | Design a site or sewer network | [Set levels and calculate earthworks](civiel-grading.md) or [lay out pipes and manholes](civiel-riolering.md) |
 | Share the design | [Produce plan and profile sheets](civiel-bladen.md), [export LandXML](civiel-uitwisseling.md) or [write an IFC 4.3 model](../README.md#ifc-43-export) |
 | Understand how GIS and civil design share drawing data | [Read the project model and its current limits](project-model.md) |

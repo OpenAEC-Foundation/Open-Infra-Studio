@@ -1,0 +1,19 @@
+{
+  "kind": "survey_mark",
+  "revision": 1,
+  "name": {"en": "Survey mark", "nl": "Meetmerk", "fr": "Repère géodésique", "de": "Festpunkt", "es": "Señal geodésica"},
+  "shape": "point",
+  "subject": "survey",
+  "properties": {
+    "number": {"type": "text", "name": {"en": "Number", "nl": "Nummer"}, "words": [["number", "nummer", "numero", "label", "code", "ref", "reference", "id"]]},
+    "mark_level": {"quantity": "elevation", "name": {"en": "Level of the mark", "nl": "Hoogte van het merk"}, "words": [["elevation", "elev", "hoogte", "altitude", "alt", "cote", "cota", "hohe", "elevacion", "mark", "benchmark", "level", "height", "rl", "nap", "z"]], "against": ["ground", "terrain", "maaiveld", "accuracy", "nauwkeurigheid"], "defined": {"en": "Level of the mark itself, such as the top of a bolt; the mark may stand above or below the ground"}},
+    "ground_level": {"quantity": "elevation", "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}, "words": [["ground", "surface", "terrain", "terrein", "maaiveld", "gelande", "sol", "terreno", "suelo"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level of the ground at the mark"}},
+    "mark_type": {"type": "term", "terms": ["benchmark", "control_point", "triangulation", "reference_station", "boundary_mark"], "names": {"en": {"benchmark": "benchmark", "control_point": "control point", "triangulation": "triangulation point", "reference_station": "reference station", "boundary_mark": "boundary mark"}, "nl": {"benchmark": "peilmerk", "control_point": "grondslagpunt", "triangulation": "driehoekspunt", "reference_station": "referentiestation", "boundary_mark": "grenspaal"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie", "monument"]], "against": ["elevation", "elev"]},
+    "order": {"type": "text", "name": {"en": "Order or class", "nl": "Orde of klasse"}, "words": [["order", "orde", "ordre", "ordnung", "orden", "precision", "quality", "class"]], "against": ["type"]}
+  },
+  "plan": [{"recipe": "label", "text": "{number} {mark_level:m}"}],
+  "section": {"recipe": "mark", "level": "mark_level"},
+  "count": [{"rule": "count", "by": ["mark_type", "status"]}],
+  "ifc": {"class": "IfcAnnotation", "predefined": "SURVEY", "body": "mark"},
+  "geometry_defined": {"en": "Position of the mark"}
+}

@@ -15,7 +15,7 @@ use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, 
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::strict::Judged;
-use crate::sources::{beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
+use crate::sources::{apart, beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::record::{Reason, Status};
 
@@ -41,17 +41,18 @@ pub struct Verdict {
     pub things: Vec<Json>,
     pub count: usize,
     pub known: BTreeMap<String, usize>,
+    pub seen: Vec<String>,
 }
 
 fn red(text: String) -> Verdict {
-    Verdict { green: false, lines: vec![(TextStyle::Danger, text)], things: Vec::new(), count: 0, known: BTreeMap::new() }
+    Verdict { green: false, lines: vec![(TextStyle::Danger, text)], things: Vec::new(), count: 0, known: BTreeMap::new(), seen: Vec::new() }
 }
 
-pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, cancelled: &dyn Fn() -> bool) -> Verdict {
+pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, apart: bool, cancelled: &dyn Fn() -> bool) -> Verdict {
     if let Err(e) = form.validate(kinds) {
         return red(e);
     }
-    let mut verdict = offered(form, kinds, area, key, together, cancelled);
+    let mut verdict = offered(form, kinds, area, key, together, apart, cancelled);
     if let Some(note) = form.reading_note() {
         verdict.lines.push((TextStyle::Warning, note.to_owned()));
     }
@@ -61,9 +62,9 @@ pub fn verdict(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, togeth
     verdict
 }
 
-fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, cancelled: &dyn Fn() -> bool) -> Verdict {
+fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: &Together, apart: bool, cancelled: &dyn Fn() -> bool) -> Verdict {
     if form.delivery == form::Delivery::Heights {
-        return crate::sources::heights::verdict(form, area.bbox, &area.crs, key).into();
+        return crate::sources::heights::verdict(form, area.bbox, &area.crs, key, apart).into();
     }
     if form.delivery == form::Delivery::Image {
         return crate::sources::image::verdict(form, &area.crs, key, cancelled);
@@ -77,7 +78,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let delivery = match fetch::fetch(Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled }) {
+        let delivery = match fetch::fetch(Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} }) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
         };
@@ -118,10 +119,12 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
             lines.push((TextStyle::Warning, at(why.says(count))));
         }
         for (property, words) in &outcome.unmapped {
-            let mut listed: Vec<(&String, &usize)> = words.iter().collect();
-            listed.sort_by(|a, b| b.1.cmp(a.1));
-            let shown: Vec<String> = listed.iter().take(5).map(|(w, n)| format!("«{w}» ×{n}")).collect();
-            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", shown.join(", "), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+            lines.push((TextStyle::Warning, at(format!("{property}: {} {}", most_seen(words), tr("heeft geen betekenis in het formulier en blijft onbekend.", "has no meaning in the form and stays unknown.")))));
+        }
+        for (property, written) in &outcome.unreadable {
+            let count: usize = written.values().sum();
+            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written),
+                tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.")))));
         }
         delivered.insert(layer.clone(), delivery.crs);
         outcomes.insert(layer, outcome);
@@ -158,7 +161,8 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     if green {
         lines.insert(0, (TextStyle::Success, format!("✓ {count} {}", tr("objecten gelezen met dezelfde stappen als later in de tekening.", "objects read with the same steps as later in the drawing."))));
     }
-    Verdict { green, lines, things, count, known }
+    let seen = form.check.iter().filter(|_| apart).flat_map(|check| meaning::seen(form, kinds, check, &outcomes, &delivered)).collect();
+    Verdict { green, lines, things, count, known, seen }
 }
 
 fn misplaced(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<String, meaning::Outcome>, delivered: &BTreeMap<String, String>) -> Vec<String> {
@@ -166,7 +170,7 @@ fn misplaced(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
     check.expect.values.iter().filter(|e| e.property == meaning::POSITION).filter_map(|expected| {
         let layer = expected.layer.as_ref().unwrap_or(&form.layers[0].name);
         let at = |what: String| Some(format!("{layer} · {} · position · {what}", expected.id));
-        let Some(thing) = outcomes.get(layer)?.things.iter().find(|t| t.identifier.as_deref().is_some_and(|id| meaning::names(&expected.id, id))) else {
+        let Some(thing) = outcomes.get(layer)?.named(&expected.id) else {
             return at(tr("geen object met dit id; id is de waarde van het identifier-veld van het formulier", "no object with this id; id is the value of the form's identifier field").into());
         };
         let to_sample = match form.placing(layer, &Placement::default(), delivered[layer].as_str().into(), &sample.crs) {
@@ -178,7 +182,7 @@ fn misplaced(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
             return at(format!("{} · {}", sample.crs, tr("onbekende eenheid", "unknown unit")));
         };
         let away: Vec<f64> = thing.vertices().map(|v| to_sample.probe([v.x, v.y]).map_or(f64::INFINITY, |p| ruler.metres(p, place))).collect();
-        let allowed = expected.tolerance + ruler.rounding_of(&expected.equals);
+        let allowed = expected.tolerance + expected.equals.as_ref().map_or(0.0, |e| ruler.rounding_of(e));
         let nearest = away.iter().copied().fold(f64::INFINITY, f64::min);
         let directed = form.meaning(layer).is_some_and(|m| m.start.is_some()) && kinds.get(&thing.kind).is_some_and(Kind::has_ends);
         match (away.first(), away.last()) {
@@ -517,15 +521,15 @@ impl Pages {
 }
 
 fn can_fail(form: &Form, expected: &form::Expected) -> bool {
-    if matches!(expected.equals, form::Expectation::Unknown { .. }) {
+    if matches!(expected.equals, Some(form::Expectation::Unknown { .. })) {
         return false;
     }
     if form.delivery == form::Delivery::Image {
-        return expected.property == "image" && matches!(expected.equals, form::Expectation::Text(_));
+        return expected.property == "image" && matches!(expected.equals, Some(form::Expectation::Text(_)));
     }
     let Some(meaning) = form.layers.iter().find(|l| expected.layer.as_deref().is_none_or(|n| n == l.name)).and_then(|l| form.meaning(&l.name)) else { return false };
     match expected.property.as_str() {
-        meaning::POSITION => expected.position().is_some(),
+        meaning::POSITION => expected.equals.is_none() || expected.position().is_some(),
         "status" => meaning.status.as_ref().is_some_and(|s| !s.rules().is_empty()),
         name => meaning.properties.get(name).is_some_and(|s| s.from.is_some() || s.geometry.is_some() || s.band.is_some() || s.template.is_some()),
     }
@@ -572,8 +576,8 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
             match described_field {
                 Some(field) if quote(&format!("{}\n{}", field_words(&field), delivered.join("\n")), &evidence.says) => (true, tr("staat bij dit veld in de beschrijving van de laag of in zijn waarden", "stands with this field in the layer's description or in its values").into()),
                 Some(_) => (false, format!("{} {} {}", tr("dit veld bestaat, maar zijn beschrijving en zijn waarden in de", "this field exists, but neither its description nor its values in the"), sample.len(), tr("rijen van het voorbeeld zeggen dit niet; een waarde die niet in het voorbeeld staat kan het voorbeeld niet tonen: kies een gebied waar ze voorkomt", "rows of the sample say this; a value missing from the sample cannot be shown by it: choose an area where it occurs"))),
-                None if in_sample && quote(name, &evidence.says) => (true, tr("is de naam van een veld in het voorbeeld", "is the name of a field in the sample").into()),
-                None if in_sample => (false, tr("de dienst beschrijft dit veld niet; alleen de naam is er", "the service does not describe this field; only its name is there").into()),
+                None if in_sample && quote(&format!("{name}\n{}", delivered.join("\n")), &evidence.says) => (true, tr("is de naam van een veld in het voorbeeld of staat in zijn waarden", "is the name of a field in the sample or stands in its values").into()),
+                None if in_sample => (false, tr("de dienst beschrijft dit veld niet, en zijn naam en waarden in het voorbeeld zeggen dit niet", "the service does not describe this field, and its name and values in the sample do not say this").into()),
                 None => (false, tr("geen veld van deze laag", "not a field of this layer").into()),
             }
         }
@@ -590,8 +594,17 @@ fn first_of(read: &[Json]) -> Vec<Json> {
     read.iter().take(SAMPLE as usize).cloned().collect()
 }
 
-fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
+fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let (form, path, text) = load(reference)?;
+    let expect = form.check.as_ref().map(|c| c.expect.clone()).unwrap_or_default();
+    let apart = expect.values_apart();
+    let filled = match values {
+        Some(_) if !apart => return Err(failed(tr("Dit formulier noemt zijn waarden zelf (equals); VALUES hoort bij een formulier zonder equals.", "This form names its values itself (equals); VALUES belongs with a form without equals."))),
+        Some(file) => Some(apart::with_values(&form, file).map_err(failed)?),
+        None if apart && expect.digest.is_none() => return Err(failed(format!("{} {}", tr("Dit formulier noemt geen waarden. Zoek ze buiten het formulier om, zet ze in een bestand buiten de git-map en geef dat mee met VALUES=<bestand>:", "This form names no values. Find them apart from the form, put them in a file outside the git folder and give it with VALUES=<file>:"), apart::SHAPE))),
+        None => None,
+    };
+    let form = filled.as_ref().map_or(form, |f| f.form.clone());
     let filler = form.filled_by.clone().ok_or_else(|| failed(tr("filled_by ontbreekt: wie het formulier invulde, kan het niet controleren, dus het formulier moet zeggen wie dat was.", "filled_by is missing: whoever filled in the form cannot check it, so the form must say who that was.")))?;
     if same_person(&filler, by) {
         return Err(failed(format!("{by} {} {filler} {}", tr("vulde dit formulier zelf in en kan het dus niet controleren. Laat iemand anders dan", "filled in this form, so cannot check it. Let somebody other than"), tr("het controleren.", "check it."))));
@@ -617,8 +630,8 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
     }).collect();
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
-    let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, cancelled);
-    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled }).map_err(Fault::message);
+    let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, apart, cancelled);
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled, progress: &|_| {} }).map_err(Fault::message);
     let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
         Ok(d) => {
             let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
@@ -729,6 +742,9 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         }
         for claim in meaning.claims() {
             match meaning.evidence.get(&claim) {
+                Some(e) if e.measured.as_ref().is_some_and(|m| m.rows_apart()) => {
+                    evidence.push(json!({"layer": layer.name, "claim": claim, "measured": true, "found": true, "repeated_now": false, "why": tr("gemeten met rijen die we niet mogen verspreiden; de controleur zag ze, deze controle niet", "measured with rows we may not hand on; the checker saw them, this check did not")}));
+                }
                 Some(e) if e.measured.is_some() => {
                     let measured = e.measured.as_ref().expect("measured");
                     let mut repeated = measure::repeat(&claim, measured, meaning, kind, &own, &delivered_crs);
@@ -779,12 +795,17 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
             }
             evidence.push(json!({"layer": layer.name, "claim": format!("quality.says[{n}]"), "says": statement.says, "at": statement.at, "found": found, "why": why}));
         }
-        let expected_unknown: BTreeSet<&str> = form.check.as_ref().map(|c| c.expect.values.iter().filter(|v| matches!(v.equals, form::Expectation::Unknown { .. })).map(|v| v.property.as_str()).collect()).unwrap_or_default();
+        let expected_unknown: BTreeSet<&str> = form.check.as_ref().map(|c| c.expect.values.iter().filter(|v| matches!(v.equals, None | Some(form::Expectation::Unknown { .. }))).map(|v| v.property.as_str()).collect()).unwrap_or_default();
         for (name, n) in &verdict.known {
             if *n == 0 && verdict.count > 0 && !expected_unknown.contains(name.as_str()) {
                 findings.failures.push(format!("properties.{name} · {} {}", tr("geen enkel object in het voorbeeld heeft een bekende waarde; het voorbeeld bevestigt de bewering niet uit", "no object in the sample has a known value; the sample does not confirm the claim out of"), verdict.count));
             }
         }
+    }
+    let seen = apart.then(|| apart::digest(&verdict.seen));
+    let as_before = filled.is_none() && seen.is_some();
+    if as_before && verdict.green && seen != expect.digest {
+        findings.failures.push(apart::different());
     }
     let covers = form.coverage.as_ref().and_then(|promised| {
         findings.take("coverage.box", strict::sample_inside(promised.bbox, area.lonlat()));
@@ -821,11 +842,18 @@ fn check(reference: &str, by: &str, cancelled: &dyn Fn() -> bool) -> Result<Json
         "doubts": doubts,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
         "failures": failures,
+        "stamped": passed && !as_before,
     });
     if !passed {
         return Err(Failed { message: format!("{} {}", failures.len().max(1), tr("punten kloppen niet; zie failures", "points do not hold; see failures")), data: answer });
     }
+    if as_before {
+        return Ok(answer);
+    }
     let mut document: Json = serde_json::from_str(&text).map_err(|e| failed(e.to_string()))?;
+    if let Some((filled, seen)) = filled.zip(seen) {
+        filled.write_digests(&mut document, seen);
+    }
     let digest = form_file::digest_of(&document);
     let check = &mut document["check"];
     check["by"] = json!(by.trim());
@@ -870,7 +898,8 @@ fn terms_verdict(form: &Form, titles: &[String], pages: &mut Pages) -> (Vec<Stri
         found.push(json!({"asked": format!("applies[{step}]"), "says": e.says, "at": e.at, "found": holds, "why": why}));
         before = Some(e);
     }
-    for (asked, e) in &terms.evidence {
+    let limits = terms.limits.iter().enumerate().map(|(at, limit)| (format!("limits[{at}]"), &limit.evidence));
+    for (asked, e) in terms.evidence.iter().map(|(asked, e)| (asked.clone(), e)).chain(limits) {
         let (holds, why) = match e.place() {
             Some(Place::Page(url)) => match pages.read(url) {
                 Ok(text) if quote(text, &e.says) => (true, tr("staat op de pagina", "stands on the page").to_owned()),
@@ -883,7 +912,7 @@ fn terms_verdict(form: &Form, titles: &[String], pages: &mut Pages) -> (Vec<Stri
         if !holds {
             failures.push(format!("terms.{asked} · {why}"));
         }
-        found.push(json!({"asked": asked, "answer": terms.answer(asked), "says": e.says, "at": e.at, "found": holds, "why": why}));
+        found.push(json!({"asked": asked, "answer": form::Terms::ASKED.contains(&asked.as_str()).then(|| terms.answer(&asked)), "says": e.says, "at": e.at, "found": holds, "why": why}));
     }
     let unclear = terms.unclear().into_iter().filter(|a| *a != "commercial" && *a != form::Terms::APPLIES).map(|a| match a {
         "automated" => format!("terms.{a}: {}", tr("onduidelijk; de licentie geeft gebruik in het algemeen, de gebruiker krijgt een waarschuwing", "unclear; the licence grants use in general, the user gets a warning")),
@@ -1011,6 +1040,12 @@ fn kind_json(kind: &Kind) -> Json {
     said
 }
 
+fn most_seen(words: &BTreeMap<String, usize>) -> String {
+    let mut listed: Vec<(&String, &usize)> = words.iter().collect();
+    listed.sort_by(|a, b| b.1.cmp(a.1));
+    listed.iter().take(5).map(|(word, count)| format!("«{word}» ×{count}")).collect::<Vec<_>>().join(", ")
+}
+
 fn unknown_because(reason: Reason) -> &'static str {
     match reason {
         Reason::Absent => "no value: the field is empty, or the form takes no field for this property",
@@ -1033,10 +1068,19 @@ fn map_sheets_help() -> Json {
     })
 }
 
-fn kinds_answer() -> Json {
+fn levels_and_numbers() -> Json {
     json!({
+        "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
+        "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands, always three digits; 2.5 therefore stays 2.5, for a supplier who mixes the two. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
+        "classes": "for a number the supplier gives as a class, such as «6 to 9 m»: \"from\": \"<field>\", \"classes\": {\"6 to 9 m\": 6, \"above 24 m\": 24} with unit. Use it twice, once for the property that holds the least and once for the one that holds the most, such as height_least and height_most of a tree; null where the class is open on that side. Never put the middle of a class in height",
+        "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
+    })
+}
+
+fn kinds_answer() -> Json {
+    let mut answer = json!({
         "kinds": kinds().iter().map(kind_json).collect::<Vec<_>>(),
-        "subjects": form::subjects(),
+        "subject": {"when": "only in a form for images or heights; a source of objects has the subject of its kind", "one_of": form::subjects()},
         "statuses": {
             "existing": "there now, and the design keeps it",
             "planned": "not there yet: the supplier or the design means to build it",
@@ -1053,7 +1097,7 @@ fn kinds_answer() -> Json {
         "second_field": "for text or a term: \"otherwise\": {\"from\": \"<second field>\", \"map\": {…}} beside from and map. It is read only where the first field is empty or holds one of its missing values, and needs evidence of its own at properties.<name>.otherwise",
         "composed_text": "for text: \"template\": \"{number}[/{part}]\" instead of from. A piece between [ ] is left out where its field is empty; without brackets one empty field makes the whole value unknown",
         "empty_heights": "encoding.band.nodata is a number or a list of numbers that mean nothing was measured here; they are added to the marker the file or service names itself",
-        "own_id": "when the only number is the feature's own id (the id beside properties in GeoJSON, gml:id in a WFS), write identifier: [\"@id\"], with evidence at \"field @id\" or at the field the service names as its id",
+        "own_id": "when the only number is the feature's own id (the id beside properties in GeoJSON, gml:id in a WFS, the row number :id of a Socrata portal), write identifier: [\"@id\"], with evidence at \"field @id\" or at the field the service names as its id. A Socrata portal renumbers its rows when the supplier replaces the dataset: there it is unique_in_delivery at most",
         "delivered_twice": "areas that equal another one in all but the identifier are taken as one by themselves. For points and lines the answer notes how many lie on an equal one (same-place); say layers[].one_per_place: true only when the supplier delivers one thing twice, not where two things can stand on one place, such as two lamps on a mast",
         "beyond_the_sample": "GIS_FORM_CHECK asks the service, outside the sample too, which words the mapped fields and the filters hold and which numbers and days lie below or above those of the sample. Give a word that means something its place in the map; a number that stands for nothing (999, 1900-01-01) belongs in missing. A word that stays out of the form stays unknown in the drawing",
         "large_areas": "the program splits an area by itself when the service refuses it, cuts it off or stays silent. limits.max_area (m2) is only needed when a service leaves things out of a large area without a sign",
@@ -1068,7 +1112,7 @@ fn kinds_answer() -> Json {
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
                 "shape": {"accuracy": "metres within which a level, datum or position holds; required for a level. For a position people see it, on top of the conversion's own accuracy: widen it when the data could also be in a neighbouring system", "first": "<measurement>", "repeated": "<measurement by somebody else, in another area or on other objects>"},
-                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
+                "measurement": {"by": "who", "on": "YYYY-MM-DD", "against": {"address": "https://… the other source", "unit": "its unit", "datum": "EPSG:<its vertical datum>, or a supplier's own datum as the claim writes it", "said": {"says": "its owner's words for that unit and datum", "at": "page https://…"}}, "sample": {"area": [0, 0, 0, 0], "crs": "EPSG:<code>"}, "objects": 0, "result": "what was found, in numbers", "rows": [{"id": "<identifier>", "value": "<the supplier's number as delivered>", "reference": "<the other source at that object, metres; for an angle, the direction measured in degrees clockwise from north>", "at": "[x, y] in the CRS of sample; needed where against.datum is another than the claimed one: the check then converts the reference by the published conversion at that place"}], "expect": "[low, high]: reference minus value in metres, for a row that fits; for an angle in degrees, compared modulo 180° when zero is north or east, so a rectangle fits either way round, and all the way round when zero is south or west; every other unit, direction and zero must fit at most half as well", "alternatives": [{"name": "another datum", "offset": "metres from the claimed one"}], "points": [{"id": "<identifier>", "value": "[x, y] of a point as delivered", "reference": "[x, y] of the same point in the supplier's own copy, in meaning.position.kept_in"}]},
                 "recomputed": "the check recomputes rows and points. For position: at least 20 points, 80% within expect metres after undoing published_by, while copied numbers and the usual conversion fit at most half as well. For rows: at least 20, 80% within expect, every other length unit and every alternative at most half as good. For a missing value (properties.<name>.missing): at least 20 rows holding it and 20 holding other values; the others fit 80% within expect, the missing value at most half as well. Each marker with 20 rows or more is judged alone. A marker that means empty only together with another field is {\"value\": 0, \"where\": {\"other_field\": [0, 0]}} (from and to) or {\"other_field\": [\"a text\", null]}, null meaning empty; give only its rows where that holds. Without rows it tests what the sample itself shows: a size against the kind's plausible range, the line's start by where neighbouring lines meet",
             },
             "except": "beside the supplier's words, where a measurement showed some objects do not follow them: {says, at, except: <measurement>}. The claim stays; the next checker sees what was found and does not fail the form for it again",
@@ -1077,27 +1121,65 @@ fn kinds_answer() -> Json {
             "GIS_FORM_FIND ADDRESS=<data portal> SEARCH=<words>: its datasets and the addresses that can be read",
             "GIS_FORM_FIND ADDRESS=<address>: what the address is, its layers and counts",
             "GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms",
-            "fill in terms (read, commercial, automated, copies, public_sample, evidence); they are shown with the source and block nothing; GIS_FORM_TERMS FORM=<id> shows the terms of an existing form",
+            "fill in terms (read, commercial, automated, copies, public_sample, evidence, limits); they are shown with the source and block nothing; GIS_FORM_TERMS FORM=<id> shows the terms of an existing form",
             "GIS_FORM_PAGE URL=<supplier page>: the words on a page, for evidence",
             "edit the file: answer and remove every question, give evidence for every claim, check.expect.values from outside the form",
             "GIS_FORM_CHECK FORM=<id or file> BY=<somebody else>: reads every piece of evidence again and the sample",
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
-    })
+    });
+    if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
+        answer.extend(more);
+    }
+    answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
+    answer["values_file"] = json!(apart::SHAPE);
+    answer["limits_on_use"] = json!("terms.limits: [{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}]: what the owner limits, other than commercial use, which commercial: no already says. A person reads it before placing; it blocks nothing");
+    answer["values_apart"] = json!("when no words of the owner allow copies: leave equals out of every expected value and keep id, property, layer, tolerance and datum. The checker finds the values apart from the form, writes them in a file outside the git folder (shape in values_file; rows of a measurement go there too, never in the form) and gives GIS_FORM_CHECK VALUES=<file>; the program then writes check.expect.digest and measured.<round>.rows_digest. Without the file the check says whether the values are still the same as the checker saw. Images keep equals: that is an address, not a value");
+    answer
 }
 
-fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, Failed> {
-    let technique = techniques::find(spot.technique).map_err(failed)?;
-    Ok(technique.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
+fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
+    Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
-    let found = recognise::recognise(address, key);
+fn needs_key(spot: Option<&recognise::Spot>) -> Failed {
+    Failed {
+        message: Found::NeedsKey(None).says(),
+        data: json!({"found": "needs_key", "technique": spot.map(|s| s.technique), "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
+    }
+}
+
+fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
+    let saved = store::key_at(&spot.url);
+    let answer = ask(form, saved.as_deref());
+    if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked)) {
+        return answer;
+    }
+    let keyed = Form { key: Some(keyed_as(spot)?), ..form.clone() };
+    let answer = ask(&keyed, saved.as_deref())?;
+    form.key = keyed.key;
+    Ok(answer)
+}
+
+fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
+    let delivery = fetch::fetch(request)?;
+    let locked = delivery.short.iter().any(|short| matches!(short, fetch::Short::Failed { error: Fault::Locked }));
+    if locked { Err(Fault::Locked) } else { Ok(delivery) }
+}
+
+fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
+    if fault != Fault::Locked {
+        return failed(fault);
+    }
+    store::ask_for_key(&spot.url);
+    needs_key(Some(spot))
+}
+
+fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
+    let found = recognise::recognise(address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey(spot) => {
-            return Err(Failed { message: found.says(), data: json!({"found": "needs_key", "technique": spot.as_ref().map(|s| s.technique), "next": "GIS_FORM_FIND ADDRESS=… KEY=<key>"}) });
-        }
+        Found::NeedsKey(spot) => return Err(needs_key(spot.as_ref())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }
@@ -1112,9 +1194,7 @@ fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Are
     let mut form = draft::start(&spot);
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
-    form.key = key.map(|_| keyed_as(&spot)).transpose()?;
-    let server = Server::new(&form, &layer, key, &|| false);
-    let offered = server.offer(here.as_ref()).map_err(failed)?;
+    let offered = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &layer, key, &|| false).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
     let words = words_of(search);
     let all = offered.len();
     let offered: Vec<Offered> = offered.into_iter().filter(|o| {
@@ -1129,7 +1209,7 @@ fn find(address: &str, key: Option<&str>, search: Option<&str>, here: Option<Are
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match fetch::fetch(Request { form: &probe, layer: &o.name, together: &Together::default(), area, key, most: Some(COUNT_UP_TO), cancelled: &|| false }) {
+        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), cancelled: &|| false, progress: &|_| {} })) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -1269,7 +1349,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
             if property.quantity == Some(crate::things::kinds::Quantity::Elevation) {
                 let seen = sentences(&d.described.said, DATUM_WORDS).into_iter().map(|s| Evidence::words(s, "layer")).collect();
-                questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier, of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words, or leave the elevation without a datum.")), seen));
+                questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier; een eigen peil met naam en van wie, zoals Cero Wharton (Montevideo); of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words; its own datum by name and whose it is, such as Cero Wharton (Montevideo); or leave the elevation without a datum.")), seen));
             }
             let empties = propose::empties(&d.sample, &field.name);
             if !empties.is_empty() {
@@ -1400,8 +1480,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
     let kind_name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {} {}", tr("één van", "one of"), kinds().ids().join(", "))))?;
     let kind = kinds().get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}", tr("één van", "one of"), kinds().ids().join(", "))))?;
-    let key = args.str("KEY");
-    let recognised = |address: &str| recognise::recognise(address, key);
+    let recognised = |address: &str| recognise::recognise(address);
     let mut dataset = match args.str("DATASET") {
         Some(page) => Some(match portals::holding(page) {
             Some(listing) => listing,
@@ -1429,16 +1508,12 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     let mut form = draft::start(&spot);
     form.crs = args.str("CRS").map(str::to_owned);
     let technique = techniques::find(spot.technique).map_err(failed)?;
-    form.key = key.map(|_| keyed_as(&spot)).transpose()?;
     let layer_name = match args.str("LAYER").map(str::to_owned).or(spot.layer.clone()) {
         Some(name) => name,
-        None => only_layer(&form, technique, key, here.as_ref(), cancelled)?,
+        None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    let described = {
-        let server = Server::new(&form, &form.layers[0], key, cancelled).within(here.clone());
-        server.describe().map_err(failed)?
-    };
+    let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(here.clone()).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
     form.id = match args.str("FORM") {
         Some(id) if store::is_shipped(id) => return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id)))),
@@ -1461,8 +1536,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Some(text) => Area::given(text, here.as_ref()).map_err(failed)?,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = fetch::fetch(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }).map_err(failed)?;
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled }, &delivery) {
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let key = store::key_at(&spot.url);
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }
@@ -1475,7 +1551,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
-    let owner = technique.owner_says(&form, &fetch::caller(&form, key));
+    let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()));
     let [w, s, e, n] = area.bbox;
     let doubt = Transformer::new(&area.crs, &delivery.crs).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0]))
         .and_then(|c| Transformer::new(&delivery.crs, &area.crs).map(|t| t.doubt_near(c))).unwrap_or(0.0);
@@ -1498,13 +1574,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if form.attribution.is_empty() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), attribution.iter().map(|s| Evidence::words(s.clone(), "layer")).collect()));
     }
-    form.subject = form.subject.or(kind.subject);
-    if form.subject.is_none() {
-        form.questions.push(question("subject", format!("{} {}", tr("Wat bevat de bron? Eén van", "What does the source hold? One of"), serde_json::to_value(form::subjects()).unwrap_or_default().as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")), Vec::new()));
-    }
     form.questions.push(question("check.expect.values", tr("Reken voor één object uit het voorbeeld met de hand uit wat er in de tekening moet komen (eenheid, leeg, term) en zet dat in check.expect.values.", "Work out by hand, for one object of the sample, what must come into the drawing (unit, empty, term) and put it in check.expect.values."), Vec::new()));
     let n = sample.len();
-    form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), values: Vec::new() }, ..Check::default() });
+    form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
     let path = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
@@ -1523,9 +1595,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     }))
 }
 
-fn only_layer(form: &Form, technique: &dyn fetch::Technique, key: Option<&str>, here: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<String, Failed> {
+fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<String, Failed> {
     let unnamed = form::Layer::default();
-    let offered = technique.offer(&Server::new(form, &unnamed, key, cancelled), here).map_err(|f| failed(f.message()))?;
+    let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).offer(here)).map_err(|fault| refused_at(spot, fault))?;
     match offered.as_slice() {
         [only] => Ok(only.name.clone()),
         several => Err(Failed {
@@ -1558,7 +1630,7 @@ fn list() -> Json {
             "finished": k.finished,
             "terms": k.terms,
             "note": k.note,
-            "subject": form.as_ref().and_then(|f| f.subject),
+            "subject": k.subject,
             "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
             "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),
             "checked_by": form.as_ref().and_then(|f| f.check.as_ref()).and_then(|c| c.by.clone()),
@@ -1575,7 +1647,7 @@ fn told(verb: &str, data: &Json) -> String {
         "GIS_FORM_FIND" if data["portal"].is_string() => format!("{} {} · {} {}, {} {}", tr("Een portaal:", "A portal:"), text("portal"), data["matched"].as_u64().map_or("?".to_owned(), |n| n.to_string()), tr("gevonden", "found"), count("entries"), tr("getoond", "listed")),
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
         "GIS_FORM_DRAFT" => format!("{} {} · {} {}", tr("Formulier geschreven:", "Form written:"), text("file"), count("questions"), tr("vragen open", "questions open")),
-        "GIS_FORM_CHECK" => format!("{} {} · {}", text("form"), tr("klopt; de controle staat in het formulier", "holds; the check is written in the form"), text("checked_by"))
+        "GIS_FORM_CHECK" => format!("{} {} · {}", text("form"), if data["stamped"] == true { tr("klopt; de controle staat in het formulier", "holds; the check is written in the form") } else { tr("klopt, en de waarden zijn dezelfde als de controleur zag; het formulier is niet veranderd", "holds, and the values are the same as the checker saw; the form was not changed") }, text("checked_by"))
             + &if count("without_meaning") == 0 { String::new() } else {
                 format!(". {} {}", tr("Bij de leverancier staan ook woorden die het formulier niet kent en die onbekend blijven:", "The supplier also has words the form does not know and that stay unknown:"),
                     data["without_meaning"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
@@ -1619,6 +1691,9 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
     let verb = verb.to_ascii_uppercase();
     let args = Args::parse(rest);
     let here = crate::bridge::site().map(|site| Area { crs: site.crs.clone(), bbox: site.bbox() });
+    if let Err(refused) = store::no_key_in(&args) {
+        return answer(Err(failed(refused)), "");
+    }
     match verb.as_str() {
         "GIS_FORM_KINDS" => answer(Ok(kinds_answer()), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
         "GIS_FORM_LIST" => answer(Ok(list()), tr("Eigen bronnen", "Own sources")),
@@ -1627,12 +1702,12 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
                 let none = || false;
                 let outcome = match verb.as_str() {
                     "GIS_FORM_FIND" => match args.str("ADDRESS") {
-                        Some(address) => find(address, args.str("KEY"), args.str("SEARCH"), here),
+                        Some(address) => find(address, args.str("SEARCH"), here),
                         None => Err(failed("ADDRESS=…")),
                     },
                     "GIS_FORM_DRAFT" => draft_form(&args, here, &none),
                     "GIS_FORM_CHECK" => match (args.str("FORM"), args.str("BY").filter(|b| !b.trim().is_empty())) {
-                        (Some(reference), Some(by)) => check(reference, by, &none),
+                        (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &none),
                         _ => Err(failed(tr("FORM=<id of bestand> BY=<wie controleert>", "FORM=<id or file> BY=<who checks>"))),
                     },
                     "GIS_FORM_TERMS" => match args.str("FORM") {

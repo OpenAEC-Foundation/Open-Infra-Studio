@@ -337,15 +337,16 @@ fn reasons(p: &Product, now: &[(String, String)]) -> Option<String> {
 pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress: &dyn Fn(String)) -> Result<String, String> {
     let products = read();
     let named: Vec<Handle> = products.iter().filter_map(|p| handle(&p.as_handle)).chain(afgeleid::objects_drawn_from()).collect();
-    let doc = std::sync::Arc::new(super::document(&["tin", "ontwerpprofiel", "corridor", "kruispunt", "rotonde", "riool"], &named)?);
-    let others = afgeleid::state(&doc, opt)?;
+    let drawing = std::sync::Arc::new(super::drawing(&["tin", "ontwerpprofiel", "corridor", "kruispunt", "rotonde", "riool"], &named)?);
+    let doc = &drawing.doc;
+    let others = afgeleid::state(doc, opt)?;
     let total = products.len() + others.total;
     if total == 0 {
         return Ok(tr("Geen lengte- of dwarsprofielen in de afhankelijkheidsgraaf van deze tekening.", "No length profiles or cross sections in this drawing's dependency graph.").into());
     }
-    let options: Vec<CivielOptions> = products.iter().map(|p| p.options(opt, given, &doc)).collect();
-    let state = stale_reading(&doc, &products, &options, &|area| {
-        super::read_area(&doc, area).map_err(|e| format!("{} ({e})", tr("gesneden objecten langs de as zijn niet te lezen", "the cut objects along the axis cannot be read")))
+    let options: Vec<CivielOptions> = products.iter().map(|p| p.options(opt, given, doc)).collect();
+    let state = stale_reading(doc, &products, &options, &|area| {
+        drawing.missing_in(area).map_err(|e| format!("{} ({e})", tr("gesneden objecten langs de as zijn niet te lezen", "the cut objects along the axis cannot be read")))
     })?;
     let n_stale = state.iter().filter(|s| s.is_some()).count();
     api::note("producten", total);
@@ -378,7 +379,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     let mut order: Vec<usize> = (0..products.len()).filter(|i| state[*i].is_some()).collect();
     order.sort_by_key(|i| (products[*i].soort != "lengteprofiel") as u8);
     let mut replacements = Vec::new();
-    let mut ground = Ground::read(&doc);
+    let mut ground = Ground::read(doc);
     for &i in &order {
         let (p, opt) = (&products[i], &options[i]);
         progress(format!("{} {} {}…", tr("Bijwerken:", "Updating:"), p.soort, p.as_handle));
@@ -386,7 +387,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             continue;
         }
         let axis = handle(&p.as_handle);
-        if let Some(why) = axis.and_then(|h| fingerprints(&doc, h, &p.soort, opt, &mut ground)).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
+        if let Some(why) = axis.and_then(|h| fingerprints(doc, h, &p.soort, opt, &mut ground)).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
             return Err(format!(
                 "{} {} {}: {why}. {}",
                 tr("Niet bijgewerkt:", "Not updated:"),
@@ -396,8 +397,8 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             ));
         }
         let prepared = match p.soort.as_str() {
-            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, doc.clone(), axis, p.plaats, progress),
-            _ => super::as_profiel::prepare_cross_sections(opt, doc.clone(), axis, p.plaats, progress),
+            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, drawing.clone(), axis, p.plaats, progress),
+            _ => super::as_profiel::prepare_cross_sections(opt, drawing.clone(), axis, p.plaats, progress),
         }?;
         replacements.push((i, prepared));
     }

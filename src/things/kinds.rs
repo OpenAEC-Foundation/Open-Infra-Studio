@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::record::{Record, Value};
+use crate::gis::crs::XY;
 use crate::lang::tr;
 
 const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
@@ -46,6 +47,8 @@ pub enum Unit {
     Millimetre,
     #[serde(rename = "km")]
     Kilometre,
+    #[serde(rename = "in")]
+    Inch,
     #[serde(rename = "ft")]
     Foot,
     #[serde(rename = "us-ft")]
@@ -56,6 +59,8 @@ pub enum Unit {
     Hectare,
     #[serde(rename = "ft2")]
     SquareFoot,
+    #[serde(rename = "acre")]
+    Acre,
     #[serde(rename = "deg")]
     Degree,
     #[serde(rename = "gon")]
@@ -75,10 +80,12 @@ impl Unit {
             Unit::Centimetre | Unit::Percent => 0.01,
             Unit::Millimetre => 0.001,
             Unit::Kilometre => 1000.0,
+            Unit::Inch => 0.0254,
             Unit::Foot => 0.3048,
             Unit::UsSurveyFoot => 1200.0 / 3937.0,
             Unit::Hectare => 10_000.0,
             Unit::SquareFoot => 0.3048 * 0.3048,
+            Unit::Acre => 4046.8564224,
             Unit::Degree => std::f64::consts::PI / 180.0,
             Unit::Gon => std::f64::consts::PI / 200.0,
         }
@@ -91,15 +98,15 @@ impl Unit {
 
 impl Quantity {
     pub fn units(self) -> String {
-        const ALL: [Unit; 14] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
+        const ALL: [Unit; 16] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
         ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
     }
 
     pub fn accepts(self, unit: Unit) -> bool {
         use Unit::*;
         match self {
-            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Foot | UsSurveyFoot),
-            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot),
+            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Inch | Foot | UsSurveyFoot),
+            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
             Quantity::Angle => matches!(unit, Degree | Gon | Radian),
             Quantity::Number => matches!(unit, One | Percent),
         }
@@ -313,6 +320,56 @@ impl Footprint {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bore {
+    shape: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Bore {
+    const SHAPES: [&'static str; 5] = [ROUND, "egg", "box", "arch", "ellipse"];
+
+    fn round(diameter: f64) -> Bore {
+        Bore { shape: ROUND.into(), width: diameter, height: diameter }
+    }
+
+    pub fn is_round(&self) -> bool {
+        self.shape == ROUND
+    }
+
+    pub fn outline(&self) -> Vec<XY> {
+        let arc = |[x, y]: XY, [across, high]: XY, from: f64, to: f64| {
+            let steps = ((to - from).abs() / 7.5).ceil() as usize;
+            (0..=steps).map(move |i| (from + (to - from) * i as f64 / steps as f64).to_radians()).map(move |a| [x + across * a.cos(), y + high * a.sin()]).collect::<Vec<XY>>()
+        };
+        let half = self.width / 2.0;
+        let mut right: Vec<XY> = match self.shape.as_str() {
+            "box" => vec![[half, 0.0], [half, self.height]],
+            "arch" => {
+                let rise = half.min(self.height);
+                let mut wall = vec![[half, 0.0]];
+                wall.extend(arc([0.0, self.height - rise], [half, rise], 0.0, 90.0));
+                wall
+            }
+            "egg" => {
+                let side = 0.6_f64.asin().to_degrees();
+                let standard = [arc([0.0, 0.5], [0.5, 0.5], -90.0, -side), arc([-2.0, 2.0], [3.0, 3.0], -side, 0.0), arc([0.0, 2.0], [1.0, 1.0], 0.0, 90.0)];
+                standard.concat().into_iter().map(|[x, y]| [x * half, y * self.height / 3.0]).collect()
+            }
+            _ => arc([0.0, self.height / 2.0], [half, self.height / 2.0], -90.0, 90.0),
+        };
+        let left: Vec<XY> = right.iter().rev().map(|[x, y]| [-x, *y]).collect();
+        right.extend(left);
+        let apart = |p: &XY, q: &XY| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-9 * self.width;
+        right.dedup_by(|p, q| !apart(p, q));
+        while right.len() > 1 && !apart(&right[0], &right[right.len() - 1]) {
+            right.pop();
+        }
+        right
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "recipe", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Section {
@@ -348,6 +405,10 @@ pub enum Section {
         cover: Option<String>,
         size: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        inside: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opening: Option<Opening>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Base>,
     },
     LineBox {
@@ -368,6 +429,14 @@ pub enum Section {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Base>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Opening {
+    pub shape: String,
+    pub width: String,
+    pub height: String,
 }
 
 impl Section {
@@ -759,7 +828,7 @@ impl Kind {
                 }
                 Some(Shape::Area)
             }
-            Section::LineCircle { invert, cover, size, base } => {
+            Section::LineCircle { invert, cover, size, inside, opening, base } => {
                 match (invert, cover) {
                     (Some(pair), None) => {
                         self.along(pair)?;
@@ -767,7 +836,17 @@ impl Kind {
                     (None, Some(cover)) if *base == Some(Base::ExistingGround) => self.need(cover, &[Length])?,
                     _ => return Err(fail(&self.id(), tr("line_circle: invert, of cover met base existing_ground.", "line_circle: invert, or cover with base existing_ground."))),
                 }
-                self.need(size, &[Length])?;
+                for name in std::iter::once(size).chain(inside) {
+                    self.need(name, &[Length])?;
+                }
+                if let Some(Opening { shape, width, height }) = opening {
+                    let shapes = self.property(shape).filter(|p| p.value_type() == ValueType::Term).map(|p| &p.terms);
+                    if !shapes.is_some_and(|t| t.iter().all(|t| Bore::SHAPES.contains(&t.as_str()))) {
+                        return Err(fail(&self.id(), format!("opening · {} {}", tr("shape is een term uit", "shape is a term of"), Bore::SHAPES.join(", "))));
+                    }
+                    self.need(width, &[Length])?;
+                    self.need(height, &[Length])?;
+                }
                 Some(Shape::Line)
             }
             Section::LineBox { bottom, top, height, width, base } => {
@@ -855,6 +934,27 @@ impl Kind {
         }
     }
 
+    pub fn sizes_by(&self, name: &str) -> bool {
+        matches!(&self.section, Some(Section::LineCircle { size, .. }) if size == name)
+    }
+
+    pub fn bore(&self, value: &dyn Fn(&str) -> crate::things::record::Value) -> Result<Bore, String> {
+        let Some(Section::LineCircle { size, inside, opening, .. }) = &self.section else { return Err(String::new()) };
+        let metres = |n: &String| value(n).number().map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
+        let round = || inside.as_ref().and_then(metres).or_else(|| metres(size)).map(Bore::round);
+        let Some(Opening { shape, width, height }) = opening else { return round().ok_or_else(|| size.clone()) };
+        let (across, high) = (metres(width), metres(height));
+        match value(shape) {
+            crate::things::record::Value::Term(t) if t == ROUND => round().or(across.map(Bore::round)).or(high.map(Bore::round)).ok_or_else(|| size.clone()),
+            crate::things::record::Value::Term(shape) => Ok(Bore { shape, width: across.ok_or_else(|| width.clone())?, height: high.ok_or_else(|| height.clone())? }),
+            _ => match (round(), across.or(high)) {
+                (Some(bore), _) => Ok(bore),
+                (None, Some(_)) => Err(shape.clone()),
+                (None, None) => Err(size.clone()),
+            },
+        }
+    }
+
     pub fn scaled_together<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
         let mut together = vec![name];
         for (scaled, p) in &self.properties {
@@ -871,7 +971,7 @@ impl Kind {
         (sum - (a + b)).abs() <= SUM_TOLERANCE_M
     }
 
-    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<u32>)>) -> Option<(f64, Option<u32>)> {
+    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<crate::datum::Datum>)>) -> Option<(f64, Option<crate::datum::Datum>)> {
         if let Some(value) = known(name) {
             return Some(value);
         }
