@@ -152,6 +152,7 @@ impl Asking {
         }
         let sent_twice = when_sent_twice(&req);
         let passed_on = sent_twice == SentTwice::PassedOnTheFirstTime;
+        let patience = if matches!(req, PluginRequest::SetStatusText { .. }) { Duration::ZERO } else { DRAWING_ANSWERS_WITHIN };
         let once_more = bincode::serialize(&req).map_err(|e| PluginRequestError(e.to_string()))?;
         let mut first = Some(req);
         let mut out_of_time: fn() -> PluginRequestError = not_done;
@@ -178,7 +179,7 @@ impl Asking {
                     }
                 }
             }
-            if started.elapsed() >= DRAWING_ANSWERS_WITHIN {
+            if started.elapsed() >= patience {
                 return Err(out_of_time());
             }
             std::thread::sleep(ASK_AGAIN_AFTER);

@@ -142,19 +142,11 @@ impl Out {
     fn write(self, label: &str, credit: &str) -> Result<usize, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
-            let mut first_data = None;
             for (spec, e) in self.layers {
                 ensure_layer(&spec);
-                if first_data.is_none() {
-                    first_data = e.iter().find_map(|x| x.common().extended_data.get_record(bridge::XDATA_APP).cloned());
-                }
                 all.extend(e);
             }
-            let handles = bridge::add_entities_handles(label, all)?;
-            if let (Some(h), Some(r)) = (handles.first(), first_data) {
-                bridge::register_object_data(*h, r);
-            }
-            Ok(handles.len())
+            bridge::add_entities_handles(label, all).map(|h| h.len())
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }

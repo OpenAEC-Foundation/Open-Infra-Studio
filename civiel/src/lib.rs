@@ -324,7 +324,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     host.push_info(&format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
-        let (r, data) = api::run(&label, || f(&|_| {}));
+        let (r, data) = bridge::with_signs_of_life(&label, |progress| api::run(&label, || f(progress)));
         match &r {
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
@@ -336,6 +336,13 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             }
         }
     }));
+}
+
+fn job_after_pick(label: &'static str, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
+    bridge::spawn_command(move || match bridge::with_signs_of_life(label, f) {
+        Ok(m) => bridge::info(&m),
+        Err(e) => bridge::error(&format!("{label}: {e}")),
+    });
 }
 
 fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String) {
@@ -648,18 +655,12 @@ impl InteractiveCommand for PlaceCmd {
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let placer = self.placer.clone();
-        bridge::spawn_command(move || {
+        job_after_pick(tr("Punt plaatsen", "Place point"), move |_| {
             let mut guard = placer.lock().unwrap();
             if guard.is_none() {
-                match landmeten::Placer::new(&civiel::settings()) {
-                    Ok(p) => *guard = Some(p),
-                    Err(e) => return bridge::error(&format!("{}: {e}", tr("Punt plaatsen", "Place point"))),
-                }
+                *guard = Some(landmeten::Placer::new(&civiel::settings())?);
             }
-            match guard.as_mut().unwrap().place([pt[0], pt[1]]) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", tr("Punt plaatsen", "Place point"))),
-            }
+            guard.as_mut().unwrap().place([pt[0], pt[1]])
         });
         CommandStep::NeedPoint
     }
@@ -712,16 +713,10 @@ impl InteractiveCommand for PlaceViewCmd {
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let (what, at) = (self.what, [pt[0], pt[1]]);
-        bridge::spawn_command(move || {
-            let r = match what {
-                Place::LengthProfile => as_profiel::length_profile(&civiel::settings(), None, Some(at), &|_| {}),
-                Place::CrossSections => as_profiel::cross_sections(&civiel::settings(), None, Some(at), &|_| {}),
-            };
-            match r {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&e),
-            }
-        });
+        match what {
+            Place::LengthProfile => job_after_pick(tr("Lengteprofiel", "Long profile"), move |p| as_profiel::length_profile(&civiel::settings(), None, Some(at), p)),
+            Place::CrossSections => job_after_pick(tr("Dwarsprofielen", "Cross sections"), move |p| as_profiel::cross_sections(&civiel::settings(), None, Some(at), p)),
+        }
         CommandStep::Done
     }
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
@@ -754,7 +749,7 @@ impl InteractiveCommand for SlopeSideCmd {
             }
         }
         let (side, h) = (best.1, self.handle);
-        bridge::spawn_command(move || {
+        job_after_pick(tr("Talud", "Slope"), move |p| {
             let o = grading::design_options(&civiel::settings(), false);
             let req = grading::SlopeRequest {
                 source: grading::Source::Handle(h),
@@ -765,10 +760,7 @@ impl InteractiveCommand for SlopeSideCmd {
                 name: None,
                 join: true,
             };
-            match grading::slope(&o, req, &|_| {}) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", tr("Talud", "Slope"))),
-            }
+            grading::slope(&o, req, p)
         });
         CommandStep::Done
     }
@@ -789,17 +781,11 @@ impl InteractiveCommand for HeightPointCmd {
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let h = self.handle;
-        bridge::spawn_command(move || {
+        job_after_pick(tr("Hoogtepunt", "Height point"), move |_| {
             let _one = edit_lock().lock().unwrap_or_else(|e| e.into_inner());
             let o = civiel::settings();
-            let at = match civiel::Ctx::new(&o) {
-                Ok(c) => c.from_drawing([pt[0], pt[1]]),
-                Err(e) => return bridge::error(&e),
-            };
-            match grading::edit_feature(&o, Some(h), grading::EditArgs::Insert { at, z: None }) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", tr("Hoogtepunt", "Height point"))),
-            }
+            let at = civiel::Ctx::new(&o)?.from_drawing([pt[0], pt[1]]);
+            grading::edit_feature(&o, Some(h), grading::EditArgs::Insert { at, z: None })
         });
         CommandStep::NeedPoint
     }
@@ -820,18 +806,12 @@ impl InteractiveCommand for DropCmd {
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let cell = self.cell;
         let drops = self.drops.clone();
-        bridge::spawn_command(move || {
+        job_after_pick(tr("Waterdruppel", "Water drop"), move |p| {
             let mut guard = drops.lock().unwrap();
             if guard.is_none() {
-                match civiel::hydrologie::DropSession::new(&civiel::settings(), cell, &|_| {}) {
-                    Ok(s) => *guard = Some(s),
-                    Err(e) => return bridge::error(&format!("{}: {e}", open_infra::lang::tr("Waterdruppel", "Water drop"))),
-                }
+                *guard = Some(civiel::hydrologie::DropSession::new(&civiel::settings(), cell, p)?);
             }
-            match guard.as_mut().unwrap().run(&[[pt[0], pt[1]]]) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", open_infra::lang::tr("Waterdruppel", "Water drop"))),
-            }
+            guard.as_mut().unwrap().run(&[[pt[0], pt[1]]])
         });
         CommandStep::NeedPoint
     }
@@ -1075,12 +1055,9 @@ impl InteractiveCommand for OutletCmd {
             return CommandStep::Cancel;
         }
         req.outlets.points = std::mem::take(&mut self.points);
-        bridge::spawn_command(move || {
-            bridge::push_info(open_infra::lang::tr("Stroomgebied berekenen …", "Computing the catchment …"));
-            match civiel::hydrologie::catchment(&civiel::settings(), req, &|_| {}) {
-                Ok(m) => bridge::info(&m),
-                Err(e) => bridge::error(&format!("{}: {e}", open_infra::lang::tr("Stroomgebied", "Catchment"))),
-            }
+        job_after_pick(tr("Stroomgebied", "Catchment"), move |p| {
+            bridge::push_info(tr("Stroomgebied berekenen …", "Computing the catchment …"));
+            civiel::hydrologie::catchment(&civiel::settings(), req, p)
         });
         CommandStep::Done
     }
@@ -1170,12 +1147,9 @@ impl InteractiveCommand for RioolCmd {
         if self.pts.len() >= 2 {
             let (pts, design, opt) = (std::mem::take(&mut self.pts), self.design.clone(), self.opt.clone());
             let label = open_infra::lang::tr("Riool ontwerpen", "Design sewer");
-            bridge::spawn_command(move || {
+            job_after_pick(label, move |p| {
                 bridge::push_info(&format!("{label} …"));
-                match bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, &|_| {})) {
-                    Ok(m) => bridge::info(&m),
-                    Err(e) => bridge::error(&format!("{label}: {e}")),
-                }
+                bridge::as_one_step(label, || riool::ontwerp(&opt, riool::Invoer::Punten(pts), design, p))
             });
         }
         CommandStep::Done
@@ -1225,10 +1199,7 @@ impl InteractiveCommand for TurnoutCmd {
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let (s, off) = self.axis.station_offset([pt[0], pt[1]]);
         let (h, st) = (self.handle, self.axis.start + s / self.f);
-        bridge::spawn_command(move || match civiel::spoor::turnout(&civiel::settings(), Some(h), st, "1:9", off < 0.0, true, 50.0, None) {
-            Ok(m) => bridge::info(&m),
-            Err(e) => bridge::error(&e),
-        });
+        job_after_pick(tr("Wissel", "Turnout"), move |_| civiel::spoor::turnout(&civiel::settings(), Some(h), st, "1:9", off < 0.0, true, 50.0, None));
         CommandStep::Done
     }
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
