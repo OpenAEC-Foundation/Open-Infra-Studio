@@ -133,7 +133,7 @@ pub fn counted(n: usize, one: &str, many: &str) -> String {
 
 impl Report {
     pub fn left_out(&self) -> Option<String> {
-        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Niet meegeteld, want een beeld heeft geen NLCS-laag", "Left out, as a picture has no NLCS layer"), self.pictures.join(", ")))
+        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Beelden met hun bijschrift niet meegeteld, want die hebben geen NLCS-laag", "Pictures and their captions left out, as they have no NLCS layer"), self.pictures.join(", ")))
     }
 
     pub fn count(&self, s: Severity) -> usize {
@@ -188,7 +188,23 @@ fn text_height(e: &EntityType) -> Option<f64> {
     }
 }
 
-const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
+fn leave_pictures_out(doc: &CadDocument, per_layer: &mut HashMap<String, Vec<&EntityType>>, report: &mut Report) {
+    let captions = crate::bridge::picture_captions(doc);
+    let is_picture = |e: &EntityType| matches!(e, EntityType::RasterImage(_)) || captions.contains(&e.common().handle);
+    for (layer, elements) in per_layer.iter_mut().filter(|(layer, _)| *layer != "0") {
+        let before = elements.len();
+        if nlcs::parse_layer(layer).is_err() || elements.iter().all(|e| is_picture(e)) {
+            elements.retain(|e| !is_picture(e));
+        }
+        if elements.len() < before {
+            report.entities -= before - elements.len();
+            report.pictures.push(layer.clone());
+        }
+    }
+    report.pictures.sort();
+}
+
+pub(crate) const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     let mut report = Report { layers: doc.layers.iter().count(), ..Default::default() };
@@ -200,6 +216,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         per_layer.entry(e.common().layer.clone()).or_default().push(e);
         report.entities += 1;
     }
+    leave_pictures_out(doc, &mut per_layer, &mut report);
     let mut layers: Vec<_> = doc.layers.iter().collect();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
     let paper = opt.scale / 1000.0 * opt.unit_factor;
@@ -214,9 +231,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             }
             continue;
         }
-        if !elements.is_empty() && elements.iter().all(|e| matches!(e, EntityType::RasterImage(_))) {
-            report.pictures.push(name);
-            report.entities -= elements.len();
+        if elements.is_empty() && report.pictures.contains(&name) {
             continue;
         }
         if exempt(&name) || layer.flags.xref_dependent {

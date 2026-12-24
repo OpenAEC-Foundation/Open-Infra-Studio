@@ -167,9 +167,10 @@ impl Bron {
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
+                let given = ctx.given_system()?;
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, None)?;
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given)?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc })
@@ -240,6 +241,14 @@ impl Bron {
 
     pub fn crs_label(&self) -> String {
         if self.crs.is_empty() { tr("zonder projectlocatie", "without a project location").into() } else { format!("{} ({})", self.crs, crs_source(self.crs_from)) }
+    }
+
+    pub fn way_out_after(&self, said: String, command: &str) -> String {
+        let way_out = match (&self.invoer, &self.site) {
+            (Invoer::Bestand(_), Some(site)) if self.crs_from != "opdracht" => crate::import::way_out(command, &self.crs, site),
+            _ => String::new(),
+        };
+        crate::import::followed_by(said, &way_out)
     }
 
     pub fn attribution(&self) -> Option<String> {
@@ -390,6 +399,8 @@ pub fn ground_points(
     Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass })
 }
 
+const COMMAND: &str = "CIV_TIN BESTAND=";
+
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -407,13 +418,13 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
     let g = ground_points(&bron, rect, polygon.as_deref(), &v.klassen, cel, &v.smrf, 64, progress)?;
     if g.points.len() < 3 {
-        return Err(trf!(
+        return Err(bron.way_out_after(trf!(
             "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO)",
             "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO)",
             g.points.len(),
             v.klassen.points(g.filtered),
             bron.label()
-        ));
+        ), COMMAND));
     }
     progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", g.points.len(), v.klassen.points(g.filtered)));
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
@@ -470,7 +481,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     } else {
         String::new()
     };
-    Ok(trf!(
+    Ok(bron.way_out_after(trf!(
         "{}: {} van {} {}, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
         "{}: {} of {} {}, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
         name,
@@ -488,7 +499,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         capped,
         written,
         faces_l.name
-    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]))
+    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]), COMMAND))
 }
 
 

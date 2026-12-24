@@ -484,6 +484,25 @@ struct Shared {
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
+    told_of_scale: HashSet<PathBuf>,
+}
+
+impl Shared {
+    fn scale_to_tell(&mut self, site: Option<&Site>, drawing: Option<PathBuf>) -> Option<String> {
+        LISTENER.get()?;
+        let notice = site?.scale_notice()?;
+        drawing.is_none_or(|path| self.told_of_scale.insert(path)).then_some(notice)
+    }
+}
+
+pub(crate) fn to_drawing(p: [f64; 2]) -> [f64; 2] {
+    let f = target().map_or(1.0, |t| t.unit_factor);
+    site().map_or_else(|| p.map(|v| v * f), |s| s.to_drawing(p, f))
+}
+
+pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
+    let f = target().map_or(1.0, |t| t.unit_factor);
+    site().map_or_else(|| p.map(|v| v / f), |s| s.from_drawing(p, f))
 }
 
 #[derive(Default)]
@@ -537,9 +556,8 @@ pub fn attach(host: &mut dyn HostApi) {
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
+        let notice = s.scale_to_tell(stored.as_ref(), doc_path.clone());
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-        let notice = stored.as_ref().and_then(Site::scale_notice)
-            .filter(|_| !same_tab || s.site.as_ref().and_then(Site::scale_notice).is_none());
         if stored.is_some() || !same_tab { s.site = stored; }
         notice
     };
@@ -577,7 +595,7 @@ pub fn settle() {
 
 fn settle_tab(tab: u64) {
     let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
-    let sender = t.sender.clone();
+    let (sender, doc_path) = (t.sender.clone(), t.doc_path.clone());
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let site = stored_site(xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).collect());
@@ -595,7 +613,7 @@ fn settle_tab(tab: u64) {
         if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
             t.unit_factor = f;
         }
-        let notice = site.as_ref().and_then(Site::scale_notice).filter(|_| s.site.as_ref().and_then(Site::scale_notice).is_none());
+        let notice = s.scale_to_tell(site.as_ref(), doc_path);
         if site.is_some() {
             s.site = site;
         }
@@ -727,13 +745,50 @@ pub fn require_work_folder() -> Result<(), String> {
     Ok(())
 }
 
+fn placed_objects() -> Result<usize, String> {
+    let reader = document_reader().ok_or_else(|| crate::lang::tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string())?;
+    let imported: HashSet<u64> = ImportRecord::all().iter().flat_map(ImportRecord::handles).map(|h| h.value()).collect();
+    let ours = |bytes: &[u8]| bytes.windows(XDATA_APP.len()).any(|w| w == XDATA_APP.as_bytes());
+    Ok(reader.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
+}
+
+fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
+    let Some(now) = site().filter(|now| !now.places_like(next)) else { return Ok(next.clone()) };
+    let placed = placed_objects()?;
+    if placed == 0 {
+        return Ok(next.clone());
+    }
+    if now.names_same_place(next) {
+        return Ok(Site { origin_e: now.origin_e, origin_n: now.origin_n, ..next.clone() });
+    }
+    Err(if now.crs == next.crs && now.absolute {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra in projectcoördinaten geplaatst heeft. Met RELATIEF zouden ze op een verkeerde plek liggen. Laat RELATIEF weg, of gebruik een nieuwe tekening.",
+            "The drawing holds {placed} objects placed by Open Infra in project coordinates. With RELATIEF they would lie in the wrong place. Leave RELATIEF out, or use a new drawing."
+        )
+    } else if now.crs == next.crs {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra geplaatst heeft vanaf het basispunt X {:.3} Y {:.3}. Met een ander basispunt zouden ze op een verkeerde plek liggen. Gebruik een nieuwe tekening voor de andere locatie.",
+            "The drawing holds {placed} objects placed by Open Infra from the origin X {:.3} Y {:.3}. With another origin they would lie in the wrong place. Use a new drawing for the other location.",
+            now.origin_e, now.origin_n
+        )
+    } else {
+        crate::lang::tr_format!(
+            "De tekening houdt {placed} objecten die Open Infra in {} geplaatst heeft. In {} zouden ze op een verkeerde plek liggen. Houd {} aan, of gebruik een nieuwe tekening voor {}.",
+            "The drawing holds {placed} objects placed by Open Infra in {}. In {} they would lie in the wrong place. Keep {}, or use a new drawing for {}.",
+            now.crs, next.crs, now.crs, next.crs
+        )
+    })
+}
+
 pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
     let still_open = self::site().is_none() || query_page(&serde_json::json!({"limit": 1})).is_ok_and(|page| page.entities.is_empty());
     site.place(at, still_open)
 }
 
-pub fn save_site(site: &Site) -> Result<(), String> {
+pub fn save_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
+    let site = &keep_placed_objects_in_place(site)?;
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -784,7 +839,7 @@ pub fn save_site(site: &Site) -> Result<(), String> {
             )
         )));
     }
-    Ok(())
+    Ok(site.clone())
 }
 
 fn store_site(site: &Site, t: Target) -> Result<(), String> {
@@ -3019,6 +3074,21 @@ pub(crate) struct Removal {
     pub(crate) changed: Vec<Handle>,
     pub(crate) linked: Vec<Handle>,
     pub(crate) refused: Vec<Handle>,
+}
+
+pub(crate) fn picture_captions(doc: &ocs_plugin_api::host::codec::CadDocument) -> HashSet<Handle> {
+    let mut placed: HashMap<String, Vec<&EntityType>> = HashMap::new();
+    for import in ImportRecord::all() {
+        let elements = import.handles().into_iter().filter_map(|handle| doc.get_entity(handle));
+        placed.entry(import.source.clone()).or_default().extend(elements);
+    }
+    placed.into_values().flat_map(|elements| {
+        let pictured: HashSet<&str> = elements.iter().filter(|e| matches!(e, EntityType::RasterImage(_))).map(|e| e.common().layer.as_str()).collect();
+        elements.into_iter()
+            .filter(|e| matches!(e, EntityType::Text(_) | EntityType::MText(_)) && pictured.contains(e.common().layer.as_str()))
+            .map(|e| e.common().handle)
+            .collect::<Vec<_>>()
+    }).collect()
 }
 
 pub(crate) fn folders_still_inside() -> Option<String> {
