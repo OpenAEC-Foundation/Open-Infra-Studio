@@ -52,6 +52,10 @@ fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
     }))
 }
 
+fn is_a_klic_area(entity: &EntityType) -> bool {
+    value_of(entity, &["bron"]).as_deref() == Some("KLIC") && value_of(entity, &["soort"]).is_some()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Look {
     pen: String,
@@ -114,7 +118,9 @@ impl Piece {
             shape: shape(entity).unwrap_or(print),
             form: std::mem::discriminant(entity),
             kind: value_of(entity, &KINDS),
-            id: value_of(entity, &IDS).or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?),
+            id: value_of(entity, &IDS)
+                .or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?)
+                .or_else(|| is_a_klic_area(entity).then(|| value_of(entity, &["id"]))?),
             text: match entity {
                 EntityType::Text(text) => Some(text.value.clone()),
                 EntityType::MText(text) => Some(text.value.clone()),

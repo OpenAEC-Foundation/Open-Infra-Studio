@@ -132,7 +132,7 @@ impl Drawn {
         *self.conditions.entry(Condition::of(f)).or_default() += 1;
         self.with_depth += (depths_of_its_own(f) > 0) as usize;
         self.not_buried += matches!(attr(f, "verticalPosition"), Some("onGroundSurface" | "suspendedOrElevated")) as usize;
-        self.orphans += themes(f).any(|theme| theme == "wees") as usize;
+        self.orphans += object(f).is_some_and(|on| crate::nlcs::klic_object("wees", kind(f)).is_some_and(|orphan| orphan.id == on.id)) as usize;
         self.without_theme += !imkl::is_theme(thema(f)) as usize;
         self.several_themes += (themes(f).count() > 1) as usize;
         self.without_operator += attr(f, "netbeheerder").is_none() as usize;
