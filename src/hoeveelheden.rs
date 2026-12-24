@@ -1239,7 +1239,7 @@ mod tests {
             e.common_mut().extended_data.add_record(crate::bridge::object_data([(field, id.to_string())]));
             e
         };
-        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::Mesh::new());
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
         let (roofs, walls) = ("B-WE-OG-BEBOUWING-G", "B-WE-OG-BEBOUWING_HOOFDGEBOUW-G");
         let mut doc = CadDocument::new();
         for id in ["0505100000000001", "0505100000000002"] {
