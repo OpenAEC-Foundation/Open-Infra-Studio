@@ -40,8 +40,8 @@ impl Edition {
 pub struct Editions(BTreeSet<Edition>);
 
 impl Editions {
-    pub fn add(&mut self, edition: Edition) {
-        self.0.insert(edition);
+    pub fn extend(&mut self, editions: impl IntoIterator<Item = Edition>) {
+        self.0.extend(editions);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -50,10 +50,6 @@ impl Editions {
 
     pub fn name(&self) -> String {
         self.0.iter().map(|edition| edition.short()).collect::<Vec<_>>().join("+")
-    }
-
-    pub fn every_name() -> [String; 3] {
-        [vec![Edition::Ahn4], vec![Edition::Ahn5], vec![Edition::Ahn4, Edition::Ahn5]].map(|editions| Self(editions.into_iter().collect()).name())
     }
 
     pub fn older_than(&self, asked: Edition) -> Option<&'static str> {
@@ -235,11 +231,11 @@ pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usi
     let n = tiles.len();
     let mut pass = Pass::default();
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", edition.short(), k + 1, n, tx, ty));
         let Some(tile) = open_tile(edition, *tx, *ty, &fetched)? else {
             pass.missing_tiles += 1;
             continue;
         };
+        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", tile.edition.short(), k + 1, n, tx, ty));
         stream_tile(&tile, (k, n), bbox, spacing, &fetched, progress, visit, &mut pass)?;
         if pass.stopped {
             break;
@@ -260,7 +256,7 @@ fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<st
     let mut open = Vec::new();
     let mut missing = 0;
     for (k, (tx, ty)) in tiles.iter().enumerate() {
-        progress(format!("{} {} {}/{}…", edition.short(), crate::lang::tr("index tegel", "index tile"), k + 1, tiles.len()));
+        progress(crate::lang::tr_format!("AHN index tegel {}/{}…", "AHN index tile {}/{}…", k + 1, tiles.len()));
         match open_tile(edition, *tx, *ty, fetched)? {
             Some(tile) => open.push(tile),
             None => missing += 1,
@@ -477,7 +473,11 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
     let (tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
     let index = ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
+    let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
     let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
+    if cloud.xyz.is_empty() {
+        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", read.name()));
+    }
     cloud.spacing = p.spacing;
     Ok(cloud)
 }
@@ -491,7 +491,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) ->
         if !opt.keeps_class(class) {
             return true;
         }
-        cloud.editions.add(edition);
+        cloud.editions.extend([edition]);
         cloud.xyz.push(s.xyz);
         cloud.class.push(class);
         cloud.intensity.push(s.intensity);
@@ -508,9 +508,6 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) ->
     cloud.missing_tiles = pass.missing_tiles;
     if any_rgb {
         cloud.rgb = Some(rgb);
-    }
-    if cloud.xyz.is_empty() {
-        return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", opt.edition.short()));
     }
     Ok(cloud)
 }

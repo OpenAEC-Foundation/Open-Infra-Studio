@@ -34,7 +34,7 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=
 |---|---|---|
 | `BESTAND` | (AHN) | A point cloud file. Without it, the AHN COPC tiles of Het Waterschapshuis. |
 | `EPSG:code` | what the file states | The coordinate system of the file, when what it states is missing or wrong. The project's own code takes the numbers as they stand. |
-| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4, and the source and the credit then name AHN4. |
+| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. |
 | `GEBIED` | selection, else the project area (AHN) or the whole file | Two corners or a polygon in project coordinates. A selected closed polyline (or circle) does the same. |
 | `KLASSEN` | `2;9` | ASPRS classes taken as ground: 2 ground and 9 water, as AHN classifies them. `AUTO` runs the ground filter whatever the classes say. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |

@@ -240,13 +240,14 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
         Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
     });
     let data = take();
-    (r.map(|message| with_height_notes(message, &data)), data)
+    (r.map(|message| with_notes_from(message, &data)), data)
 }
 
 const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
+pub const OLDER_EDITION: &str = "ahn_editie_melding";
 
-fn with_height_notes(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT].iter().filter_map(|k| data.get(*k)?.as_str()) {
+fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, OLDER_EDITION].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
@@ -266,7 +267,7 @@ pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {
 }
 
 pub fn with_notes(message: String) -> String {
-    DATA.with(|d| with_height_notes(message, &d.borrow()))
+    DATA.with(|d| with_notes_from(message, &d.borrow()))
 }
 
 pub fn result_dir() -> PathBuf {
