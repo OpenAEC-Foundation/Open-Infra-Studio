@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, Circle, Color, EntityType, Handle, Vector3};
@@ -2167,32 +2167,56 @@ struct Line {
 
 struct Turn {
     tab: u64,
+    place: u64,
+    label: &'static str,
 }
 
 static LINES: (Mutex<BTreeMap<u64, Line>>, Condvar) = (Mutex::new(BTreeMap::new()), Condvar::new());
 
 impl Turn {
-    fn wait(label: &'static str) -> Option<Turn> {
+    fn join(label: &'static str) -> Option<Turn> {
         let tab = bridge::target()?.tab_id;
-        let lines = || LINES.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (mine, ahead) = {
-            let mut lines = lines();
+        let (place, ahead) = {
+            let mut lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
             let line = lines.entry(tab).or_insert(Line { joined: 0, served: 0, doing: label });
             line.joined += 1;
             (line.joined - 1, (line.served + 1 < line.joined).then_some(line.doing))
         };
+        let turn = Turn { tab, place, label };
         if let Some(doing) = ahead {
             bridge::push_info(&t!("{}: nog bezig in deze tekening. {} volgt zodra dat klaar is.", "{}: still running in this drawing. {} follows when it is done.", doing, label));
         }
-        let mut lines = LINES.1.wait_while(lines(), |lines| lines[&tab].served < mine).unwrap_or_else(|e| e.into_inner());
-        lines.get_mut(&tab)?.doing = label;
-        Some(Turn { tab })
+        Some(turn)
+    }
+
+    fn comes(&self) -> MutexGuard<'static, BTreeMap<u64, Line>> {
+        let lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lines = LINES.1.wait_while(lines, |lines| lines[&self.tab].served < self.place).unwrap_or_else(|e| e.into_inner());
+        if let Some(line) = lines.get_mut(&self.tab) {
+            line.doing = self.label;
+        }
+        lines
+    }
+
+    fn wait(label: &'static str) -> Option<Turn> {
+        let turn = Turn::join(label)?;
+        drop(turn.comes());
+        Some(turn)
+    }
+
+    fn wait_for_the_sewers_meant(ctx: &Ctx, naam: Option<String>, label: &'static str) -> Result<(Option<Turn>, Vec<String>), String> {
+        let turn = Turn::join(label);
+        let names = meant(ctx, naam)?;
+        if let Some(turn) = &turn {
+            drop(turn.comes());
+        }
+        Ok((turn, names))
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let mut lines = LINES.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lines = self.comes();
         if let Some(line) = lines.get_mut(&self.tab) {
             line.served += 1;
         }
@@ -2608,8 +2632,7 @@ fn choose(nets: Vec<Gelezen>, names: &[String], all: bool) -> Result<Vec<Gelezen
 pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let targeted = naam.is_some() || !w.is_empty();
-    let names = meant(&ctx, naam)?;
-    let _turn = Turn::wait(tr("Riool bijwerken", "Update sewer"));
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool bijwerken", "Update sewer"))?;
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let chosen = choose(lees(&doc, &ctx), &names, !targeted)?;
     if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
@@ -2960,8 +2983,7 @@ fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFra
 
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
-    let names = meant(&ctx, naam)?;
-    let _turn = Turn::wait(tr("Lengteprofiel riool", "Sewer length profile"));
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Lengteprofiel riool", "Sewer length profile"))?;
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
     let mut chosen = choose(lees(&doc, &ctx), &names, false)?;
     let g = chosen.remove(0);
@@ -3167,8 +3189,7 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
 
 pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
-    let names = meant(&ctx, naam)?;
-    let _turn = Turn::wait(tr("Riooltoets", "Sewer check"));
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riooltoets", "Sewer check"))?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["riool", "riooltoets", "tin"], &[])?;
     let all = lees(&doc, &ctx);
@@ -3653,8 +3674,7 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
 
 pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<Formaat>, pad: Option<std::path::PathBuf>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
-    let names = meant(&ctx, naam)?;
-    let _turn = Turn::wait(tr("Riool exporteren", "Export sewer"));
+    let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool exporteren", "Export sewer"))?;
     let doc = super::document(&["riool"], &[])?;
     let chosen = choose(lees(&doc, &ctx), &names, true)?;
     if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
