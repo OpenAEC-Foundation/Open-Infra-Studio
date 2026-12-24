@@ -498,17 +498,8 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
         lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));
     }
     lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
-    let refusals: Vec<&Json> = layers.iter().flat_map(|l| l["refusals"].as_array().into_iter().flatten()).collect();
-    if n("refused") > 0 {
-        let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
-        for r in &refusals {
-            *reasons.entry(r["reason"].as_str().unwrap_or_default().to_owned()).or_default() += 1;
-        }
-        let mut listed: Vec<(String, usize)> = reasons.into_iter().collect();
-        listed.sort_by(|a, b| b.1.cmp(&a.1));
-        let shown: Vec<String> = listed.iter().take(3).map(|(r, k)| format!("{r} ×{k}")).collect();
-        lines.push((TextStyle::Danger, format!("{} {}: {}", n("refused"), tr("geweigerd", "refused"), shown.join("; "))));
-    }
+    lines.extend(crate::things::place::refused(report).map(|why| (TextStyle::Danger, format!("{why}."))));
+    lines.extend(crate::things::place::beyond_the_area(report).into_iter().chain(crate::things::place::updated(report)).map(|said| (TextStyle::Normal, format!("{said}."))));
     let mut unknown: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
     for layer in &layers {
         for (property, reasons) in layer["unknown"].as_object().into_iter().flatten() {
@@ -527,7 +518,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     lines.extend(layers.iter().find_map(|l| l["status_unstated"].as_str()).map(|said| (TextStyle::Muted, said.to_owned())));
     for layer in &layers {
-        for said in ["reading", "use_answered_by"].into_iter().filter_map(|k| layer[k].as_str()) {
+        for said in ["reading", "caution", "use_answered_by"].into_iter().filter_map(|k| layer[k].as_str()) {
             lines.push((TextStyle::Warning, said.to_owned()));
         }
         if let Some(terms) = layer["terms"].as_str() {

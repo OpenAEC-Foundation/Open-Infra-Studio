@@ -16,6 +16,7 @@ use super::behind::{self, Behind};
 use super::{copies, journal, place};
 use crate::bridge;
 use crate::lang::tr;
+use crate::sources::fetch::Area;
 
 #[derive(Clone)]
 struct Setup {
@@ -24,6 +25,7 @@ struct Setup {
     frozen: bool,
     views: Vec<views::Stored>,
     credits: Vec<String>,
+    placed_in: Vec<Area>,
 }
 
 #[derive(Clone, Default)]
@@ -656,18 +658,19 @@ fn read_setup(pasted: bool) -> Result<Setup, String> {
     let listed = bridge::carried(|| bridge::xrecords_list(&path(place::VIEW_PATH)));
     let kinds = bridge::carried(copies::kinds);
     let credits = bridge::carried(views::quantity::sources_credited);
-    let (head, listed, kinds, credits) = std::thread::scope(|s| {
-        let (head, listed, kinds, credits) = (s.spawn(head), s.spawn(listed), s.spawn(kinds), s.spawn(credits));
-        (head.join(), listed.join(), kinds.join(), credits.join())
+    let placed_in = bridge::carried(place::placed_in);
+    let (head, listed, kinds, credits, placed_in) = std::thread::scope(|s| {
+        let (head, listed, kinds, credits, placed_in) = (s.spawn(head), s.spawn(listed), s.spawn(kinds), s.spawn(credits), s.spawn(placed_in));
+        (head.join(), listed.join(), kinds.join(), credits.join(), placed_in.join())
     });
-    let credits = credits.map_err(|_| unavailable())?;
+    let (credits, placed_in) = (credits.map_err(|_| unavailable())?, placed_in.map_err(|_| unavailable())?);
     let things = pasted || !head.map_err(|_| unavailable())??.is_empty();
     if !things {
-        return Ok(Setup { things, kinds: Kinds::default(), frozen: false, views: Vec::new(), credits });
+        return Ok(Setup { things, kinds: Kinds::default(), frozen: false, views: Vec::new(), credits, placed_in });
     }
     let (listed, kinds) = (listed.map_err(|_| unavailable())??, kinds.map_err(|_| unavailable())??);
     let frozen = listed.iter().any(|(_, entries)| entries.first().and_then(|e| e.value.as_string()) == Some("plan") && entries.get(1).and_then(|e| e.value.as_bool()).unwrap_or(false));
-    Ok(Setup { things, kinds, frozen, views: views::listed(&listed), credits })
+    Ok(Setup { things, kinds, frozen, views: views::listed(&listed), credits, placed_in })
 }
 
 fn arrived(tab: u64) -> Result<bool, String> {
@@ -1259,7 +1262,7 @@ fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTree
             return Ok(None);
         }
         let (made, table) = if let Some((count, marked)) = count.as_ref().filter(|_| view.what == views::quantity::WHAT) {
-            let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, reports)?;
+            let (rows, looks) = views::quantity::prepare(view, count.shown.values(), &setup.kinds, marked, &setup.placed_in, reports)?;
             (views::quantity::layout(view, &rows, &looks, &setup.credits), reports.then_some((rows, looks)))
         } else {
             let band;
