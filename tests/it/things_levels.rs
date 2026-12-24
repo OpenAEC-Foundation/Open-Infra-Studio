@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use open_infra::localisation::Region;
 use open_infra::things::journal::Checkpoint;
-use open_infra::things::kinds::{Kind, Kinds};
+use open_infra::things::kinds::{without_revision, Kind, Kinds};
 use open_infra::things::levels;
 use open_infra::things::reconcile::{reconcile, Finding};
 use open_infra::things::record::{Elevation, Layer, Origin, Record, Status, Target, Value};
@@ -29,7 +29,9 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record) -> Uuid {
     let id = Uuid::new_v4();
     let parts = shape::parts(geometry, "OIS-THINGS", matches!(geometry, Geometry::Point(_)).then_some(0.5));
     record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let node = record.node(id).unwrap();
+    let kinds = Kinds::shipped().unwrap();
+    let kind = kinds.get(without_revision(&record.kind)).unwrap();
+    let node = record.node(id, kind).unwrap();
     for p in parts {
         let mut e = p.entity;
         e.common_mut().extended_data.add_record(open_infra::identity::thing_part(id, p.part, p.ring, p.path));

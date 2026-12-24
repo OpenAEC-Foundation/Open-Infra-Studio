@@ -416,7 +416,7 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let shapes: Vec<EntityType> = drawn.into_iter().map(|(_, _, e)| e).collect();
     r.rev += 1;
     r.fp = shape::fingerprint(shapes.iter());
-    let node = r.node(t.id)?;
+    let node = r.node(t.id, &kind)?;
     let mut shapes = shapes;
     for e in &mut shapes {
         node.onto(e)?;
@@ -918,7 +918,7 @@ fn join(d: &Drawing, t: &Thing) -> Result<Write, String> {
     let base_rev = r.rev;
     r.rev += 1;
     r.fp = shape::fingerprint(shapes.iter().chain(adds.iter()));
-    let node = r.node(t.id)?;
+    let node = r.node(t.id, &d.kind(&r)?)?;
     for e in shapes.iter_mut().chain(adds.iter_mut()) {
         node.onto(e)?;
     }

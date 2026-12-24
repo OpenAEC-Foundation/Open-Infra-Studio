@@ -264,8 +264,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     }
     let parts = shape::parts(&geometry, &look.layer.name, radius);
     r.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    r.classed(kind);
-    let node = r.node(id)?;
+    let node = r.node(id, kind)?;
     let ltscale = looks.paper(1.0);
     let shapes = parts
         .into_iter()
@@ -624,7 +623,8 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             if let Some(o) = t.record.origin.as_mut() {
                 if o.row != row as u32 {
                     o.row = row as u32;
-                    let node = t.record.node(t.id)?;
+                    let kind = p.kinds.iter().find(|k| k.id() == t.record.kind).ok_or_else(|| t.record.kind.clone())?;
+                    let node = t.record.node(t.id, kind)?;
                     for e in &mut t.shapes {
                         node.onto(e)?;
                     }

@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value as Json};
 use uuid::Uuid;
 
 use crate::lang::tr;
+use crate::things::kinds::Kind;
 
 use super::{packed, Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 
@@ -324,28 +325,28 @@ fn space(kind: &str) -> String {
 }
 
 impl Record {
-    pub fn classed(&mut self, kind: &crate::things::kinds::Kind) {
-        let Some(ifc) = &kind.ifc else { return };
-        self.others.remove(CLASS);
-        self.others.remove(PREDEFINED);
-        self.class = Some(ifc.class.clone());
-        self.predefined = ifc.predefined.clone();
-    }
-
-    pub fn node(&self, thing: Uuid) -> Result<Node, String> {
-        let subject = Subject { attributes: self.attributes()?, members: self.members.clone() };
+    pub fn node(&self, thing: Uuid, kind: &Kind) -> Result<Node, String> {
+        let subject = Subject { attributes: self.attributes(kind)?, members: self.members.clone() };
         let mut carried = Carried { subject: Some(subject), ..Carried::default() };
         carried.attributes.insert(SUBJECT.into(), json!(thing));
         fitting(&carried).map(Node)
     }
 
-    fn attributes(&self) -> Result<Map<String, Json>, String> {
+    fn attributes(&self, kind: &Kind) -> Result<Map<String, Json>, String> {
         let mut out = self.others.clone();
         let mut statements = Vec::new();
-        if let Some(class) = &self.class {
+        let (class, predefined) = match &kind.ifc {
+            Some(ifc) => {
+                out.remove(CLASS);
+                out.remove(PREDEFINED);
+                (Some(&ifc.class), ifc.predefined.as_ref())
+            }
+            None => (self.class.as_ref(), self.predefined.as_ref()),
+        };
+        if let Some(class) = class {
             out.insert(CLASS.into(), json!(Class::of(class)));
         }
-        if let Some(predefined) = &self.predefined {
+        if let Some(predefined) = predefined {
             out.insert(PREDEFINED.into(), json!(predefined));
         }
         out.insert(KIND.into(), json!(self.kind));

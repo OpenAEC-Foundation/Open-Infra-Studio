@@ -11,7 +11,7 @@ use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
 use super::kinds::{with_unit, without_revision, Kind, Kinds};
 use super::reconcile::{self, Finding, Thing};
-use super::record::{Layer, Origin, Record, Status, Value};
+use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{self, Looks};
@@ -1348,7 +1348,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
                 if linetype.eq_ignore_ascii_case(views::DISUSED) || old.common().linetype.eq_ignore_ascii_case(views::DISUSED) {
                     e.common_mut().linetype = linetype;
                 }
-                for record in fresh.records() {
+                for record in fresh.records().iter().filter(|r| !record::is_store(&r.application_name)) {
                     e.common_mut().extended_data.upsert_record(record.clone());
                 }
                 updates.push(e);
@@ -1376,7 +1376,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         if !edited_unanswered(t) {
             r.fp = shape::fingerprint(shapes.iter().map(|(_, _, e)| e));
         }
-        let node = r.node(id)?;
+        let node = r.node(id, &kind)?;
         let placed = plan::placed_of(&shapes);
         for (_, _, mut e) in shapes {
             node.onto(&mut e)?;
@@ -1384,7 +1384,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         }
         placed.ok_or("placed")?
     };
-    let node = r.node(id)?;
+    let node = r.node(id, &kind)?;
     for e in updates.iter_mut().chain(adds.iter_mut()) {
         node.onto(e)?;
     }

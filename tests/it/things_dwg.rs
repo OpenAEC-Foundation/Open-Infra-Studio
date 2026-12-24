@@ -6,6 +6,7 @@ use ocs_plugin_api::host::XDataValue;
 use uuid::Uuid;
 
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
+use open_infra::things::kinds::{Kind, Kinds};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
 use open_infra::things::record::{Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
@@ -36,12 +37,22 @@ fn layer(doc: &mut CadDocument, name: &str) {
     }
 }
 
+fn kind_of(record: &Record) -> Kind {
+    Kinds::shipped().unwrap().get(&record.kind).unwrap().clone()
+}
+
+fn with_the_class_of_its_kind(mut record: Record) -> Record {
+    let ifc = kind_of(&record).ifc.unwrap();
+    (record.class, record.predefined) = (Some(ifc.class), ifc.predefined);
+    record
+}
+
 fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: Option<f64>, label: Option<&str>) -> Placed {
     let id = Uuid::new_v4();
     layer(doc, "OIS-THINGS");
     let parts = shape::parts(geometry, "OIS-THINGS", radius);
     record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let node = record.node(id).expect("record fits");
+    let node = record.node(id, &kind_of(&record)).expect("record fits");
     let mut handles = Vec::new();
     for p in parts {
         let mut e = p.entity;
@@ -54,7 +65,7 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
         t.common_mut().extended_data.add_record(open_infra::identity::thing_view(id, "label", uuid::Uuid::nil()));
         handles.push(doc.add_entity(t).unwrap());
     }
-    Placed { id, record, handles }
+    Placed { id, record: with_the_class_of_its_kind(record), handles }
 }
 
 fn every_kind_of_value(delivery: Uuid) -> Record {
@@ -278,8 +289,8 @@ fn a_drawing_with_packed_records_keeps_every_thing_and_value() {
         let read = Some(Read::Thing(record.clone()));
         let entity = doc.entities().find(|e| open_infra::things::record::of(e) == read).unwrap();
         let mut again = entity.clone();
-        record.node(id).unwrap().onto(&mut again).unwrap();
-        assert_eq!(open_infra::things::record::of(&again), read, "written again in the form of now");
+        record.node(id, &kind_of(&record)).unwrap().onto(&mut again).unwrap();
+        assert_eq!(open_infra::things::record::of(&again), Some(Read::Thing(with_the_class_of_its_kind(record))), "written again in the form of now");
         assert!(again.common().extended_data.get_record("OPENINFRA_THING").is_none(), "the packed record makes way");
     }
 }
