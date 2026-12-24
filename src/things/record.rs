@@ -150,6 +150,10 @@ pub struct Record {
     pub properties: BTreeMap<String, Vec<(Layer, Value)>>,
     pub relations: Vec<(String, Target)>,
     pub measured: BTreeMap<String, Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predefined: Option<String>,
     #[serde(skip_serializing_if = "Map::is_empty")]
     pub others: Map<String, Json>,
     #[serde(skip)]
@@ -165,7 +169,7 @@ pub enum Read {
 
 impl Record {
     pub fn new(kind: &str) -> Record {
-        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), others: Map::new(), members: Map::new() }
+        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new() }
     }
 
     pub fn datum(&self) -> Option<u32> {

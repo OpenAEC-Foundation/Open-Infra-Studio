@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::EntityType;
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Map, Value as Json};
 use uuid::Uuid;
 
@@ -46,6 +47,35 @@ struct Subject {
     attributes: Map<String, Json>,
     #[serde(flatten)]
     members: Map<String, Json>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Given<'a> {
+    #[serde(borrow)]
+    subject: Option<GivenSubject<'a>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GivenSubject<'a> {
+    #[serde(borrow)]
+    attributes: BTreeMap<String, &'a RawValue>,
+    #[serde(flatten)]
+    members: Map<String, Json>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Class {
+    code: String,
+    uri: String,
+}
+
+impl Class {
+    fn of(code: &str) -> Class {
+        Class { code: code.into(), uri: format!("{CLASSES}{code}") }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -276,13 +306,16 @@ fn attribute(value: &Value) -> Result<Option<Json>, String> {
     }))
 }
 
-fn value_of(attribute: &Json) -> Option<Value> {
+fn value_of(attribute: Json) -> Result<Value, Json> {
     match attribute {
-        Json::Number(n) => n.as_f64().map(Value::Number),
-        Json::String(t) => Some(Value::Text(t.clone())),
-        Json::Object(level) => Some(Value::Elevation(Elevation::new(level.get("value")?.as_f64()?, datum_from(level.get("datum").and_then(Json::as_str))))),
-        Json::Array(_) => serde_json::from_value(attribute.clone()).ok().map(|rows| Value::Table(cells(rows))),
-        _ => None,
+        Json::Number(ref n) => n.as_f64().map(Value::Number).ok_or(attribute),
+        Json::String(t) => Ok(Value::Text(t)),
+        Json::Object(ref level) => match level.get("value").and_then(Json::as_f64) {
+            Some(metres) => Ok(Value::Elevation(Elevation::new(metres, datum_from(level.get("datum").and_then(Json::as_str))))),
+            None => Err(attribute),
+        },
+        Json::Array(_) => Vec::<Vec<Field>>::deserialize(&attribute).map(|rows| Value::Table(cells(rows))).map_err(|_| attribute),
+        _ => Err(attribute),
     }
 }
 
@@ -293,11 +326,10 @@ fn space(kind: &str) -> String {
 impl Record {
     pub fn classed(&mut self, kind: &crate::things::kinds::Kind) {
         let Some(ifc) = &kind.ifc else { return };
-        self.others.insert(CLASS.into(), json!({"code": ifc.class, "uri": format!("{CLASSES}{}", ifc.class)}));
-        match &ifc.predefined {
-            Some(predefined) => self.others.insert(PREDEFINED.into(), json!(predefined)),
-            None => self.others.remove(PREDEFINED),
-        };
+        self.others.remove(CLASS);
+        self.others.remove(PREDEFINED);
+        self.class = Some(ifc.class.clone());
+        self.predefined = ifc.predefined.clone();
     }
 
     pub fn node(&self, thing: Uuid) -> Result<Node, String> {
@@ -310,6 +342,12 @@ impl Record {
     fn attributes(&self) -> Result<Map<String, Json>, String> {
         let mut out = self.others.clone();
         let mut statements = Vec::new();
+        if let Some(class) = &self.class {
+            out.insert(CLASS.into(), json!(Class::of(class)));
+        }
+        if let Some(predefined) = &self.predefined {
+            out.insert(PREDEFINED.into(), json!(predefined));
+        }
         out.insert(KIND.into(), json!(self.kind));
         out.insert(REVISION.into(), json!(self.rev));
         out.insert(FINGERPRINT.into(), json!(format!("{:016x}", self.fp)));
@@ -366,33 +404,42 @@ impl Record {
     }
 }
 
+fn meaning<'a, T: Deserialize<'a>>(name: &str, raw: &'a RawValue) -> Result<T, String> {
+    serde_json::from_str(raw.get()).map_err(|e| format!("{name}: {e}"))
+}
+
 fn read(text: &str) -> Result<Record, String> {
-    let carried: Carried = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let Subject { mut attributes, members } = carried.subject.ok_or("no subject")?;
-    let kind = match attributes.remove(KIND) {
-        Some(Json::String(kind)) => kind,
-        _ => return Err("no kind".into()),
-    };
+    let given: Given = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let GivenSubject { mut attributes, members } = given.subject.ok_or("no subject")?;
+    let kind: String = attributes.remove(KIND).and_then(|v| meaning(KIND, v).ok()).ok_or("no kind")?;
     let mut record = Record::new(&kind);
     record.members = members;
-    if let Some(rev) = attributes.remove(REVISION).and_then(|v| v.as_u64()) {
+    if let Some(rev) = attributes.remove(REVISION).and_then(|v| meaning::<u64>(REVISION, v).ok()) {
         record.rev = rev as u32;
     }
-    if let Some(Json::String(fp)) = attributes.remove(FINGERPRINT) {
+    if let Some(fp) = attributes.remove(FINGERPRINT).and_then(|v| meaning::<String>(FINGERPRINT, v).ok()) {
         record.fp = hexadecimal(&fp)?;
     }
     if let Some(origin) = attributes.remove(ORIGIN) {
-        let s: Source = serde_json::from_value(origin).map_err(|e| format!("{ORIGIN}: {e}"))?;
+        let s: Source = meaning(ORIGIN, origin)?;
         record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality });
     }
-    if let Some(Json::Array(links)) = attributes.remove(LINKS) {
+    if let Some(class) = attributes.get(CLASS).and_then(|v| meaning::<Class>(CLASS, v).ok()).filter(|c| c.uri.strip_prefix(CLASSES) == Some(c.code.as_str())) {
+        attributes.remove(CLASS);
+        record.class = Some(class.code);
+    }
+    if let Some(predefined) = attributes.get(PREDEFINED).and_then(|v| meaning(PREDEFINED, v).ok()) {
+        attributes.remove(PREDEFINED);
+        record.predefined = Some(predefined);
+    }
+    if let Some(links) = attributes.remove(LINKS).and_then(|v| meaning::<Vec<Json>>(LINKS, v).ok()) {
         let (ours, theirs): (Vec<_>, Vec<_>) = links.into_iter().map(|link| (linked(&link), link)).partition(|(ours, _)| ours.is_some());
         record.relations.extend(ours.into_iter().filter_map(|(link, _)| link));
         if !theirs.is_empty() {
-            attributes.insert(LINKS.into(), theirs.into_iter().map(|(_, link)| link).collect());
+            record.others.insert(LINKS.into(), theirs.into_iter().map(|(_, link)| link).collect());
         }
     }
-    let statements: Vec<Statement> = attributes.remove(STATEMENTS).map(serde_json::from_value).transpose().map_err(|e| format!("{STATEMENTS}: {e}"))?.unwrap_or_default();
+    let statements: Vec<Statement> = attributes.remove(STATEMENTS).map(|v| meaning(STATEMENTS, v)).transpose()?.unwrap_or_default();
     let space = space(&kind);
     let mut counting: BTreeMap<String, Layer> = BTreeMap::new();
     for mut s in statements {
@@ -417,19 +464,23 @@ fn read(text: &str) -> Result<Record, String> {
             _ => return Err(format!("statement on {property}")),
         }
     }
-    if let Some(Json::String(status)) = attributes.remove(STATUS) {
+    if let Some(status) = attributes.remove(STATUS).and_then(|v| meaning::<String>(STATUS, v).ok()) {
         record.status.push((counting.get(STATUS).copied().unwrap_or(Layer::Supplied), meant::<Status>(&status)?));
         record.status.sort_by_key(|(layer, _)| *layer);
     }
-    for (key, json) in attributes {
-        match key.strip_prefix(&space).and_then(|name| Some((name, value_of(&json)?))) {
-            Some((name, value)) => {
-                record.set(name, counting.get(&key).copied().unwrap_or(Layer::Supplied), value);
-            }
-            None => {
-                record.others.insert(key, json);
-            }
-        }
+    for (key, raw) in attributes {
+        let json: Json = meaning(&key, raw)?;
+        let left = match key.strip_prefix(&space) {
+            Some(name) => match value_of(json) {
+                Ok(value) => {
+                    record.set(name, counting.get(&key).copied().unwrap_or(Layer::Supplied), value);
+                    continue;
+                }
+                Err(json) => json,
+            },
+            None => json,
+        };
+        record.others.insert(key, left);
     }
     Ok(record)
 }
