@@ -840,13 +840,25 @@ fn object_ids(e: &EntityType) -> impl Iterator<Item = &str> {
 struct Bodies<'a> {
     drawn_flat: HashSet<&'a str>,
     also_flat: HashSet<&'a str>,
-    counted: HashSet<&'a str>,
+    counts: HashMap<&'a str, (usize, &'a str, Handle)>,
 }
 
 impl<'a> Bodies<'a> {
     fn of(entities: impl Iterator<Item = &'a EntityType>) -> Self {
-        let flat = entities.filter(|e| !matches!(e, EntityType::Mesh(_) | EntityType::Text(_) | EntityType::MText(_)));
-        Bodies { drawn_flat: flat.flat_map(object_ids).collect(), ..Default::default() }
+        let mut bodies = Bodies::default();
+        for e in entities {
+            match e {
+                EntityType::Text(_) | EntityType::MText(_) => {}
+                EntityType::Mesh(_) => {
+                    let Some(id) = object_ids(e).next() else { continue };
+                    let c = e.common();
+                    let on_the_most_general_layer = (c.layer.len(), c.layer.as_str(), c.handle);
+                    bodies.counts.entry(id).and_modify(|counts| *counts = (*counts).min(on_the_most_general_layer)).or_insert(on_the_most_general_layer);
+                }
+                _ => bodies.drawn_flat.extend(object_ids(e)),
+            }
+        }
+        bodies
     }
 
     fn already_counts(&mut self, e: &'a EntityType) -> bool {
@@ -856,7 +868,7 @@ impl<'a> Bodies<'a> {
             self.also_flat.insert(id);
             return true;
         }
-        !self.counted.insert(id)
+        self.counts.get(id).is_some_and(|(.., counted)| *counted != e.common().handle)
     }
 }
 
@@ -1242,8 +1254,8 @@ mod tests {
         let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
         let (roofs, walls) = ("B-WE-OG-BEBOUWING-G", "B-WE-OG-BEBOUWING_HOOFDGEBOUW-G");
         let mut doc = CadDocument::new();
-        for id in ["0505100000000001", "0505100000000002"] {
-            for layer in [roofs, walls, walls] {
+        for (id, layers) in [("0505100000000001", [roofs, walls, walls]), ("0505100000000002", [walls, roofs, walls])] {
+            for layer in layers {
                 let _ = doc.add_entity(building(body(), layer, "identificatie", &format!("NL.IMBAG.Pand.{id}")));
             }
         }
