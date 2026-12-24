@@ -644,8 +644,8 @@ fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
 
 fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let given = cmd.split_once(char::is_whitespace).map(|(_, a)| std::path::PathBuf::from(a.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty());
-    let importing = verb == "GIS_DWG_IMPORT";
-    if importing && given.is_none() {
+    let import = (verb == "GIS_DWG_IMPORT").then(|| given.clone().zip(bridge::opener(host)));
+    if matches!(import, Some(None)) {
         host.push_error("[Open Infra] GIS_DWG_IMPORT <.dwg | .dxf>");
         bridge::reply(false, "GIS_DWG_IMPORT <.dwg | .dxf>");
         return;
@@ -653,9 +653,9 @@ fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let verb = verb.to_string();
     bridge::spawn_command(move || {
         let _ = civiel::api::take();
-        let done = match given {
-            Some(path) if importing => project::import(&path),
-            path => project::export(path),
+        let done = match import.flatten() {
+            Some((path, opener)) => project::import(&path, opener),
+            None => project::export(given),
         };
         match done {
             Ok(m) => bridge::info(&m),

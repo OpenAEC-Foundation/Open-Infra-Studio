@@ -146,7 +146,7 @@ impl Drop for Scratch {
     }
 }
 
-pub fn import(from: &Path) -> Result<String, String> {
+pub fn import(from: &Path, opener: bridge::Opener) -> Result<String, String> {
     if !matches!(format(from), Some(Format::Dwg | Format::Dxf)) {
         return Err(format!("{}: {}", from.display(), tr("importeren kan uit DWG of DXF", "importing goes from DWG or DXF")));
     }
@@ -155,7 +155,7 @@ pub fn import(from: &Path) -> Result<String, String> {
         return Err(format!("{} {}", project.display(), tr("bestaat al. Open dat project, of verplaats het eerst.", "already exists. Open that project, or move it first.")));
     }
     convert(from, &project)?;
-    host(TableOperation::DrawingOpen { path: project.to_string_lossy().into_owned(), layout: None })?;
+    opener.continue_in(&project)?;
     save(&project)?;
     crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
     Ok(format!("{} {}", tr("Geïmporteerd als project:", "Imported as project:"), project.display()))
