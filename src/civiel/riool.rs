@@ -482,6 +482,13 @@ fn same(then: Option<f64>, now: Option<f64>, within: f64) -> bool {
     }
 }
 
+#[derive(Clone, Default)]
+struct Upstream {
+    length: f64,
+    carries: Vec<Stelsel>,
+    from: Vec<usize>,
+}
+
 impl Net {
     pub fn lengte(&self, i: usize) -> f64 {
         let l = &self.leidingen[i];
@@ -828,54 +835,65 @@ impl Net {
         ground.iter().filter_map(|(x, g)| Some((*x, g - (l.bob_at(*x, len)? + l.hoogte())))).collect()
     }
 
-    pub fn bovenstrooms(&self) -> Vec<f64> {
-        let n = self.leidingen.len();
-        let mut up = vec![f64::NAN; n];
-        fn visit(net: &Net, i: usize, up: &mut Vec<f64>, depth: usize) -> f64 {
-            if !up[i].is_nan() {
-                return up[i];
+    fn takes(&self, pipe: usize, carried: &[Stelsel]) -> bool {
+        let system = self.leidingen[pipe].stelsel;
+        system.flows_full_under_gravity() && (carried.is_empty() || carried.iter().any(|s| system.receives(*s)))
+    }
+
+    fn upstream(&self) -> Vec<Upstream> {
+        fn visit(net: &Net, i: usize, found: &mut Vec<Option<Upstream>>) {
+            if found[i].is_some() {
+                return;
             }
-            if depth > net.leidingen.len() {
-                return 0.0;
+            found[i] = Some(Upstream::default());
+            let l = &net.leidingen[i];
+            let is_checked = l.stelsel.flows_full_under_gravity();
+            let mut up = Upstream { length: net.lengte(i), carries: if is_checked { vec![l.stelsel] } else { Vec::new() }, from: Vec::new() };
+            for j in net.incoming(l.van) {
+                visit(net, j, found);
+                let Some(before) = &found[j] else { continue };
+                let flows_in = if is_checked { net.takes(i, &before.carries) } else { !net.outgoing(l.van).any(|other| net.takes(other, &before.carries)) };
+                if !flows_in {
+                    continue;
+                }
+                up.length += before.length;
+                up.from.push(j);
+                if !is_checked {
+                    up.carries.extend(&before.carries);
+                }
             }
-            up[i] = 0.0;
-            let mut v = net.lengte(i);
-            let ins: Vec<usize> = net.incoming(net.leidingen[i].van).filter(|&j| net.leidingen[i].stelsel.receives(net.leidingen[j].stelsel)).collect();
-            for j in ins {
-                v += visit(net, j, up, depth + 1);
-            }
-            up[i] = v;
-            v
+            up.carries.sort();
+            up.carries.dedup();
+            found[i] = Some(up);
         }
-        for i in 0..n {
-            visit(self, i, &mut up, 0);
-        }
-        up
+        let mut found = vec![None; self.leidingen.len()];
+        (0..self.leidingen.len()).for_each(|i| visit(self, i, &mut found));
+        found.into_iter().map(Option::unwrap_or_default).collect()
     }
 
     pub fn aandeel(&self) -> Vec<f64> {
-        let up = self.bovenstrooms();
+        let up = self.upstream();
         let mut group: Vec<usize> = (0..Stelsel::ALL.len()).collect();
-        let mut outlets = Vec::new();
-        for (i, l) in self.leidingen.iter().enumerate() {
-            let mut outlet = true;
-            for j in self.outgoing(l.naar) {
-                let next = self.leidingen[j].stelsel;
-                if next.receives(l.stelsel) {
-                    outlet = false;
-                    let (keep, merge) = (group[l.stelsel as usize], group[next as usize]);
-                    group.iter_mut().filter(|g| **g == merge).for_each(|g| *g = keep);
-                }
+        let mut is_outlet = vec![true; up.len()];
+        for pipe in &up {
+            let mut joined = pipe.carries.clone();
+            for &j in &pipe.from {
+                is_outlet[j] = false;
+                joined.extend(&up[j].carries);
             }
-            if outlet {
-                outlets.push(i);
+            for pair in joined.windows(2) {
+                let (keep, merge) = (group[pair[0] as usize], group[pair[1] as usize]);
+                group.iter_mut().filter(|g| **g == merge).for_each(|g| *g = keep);
             }
         }
+        let group_of = |pipe: &Upstream| pipe.carries.first().map(|s| group[*s as usize]);
         let mut total = vec![0.0; Stelsel::ALL.len()];
-        for i in outlets {
-            total[group[self.leidingen[i].stelsel as usize]] += up[i];
+        for (pipe, _) in up.iter().zip(&is_outlet).filter(|(_, is_outlet)| **is_outlet) {
+            if let Some(g) = group_of(pipe) {
+                total[g] += pipe.length;
+            }
         }
-        self.leidingen.iter().zip(&up).map(|(l, u)| u / total[group[l.stelsel as usize]].max(1e-9)).collect()
+        up.iter().map(|pipe| group_of(pipe).map_or(0.0, |g| pipe.length / total[g].max(1e-9))).collect()
     }
 
     pub fn pad(&self, from: Option<usize>, to: Option<usize>) -> Result<Vec<usize>, String> {
@@ -3687,15 +3705,19 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
     let mut o = gwsw::Orox { app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
     let mut kinds: HashMap<&str, Stelsel> = HashMap::new();
     let without_system: HashSet<&str> = nets.iter().flat_map(|net| &net.leidingen).filter(|l| !l.stelsel.is_given()).filter_map(|l| l.stelsel_iri.as_deref()).collect();
-    let pipes = nets.iter().flat_map(|net| net.leidingen.iter().map(|l| (&l.stelsel_iri, l.stelsel)));
+    let (mut named_by_network, named_by_type): (Vec<&Leiding>, Vec<&Leiding>) = nets.iter().flat_map(|net| &net.leidingen).partition(|l| gwsw::system(l.gwsw_soort(), "").is_none());
+    named_by_network.extend(named_by_type);
+    let pipes = named_by_network.into_iter().map(|l| (&l.stelsel_iri, l.stelsel));
     let manholes = nets.iter().flat_map(|net| net.putten.iter().map(|p| (&p.stelsel_iri, p.stelsel)));
     for (key, s) in pipes.chain(manholes) {
         if let Some(key) = key {
             kinds.entry(key.as_str()).or_insert(if without_system.contains(key.as_str()) { Stelsel::NietOpgegeven } else { s });
         }
     }
-    let stelsel_of = |net: &Net, s: Stelsel, own: &Option<String>, list: &mut Vec<gwsw::OroxStelsel>| -> usize {
-        let key = own.clone().or_else(|| net.putten.iter().filter(|p| p.stelsel == s).map(|p| &p.stelsel_iri).chain(net.leidingen.iter().filter(|l| l.stelsel == s).map(|l| &l.stelsel_iri)).find_map(Clone::clone));
+    let network_with = |net: &Net, s: Stelsel, own: &Option<String>| {
+        own.clone().or_else(|| net.putten.iter().filter(|p| p.stelsel == s).map(|p| &p.stelsel_iri).chain(net.leidingen.iter().filter(|l| l.stelsel == s).map(|l| &l.stelsel_iri)).find_map(Clone::clone))
+    };
+    let stelsel_of = |net: &Net, s: Stelsel, key: Option<String>, list: &mut Vec<gwsw::OroxStelsel>| -> usize {
         let kind = key.as_deref().and_then(|k| kinds.get(k)).copied().unwrap_or(s);
         let (iri, label) = match key {
             Some(k) if gwsw::absolute(&k) => (k, format!("{} {}", net.naam, kind.code())),
@@ -3719,7 +3741,8 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
     for (n, net) in nets.iter().enumerate() {
         let base = o.putten.len();
         for (i, p) in net.putten.iter().enumerate() {
-            let st = stelsel_of(net, p.stelsel, &p.stelsel_iri, &mut o.stelsels);
+            let network = network_with(net, p.stelsel, &p.stelsel_iri).filter(|key| kinds.get(key.as_str()).is_none_or(|network| !network.is_given() || *network == p.stelsel));
+            let st = stelsel_of(net, p.stelsel, network, &mut o.stelsels);
             let depth = p.direct_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
             o.putten.push(gwsw::OroxPut {
                 subject: subjects.putten[n][i].clone(),
@@ -3735,7 +3758,9 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
             });
         }
         for (i, l) in net.leidingen.iter().enumerate() {
-            let st = stelsel_of(net, l.stelsel, &l.stelsel_iri, &mut o.stelsels);
+            let says_its_system = |key: &String| kinds.get(key.as_str()).is_none_or(|network| Stelsel::from_gwsw(l.gwsw_soort(), network.gwsw_stelsel()) == l.stelsel);
+            let network = network_with(net, l.stelsel, &l.stelsel_iri).filter(says_its_system);
+            let st = stelsel_of(net, l.stelsel, network, &mut o.stelsels);
             let (a, b) = (rd(net.putten[l.van].xy)?, rd(net.putten[l.naar].xy)?);
             o.leidingen.push(gwsw::OroxLeiding {
                 subject: subjects.leidingen[n][i].clone(),
@@ -5150,8 +5175,8 @@ mod tests {
         assert_eq!(net.pad(None, None).unwrap(), vec![2, 1]);
         assert_eq!(net.pad(Some(0), None).unwrap(), vec![0, 1]);
         assert!(net.pad(Some(2), Some(0)).is_err());
-        let up = net.bovenstrooms();
-        assert!((up[1] - (50.0 + 50.0 + 60.0)).abs() < 1e-9);
+        let up = net.upstream();
+        assert!((up[1].length - (50.0 + 50.0 + 60.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -5234,15 +5259,35 @@ mod tests {
         assert_eq!(layers, ["OVERIG_RIOOLLEIDING_PVC", "OVERIG_DUIKER", "GWA_RIOOLLEIDING_PVC_250"]);
         let subjects = |n: usize| (0..n).map(|_| gwsw::Subject::of(uuid::Uuid::new_v4(), None)).collect();
         let subjects = Subjects { putten: vec![subjects(4)], leidingen: vec![subjects(3)], ns: uuid::Uuid::nil() };
-        let data = gwsw::read_orox(&gwsw::write_orox(&orox_of(&[&net], &subjects, &|p| Ok(p.metres())).unwrap())).unwrap();
+        let written = |net: &Net| gwsw::read_orox(&gwsw::write_orox(&orox_of(&[net], &subjects, &|p| Ok(p.metres())).unwrap())).unwrap();
         let word = |f: &Feature, k: &str| f.props.get(k).and_then(|v| v.as_str()).unwrap_or_default().rsplit('/').next().unwrap_or_default().to_string();
-        let mut read: Vec<(String, Stelsel)> = data[0].1.iter().map(|f| (word(f, "type"), Stelsel::from_gwsw(&word(f, "type"), &word(f, "stelseltype")))).collect();
-        read.sort();
-        assert_eq!(read, [("Duiker".into(), Stelsel::NietOpgegeven), ("GemengdRiool".into(), Stelsel::Gwa), ("Rioolleiding".into(), Stelsel::NietOpgegeven)]);
+        let pipes_in = |features: &[Feature]| {
+            let mut read: Vec<(String, Stelsel)> = features.iter().map(|f| (word(f, "type"), Stelsel::from_gwsw(&word(f, "type"), &word(f, "stelseltype")))).collect();
+            read.sort();
+            read
+        };
+        let data = written(&net);
+        assert_eq!(pipes_in(&data[0].1), [("Duiker".into(), Stelsel::NietOpgegeven), ("GemengdRiool".into(), Stelsel::Gwa), ("Rioolleiding".into(), Stelsel::NietOpgegeven)]);
         assert!(data[1].1.iter().all(|f| f.props.get("breedte_put").is_none_or(|v| v.is_null())));
         let (puts, pipes) = csv_of(&[&net], "RD", &|p| Ok(p.metres())).unwrap();
         assert!(puts.lines().skip(1).all(|l| l.contains(gwsw::told(gwsw::SIZE_NOT_GIVEN)) && !l.contains("1000")), "{puts}");
         assert_eq!(pipes.matches(gwsw::told(gwsw::SYSTEM_NOT_GIVEN)).count(), 2, "{pipes}");
+        net.leidingen[1].give_system(Stelsel::Hwa);
+        assert_eq!(pipes_in(&written(&net)[0].1), [("Duiker".into(), Stelsel::Hwa), ("GemengdRiool".into(), Stelsel::Gwa), ("Rioolleiding".into(), Stelsel::NietOpgegeven)]);
+        net.leidingen[0].give_system(Stelsel::Dwa);
+        assert_eq!(pipes_in(&written(&net)[0].1), [("Duiker".into(), Stelsel::Hwa), ("GemengdRiool".into(), Stelsel::Gwa), ("Vuilwaterriool".into(), Stelsel::Dwa)]);
+    }
+
+    #[test]
+    fn the_design_flow_runs_on_through_a_pipe_that_is_not_checked() {
+        for between in [Stelsel::NietOpgegeven, Stelsel::Druk] {
+            let mut net = run(4, 50.0, 300.0, Materiaal::Beton, |_| 1.0);
+            for (l, s) in net.leidingen.iter_mut().zip([Stelsel::Gwa, between, Stelsel::Gwa]) {
+                l.stelsel = s;
+            }
+            let share = net.aandeel();
+            assert!((share[0] - 1.0 / 3.0).abs() < 1e-9 && (share[2] - 1.0).abs() < 1e-9, "{share:?}");
+        }
     }
 
     #[test]
