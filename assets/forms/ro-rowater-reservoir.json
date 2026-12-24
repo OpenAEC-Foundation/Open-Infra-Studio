@@ -2,9 +2,9 @@
   "attribution": "Administrația Națională Apele Române, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-grro",
-    "checked": "2026-12-22T19:17:52.936191844+01:00",
-    "digest": "f9dd174bf228893f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:22:42.133654537+01:00",
+    "digest": "b8728d1a2b707e3a",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "32 objects, 4 pieces of evidence found",
+    "result": "32 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         590000,
@@ -45,7 +45,7 @@
   },
   "crs": "EPSG:3844",
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ro-rowater-reservoir",
   "label": {
@@ -81,10 +81,6 @@
       "properties.name": {
         "at": "field denumire",
         "says": "denumire"
-      },
-      "status": {
-        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
-        "says": "Setul de date Lacuri de acumulare reprezintă formatul digital, de tip poligon, al lacurilor de acumulare din România"
       }
     },
     "identifier": [
@@ -96,9 +92,6 @@
       "name": {
         "from": "denumire"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -106,7 +99,7 @@
     "ro": "Lacuri de acumulare (România)"
   },
   "provider": "Administrația Națională Apele Române",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "file",
   "terms": {

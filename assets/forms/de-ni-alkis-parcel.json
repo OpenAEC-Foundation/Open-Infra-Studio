@@ -2,9 +2,9 @@
   "attribution": "LGLN, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:30:04.958446670+01:00",
-    "digest": "8986e560048c7826",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T15:09:59.813632692+01:00",
+    "digest": "2ec6ba4bfcdc6619",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "96 objects, 9 pieces of evidence found",
+    "result": "96 objects, 8 pieces of evidence found",
     "sample": {
       "area": [
         550000,
@@ -38,6 +38,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       6.6,
@@ -46,11 +49,14 @@
       54.0
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-ni-alkis-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "ave:Flurstueck"
@@ -91,10 +97,6 @@
       "properties.official_area.unit": {
         "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
-      },
-      "status": {
-        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -113,14 +115,7 @@
         "from": "flaeche",
         "unit": "m2"
       }
-    },
-    "status": {
-      "all": "existing"
     }
-  },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
   },
   "name": {
     "de": "Flurstücke (Niedersachsen, ALKIS)",
@@ -128,7 +123,7 @@
   },
   "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

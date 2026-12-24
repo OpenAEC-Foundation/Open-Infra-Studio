@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:35:13.449402229+01:00",
-    "digest": "90768c7e81b65de6",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:03:51.425677607+01:00",
+    "digest": "fc65bb0c00d47381",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "2 objects, 3 pieces of evidence found",
+    "result": "2 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         658672,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-tree",
   "label": {
@@ -67,10 +67,6 @@
       "kind": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "50 – single tree"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "50 – single tree"
       }
     },
     "identifier": [
@@ -78,10 +74,7 @@
     ],
     "identity": "unknown",
     "kind": "tree",
-    "position": null,
-    "status": {
-      "all": "existing"
-    }
+    "position": null
   },
   "name": {
     "en": "Single trees (Estonia, ETAK)",
@@ -89,7 +82,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

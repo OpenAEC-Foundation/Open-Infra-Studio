@@ -2,9 +2,9 @@
   "attribution": "Ville de Paris, Direction des Espaces Verts et de l'Environnement (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west4",
-    "checked": "2026-12-22T12:09:29.228035136+01:00",
-    "digest": "219806b54aa6ed7b",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:05:14.754197554+01:00",
+    "digest": "bad162eafd5fdb8e",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "37 objects, 8 pieces of evidence found",
+    "result": "37 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         2.3345,
@@ -38,6 +38,9 @@
       "crs": "EPSG:4326"
     }
   },
+  "countries": [
+    "FR"
+  ],
   "coverage": {
     "box": [
       2.2,
@@ -47,9 +50,13 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-paris-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
   "layers": [
     {
       "name": "les-arbres"
@@ -86,10 +93,6 @@
       "properties.trunk_circumference.unit": {
         "at": "field circonferenceencm",
         "says": "circonferenceencm"
-      },
-      "status": {
-        "at": "layer",
-        "says": "arbres"
       }
     },
     "identifier": [
@@ -118,22 +121,14 @@
         "from": "circonferenceencm",
         "unit": "cm"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
-  "label": {
-    "en": "Trees",
-    "nl": "Bomen"
-  },
-  "countries": ["FR"],
   "name": {
     "en": "Trees of the city of Paris",
     "fr": "Les arbres de Paris"
   },
   "provider": "Ville de Paris",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "opendatasoft",
   "terms": {

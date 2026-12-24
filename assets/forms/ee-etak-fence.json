@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:34:36.060555109+01:00",
-    "digest": "c3e892e6496a5562",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:01:55.572127668+01:00",
+    "digest": "8046136b9601880e",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "5 objects, 4 pieces of evidence found",
+    "result": "5 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         659512,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-fence",
   "label": {
@@ -71,10 +71,6 @@
       "properties.fence_type": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "10 – fence"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "LAYER E_405_piire_j kood 405 – barrier"
       }
     },
     "identifier": [
@@ -87,9 +83,6 @@
       "fence_type": {
         "value": "fence"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -98,7 +91,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "structures",
   "technique": "wfs",
   "terms": {

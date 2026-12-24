@@ -2,9 +2,9 @@
   "attribution": "© GeoBasis-DE/LVermGeo SH/CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east15",
-    "checked": "2026-12-22T20:15:16.432070074+01:00",
-    "digest": "d43466ac5d089fbc",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:17:32.424870762+01:00",
+    "digest": "26bf5bd0b095e1cb",
     "expect": {
       "values": [
         {
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-sh-inspire-parcel",
   "label": {
@@ -106,8 +106,8 @@
         "says": "Value of areaValue shall be given in square meters"
       },
       "status": {
-        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
-        "says": "Areas defined by cadastral registers or equivalent."
+        "at": "page https://www.schleswig-holstein.de/DE/landesregierung/ministerien-behoerden/LVERMGEOSH/Service/serviceLiegenschaftskataster/serviceLiegenschaftskataster_mehrLesen",
+        "says": "Das Liegenschaftskataster ist der einzige flächendeckende Nachweis aller Flurstücke in Schleswig-Holstein."
       }
     },
     "identifier": [
@@ -135,7 +135,7 @@
   },
   "provider": "Landesamt für Vermessung und Geoinformation Schleswig-Holstein (LVermGeo SH)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

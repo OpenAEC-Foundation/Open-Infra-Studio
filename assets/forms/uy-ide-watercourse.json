@@ -2,9 +2,9 @@
   "attribution": "IDEuy, Hidrografía nacional y urbana. Licencia de Datos Abiertos - Uruguay",
   "axis_order": "auto",
   "check": {
-    "by": "checker-latam2-uruguay",
-    "checked": "2026-12-22T20:19:47.268289143+01:00",
-    "digest": "6c8f5103c986aabc",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:30:26.698930426+01:00",
+    "digest": "220e813c7cc40e78",
     "expect": {
       "count": [
         79,
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "uy-ide-watercourse",
   "label": {
@@ -88,8 +88,8 @@
         "says": "S/D"
       },
       "status": {
-        "at": "field tipoobjet",
-        "says": "Curso de agua"
+        "at": "page https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-hidrografia-nacional-y-urbana",
+        "says": "Hidrografía nacional en la escala 1:10.000 y urbana en la escala 1:1.000 obtenidas en el vuelo fotogramético realizado por la Infraestructura de Datos Espaciales (IDE) en 2017/2018"
       }
     },
     "identifier": [
@@ -116,7 +116,7 @@
   },
   "provider": "Infraestructura de Datos Espaciales de Uruguay (IDEuy)",
   "request_crs": "EPSG:5382",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

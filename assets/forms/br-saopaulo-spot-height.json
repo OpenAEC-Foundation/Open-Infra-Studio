@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-br-saopaulo-spot-height",
-    "checked": "2026-12-22T15:11:48.058629977+01:00",
-    "digest": "9bb8ae08a5d06e6d",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:58:02.874616924+01:00",
+    "digest": "b82e9803b49e337b",
     "expect": {
       "count": [
         65,
@@ -107,7 +107,7 @@
         }
       ]
     },
-    "result": "66 objects, 8 pieces of evidence found",
+    "result": "66 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         334000.0,
@@ -130,7 +130,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam-africa",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "br-saopaulo-spot-height",
   "label": {
@@ -781,10 +781,6 @@
       "properties.point_type": {
         "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
         "says": "Ponto Cotado"
-      },
-      "status": {
-        "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
-        "says": "projeção ortogonal de um ponto do terreno plano"
       }
     },
     "identifier": [
@@ -802,9 +798,6 @@
       "point_type": {
         "value": "spot"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -812,7 +805,7 @@
     "pt": "Ponto Cotado, São Paulo"
   },
   "provider": "Prefeitura do Município de São Paulo, GeoSampa",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

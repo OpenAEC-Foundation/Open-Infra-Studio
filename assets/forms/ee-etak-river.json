@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:36:06.894503507+01:00",
-    "digest": "29219c87221ca496",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:02:56.519774817+01:00",
+    "digest": "120fddba959bd533",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "3 objects, 4 pieces of evidence found",
+    "result": "3 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         660892,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-river",
   "label": {
@@ -76,10 +76,6 @@
       "properties.name": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "nimetus – name of the object"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "watercourse (wider than 8 meter)"
       }
     },
     "identifier": [
@@ -92,9 +88,6 @@
       "name": {
         "from": "nimetus"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -103,7 +96,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

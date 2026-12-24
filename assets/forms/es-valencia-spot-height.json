@@ -2,9 +2,9 @@
   "attribution": "Ajuntament de València (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west31",
-    "checked": "2026-12-22T20:30:03.451164852+01:00",
-    "digest": "bc8814eb6c208775",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:21:04.457574269+01:00",
+    "digest": "90e4c92da651d3af",
     "expect": {
       "values": [
         {
@@ -46,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "es-valencia-spot-height",
   "label": {
@@ -554,7 +554,7 @@
       },
       "status": {
         "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
-        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+        "says": "Serie cartográfica vectorial oficial de referencia a escala 1:500, 1:1000 y 1:2000 en 2D, elaborada por la Sección de Cartografia del Servicio de Planeamiento., que representa la realidad topográfica del TM de Valencia."
       }
     },
     "identifier": [
@@ -583,7 +583,7 @@
     "es": "Puntos de cota de València"
   },
   "provider": "Ajuntament de València",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "arcgis_layer",
   "terms": {

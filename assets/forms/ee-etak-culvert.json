@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-baltic",
-    "checked": "2026-12-22T11:29:35.414960707+01:00",
-    "digest": "d6a35e508e3a4ad7",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:01:25.147931466+01:00",
+    "digest": "5107c780b12fdcb8",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "12 objects, 3 pieces of evidence found",
+    "result": "12 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         482300,
@@ -26,6 +26,9 @@
       "crs": "EPSG:3301"
     }
   },
+  "countries": [
+    "EE"
+  ],
   "coverage": {
     "box": [
       21.7,
@@ -34,11 +37,14 @@
       59.8
     ]
   },
-  "countries": ["EE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-culvert",
+  "label": {
+    "en": "Culverts",
+    "nl": "Duikers"
+  },
   "layers": [
     {
       "name": "etak:e_206_truup_j"
@@ -55,10 +61,6 @@
       "kind": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "LAYER E_206_truup_j kood: 206 – culvert"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
-        "says": "Topograafiliste andmete hõive kord ja üldist tähtsust omavad topograafilised nähtused"
       }
     },
     "identifier": [
@@ -66,14 +68,7 @@
     ],
     "identity": "unknown",
     "kind": "culvert",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
-  },
-  "label": {
-    "en": "Culverts",
-    "nl": "Duikers"
+    "properties": {}
   },
   "name": {
     "en": "Culverts (Estonia, ETAK)",
@@ -81,7 +76,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

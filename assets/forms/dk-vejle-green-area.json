@@ -2,9 +2,9 @@
   "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east27",
-    "checked": "2026-12-22T21:27:51.785625166+01:00",
-    "digest": "e460132c055d7eca",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:17:57.796724818+01:00",
+    "digest": "454876e0fe743e56",
     "expect": {
       "values": [
         {
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "dk-vejle-green-area",
   "label": {
@@ -119,7 +119,7 @@
       },
       "status": {
         "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-fladedata",
-        "says": "Fladedata er elementer som dækker et større areal eks skov, krat, græs"
+        "says": "Datasættet viser parkelementer (flader), som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
       }
     },
     "identifier": [
@@ -171,7 +171,7 @@
   },
   "provider": "Vejle Kommune",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "arcgis_layer",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "GeoSN, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:29:51.867157592+01:00",
-    "digest": "661fba6c223b6140",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:17:58.494460801+01:00",
+    "digest": "912ce78cd04f9f45",
     "expect": {
       "values": [
         {
@@ -26,6 +26,9 @@
       "crs": "EPSG:25833"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       11.8,
@@ -34,11 +37,14 @@
       51.7
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-sn-alkis-building",
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "layers": [
     {
       "filter": [
@@ -64,8 +70,8 @@
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
       },
       "status": {
-        "at": "page https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs?SERVICE=WFS&REQUEST=GetCapabilities",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "at": "page https://www.revosax.sachsen.de/vorschrift/9851-Saechsisches-Vermessungs-und-Katastergesetz",
+        "says": "spätestens zwei Monate nach Abschluss der Maßnahme, die Aufnahme des veränderten Zustandes in das Liegenschaftskataster"
       }
     },
     "identifier": [
@@ -78,17 +84,13 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Buildings",
-    "nl": "Gebouwen"
-  },
   "name": {
     "de": "Gebäude (Sachsen, ALKIS)",
     "en": "Buildings (Saxony, ALKIS)"
   },
   "provider": "Landesamt für Geobasisinformation Sachsen (GeoSN)",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

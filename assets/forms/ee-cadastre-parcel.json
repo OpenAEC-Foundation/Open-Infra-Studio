@@ -2,9 +2,9 @@
   "attribution": "Katastriüksuste piirid: Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-baltic",
-    "checked": "2026-12-22T11:29:37.149809993+01:00",
-    "digest": "8a9a1469d4b47e8b",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:00:01.067355568+01:00",
+    "digest": "2d6ff7b9a92447c6",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "69 objects, 6 pieces of evidence found",
+    "result": "69 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         542400,
@@ -32,6 +32,9 @@
       "crs": "EPSG:3301"
     }
   },
+  "countries": [
+    "EE"
+  ],
   "coverage": {
     "box": [
       21.7,
@@ -40,11 +43,14 @@
       59.8
     ]
   },
-  "countries": ["EE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-cadastre-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "kataster:ky_kehtiv"
@@ -73,10 +79,6 @@
       "properties.number": {
         "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
         "says": "tunnus Katastriüksuse tunnus"
-      },
-      "status": {
-        "at": "layer",
-        "says": "kehtiv"
       }
     },
     "identifier": [
@@ -91,14 +93,7 @@
       "number": {
         "from": "tunnus"
       }
-    },
-    "status": {
-      "all": "existing"
     }
-  },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
   },
   "name": {
     "en": "Cadastral units (Estonia)",
@@ -106,7 +101,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

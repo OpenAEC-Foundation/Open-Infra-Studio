@@ -2,9 +2,9 @@
   "attribution": "©GeoBasis-DE / LVermGeoRP, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:30:08.500065953+01:00",
-    "digest": "045d9228ca9b87ab",
+    "by": "checker-gap-44",
+    "checked": "2026-12-24T14:38:14.680866756+01:00",
+    "digest": "6296960590133204",
     "expect": {
       "values": [
         {
@@ -38,6 +38,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       6.1,
@@ -46,11 +49,14 @@
       51.0
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "de-rp-alkis-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "ave:Flurstueck"
@@ -93,8 +99,8 @@
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
       },
       "status": {
-        "at": "page https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "at": "page https://lvermgeo.rlp.de/ueber-uns/unsere-aufgaben/liegenschaftskataster/",
+        "says": "Das Liegenschaftskataster weist auf der Grundlage des einheitlichen vermessungstechnischen Raumbezugs flächendeckend für Rheinland-Pfalz die Daten tatsächlicher und rechtlicher Art über alle Liegenschaften (Flurstücke und Gebäude) nach."
       }
     },
     "identifier": [
@@ -118,17 +124,13 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
-  },
   "name": {
     "de": "Flurstücke (Rheinland-Pfalz, ALKIS)",
     "en": "Cadastral parcels (Rhineland-Palatinate, ALKIS)"
   },
   "provider": "Landesamt für Vermessung und Geobasisinformation Rheinland-Pfalz (LVermGeo)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

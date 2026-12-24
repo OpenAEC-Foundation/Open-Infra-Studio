@@ -2,9 +2,9 @@
   "attribution": "Databank Ondergrond Vlaanderen - (Departement Mobiliteit en Openbare Werken, Afdeling Geotechniek; publieke boringen) - Geraadpleegd op de datum van ophalen, op https://www.dov.vlaanderen.be",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west18",
-    "checked": "2026-12-22T18:34:30.080500772+01:00",
-    "digest": "7feb08102c0e0970",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:17:20.658079679+01:00",
+    "digest": "444923efefe6580a",
     "expect": {
       "values": [
         {
@@ -52,7 +52,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-vlaanderen-dov-borehole",
   "label": {
@@ -894,7 +894,7 @@
   },
   "provider": "Databank Ondergrond Vlaanderen (DOV)",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "subsurface",
   "technique": "wfs",
   "terms": {

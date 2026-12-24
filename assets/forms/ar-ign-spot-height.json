@@ -2,9 +2,9 @@
   "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:14:34.671073903+01:00",
-    "digest": "9fa759e10c56ea24",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:37:08.975942179+01:00",
+    "digest": "c08f514c2ab260ad",
     "expect": {
       "count": [
         8,
@@ -15,7 +15,7 @@
           "equals": 962,
           "id": "116545",
           "property": "elevation",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "3595223.222 6491726.099",
@@ -27,7 +27,7 @@
           "equals": 600,
           "id": "116562",
           "property": "elevation",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "3652578.241 6509839.050",
@@ -37,7 +37,7 @@
         }
       ]
     },
-    "result": "10 objects, 8 pieces of evidence found",
+    "result": "10 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         3593244.0,
@@ -60,7 +60,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ar-ign-spot-height",
   "label": {
@@ -1269,10 +1269,6 @@
       "properties.point_type": {
         "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
         "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
-      },
-      "status": {
-        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
-        "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
       }
     },
     "identifier": [
@@ -1311,9 +1307,6 @@
       "point_type": {
         "value": "spot"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -1321,7 +1314,7 @@
     "es": "Puntos acotados del IGN"
   },
   "provider": "Instituto Geográfico Nacional de la República Argentina",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

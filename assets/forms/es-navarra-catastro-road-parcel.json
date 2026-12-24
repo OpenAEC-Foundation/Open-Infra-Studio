@@ -2,9 +2,9 @@
   "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west22",
-    "checked": "2026-12-22T19:20:13.789567812+01:00",
-    "digest": "3e59e414cab9ec15",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:21:10.629061904+01:00",
+    "digest": "204fa0d484993687",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "es-navarra-catastro-road-parcel",
   "label": {
@@ -93,7 +93,7 @@
       },
       "status": {
         "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaVia.xml",
-        "says": "Delimitación de las parcelas viaria de Navarra en catastro."
+        "says": "El propósito de esta capa es contener y mantener al día la información gráfica correspondiente a los distintos elementos que constituyen el Catastro de Navarra, entre ellos las parcelas viarias."
       }
     },
     "identifier": [
@@ -126,7 +126,7 @@
   },
   "provider": "Gobierno de Navarra (IDENA)",
   "request_crs": "EPSG:25830",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

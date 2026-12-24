@@ -2,9 +2,9 @@
   "attribution": "Carta Cadastral Digital – Sistema Nacional de Informação Cadastral, Direção-Geral do Território (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west2",
-    "checked": "2026-12-22T11:38:13.994907220+01:00",
-    "digest": "3e24068b880c89d3",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:27:22.769159676+01:00",
+    "digest": "187f0b540b093d9d",
     "expect": {
       "count": [
         10,
@@ -42,6 +42,9 @@
       "crs": "EPSG:4326"
     }
   },
+  "countries": [
+    "PT"
+  ],
   "coverage": {
     "box": [
       -9.6,
@@ -51,9 +54,13 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "pt-cadastro-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "cadastro"
@@ -94,8 +101,8 @@
         "says": "Value of areaValue shall be given in square meters"
       },
       "status": {
-        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
-        "says": "Areas defined by cadastral registers or equivalent."
+        "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/73282c48-7f23-435c-ba41-592a96470080/formatters/xml",
+        "says": "O Cadastro Predial promove o conhecimento do território, nomeadamente na localização administrativa e geográfica,  delimitação e dimensão dos prédios inscritos na Carta Cadastral"
       }
     },
     "identifier": [
@@ -117,17 +124,12 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
-  },
-  "countries": ["PT"],
   "name": {
     "en": "Cadastral parcels of mainland Portugal",
     "pt": "Cadastro predial (continente)"
   },
   "provider": "Direção-Geral do Território",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "ogcapi_features",
   "terms": {

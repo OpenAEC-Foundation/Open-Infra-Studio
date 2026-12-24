@@ -2,9 +2,9 @@
   "attribution": "© GDI-Th, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east5",
-    "checked": "2026-12-22T19:37:32.476708271+01:00",
-    "digest": "1d747a93a4c5282f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:56:21.694824613+01:00",
+    "digest": "7a3e2d11c32673d8",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "34 objects, 3 pieces of evidence found",
+    "result": "34 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         642000,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-th-alkis-building",
   "label": {
@@ -79,10 +79,6 @@
       "kind": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://www.geoproxy.geoportal-th.de/geoproxy/services/adv_alkis_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -90,10 +86,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "position": null,
-    "status": {
-      "all": "existing"
-    }
+    "position": null
   },
   "name": {
     "de": "Gebäude (Thüringen, ALKIS)",
@@ -101,7 +94,7 @@
   },
   "provider": "Thüringer Landesamt für Bodenmanagement und Geoinformation (TLBG)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

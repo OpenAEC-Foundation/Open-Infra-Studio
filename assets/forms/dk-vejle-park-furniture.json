@@ -2,9 +2,9 @@
   "attribution": "Vejle Kommune, opendata.dk (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east27",
-    "checked": "2026-12-22T21:27:48.155189401+01:00",
-    "digest": "4ea08378165ae8be",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:18:38.337967067+01:00",
+    "digest": "66461f70d1f02bbf",
     "expect": {
       "values": [
         {
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "dk-vejle-park-furniture",
   "label": {
@@ -100,7 +100,7 @@
       },
       "status": {
         "at": "page https://admin.opendata.dk/api/3/action/package_show?id=parkdrift-parkpleje-punktdata",
-        "says": "Punkter er enkeltstående elementer, eks. træ , legeredskab, affaldsspand, mindesten, bænk mv"
+        "says": "Datasættet viser parkelementer (punkter) , som driftes og vedligeholdes af Vejle Kommunes Vej & Park Drift."
       }
     },
     "identifier": [
@@ -133,7 +133,7 @@
   },
   "provider": "Vejle Kommune",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "arcgis_layer",
   "terms": {

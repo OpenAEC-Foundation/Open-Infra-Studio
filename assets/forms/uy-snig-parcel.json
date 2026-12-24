@@ -2,9 +2,9 @@
   "attribution": "Dirección Nacional de Catastro, parcelario rural y urbano; SNIG. Licencia de Datos Abiertos - Uruguay",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:37:21.182228056+01:00",
-    "digest": "c3371da281508d1e",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:27:26.416118052+01:00",
+    "digest": "b5645c3209092279",
     "expect": {
       "count": [
         187,
@@ -37,7 +37,7 @@
         }
       ]
     },
-    "result": "234 objects, 5 pieces of evidence found",
+    "result": "234 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         622531.0,
@@ -60,7 +60,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "uy-snig-parcel",
   "label": {
@@ -98,10 +98,6 @@
       "properties.number": {
         "at": "field NroPadron",
         "says": "NroPadron"
-      },
-      "status": {
-        "at": "page https://web.snig.gub.uy/arcgisserver/rest/services/Uruguay/SNIG_Catastro/MapServer?f=json",
-        "says": "Mapa de Catastro Rural y Urbano"
       }
     },
     "identifier": [
@@ -118,9 +114,6 @@
       "number": {
         "from": "NroPadron"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -128,7 +121,7 @@
     "es": "Catastro rural y urbano, Uruguay"
   },
   "provider": "Dirección Nacional de Catastro; servicio del SNIG",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {

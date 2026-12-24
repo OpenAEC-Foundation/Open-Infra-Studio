@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:34:45.322093571+01:00",
-    "digest": "28f7c77ef8ca5df8",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:02:07.287513788+01:00",
+    "digest": "c4c81a2f9cfea35e",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "23 objects, 4 pieces of evidence found",
+    "result": "23 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         658049,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-rail",
   "label": {
@@ -87,10 +87,6 @@
       "properties.rail_type": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "10 – normal/broad gauge railway line"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "LAYER E_502_roobastee_j kood 502 – railroad"
       }
     },
     "identifier": [
@@ -108,9 +104,6 @@
           "40": "tram"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -119,7 +112,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "rail",
   "technique": "wfs",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "Métropole de Lyon",
   "axis_order": "auto",
   "check": {
-    "by": "checker-eu",
-    "checked": "2026-12-22T10:47:14.009593274+01:00",
-    "digest": "ca2cfe25bb28ba6d",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:26:39.460645600+01:00",
+    "digest": "d40c0dae73550a45",
     "expect": {
       "count": [
         72,
@@ -38,6 +38,9 @@
       "crs": "EPSG:2154"
     }
   },
+  "countries": [
+    "FR"
+  ],
   "coverage": {
     "box": [
       4.69176483,
@@ -46,11 +49,14 @@
       45.93856053
     ]
   },
-  "countries": ["FR"],
   "delivery": "objects",
-  "filled_by": "agent-lyon",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lyon-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "metropole-de-lyon:cad_cadastre.cadparcelle"
@@ -85,8 +91,8 @@
         "says": "Numéro de la parcelle"
       },
       "status": {
-        "at": "page https://www.data.gouv.fr/datasets/parcelles-cadastrales-de-la-metropole-de-lyon",
-        "says": "Portion du territoire communal d'un seul tenant située dans une subdivision de section et appartenant à un même propriétaire."
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22cad_cadastre.cadparcelle%22&size=1",
+        "says": "Elles sont aujourd’hui mises à jour au fil des mutations cadastrales sur le territoire."
       }
     },
     "identifier": [
@@ -106,15 +112,11 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
-  },
   "name": {
     "en": "Parcelles cadastrales de la Métropole de Lyon"
   },
   "request_crs": "EPSG:2154",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "ogcapi_features",
   "terms": {

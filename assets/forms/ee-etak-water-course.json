@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east21",
-    "checked": "2026-12-22T20:59:29.921633847+01:00",
-    "digest": "b0c48fa1c0f80d85",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:06:07.125927288+01:00",
+    "digest": "96fa7666ac0b2d50",
     "expect": {
       "values": [
         {
@@ -39,7 +39,7 @@
         }
       ]
     },
-    "result": "6 objects, 5 pieces of evidence found",
+    "result": "6 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         663080,
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-water-course",
   "label": {
@@ -111,10 +111,6 @@
       "properties.water_type": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "40 – main ditch"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "kood: 203 watercourse"
       }
     },
     "identifier": [
@@ -137,9 +133,6 @@
           "50": "ditch"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -148,7 +141,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "Alcaldía de Sopó, Cundinamarca (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-datum",
-    "checked": "2026-12-22T15:24:34.619498797+01:00",
-    "digest": "8ef5f8f0f3653509",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:51:09.074168701+01:00",
+    "digest": "93505a506b3b4217",
     "expect": {
       "values": [
         {
@@ -17,7 +17,7 @@
           "equals": 0.0350140056,
           "id": "119",
           "property": "trunk_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "FICUS ANDICOLA",
@@ -41,7 +41,7 @@
         }
       ]
     },
-    "result": "119 objects, 12 pieces of evidence found",
+    "result": "119 objects, 11 pieces of evidence found",
     "sample": {
       "area": [
         4895337.131,
@@ -64,7 +64,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-s2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "co-sopo-tree",
   "label": {
@@ -814,10 +814,6 @@
       "properties.trunk_diameter.unit": {
         "at": "field dap_cm",
         "says": "DAP\n(Cm)"
-      },
-      "status": {
-        "at": "layer",
-        "says": "Árboles en parques y vías en el Municipio de Sopó"
       }
     },
     "identifier": [
@@ -849,9 +845,6 @@
         "from": "dap_cm",
         "unit": "cm"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -859,7 +852,7 @@
     "es": "Árboles en parques y vías en el Municipio de Sopó"
   },
   "provider": "Alcaldía de Sopó, Cundinamarca",
-  "revision": 2,
+  "revision": 3,
   "subject": "vegetation",
   "technique": "socrata",
   "terms": {

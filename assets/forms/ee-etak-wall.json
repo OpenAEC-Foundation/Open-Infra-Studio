@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:34:41.176943250+01:00",
-    "digest": "1068f2daadc7610f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:35.473715087+01:00",
+    "digest": "21179aee86ce4861",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "2 objects, 3 pieces of evidence found",
+    "result": "2 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         657534,
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-etak-wall",
   "label": {
@@ -71,10 +71,6 @@
       "kind": {
         "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
         "says": "LAYER E_405_piire_j kood 405 – barrier"
-      },
-      "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "LAYER E_405_piire_j kood 405 – barrier"
       }
     },
     "identifier": [
@@ -82,10 +78,7 @@
     ],
     "identity": "unknown",
     "kind": "wall",
-    "position": null,
-    "status": {
-      "all": "existing"
-    }
+    "position": null
   },
   "name": {
     "en": "Walls (Estonia, ETAK)",
@@ -93,7 +86,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "structures",
   "technique": "wfs",
   "terms": {
