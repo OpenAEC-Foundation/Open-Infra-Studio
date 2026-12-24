@@ -346,7 +346,7 @@ pub fn import_referenced(
         let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
         let points = index_points(&refreshed.placed, n);
         let coded = match &table {
-            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, None, &|i| (reference.clone(), points.get(i).copied()))?),
+            Some(table) => format!(" {}", apply_codes_from(&ctx, table, &parsed.points, &name, Before::Compared { complete: parsed.every_line_read }, &|i| (reference.clone(), points.get(i).copied()))?),
             None => String::new(),
         };
         Ok((refreshed, coded))
@@ -1107,11 +1107,17 @@ fn draw_codes_from(
 
 pub fn apply_codes(ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: bool) -> Result<String, String> {
     let earlier: Option<Vec<EarlierPoint>> = replace.then(|| points.iter().map(EarlierPoint::unmoved).collect());
-    apply_codes_from(ctx, table, points, source, earlier.as_deref(), &|_| (HeightReference::default(), None))
+    apply_codes_from(ctx, table, points, source, earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced), &|_| (HeightReference::default(), None))
+}
+
+#[derive(Clone, Copy)]
+enum Before<'a> {
+    Replaced(&'a [EarlierPoint<'a>]),
+    Compared { complete: bool },
 }
 
 fn apply_codes_from(
-    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, replace: Option<&[EarlierPoint]>,
+    ctx: &Ctx, table: &CodeTable, points: &[SurveyPoint], source: &str, before: Before,
     observation: &Observation,
 ) -> Result<String, String> {
     let lw = linework(table, points);
@@ -1119,30 +1125,29 @@ fn apply_codes_from(
     let (n, replaced) = crate::bridge::with_import_undo(&label, || {
         let mut out = Out::default();
         let n = draw_codes_from(ctx, table, &lw, points, source, &mut out, observation)?;
-        let old: Vec<Handle> = if replace.is_some() {
-            crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect()
-        } else {
-            Vec::new()
+        let old: Vec<Handle> = match before {
+            Before::Replaced(_) => crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "codes").flat_map(|(_, _, h)| h).collect(),
+            Before::Compared { .. } => Vec::new(),
         };
-        let mut index = match replace {
-            None => {
-                let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(true, true) };
+        let mut index = match before {
+            Before::Compared { complete } => {
+                let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(complete, true) };
                 let refreshed = crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?;
                 super::api::note("elementen", refreshed.in_drawing());
                 refreshed.placed
             }
-            Some(_) if out.is_empty() => Vec::new(),
-            Some(_) => out.write_from(&label, "Landmeten")?,
+            Before::Replaced(_) if out.is_empty() => Vec::new(),
+            Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
         };
-        let replaced = match replace {
-            Some(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
-            None => Ok(crate::bridge::Replaced::default()),
+        let replaced = match before {
+            Before::Replaced(points) => crate::bridge::remove_recorded(&label, &old, |drawn| earlier::as_their_points_put_them(ctx, table, points, drawn)),
+            Before::Compared { .. } => Ok(crate::bridge::Replaced::default()),
         };
         match &replaced {
             Ok(replaced) => index.extend(replaced.kept.iter().chain(&replaced.unsure)),
             Err(_) => index.extend(&old),
         }
-        crate::bridge::index_add("codes", "", &index, replace.is_some());
+        crate::bridge::index_add("codes", "", &index, matches!(before, Before::Replaced(_)));
         replaced.map(|replaced| (n, replaced))
     })?;
     let mut per_code: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
@@ -1224,7 +1229,7 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
-    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref(),
+    apply_codes_from(&ctx, &table, &points, &t!("{} punten", "{} points", points.len()), earlier.as_deref().map_or(Before::Compared { complete: false }, Before::Replaced),
         &|i| (HeightReference::from_object(entities[i]), Some(entities[i].common().handle)))
 }
 

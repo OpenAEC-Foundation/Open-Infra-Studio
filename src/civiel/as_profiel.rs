@@ -305,6 +305,14 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
+    pub fn same_line(&self, other: &Alignment, slack: f64) -> bool {
+        const PARTS: usize = 64;
+        (0..=PARTS).map(|part| part as f64 / PARTS as f64).all(|part| {
+            let (a, b) = (self.at(part * self.length()).0, other.at(part * other.length()).0);
+            (a[0] - b[0]).hypot(a[1] - b[1]) <= slack
+        })
+    }
+
     pub fn length(&self) -> f64 {
         self.segs.iter().map(Seg::length).sum()
     }
@@ -842,10 +850,6 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         AxisInput::Line(Some(h)) => vec![*h],
         _ => Vec::new(),
     };
-    let input_handle = match &input {
-        AxisInput::Line(h) => *h,
-        AxisInput::Pis(..) | AxisInput::Layout(..) => None,
-    };
     let doc = super::document(&["as"], &extra)?;
     let (mut al, layer, input_axis) = match input {
         AxisInput::Line(h) => {
@@ -874,7 +878,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
             return Err(crate::lang::tr_format!(
                 "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
                 "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
-                super::api::handle_text(input_handle.unwrap_or_default()),
+                input_axis.as_ref().map(|(h, _)| super::api::handle_text(*h)).unwrap_or_default(),
                 own.code()
             ));
         }
@@ -898,7 +902,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         None => None,
     };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), if drawn { None } else { input_handle }, out)?;
+    let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {

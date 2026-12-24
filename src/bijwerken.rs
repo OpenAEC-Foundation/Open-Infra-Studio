@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType};
 
 use crate::basisdata::{self, BgtKey, NlcsOptions};
-use crate::bridge::{self, AsImported};
+use crate::bridge::{self, Imported};
 use crate::emit;
 use crate::gis::bgt;
 use crate::gis::site::Site;
@@ -53,12 +53,10 @@ struct Drawn {
 }
 
 impl Drawn {
-    fn judge(&mut self, imported: &HashMap<Handle, AsImported>) {
-        let records: Vec<Option<&AsImported>> = self.pieces.iter().map(|e| imported.get(&e.common().handle)).collect();
-        let recorded = records.iter().any(Option::is_some);
-        self.by_hand = self.pieces.iter().zip(&records).any(|(e, was)| match was {
-            Some(was) => was.reshaped || was.relayered && !is_retired(e),
-            None => recorded,
+    fn judge(&mut self, imported: &Imported) {
+        self.by_hand = self.pieces.iter().any(|e| {
+            let handle = e.common().handle;
+            imported.as_drawn(handle).map_or_else(|| imported.made_by_hand(handle), |was| was.reshaped || was.relayered && !is_retired(e))
         });
         if !self.retired() {
             self.pieces.retain(|e| !is_retired(e));
@@ -123,7 +121,7 @@ fn update_drawing(
     if drawn.is_empty() {
         return Err(tr("geen BGT in de tekening om bij te werken: importeer eerst de BGT", "no BGT in the drawing to update: import the BGT first").into());
     }
-    let imported = bridge::as_imported(basisdata::BGT_GROUP)?;
+    let imported = Imported::of(basisdata::BGT_GROUP)?;
     drawn.values_mut().for_each(|d| d.judge(&imported));
     let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
@@ -176,7 +174,7 @@ fn update_drawing(
                 let as_drawn: HashSet<u64> = [&shape, &within_area(area)].into_iter()
                     .flat_map(|(lines, points)| emit::polylines(lines, "", 1.0, None).into_iter().chain(emit::markers(points, "", basisdata::bgt_marker(opt, f), None)))
                     .map(|e| bridge::geometry_print(&e)).collect();
-                let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.get(&e.common().handle)).map(|was| was.print).collect();
+                let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();
                 outdated += usize::from(!before.is_subset(&as_drawn));
             } else if bgt::is_label(collection) && !d.retired() {
                 if label_erased() {
@@ -283,6 +281,7 @@ fn update_drawing(
 mod tests {
     use super::*;
     use crate::{bridge::replacement_test_host::Drawing, nlcs};
+    use ocs_plugin_api::host::codec::Handle;
     use std::sync::Arc;
 
     #[test]

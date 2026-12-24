@@ -441,7 +441,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let mark_t = ctx.layer("AL", "AANKLEDING", Element::T)?;
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
-    let mut out = Out::default();
+    let mut runs: Vec<(String, Out)> = Vec::new();
     let mut all_deficits = Vec::new();
     let graph_h = 50.0 * k;
     let row = 8.0 * k;
@@ -449,10 +449,11 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let top = (max / super::nice_step(max / 5.0)).ceil() * super::nice_step(max / 5.0);
     let scale = graph_h / top;
     let mut first_at = None;
-    let run = super::rerun::key("zichtafstand", &super::api::handle_text(h));
-    let mut before = super::rerun::frames(&run, &frame.name)?.into_iter().map(|corner| [corner[0] + head, corner[1]]);
     for (rs, fw) in rows.iter().zip(&ways) {
-        let at = match (req.at, first_at, before.next()) {
+        let mut out = Out::default();
+        let way = if *fw { "heen" } else { "terug" };
+        let run = super::rerun::key("zichtafstand", &format!("{} {way}", super::api::handle_text(h)));
+        let at = match (req.at, first_at, super::rerun::place_of(&run, &frame.name, head)?) {
             (Some(a), None, _) => a,
             (Some(a), Some(_), _) => [a[0], a[1] - graph_h - row - 30.0 * k],
             (None, _, Some(a)) => a,
@@ -465,7 +466,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         let gx = |s: f64| at[0] + s * f;
         let gy = |d: f64| at[1] + row + d.min(top) * scale;
         let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
-        let data = record(&[("zichtafstand", name.clone()), ("as", al.name.clone()), ("richting", if *fw { "heen" } else { "terug" }.to_string()), ("nodig_m", format!("{need:.1}"))]);
+        let data = record(&[("zichtafstand", name.clone()), ("as", al.name.clone()), ("richting", way.to_string()), ("nodig_m", format!("{need:.1}"))]);
         out.put(&frame, crate::emit::polylines(&[(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true)], &frame.name, k, Some(&data)));
         out.put(&frame, pl(vec![[x0, y0 + row], [x1, y0 + row]], &frame));
         out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], &frame));
@@ -552,9 +553,10 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         let t = ctx.text([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         all_deficits.extend(defs.into_iter().map(|d| (*fw, d)));
+        runs.push((run, out));
     }
     let label = format!("{} {name}", crate::lang::tr("Zichtafstand", "Sight distance"));
-    let (handles, _, _) = super::rerun::replace(&label, Some(&run), Ok, || out.write_handles(&label))?;
+    let handles = super::rerun::replace_each(&label, runs)?;
     if let Some(h) = handles.first() {
         super::api::note("diagram", super::api::handle_text(*h));
     }

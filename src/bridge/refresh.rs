@@ -333,9 +333,29 @@ pub(crate) struct AsImported {
     pub(crate) relayered: bool,
 }
 
-pub(crate) fn as_imported(group: &str) -> Result<HashMap<Handle, AsImported>, String> {
-    let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == group).collect();
-    Ok(Earlier::all(&imports)?.into_iter().map(|old| (old.handle(), AsImported { print: old.print, reshaped: old.reshaped(), relayered: old.relayered() })).collect())
+pub(crate) struct Imported {
+    listed: HashSet<Handle>,
+    as_drawn: HashMap<Handle, AsImported>,
+}
+
+impl Imported {
+    pub(crate) fn of(group: &str) -> Result<Self, String> {
+        let imports: Vec<ImportRecord> = ImportRecord::all().into_iter().filter(|import| import.source == group).collect();
+        Ok(Self {
+            listed: imports.iter().flat_map(ImportRecord::handles).collect(),
+            as_drawn: Earlier::all(&imports)?.into_iter()
+                .map(|old| (old.handle(), AsImported { print: old.print, reshaped: old.reshaped(), relayered: old.relayered() })).collect(),
+        })
+    }
+
+    pub(crate) fn as_drawn(&self, handle: Handle) -> Option<&AsImported> {
+        self.as_drawn.get(&handle)
+    }
+
+    pub(crate) fn made_by_hand(&self, handle: Handle) -> bool {
+        let made_after_an_import = self.listed.iter().map(Handle::value).min().is_some_and(|first| handle.value() > first);
+        made_after_an_import && !self.listed.contains(&handle)
+    }
 }
 
 fn by_handle(listed: &BTreeMap<String, String>) -> HashMap<Handle, &str> {

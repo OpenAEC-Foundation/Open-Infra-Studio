@@ -23,20 +23,6 @@ pub fn runs(tool: &str) -> Vec<(String, Vec<Handle>)> {
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n.starts_with(&prefix)).map(|(_, n, hs)| (n, hs)).collect()
 }
 
-pub fn frames(key: &str, layer: &str) -> Result<Vec<XY>, String> {
-    frames_among(&drawn(key), layer)
-}
-
-fn frames_among(handles: &[Handle], layer: &str) -> Result<Vec<XY>, String> {
-    let found = bridge::entities(handles)?;
-    Ok(found.iter().flatten().filter_map(|e| match e {
-        EntityType::LwPolyline(l) if l.is_closed && l.common.layer == layer => {
-            l.vertices.iter().map(|v| [v.location.x, v.location.y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])])
-        }
-        _ => None,
-    }).collect())
-}
-
 pub fn replace<R>(
     label: &str,
     key: Option<&str>,
@@ -83,7 +69,13 @@ pub fn place_of(key: &str, layer: &str, head: f64) -> Result<Option<XY>, String>
 }
 
 pub fn place_among(handles: &[Handle], layer: &str, head: f64) -> Result<Option<XY>, String> {
-    Ok(frames_among(handles, layer)?.first().map(|corner| [corner[0] + head, corner[1]]))
+    let corner = bridge::entities(handles)?.iter().flatten().find_map(|e| match e {
+        EntityType::LwPolyline(l) if l.is_closed && l.common.layer == layer => {
+            l.vertices.iter().map(|v| [v.location.x, v.location.y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])])
+        }
+        _ => None,
+    });
+    Ok(corner.map(|corner| [corner[0] + head, corner[1]]))
 }
 
 pub fn at(tool: &str, p: XY) -> String {

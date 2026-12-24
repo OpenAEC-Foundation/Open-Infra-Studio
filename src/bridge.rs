@@ -17,7 +17,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{as_imported, extent, reaches, AsImported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+pub(crate) use refresh::{extent, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 

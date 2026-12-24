@@ -322,19 +322,17 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         _ => Vec::new(),
     };
     let doc = super::document(&["as"], &extra)?;
-    let (mut al, along) = match req.input {
+    let (mut al, line, along) = match req.input {
         AxisInput::Line(h) => {
             let (al, h, layer) = as_profiel::axis(&doc, h)?;
-            (al, layer.contains("-AM-AS_SPOOR").then_some(h))
+            (al, Some(h), layer.contains("-AM-AS_SPOOR").then_some(h))
         }
-        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, None),
-        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, None),
+        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, None, None),
+        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, None, None),
     };
+    let name_given = req.name.is_some();
     if let Some(n) = req.name {
         al.name = n;
-    }
-    if al.name.is_empty() {
-        al.name = crate::lang::tr("Spoor 1", "Track 1").to_string();
     }
     if let Some(s) = req.start {
         al.start = s;
@@ -344,6 +342,25 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let distance = req.distance.unwrap_or(table.spoorafstand.v);
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
+    let track_name = |e: &EntityType| super::data_value(e, "spoor").filter(|_| super::data_value(e, "verschuiving_m").is_none());
+    let mut tracks = rail_axes(&doc, &axis);
+    let earlier = match along {
+        Some(h) => tracks.into_iter().find(|((of, _), _)| *of == h),
+        None => {
+            let numbers = |e: &EntityType| track_name(e).and_then(|name| ["Spoor ", "Track "].iter().find_map(|word| name.strip_prefix(word)?.parse::<usize>().ok()));
+            let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
+            tracks.retain(|(_, e)| if al.name.is_empty() { numbers(e).is_some() } else { track_name(e).as_ref() == Some(&al.name) });
+            let from_this_line = line.map(|h| drawn_from("spoor", h)).unwrap_or_default();
+            let same = tracks.iter().position(|((h, _), _)| from_this_line.contains(h))
+                .or_else(|| tracks.iter().position(|((_, before), _)| before.same_line(&al, SAME_PLACE_M * f)))
+                .or((name_given && tracks.len() == 1).then_some(0));
+            let earlier = same.map(|at| tracks.swap_remove(at));
+            if al.name.is_empty() {
+                al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
+            }
+            earlier
+        }
+    };
     let mut out = Out::default();
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
     let data = vec![
@@ -352,10 +369,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         ("verkanting_mm".to_string(), cant_text),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
-    let earlier = track_drawn(&doc, &axis, |e| match along {
-        Some(h) => e.common().handle == h,
-        None => super::data_value(e, "spoor").as_ref() == Some(&al.name) && super::data_value(e, "verschuiving_m").is_none(),
-    });
     as_profiel::draw_axis(&ctx, &al, &axis, &axis_t, along.is_none(), &data, &mut out)?;
     for c in &plan.curves {
         let (p, dir) = al.at((c.s0 + c.s1) / 2.0 * f);
@@ -389,6 +402,9 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
         let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
+        if let (Some(line), Some(h), None) = (line, laid.axis, along) {
+            super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
+        }
         let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
         let mut band = Out::default();
         let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &run, &mut band)?;
@@ -447,10 +463,22 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
 
 type Drawn = ((Handle, Alignment), EntityType);
 
-fn track_drawn(doc: &CadDocument, axis: &LayerSpec, wanted: impl Fn(&EntityType) -> bool) -> Option<Drawn> {
+const SAME_PLACE_M: f64 = 0.01;
+
+fn rail_axes(doc: &CadDocument, axis: &LayerSpec) -> Vec<Drawn> {
     doc.model_space_entities()
-        .filter(|e| e.common().layer == axis.name && wanted(e))
-        .find_map(|e| Some(((e.common().handle, Alignment::from_entity(e)?), e.clone())))
+        .filter(|e| e.common().layer == axis.name)
+        .filter_map(|e| Some(((e.common().handle, Alignment::from_entity(e)?), e.clone())))
+        .collect()
+}
+
+fn made_from(tool: &str, line: Handle, name: &str) -> String {
+    super::rerun::key(tool, &format!("{} {name}", super::api::handle_text(line)))
+}
+
+fn drawn_from(tool: &str, line: Handle) -> Vec<Handle> {
+    let own = made_from(tool, line, "");
+    super::rerun::runs(tool).into_iter().filter(|(run, _)| run.starts_with(&own)).flat_map(|(_, handles)| handles).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -526,7 +554,7 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
         tx(format!("onbekend wisseltype {kind}; kies {ids}"), format!("unknown turnout type {kind}; choose {ids}"))
     })?;
     let doc = super::document(&["as"], &main_h.into_iter().collect::<Vec<_>>())?;
-    let (main, _, _) = as_profiel::axis(&doc, main_h)?;
+    let (main, main_h, _) = as_profiel::axis(&doc, main_h)?;
     let f = ctx.f;
     let s = (at_station - main.start) * f;
     if s < -1e-6 || s > main.length() + 1e-6 {
@@ -542,16 +570,21 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let zijde = if left { "links" } else { "rechts" };
     let (_, main_dir) = main.at(s);
     let has = |e: &EntityType, key: &str, value: &str| super::data_value(e, key).as_deref() == Some(value);
-    let earlier = track_drawn(&doc, &axis, |e| {
-        has(e, "hoofdspoor", &main.name) && super::data_value(e, "wissel").is_some()
-            && (name.as_deref().is_some_and(|name| has(e, "wissel", name))
-                || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde)
-                    && Alignment::from_entity(e).is_some_and(|al| ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward))
-    });
-    let wname = name.or_else(|| earlier.as_ref().and_then(|(_, e)| super::data_value(e, "wissel"))).unwrap_or_else(|| {
-        let taken = crate::bridge::index_read().iter().filter(|(kind, _, _)| kind == "wissel").count();
-        format!("W{}", taken + 1)
-    });
+    let number = |e: &EntityType| super::data_value(e, "wissel").and_then(|name| name.strip_prefix('W')?.parse::<usize>().ok());
+    let mut turnouts = rail_axes(&doc, &axis);
+    let next = turnouts.iter().filter_map(|(_, e)| number(e)).max().unwrap_or(0) + 1;
+    turnouts.retain(|(_, e)| name.as_deref().map_or_else(|| number(e).is_some(), |name| has(e, "wissel", name)));
+    let on_this_track = drawn_from("wissel", main_h);
+    let same_choice = |((_, al), e): &Drawn| name.is_some()
+        || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
+    let same_place = |((_, al), e): &Drawn| {
+        let ((was, was_dir), (now, dir)) = (al.at(0.0), track.at(0.0));
+        has(e, "zijde", zijde) && (was[0] - now[0]).hypot(was[1] - now[1]) <= SAME_PLACE_M * f && (was_dir - dir).cos() > 0.0
+    };
+    let same = turnouts.iter().position(|turnout| on_this_track.contains(&turnout.0.0) && same_choice(turnout))
+        .or_else(|| turnouts.iter().position(same_place));
+    let earlier = same.map(|at| turnouts.swap_remove(at));
+    let wname = name.or_else(|| super::data_value(&earlier.as_ref()?.1, "wissel")).unwrap_or_else(|| format!("W{next}"));
     track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));
     track.start = at_station;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
@@ -588,12 +621,10 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     out.put(&axis_t, [tt]);
     let laid = crate::bridge::with_import_undo(&format!("{} {wname}", crate::lang::tr("Wissel", "Turnout")), || {
         let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
-        if let Some((h, _)) = revised.as_ref().filter(|(_, before)| before.name != track.name) {
-            crate::bridge::index_forget(&[*h].into());
-        }
         let laid = as_profiel::lay(&ctx, &track.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), None, out)?;
         if let Some(h) = laid.axis {
             crate::bridge::index_add("wissel", &wname, &[h], true);
+            super::rerun::keep(&made_from("wissel", main_h, &wname), &[h]);
         }
         Ok(laid)
     })?;
