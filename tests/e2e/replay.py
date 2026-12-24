@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode
 
 FORMS = Path(__file__).resolve().parents[1] / "data" / "forms"
+AHEAD_OF_THE_PROGRAM = 1000
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
 EPSG = "http://www.opengis.net/def/crs/EPSG/0/"
 
@@ -231,7 +232,7 @@ class Replay:
 
     def form(self, form, name, source, folder):
         self.sources[name] = source
-        form = dict(form)
+        form = dict(form, revision=form["revision"] + AHEAD_OF_THE_PROGRAM)
         form["url"] = f"http://{self.host}/{name}" + ("/arcgis/rest/services/x/FeatureServer" if isinstance(source, Arcgis) else "")
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{form['id']}.json"

@@ -279,7 +279,7 @@ impl PlanningPage {
                         tr("GML importeren…", "Importing GML…"),
                         move |progress| {
                             bridge::with_command_context(target, Some(site.clone()), None, || {
-                                crate::plannen::import_path(&site, &path, progress)
+                                crate::plannen::import_path(&site, &path, None, progress)
                             })
                         },
                     ));

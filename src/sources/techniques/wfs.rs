@@ -262,7 +262,7 @@ fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
     Ok(parse_schema(&http::decode_text(fetched.body), name)?)
 }
 
-fn geojson_format(formats: &[String]) -> Option<String> {
+pub(crate) fn geojson_format(formats: &[String]) -> Option<String> {
     let lower = |f: &String| f.to_ascii_lowercase();
     ["application/json", "application/geo+json", "application/vnd.geo+json"].iter().find_map(|want| formats.iter().find(|f| lower(f) == *want))
         .or_else(|| formats.iter().find(|f| lower(f).contains("geojson") || lower(f).contains("geo+json")))
@@ -280,7 +280,7 @@ fn not_delivered(want: &str, listed: &[String]) -> String {
     format!("{want} · {} {}", tr("levert deze WFS-laag niet; hij biedt", "is not delivered by this WFS layer; it offers"), listed.join(", "))
 }
 
-fn names_axis_order(srs: &str) -> bool {
+pub(crate) fn names_axis_order(srs: &str) -> bool {
     let srs = srs.trim().to_ascii_lowercase();
     srs.starts_with("urn:") || srs.contains("opengis.net/def/crs/")
 }
@@ -353,12 +353,12 @@ fn swapped(b: [f64; 4]) -> [f64; 4] {
     [b[1], b[0], b[3], b[2]]
 }
 
-fn widened(b: [f64; 4]) -> [f64; 4] {
+pub(crate) fn widened(b: [f64; 4]) -> [f64; 4] {
     let m = (b[2] - b[0]).max(b[3] - b[1]) * 0.01;
     [b[0] - m, b[1] - m, b[2] + m, b[3] + m]
 }
 
-fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
+pub(crate) fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bool> {
     let mut read = features.iter().filter_map(|f| {
         let extent = file::bounds(&f["geometry"])?;
         let (as_sent, turned) = (file::meets(Some(extent), within), file::meets(Some(swapped(extent)), within));

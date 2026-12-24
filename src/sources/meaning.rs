@@ -121,8 +121,17 @@ pub fn text(raw: &Json) -> Option<String> {
     }
 }
 
-fn undotted(number: &str) -> &str {
-    number.strip_suffix(".0").unwrap_or(number)
+pub(crate) fn undotted(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_suffix(".0").filter(|whole| whole.parse::<i64>().is_ok()).unwrap_or(text)
+}
+
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    undotted(a) == undotted(b)
+}
+
+pub(crate) fn listed<'a, T>(map: &'a BTreeMap<String, T>, word: &str) -> Option<&'a T> {
+    map.get(word).or_else(|| map.iter().find(|(key, _)| same_text(key, word)).map(|(_, found)| found))
 }
 
 pub fn id(raw: &Json) -> Option<String> {
@@ -326,7 +335,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             if source.uri_term {
                 word = word.rsplit(['/', '#']).next().unwrap_or_default().to_owned();
             }
-            let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { source.map.get(&word).cloned() };
+            let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { listed(&source.map, &word).cloned() };
             let untranslated = if says_unknown(&word) { Reason::Sentinel } else { Reason::Unmapped };
             term.map(Value::Term).unwrap_or(Value::Unknown(untranslated))
         }
@@ -364,7 +373,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 return Value::Number(value);
             }
             let datum = match &source.datum_field {
-                Some(field) => text(reader.get(field)).and_then(|d| source.datum_map.get(&d)).and_then(|d| form::epsg(d)),
+                Some(field) => text(reader.get(field)).and_then(|d| listed(&source.datum_map, &d)).and_then(|d| form::epsg(d)),
                 None => source.datum.as_deref().and_then(form::epsg),
             };
             Value::Elevation(Elevation::new(value, datum))
@@ -514,7 +523,7 @@ fn line_start(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reade
         LineStart::All(at) => Some(*at),
         LineStart::Field(map) => {
             let word = text(reader.get(&map.field))?;
-            let found = map.map.get(&word).copied();
+            let found = listed(&map.map, &word).copied();
             if found.is_none() {
                 *unmapped.entry("start".into()).or_default().entry(word).or_default() += 1;
             }
@@ -606,7 +615,7 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
             return None;
         }
         let word = text(reader.get(&rule.field))?;
-        if let Some(found) = rule.map.get(&word) {
+        if let Some(found) = listed(&rule.map, &word) {
             return Some(*found);
         }
         if i + 1 == rules.len() {
@@ -642,7 +651,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
         (Some(kind), _) => kind.clone(),
         (None, Some(from)) => {
             let word = text(reader.get(&from.field)).unwrap_or_default();
-            from.map.get(&word).cloned().ok_or_else(|| format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")))?
+            listed(&from.map, &word).cloned().ok_or_else(|| format!("{} = {word} · {}", from.field, tr("geen soort voor deze waarde", "no kind for this value")))?
         }
         (None, None) => return Err(tr("geen soort", "no kind").into()),
     };
@@ -719,7 +728,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     }
     let mut relations = BTreeMap::new();
     for (role, relation) in meaning.relations.iter().filter(|(role, _)| !unproven.contains(&format!("relations.{role}")) && (start.is_some() || kind.role_end(role).is_none())) {
-        let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).as_deref() == Some(value.as_str())));
+        let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).is_some_and(|word| same_text(&word, value))));
         if let Some(target) = id(reader.get(relation.field())).filter(|_| applies) {
             relations.insert(role.clone(), format!("src:{target}"));
         }
@@ -845,7 +854,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
             }
-            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => want == got,
+            (Expectation::Text(want), Value::Text(got) | Value::Term(got)) => same_text(want, got),
             (Expectation::Unknown { unknown }, Value::Unknown(reason)) => unknown == reason,
             _ => false,
         };
