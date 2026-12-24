@@ -230,7 +230,8 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     } else {
         let kinds = copies::kinds()?;
         let form = match copies::form_here(named, &kinds)? {
-            Some(form) => form,
+            Some(form) if named.contains('@') => form,
+            Some(form) => copies::newer_in_program(&form).unwrap_or(form),
             None => match crate::sources::store::open(named)? {
                 (form, true) => form,
                 (_, false) => return Err(crate::sources::store::unfinished()),
