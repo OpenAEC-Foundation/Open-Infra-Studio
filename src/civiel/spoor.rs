@@ -365,7 +365,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         None => Vec::new(),
     };
     let tracks = req.tracks.unwrap_or(1 + beside.len());
-    let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).reduce(f64::min);
+    let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).min_by(|a, b| a.abs().total_cmp(&b.abs()));
     let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
