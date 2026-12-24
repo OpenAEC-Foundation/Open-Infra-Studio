@@ -56,7 +56,7 @@ fn heights_from_a_file_in_strips_equal_those_from_the_same_file_in_tiles() {
     let (mut strips, mut tiles) = (ground(&host, "strips.tif"), ground(&host, "tiles.tif"));
     assert_eq!((strips.crs.as_str(), strips.native), ("EPSG:28992", 0.5));
     for (area, empty) in [([104_885.0, 425_330.0, 104_945.0, 425_375.0], 390), ([104_900.0, 425_345.0, 104_912.0, 425_351.0], 0), ([104_930.0, 425_330.0, 104_945.0, 425_332.0], 0)] {
-        let mut read = |ground: &mut Ground| ground.grid(area, 0.5, &|| false, &|_| {}).unwrap().z;
+        let read = |ground: &mut Ground| ground.grid(area, 0.5, &|| false, &|_| {}).unwrap().z;
         let (from_strips, from_tiles) = (read(&mut strips), read(&mut tiles));
         assert_eq!(from_strips.iter().filter(|z| z.is_nan()).count(), empty, "{area:?}");
         assert!(from_strips.iter().zip(&from_tiles).all(|(a, b)| a == b || (a.is_nan() && b.is_nan())), "{area:?}");

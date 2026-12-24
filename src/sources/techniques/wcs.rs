@@ -31,6 +31,13 @@ fn may_know_another_version(fault: &Fault) -> bool {
     matches!(fault, Fault::Answered { .. } | Fault::Failed(_) | Fault::Refused(_))
 }
 
+fn may_be_about_the_question(fault: &Fault) -> bool {
+    match fault {
+        Fault::Answered { status, .. } => (400..500).contains(status) && !matches!(status, 408 | 425 | 429),
+        fault => matches!(fault, Fault::Failed(_) | Fault::Refused(_)),
+    }
+}
+
 fn in_either_version<T>(ask: impl Fn(&str) -> Result<T, Fault>) -> Result<T, Fault> {
     ask(VERSION).or_else(|fault| if may_know_another_version(&fault) { ask(FIRST_VERSION).map_err(|_| fault) } else { Err(fault) })
 }
@@ -185,7 +192,7 @@ impl Coverage for Grid {
     }
 
     fn fetch_ahead(&mut self, server: &Server, wanted: &[Wanted], cell: f64) {
-        let urls: Vec<String> = wanted.iter().map(|w| self.address(server, self.version, w.bbox, cell)).collect();
+        let urls: Vec<String> = wanted.iter().map(|w| self.address(server, self.version, self.averages, w.bbox, cell)).collect();
         self.ahead.clear();
         let _ = server.get_each(urls, String::clone, |url, answer| {
             self.ahead.insert(url, answer);
@@ -194,28 +201,37 @@ impl Coverage for Grid {
     }
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
-        let version = if self.ahead.contains_key(&self.address(server, VERSION, b, cell)) { VERSION } else { self.version };
-        let raw = match self.asked(server, version, b, cell) {
-            Err(fault) if self.averages && may_know_another_version(&fault) => {
-                self.averages = false;
-                return Err(fault);
-            }
-            Err(fault) if version == VERSION && may_know_another_version(&fault) => {
-                if let Some(tiff) = describe_in(server, FIRST_VERSION).ok().and_then(|d| d.tiff) {
-                    self.described.tiff = Some(tiff);
-                }
-                let raw = self.asked(server, FIRST_VERSION, b, cell).map_err(|_| fault)?;
-                self.version = FIRST_VERSION;
-                raw
-            }
-            answered => answered?,
+        let version = if self.ahead.contains_key(&self.address(server, VERSION, self.averages, b, cell)) { VERSION } else { self.version };
+        let fault = match self.asked(server, version, self.averages, b, cell) {
+            Err(fault) if version == VERSION && may_be_about_the_question(&fault) => fault,
+            answered => return answered.map(|raw| vec![raw]),
         };
-        Ok(vec![raw])
+        match self.asked(server, version, false, b, cell) {
+            Ok(raw) if !self.averages => return Ok(vec![raw]),
+            Ok(_) => return match self.asked(server, version, true, b, cell) {
+                Err(refused) if may_be_about_the_question(&refused) => {
+                    self.averages = false;
+                    Err(refused)
+                }
+                answered => answered.map(|raw| vec![raw]),
+            },
+            Err(fault) if !may_be_about_the_question(&fault) => return Err(fault),
+            Err(_) => {}
+        }
+        if let Some(tiff) = describe_in(server, FIRST_VERSION).ok().and_then(|d| d.tiff) {
+            self.described.tiff = Some(tiff);
+        }
+        let raw = self.asked(server, FIRST_VERSION, false, b, cell).map_err(|_| fault.clone())?;
+        if raw.z.iter().all(|z| z.is_nan()) {
+            return Ok(vec![raw]);
+        }
+        self.version = FIRST_VERSION;
+        if std::mem::take(&mut self.averages) { Err(fault) } else { Ok(vec![raw]) }
     }
 }
 
 impl Grid {
-    fn address(&self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> String {
+    fn address(&self, server: &Server, version: &str, averages: bool, b: [f64; 4], cell: f64) -> String {
         let d = &self.described;
         let [x, y] = &d.labels;
         let base = ask(&plain(&server.form.url), version, "GetCoverage");
@@ -229,20 +245,20 @@ impl Grid {
         if let Some(own) = d.cell.filter(|own| version != FIRST_VERSION && cell > own * 1.01) {
             url.push_str(&format!("&SCALEFACTOR={}", own / cell));
         }
-        if version != FIRST_VERSION && self.averages {
+        if version != FIRST_VERSION && averages {
             url.push_str("&INTERPOLATION=AVERAGE");
         }
         url
     }
 
-    fn asked(&mut self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Raw, Fault> {
-        let body = self.fetched(server, version, b, cell)?;
+    fn asked(&mut self, server: &Server, version: &str, averages: bool, b: [f64; 4], cell: f64) -> Result<Raw, Fault> {
+        let body = self.fetched(server, version, averages, b, cell)?;
         let empty: Vec<f64> = self.nodata.iter().copied().chain(self.described.nodata).collect();
         Ok(geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?.0)
     }
 
-    fn fetched(&mut self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
-        let url = self.address(server, version, b, cell);
+    fn fetched(&mut self, server: &Server, version: &str, averages: bool, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
+        let url = self.address(server, version, averages, b, cell);
         let answer = self.ahead.remove(&url).unwrap_or_else(|| server.get(&url))?.body;
         let said = (!geotiff::is_tiff(&answer)).then(|| http::service_error(&String::from_utf8_lossy(&answer[..answer.len().min(1 << 16)]))).flatten();
         match (tiff_in(answer), said) {

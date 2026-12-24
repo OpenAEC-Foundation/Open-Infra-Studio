@@ -434,11 +434,16 @@ pub struct Grid {
     pub w: usize,
     pub h: usize,
     pub z: Vec<f32>,
+    pub beside: Option<f64>,
 }
 
 impl Grid {
     pub fn blank(x0: f64, y1: f64, cell: f64, w: usize, h: usize) -> Self {
-        Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] }
+        Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h], beside: None }
+    }
+
+    pub fn beside_said(&self) -> String {
+        self.beside.map(|metres| format!(" {}", Note::Beside { metres }.says())).unwrap_or_default()
     }
 
     pub fn at(&self, col: usize, row: usize) -> Option<f64> {

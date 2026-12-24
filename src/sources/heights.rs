@@ -432,7 +432,7 @@ impl Ground {
         if step == cell {
             let pieces = self.read_once(bbox, cell, cancelled)?;
             let picked = self.coverage.coarser() == Coarser::Picked && self.coverage.cell().is_some_and(|own| cell > own * 1.01);
-            self.beside = self.beside.or(picked.then_some(cell));
+            self.beside = self.beside.or(picked.then_some(cell / 2.0 * crs::metres_per_unit(&self.crs).unwrap_or(1.0)));
             return Ok(pieces);
         }
         let side = (self.coverage.most() as f64).sqrt().floor().min(SIDE as f64) * step;
@@ -495,7 +495,7 @@ impl Ground {
         if w * h > 36_000_000 {
             return Err(format!("{w} × {h} {}", tr("cellen is te veel; kies een grovere celgrootte of een kleiner gebied", "cells is too many; choose a coarser cell or a smaller area")));
         }
-        let mut grid = Grid { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] };
+        let mut grid = Grid::blank(x0, y1, cell, w, h);
         let around = if self.between_cells { 2 } else { 0 };
         let side = ((self.coverage.most() as f64).sqrt().floor() as usize).saturating_sub(2 * around).max(1);
         let (whole, read_cell) = self.coverage.on_own_cells([x0, y0, x1, y1], cell);
@@ -524,6 +524,7 @@ impl Ground {
                 }
             }
         }
+        grid.beside = self.beside;
         Ok(grid)
     }
 
@@ -570,7 +571,7 @@ impl Ground {
             }
         }
         progress(tr("Hoogtes herbemonsteren…", "Resampling heights…").into());
-        let mut grid = Grid { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] };
+        let mut grid = Grid::blank(x0, y1, cell, w, h);
         for r in 0..h {
             for c in 0..w {
                 if let Ok([x, y]) = to_native.apply(grid.centre(c, r)) {
@@ -580,6 +581,7 @@ impl Ground {
                 }
             }
         }
+        grid.beside = self.beside;
         Ok(grid)
     }
 
@@ -599,9 +601,7 @@ impl Ground {
 
     pub fn gaps(&self, grid: &Grid) -> Vec<Note> {
         let mut notes = Vec::new();
-        if let Some(cell) = self.beside {
-            notes.push(Note::Beside { metres: cell / 2.0 * crs::metres_per_unit(&self.crs).unwrap_or(1.0) });
-        }
+        notes.extend(grid.beside.map(|metres| Note::Beside { metres }));
         let gaps = 1.0 - grid.coverage();
         if gaps > if self.between_cells { 0.0 } else { 0.005 } {
             notes.push(Note::Gaps { share: gaps });

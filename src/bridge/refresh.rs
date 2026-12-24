@@ -22,12 +22,13 @@ pub(crate) struct Delivery {
     pub(crate) area: Option<Rect>,
     pub(crate) clipped: bool,
     pub(crate) one_object_around: Option<Rect>,
+    pub(crate) drawn_as_a_whole: bool,
     pub(crate) apart: fn(&EntityType) -> bool,
 }
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
+        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: false, apart: |_| false }
     }
 }
 
@@ -429,11 +430,20 @@ fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect)
     Relations { of_record, whole, service: Some(corners(around)) }
 }
 
+fn fills_the_same_place<'a>(run: impl Iterator<Item = &'a Earlier>, area: Rect) -> bool {
+    const TURNED_OR_COARSE: f64 = 0.25;
+    let around = grown(area, TURNED_OR_COARSE * span(area));
+    run.filter_map(|old| extent(&old.now)).reduce(union).is_some_and(|drawn| inside(centre(drawn), area) && inside([drawn[0], drawn[1]], around) && inside([drawn[2], drawn[3]], around))
+}
+
 fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
     if let Some(around) = delivery.one_object_around {
         return object_relations(imports, earlier, around);
     }
-    let whole = vec![false; imports.len()];
+    let whole = match delivery.area.filter(|_| delivery.drawn_as_a_whole) {
+        Some(area) => (0..imports.len()).map(|record| fills_the_same_place(earlier.iter().filter(|old| old.record == record), area)).collect(),
+        None => vec![false; imports.len()],
+    };
     let service = match &delivery.service {
         Service::Only => return Relations {
             of_record: imports.iter().map(|import| if import.service().is_none() { Relation::Same } else { Relation::Other }).collect(),

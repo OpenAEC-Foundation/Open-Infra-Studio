@@ -904,8 +904,8 @@ impl Hoogtebron {
         self.ground.error()
     }
 
-    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress).map(|(points, _)| points)
+    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
