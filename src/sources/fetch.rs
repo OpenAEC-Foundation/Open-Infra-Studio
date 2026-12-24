@@ -1710,7 +1710,7 @@ impl Run<'_> {
     }
 }
 
-fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
+pub(crate) fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
     let form = request.form;
     let layer = form.layer(request.layer).ok_or_else(|| {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();

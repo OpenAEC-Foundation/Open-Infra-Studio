@@ -726,8 +726,8 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
-    for field in meaning.keep.iter().flatten() {
-        reader.get(field);
+    for field in meaning.keep.iter().flatten().cloned().chain(meaning.series.values().flat_map(form::Series::fields)) {
+        reader.get(&field);
     }
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
     let quality = meaning.quality.as_ref().and_then(|q| q.from.as_ref()).and_then(|f| text(reader.get(f))).map(|q| q.chars().take(200).collect());
