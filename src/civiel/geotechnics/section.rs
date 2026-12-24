@@ -89,7 +89,10 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     if req.surface == Surface::Design && design.is_none() {
         return Err(tr("geen ontwerpoppervlak (N-…-OG-TRIANGULATIE) in de tekening", "no design surface (N-…-OG-TRIANGULATIE) in the drawing").into());
     }
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let line = match &req.place {
+        Place::Line(h) | Place::Axis { axis: h, .. } => as_profiel::axis(&doc, *h)?.1,
+    };
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &crate::civiel::graaf::laid_along(line)?)?;
     let allow_fill = match (&design, &ground) {
         (Some(t), Maaiveld::Bron(b)) => b.check_fill(t).is_ok(),
         _ => true,

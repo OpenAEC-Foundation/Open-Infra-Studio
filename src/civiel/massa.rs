@@ -328,7 +328,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
             let design = Tin::design(&doc)?.ok_or(tr("geen corridor en geen ontwerpoppervlak (N) op de as: maak eerst een corridor", "no corridor and no design surface (N) on the axis: make a corridor first"))?;
-            let mut ground = Maaiveld::find(&ctx, &doc)?;
+            let mut ground = Maaiveld::find_again(&ctx, &doc, &super::graaf::laid_along(axis_h)?)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
             ground.reference().check_against(&design.reference)?;

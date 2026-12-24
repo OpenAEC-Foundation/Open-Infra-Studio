@@ -923,8 +923,9 @@ impl Bgt3d {
 }
 
 fn heights_of_project(opt: &super::CivielOptions, with_surface: bool) -> Result<super::Hoogtebron, String> {
-    let mut bron = super::hoogtebron(&Ctx::new(opt)?)?;
-    bron.load_small_project(with_surface);
+    let bron = super::hoogtebron(&Ctx::new(opt)?)?;
+    let mut bron = if with_surface { bron.with_surface()? } else { bron };
+    bron.load_small_project();
     Ok(bron)
 }
 

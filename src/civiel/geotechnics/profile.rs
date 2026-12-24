@@ -59,7 +59,8 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let kinds: Vec<&str> = req.kinds.iter().map(|k| if *k == Kind::Cpt { "CPT" } else { "BHR-GT" }).collect();
     let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)) };
     progress(tr("Maaiveld langs de lijn…", "Ground along the line…").into());
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let was = crate::civiel::LaidOn::indexed("grondprofiel", &name)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(crate::civiel::graaf::laid_along(axis)?))?;
     let step = (opt.step.max(0.25)).min(len / 50.0).max(0.25);
     let n = ((len / step).ceil() as usize).clamp(2, 4000);
     let stations: Vec<f64> = (0..=n).map(|i| len * i as f64 / n as f64).collect();
@@ -97,7 +98,8 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let text = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::T)?;
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let mut out = Out::default();
-    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into())]);
+    let [ground_source, ground_place] = ground.recorded();
+    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into()), ground_source, ground_place]);
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(zhi));
     out.put(&frame, [coloured(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame, k, None, Some(&data))]);
     out.put(&frame, [coloured(vec![[at[0], y0], [at[0], y1]], false, &frame, k, None, None), coloured(vec![[x0, y0 + row], [x1, y0 + row]], false, &frame, k, None, None)]);
@@ -217,5 +219,5 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         tr("grondmodel opgeslagen als", "soil model kept as"),
         name,
         disclaimer()
-    ))
+    ) + &was.other_ground(&ground).unwrap_or_default())
 }

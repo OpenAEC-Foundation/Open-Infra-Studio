@@ -1202,6 +1202,7 @@ pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
 }
 
 fn heights(ground: &mut Maaiveld, pts: &[XY], f: f64) -> Vec<Option<f64>> {
+    ground.load(pts.iter().copied());
     pts.iter().map(|p| ground.height(*p, f)).collect()
 }
 
@@ -1264,6 +1265,7 @@ pub(super) struct PreparedProfile {
     suffix: String,
     cut_from: (super::graaf::Snijlijnen, Vec<super::doorsnede::Cuttable>),
     things: Option<String>,
+    ground: Option<String>,
     opt: super::CivielOptions,
 }
 
@@ -1312,7 +1314,7 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), &made)?;
+            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
             done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
@@ -1328,7 +1330,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
@@ -1519,7 +1522,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, doc, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing), cut_from: (layout, Vec::new()), things: things.fingerprint(), opt })
+    Ok(PreparedProfile { out, doc, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1532,7 +1535,8 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let ctx = Ctx::new(&opt)?;
     let (al, axis_h, _) = axis(&doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
-    let mut ground = Maaiveld::find(&ctx, &doc)?;
+    let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
+    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);
@@ -1542,6 +1546,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (left, right) = (layout.links, layout.rechts);
     let around = read_around(&doc, layout.area(&al))?;
     progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
+    ground.load(sections.iter().flat_map(|(_, points, p)| points.iter().chain([p])).copied());
     let mut views = Vec::new();
     for (i, (s, points, p)) in sections.iter().enumerate() {
         if i % 10 == 0 {
@@ -1605,7 +1610,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     };
     let cut = cut + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, doc, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut, cut_from: (layout, things), things: placed.fingerprint(), opt })
+    Ok(PreparedProfile { out, doc, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
