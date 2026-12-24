@@ -12,7 +12,9 @@ flatpak="$HOME/.var/app/io.github.HakanSeven12.OpenCadStudio/config"
 [ -d "$flatpak" ] && configs+=("$flatpak")
 
 profile="${1:-release}"
-built="${CARGO_TARGET_DIR:-target}/$profile"
+folder="$profile"
+[ "$profile" != dev ] || folder=debug
+built="${CARGO_TARGET_DIR:-target}/$folder"
 rustc_version="$(rustc --version)"
 acadrust_source="$(awk '/^name = "acadrust"$/{f=1} f&&/^source = /{if ($0 ~ /^source = "git\+/) {gsub(/^source = "|"$/,""); print; exit} f=0}' Cargo.lock)"
 
