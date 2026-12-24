@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bytes::{Buf, Bytes};
+use num_bigint::BigInt;
 use ::parquet::basic::{ConvertedType, LogicalType, Repetition, TimeUnit, Type as Physical};
 use ::parquet::column::page::PageReader;
 use ::parquet::column::reader::{get_column_reader, ColumnReader};
@@ -36,6 +37,9 @@ const LARGEST_REQUEST: u64 = 16 * 1024 * 1024;
 const TRAILER: u64 = 8;
 const MOST_FILES: usize = 40;
 const DEEPEST: usize = 3;
+const KEPT_IN_MEMORY: usize = 64 * 1024 * 1024;
+const ROWS_AT_ONCE: usize = 4096;
+const FLOAT_IS_EXACT_TO: i64 = 1 << 53;
 
 type Span = Range<u64>;
 
@@ -131,6 +135,13 @@ impl Pieces {
 
     fn used(&self) -> Vec<Span> {
         self.used.lock().unwrap().clone()
+    }
+
+    fn make_room(&self) {
+        let mut held = self.held.lock().unwrap();
+        if held.values().flatten().map(Bytes::len).sum::<usize>() > KEPT_IN_MEMORY {
+            held.values_mut().for_each(|bytes| *bytes = None);
+        }
     }
 }
 
@@ -236,7 +247,22 @@ enum Step {
 
 struct Leaf {
     name: String,
+    path: Vec<String>,
     steps: Vec<Step>,
+}
+
+fn names<'s>(steps: impl IntoIterator<Item = &'s Step>) -> Vec<String> {
+    steps.into_iter().filter_map(|s| if let Step::In(name) = s { Some(name.clone()) } else { None }).collect()
+}
+
+impl Leaf {
+    fn path_to_list(&self) -> Vec<String> {
+        names(self.steps.iter().take_while(|s| !matches!(s, Step::Each(_))))
+    }
+
+    fn has_list_at(&self, depth: usize) -> bool {
+        (0..self.steps.len()).any(|i| matches!(self.steps[i], Step::Each(_)) && names(&self.steps[..i]).len() == depth)
+    }
 }
 
 fn leaves(root: &Type) -> Vec<Leaf> {
@@ -260,8 +286,8 @@ fn leaves(root: &Type) -> Vec<Leaf> {
             }
         }
         if node.is_primitive() {
-            let names: Vec<&str> = steps.iter().filter_map(|s| if let Step::In(name) = s { Some(name.as_str()) } else { None }).collect();
-            out.push(Leaf { name: names.join("."), steps });
+            let path = names(&steps);
+            out.push(Leaf { name: path.join("."), path, steps });
             return;
         }
         let single = match node.get_fields() {
@@ -345,27 +371,40 @@ fn is_empty(said: &Json) -> bool {
     }
 }
 
-fn picks(field: &str) -> Vec<Pick> {
-    let names = |text: &str| text.split('.').filter(|n| !n.is_empty()).map(str::to_owned).collect::<Vec<_>>();
-    let mut out = Vec::new();
-    let mut rest = field;
-    while let Some((before, after)) = rest.split_once('[') {
-        let entered: Vec<Pick> = names(before).into_iter().map(Pick::In).collect();
-        let same_list = entered.is_empty();
-        out.extend(entered);
-        let (condition, onward) = after.split_once(']').unwrap_or((after, ""));
-        if let Some((path, value)) = condition.split_once('=') {
-            let (path, is) = path.strip_suffix('!').map_or((path, true), |p| (p, false));
-            let condition = Condition { path: names(path), is, value: Some(value.to_owned()).filter(|v| v != "null") };
-            match out.last_mut() {
-                Some(Pick::Where(conditions)) if same_list => conditions.push(condition),
-                _ => out.push(Pick::Where(vec![condition])),
-            }
-        }
-        rest = onward;
+fn is_list(leaves: &[Leaf], at: &[String]) -> bool {
+    leaves.iter().any(|leaf| leaf.path.starts_with(at) && leaf.has_list_at(at.len()))
+}
+
+fn next_names<'t>(leaves: &[Leaf], at: &[String], text: &'t str) -> Vec<(Vec<String>, &'t str)> {
+    let known: BTreeSet<&String> = leaves.iter().filter(|leaf| leaf.path.starts_with(at)).filter_map(|leaf| leaf.path.get(at.len())).collect();
+    let mut fitting: Vec<_> = known.into_iter().filter_map(|name| Some(([at, std::slice::from_ref(name)].concat(), text.strip_prefix(name.as_str())?))).collect();
+    fitting.sort_by_key(|(_, rest)| rest.len());
+    fitting
+}
+
+fn condition<'t>(leaves: &[Leaf], list: &[String], at: &[String], text: &'t str) -> Option<(Condition, &'t str)> {
+    let (is, value) = if let Some(value) = text.strip_prefix("!=") { (false, Some(value)) } else { (true, text.strip_prefix('=')) };
+    if let Some((value, rest)) = value.and_then(|v| v.split_once(']')) {
+        let value = Some(value.to_owned()).filter(|v| v != "null");
+        return Some((Condition { path: at[list.len()..].to_vec(), is, value }, rest));
     }
-    out.extend(names(rest).into_iter().map(Pick::In));
-    out
+    let inner = if at == list { text } else { text.strip_prefix('.').filter(|_| !is_list(leaves, at))? };
+    next_names(leaves, at, inner).into_iter().find_map(|(at, rest)| condition(leaves, list, &at, rest))
+}
+
+fn picks(leaves: &[Leaf], at: &[String], text: &str) -> Option<Vec<Pick>> {
+    next_names(leaves, at, text).into_iter().find_map(|(at, mut rest)| {
+        let mut conditions = Vec::new();
+        while let Some(inside) = rest.strip_prefix('[').filter(|_| is_list(leaves, &at)) {
+            let (condition, onward) = condition(leaves, &at, &at, inside)?;
+            conditions.push(condition);
+            rest = onward;
+        }
+        let one_item = !conditions.is_empty() || !is_list(leaves, &at);
+        let onward = if rest.is_empty() { Vec::new() } else { picks(leaves, &at, rest.strip_prefix('.').filter(|_| one_item)?)? };
+        let chosen = (!conditions.is_empty()).then_some(Pick::Where(conditions));
+        Some([Pick::In(at.last()?.clone())].into_iter().chain(chosen).chain(onward).collect())
+    })
 }
 
 fn found<'j>(at: &'j Json, picks: &[Pick]) -> Option<&'j Json> {
@@ -375,16 +414,16 @@ fn found<'j>(at: &'j Json, picks: &[Pick]) -> Option<&'j Json> {
     })
 }
 
-fn columns_of(picks: &[Pick]) -> Vec<String> {
-    let mut at: Vec<&str> = Vec::new();
+fn columns_of(picks: &[Pick]) -> Vec<Vec<String>> {
+    let mut at = Vec::new();
     let mut out = Vec::new();
     for pick in picks {
         match pick {
-            Pick::In(name) => at.push(name),
-            Pick::Where(conditions) => out.extend(conditions.iter().map(|c| at.iter().copied().chain(c.path.iter().map(String::as_str)).collect::<Vec<_>>().join("."))),
+            Pick::In(name) => at.push(name.clone()),
+            Pick::Where(conditions) => out.extend(conditions.iter().map(|c| [at.as_slice(), &c.path].concat())),
         }
     }
-    out.push(at.join("."));
+    out.push(at);
     out
 }
 
@@ -409,9 +448,26 @@ fn scale_of(column: &ColumnDescriptor) -> Option<i32> {
     }
 }
 
+fn told_exactly(whole: &BigInt) -> Json {
+    i64::try_from(whole).map(Json::from).or_else(|_| u64::try_from(whole).map(Json::from)).unwrap_or_else(|_| json!(whole.to_string()))
+}
+
+fn told_decimal(unscaled: &BigInt, scale: i32) -> Json {
+    let ten = BigInt::from(10);
+    if scale <= 0 {
+        return told_exactly(&(unscaled * ten.pow(scale.unsigned_abs())));
+    }
+    let one = ten.pow(scale.unsigned_abs());
+    let whole = unscaled / &one;
+    if whole.magnitude() > BigInt::from(FLOAT_IS_EXACT_TO).magnitude() && &whole * &one == *unscaled {
+        return told_exactly(&whole);
+    }
+    format!("{unscaled}e-{scale}").parse::<f64>().map_or(Json::Null, |n| json!(n))
+}
+
 fn told_whole(n: i64, column: &ColumnDescriptor) -> Json {
     if let Some(scale) = scale_of(column) {
-        return json!(n as f64 / 10f64.powi(scale));
+        return told_decimal(&n.into(), scale);
     }
     match (column.logical_type_ref(), column.converted_type()) {
         (Some(LogicalType::Date), _) | (None, ConvertedType::DATE) => told_day(n),
@@ -423,20 +479,31 @@ fn told_whole(n: i64, column: &ColumnDescriptor) -> Json {
         (None, ConvertedType::TIMESTAMP_MILLIS) => told_moment(n.saturating_mul(1000)),
         (None, ConvertedType::TIMESTAMP_MICROS) => told_moment(n),
         (Some(LogicalType::Integer(whole)), _) if !whole.is_signed => if whole.bit_width == 64 { json!(n as u64) } else { json!(n as u32) },
+        (None, ConvertedType::UINT_64) => json!(n as u64),
+        (None, ConvertedType::UINT_8 | ConvertedType::UINT_16 | ConvertedType::UINT_32) => json!(n as u32),
         _ => json!(n),
     }
 }
 
 fn told_bytes(bytes: &[u8], column: &ColumnDescriptor) -> Json {
     if let Some(scale) = scale_of(column) {
-        let negative = bytes.first().is_some_and(|b| b & 0x80 != 0);
-        let whole = bytes.iter().fold(if negative { -1i128 } else { 0 }, |n, b| (n << 8) | i128::from(*b));
-        return json!(whole as f64 / 10f64.powi(scale));
+        return told_decimal(&BigInt::from_signed_bytes_be(bytes), scale);
+    }
+    if let (Some(LogicalType::Float16), [low, high]) = (column.logical_type_ref(), bytes) {
+        return json!(half::f16::from_le_bytes([*low, *high]).to_f64());
     }
     if let (Some(LogicalType::Uuid), Ok(id)) = (column.logical_type_ref(), uuid::Uuid::from_slice(bytes)) {
         return json!(id.to_string());
     }
     std::str::from_utf8(bytes).map_or(Json::Null, |text| json!(text))
+}
+
+fn is_number(column: &ColumnDescriptor) -> bool {
+    match column.physical_type() {
+        Physical::FLOAT | Physical::DOUBLE => true,
+        Physical::INT32 | Physical::INT64 => told_whole(0, column).is_number(),
+        _ => scale_of(column).is_some() || matches!(column.logical_type_ref(), Some(LogicalType::Float16)),
+    }
 }
 
 fn runs(rows: &[usize]) -> Vec<Range<usize>> {
@@ -457,7 +524,14 @@ struct Cell {
     value: Json,
 }
 
-fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize], shapes: bool) -> Read<Vec<Cell>> {
+#[derive(Clone, Copy)]
+enum As {
+    Value,
+    Shape,
+    Bounds,
+}
+
+fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize], told: As) -> Read<Vec<Cell>> {
     let of = meta.row_group(group);
     let chunk = of.column(column);
     let descriptor = chunk.column_descr_ptr();
@@ -473,7 +547,7 @@ fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usi
                 let mut left = run.len();
                 while left > 0 {
                     let (mut defined, mut repeated, mut values) = (Vec::new(), Vec::new(), Vec::new());
-                    let (records, _, levels) = reader.read_records(left, Some(&mut defined), Some(&mut repeated), &mut values)?;
+                    let (records, _, levels) = reader.read_records(left.min(ROWS_AT_ONCE), Some(&mut defined), Some(&mut repeated), &mut values)?;
                     if records == 0 {
                         return Err(ParquetError::EOF("rows".into()));
                     }
@@ -491,7 +565,11 @@ fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usi
             }
         }};
     }
-    let bytes = |bytes: &[u8]| if shapes { file::package_shape(bytes).unwrap_or(Json::Null) } else { told_bytes(bytes, &descriptor) };
+    let bytes = |bytes: &[u8]| match told {
+        As::Value => told_bytes(bytes, &descriptor),
+        As::Shape => file::package_shape(bytes).unwrap_or(Json::Null),
+        As::Bounds => json!(file::package_shape(bytes).ok().and_then(|shape| file::bounds(&shape))),
+    };
     match get_column_reader(descriptor.clone(), Box::new(pages)) {
         ColumnReader::BoolColumnReader(r) => read_with!(r, |v| json!(v)),
         ColumnReader::Int32ColumnReader(r) => read_with!(r, |v| told_whole(i64::from(*v), &descriptor)),
@@ -547,6 +625,12 @@ fn ends(statistics: &Statistics) -> Option<(f64, f64)> {
         Statistics::Float(s) => Some((f64::from(*s.min_opt()?), f64::from(*s.max_opt()?))),
         _ => None,
     }
+}
+
+#[derive(Default)]
+struct Rows {
+    near: Vec<usize>,
+    nowhere: Vec<usize>,
 }
 
 struct Opened<'a> {
@@ -623,47 +707,54 @@ impl<'a> Opened<'a> {
     }
 
     fn values(&self, group: usize, column: usize, rows: &[usize]) -> Result<Vec<Cell>, Fault> {
-        self.remote.with(|pieces| cells(pieces, &self.meta, group, column, rows, column == self.shape))
+        self.remote.with(|pieces| cells(pieces, &self.meta, group, column, rows, if column == self.shape { As::Shape } else { As::Value }))
     }
 
-    fn rows_near(&self, group: usize, bbox: [f64; 4]) -> Result<Vec<usize>, Fault> {
+    fn rows_near(&self, group: usize, bbox: [f64; 4]) -> Result<Rows, Fault> {
         let all: Vec<usize> = (0..self.meta.row_group(group).num_rows() as usize).collect();
-        let Some(around) = self.around else { return Ok(all) };
+        let Some(around) = self.around else { return self.rows_with_a_shape_near(group, &all, bbox) };
         let mut sides: Vec<Vec<f64>> = Vec::new();
         for column in around {
             sides.push(self.values(group, column, &all)?.into_iter().map(|c| c.value.as_f64().unwrap_or(f64::NAN)).collect());
         }
-        Ok(all.into_iter().filter(|r| meets([sides[0][*r], sides[1][*r], sides[2][*r], sides[3][*r]], bbox)).collect())
+        let near = all.into_iter().filter(|r| meets([sides[0][*r], sides[1][*r], sides[2][*r], sides[3][*r]], bbox)).collect();
+        Ok(Rows { near, nowhere: Vec::new() })
+    }
+
+    fn rows_with_a_shape_near(&self, group: usize, all: &[usize], bbox: [f64; 4]) -> Result<Rows, Fault> {
+        self.remote.get(&[self.chunk(group, self.shape)])?;
+        let mut rows = Rows::default();
+        for cell in self.remote.with(|pieces| cells(pieces, &self.meta, group, self.shape, all, As::Bounds))? {
+            match serde_json::from_value::<[f64; 4]>(cell.value) {
+                Ok(bounds) if meets(bounds, bbox) => rows.near.push(cell.row),
+                Ok(_) => {}
+                Err(_) => rows.nowhere.push(cell.row),
+            }
+        }
+        Ok(rows)
     }
 
     fn wanted(&self, name: &str) -> Option<Wanted> {
-        let picks = picks(name);
-        let under = |column: &String, leaf: &str| leaf.strip_prefix(column.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
-        let mut leaves = BTreeSet::new();
-        for column in columns_of(&picks) {
-            let before = leaves.len();
-            leaves.extend((0..self.leaves.len()).filter(|i| under(&column, &self.leaves[*i].name)));
-            if leaves.len() == before && !leaves.iter().any(|i: &usize| under(&column, &self.leaves[*i].name)) {
-                return None;
-            }
-        }
+        let picks = picks(&self.leaves, &[], name)?;
+        let columns = columns_of(&picks);
+        let leaves = (0..self.leaves.len()).filter(|i| columns.iter().any(|column| self.leaves[*i].path.starts_with(column))).collect();
         Some(Wanted { name: name.to_owned(), picks, leaves })
     }
 
-    fn plain_fields(&self) -> Vec<(String, Vec<usize>)> {
-        let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    fn without(&self, field: &str) -> Fault {
+        Fault::Failed(format!("{} · {field} · {}", self.remote.url, tr("het filter vraagt een kolom die dit bestand niet heeft; een veld in een lijst staat er als lijst[veld=waarde].veld", "the filter asks for a column this file does not have; a field inside a list is written as list[field=value].field")))
+    }
+
+    fn plain_fields(&self) -> Vec<Wanted> {
+        let mut paths: Vec<Vec<String>> = Vec::new();
         for (i, leaf) in self.leaves.iter().enumerate() {
-            if i == self.shape || self.around.is_some_and(|a| a.contains(&i)) {
-                continue;
-            }
-            let to_list = leaf.steps.iter().take_while(|s| !matches!(s, Step::Each(_)));
-            let name = to_list.filter_map(|s| if let Step::In(name) = s { Some(name.as_str()) } else { None }).collect::<Vec<_>>().join(".");
-            match out.iter_mut().find(|(known, _)| *known == name) {
-                Some((_, leaves)) => leaves.push(i),
-                None => out.push((name, vec![i])),
+            let path = leaf.path_to_list();
+            if i != self.shape && !self.around.is_some_and(|a| a.contains(&i)) && !paths.contains(&path) {
+                paths.push(path);
             }
         }
-        out
+        let reads = |path: &Vec<String>| self.wanted(&path.join(".")).filter(|wanted| columns_of(&wanted.picks) == [path.clone()]);
+        paths.iter().filter_map(reads).collect()
     }
 
     fn records(&self, group: usize, rows: &[usize], columns: &BTreeSet<usize>) -> Result<Vec<Json>, Fault> {
@@ -827,6 +918,11 @@ struct Chosen {
     rows: Vec<usize>,
 }
 
+struct Near {
+    chosen: Vec<Chosen>,
+    searched_all: bool,
+}
+
 struct Extract<'a> {
     server: &'a Server<'a>,
     files: Vec<Opened<'a>>,
@@ -835,7 +931,7 @@ struct Extract<'a> {
     release: Option<String>,
     updated: Option<String>,
     dropped: RefCell<BTreeMap<String, [usize; 2]>>,
-    nowhere: u64,
+    nowhere: RefCell<BTreeSet<(usize, usize, usize)>>,
 }
 
 fn fields_of(form: &Form, layer: &str) -> Option<BTreeSet<String>> {
@@ -848,16 +944,17 @@ impl Extract<'_> {
     fn wanted(&self, file: &Opened) -> Vec<Wanted> {
         match &self.fields {
             Some(names) => names.iter().filter_map(|name| file.wanted(name)).collect(),
-            None => file.plain_fields().into_iter().map(|(name, leaves)| Wanted { picks: picks(&name), name, leaves: leaves.into_iter().collect() }).collect(),
+            None => file.plain_fields(),
         }
     }
 
-    fn near(&self, bbox: [f64; 4]) -> Result<Vec<Chosen>, Fault> {
+    fn near(&self, bbox: [f64; 4], room: u64) -> Result<Near, Fault> {
         let filters = self.server.filters();
-        let mut out = Vec::new();
+        let mut chosen = Vec::new();
+        let mut count = 0;
         for (at, file) in self.files.iter().enumerate() {
             let groups = file.groups_near(bbox);
-            let tested: Vec<(&Filter, Wanted)> = filters.iter().filter_map(|f| Some((*f, file.wanted(&f.field)?))).collect();
+            let tested = filters.iter().map(|f| Ok((*f, file.wanted(&f.field).ok_or_else(|| file.without(&f.field))?))).collect::<Result<Vec<(&Filter, Wanted)>, Fault>>()?;
             let columns: BTreeSet<usize> = tested.iter().flat_map(|(_, w)| w.leaves.iter().copied()).collect();
             let sides: Vec<Span> = groups.iter().flat_map(|g| file.around.into_iter().flatten().map(|c| file.chunk(*g, c))).collect();
             file.remote.get(&sides)?;
@@ -865,7 +962,14 @@ impl Extract<'_> {
                 if self.server.cancelled() {
                     return Err(Fault::Cancelled);
                 }
-                let mut rows = file.rows_near(group, bbox)?;
+                if file.around.is_none() {
+                    if count > room {
+                        return Ok(Near { chosen, searched_all: false });
+                    }
+                    self.server.tell(format!("{} · {}/{}", tr("Dit bestand zegt niet per object waar het ligt; de vormen worden gelezen om te zien wat in het gebied ligt", "This file does not say per object where it lies; its shapes are read to see what lies in the area"), group + 1, file.meta.num_row_groups()));
+                }
+                let Rows { near: mut rows, nowhere } = file.rows_near(group, bbox)?;
+                self.nowhere.borrow_mut().extend(nowhere.into_iter().map(|row| (at, group, row)));
                 if !columns.is_empty() && !rows.is_empty() {
                     file.remote.get(&self.spans(file, group, &rows, &columns)?)?;
                     let records = file.records(group, &rows, &columns)?;
@@ -883,11 +987,13 @@ impl Extract<'_> {
                     rows = rows.into_iter().zip(&records).filter(|(_, record)| kept(record)).map(|(row, _)| row).collect();
                 }
                 if !rows.is_empty() {
-                    out.push(Chosen { file: at, group, rows });
+                    count += rows.len() as u64;
+                    chosen.push(Chosen { file: at, group, rows });
                 }
+                file.remote.pieces.make_room();
             }
         }
-        Ok(out)
+        Ok(Near { chosen, searched_all: true })
     }
 
     fn spans(&self, file: &Opened, group: usize, rows: &[usize], columns: &BTreeSet<usize>) -> Result<Vec<Span>, Fault> {
@@ -915,26 +1021,27 @@ impl Extract<'_> {
     }
 
     fn counted(&self, bbox: [f64; 4]) -> Result<Counted, Fault> {
-        let chosen = self.near(bbox)?;
+        let Near { chosen, .. } = self.near(bbox, u64::MAX)?;
         let (_, whole, coming) = self.needed(&chosen)?;
         Ok(Counted { objects: Some(chosen.iter().map(|c| c.rows.len() as u64).sum()), bytes: Some(whole), coming: Some(coming), ..Counted::default() })
     }
 
-    fn features(&mut self, bbox: [f64; 4], room: u64) -> Result<Part, Fault> {
-        let mut chosen = self.near(bbox)?;
-        let matched: u64 = chosen.iter().map(|c| c.rows.len() as u64).sum();
+    fn features(&self, bbox: [f64; 4], room: u64) -> Result<Part, Fault> {
+        let Near { mut chosen, searched_all } = self.near(bbox, room)?;
+        let count: u64 = chosen.iter().map(|c| c.rows.len() as u64).sum();
+        let matched = searched_all.then_some(count);
         let mut left = usize::try_from(room).unwrap_or(usize::MAX);
         for part in &mut chosen {
             part.rows.truncate(left);
             left -= part.rows.len();
         }
         let (spans, whole, coming) = self.needed(&chosen)?;
-        self.server.tell(Counted { objects: Some(matched), bytes: Some(whole), coming: Some(coming), ..Counted::default() }.says());
+        self.server.tell(Counted { objects: matched, bytes: Some(whole), coming: Some(coming), ..Counted::default() }.says());
         for (file, spans) in self.files.iter().zip(&spans) {
             file.remote.get(spans)?;
         }
         let mut features = Vec::new();
-        self.nowhere = 0;
+        let mut unplaced = 0;
         for part in &chosen {
             if self.server.cancelled() {
                 return Err(Fault::Cancelled);
@@ -943,16 +1050,19 @@ impl Extract<'_> {
             let wanted = self.wanted(file);
             let records = file.records(part.group, &part.rows, &wanted.iter().flat_map(|w| w.leaves.iter().copied()).collect())?;
             let shapes = file.values(part.group, file.shape, &part.rows)?;
-            let read = shapes.len();
-            let placed: Vec<(&Json, Json)> = records.iter().zip(shapes.into_iter().map(|shape| shape.value)).filter(|(_, shape)| !shape.is_null()).collect();
-            self.nowhere += (read - placed.len()) as u64;
-            features.extend(placed.into_iter().map(|(record, shape)| {
+            for ((row, record), shape) in part.rows.iter().zip(&records).zip(shapes) {
+                if shape.value.is_null() {
+                    unplaced += 1;
+                    self.nowhere.borrow_mut().insert((part.file, part.group, *row));
+                    continue;
+                }
                 let properties: Map<String, Json> = wanted.iter().map(|w| (w.name.clone(), found(record, &w.picks).cloned().unwrap_or(Json::Null))).collect();
-                json!({"type": "Feature", "geometry": shape, "properties": properties})
-            }));
+                features.push(json!({"type": "Feature", "geometry": shape.value, "properties": properties}));
+            }
+            file.remote.pieces.make_room();
         }
-        let end = if matched > room { End::Capped } else { End::All };
-        Ok(Part { features, matched: Some(matched - self.nowhere), end })
+        let end = if count > room { End::Capped } else { End::All };
+        Ok(Part { features, matched: matched.map(|n| n - unplaced), end })
     }
 }
 
@@ -968,7 +1078,7 @@ fn extract<'a>(server: &'a Server<'a>, most: usize) -> Result<Extract<'a>, Fault
         return Err(format!("{crs} · {} · {}", other.crs, tr("de bestanden in dit gebied staan in verschillende stelsels", "the files in this area are in different systems")).into());
     }
     let release = catalogue.release.clone();
-    Ok(Extract { server, files, fields: fields_of(server.form, &server.layer.name), crs, release, updated, dropped: RefCell::default(), nowhere: 0 })
+    Ok(Extract { server, files, fields: fields_of(server.form, &server.layer.name), crs, release, updated, dropped: RefCell::default(), nowhere: RefCell::default() })
 }
 
 fn described_columns(collection: &Json) -> BTreeMap<String, String> {
@@ -1019,25 +1129,28 @@ impl Technique for Reader {
         let first = files.first().ok_or_else(|| Fault::Failed(tr("deze laag heeft hier geen Parquet-bestand", "this layer has no Parquet file here").into()))?;
         let file = Opened::new(server, first, &catalogue.folder)?;
         let said = described_columns(&collection);
-        let words = |name: &str| said.get(name.split(['.', '[']).next().unwrap_or(name)).cloned();
-        let inside = |leaves: &[usize]| {
-            let names: Vec<&str> = leaves.iter().map(|i| file.leaves[*i].name.as_str()).collect();
+        let words = |wanted: &Wanted| match wanted.picks.first() {
+            Some(Pick::In(column)) => said.get(column).cloned(),
+            _ => None,
+        };
+        let inside = |wanted: &Wanted| {
+            let names: Vec<&str> = wanted.leaves.iter().map(|i| file.leaves[*i].name.as_str()).collect();
             (names.len() > 1).then(|| names.join(", "))
         };
-        let numeric = |leaf: usize| {
-            let column = file.meta.file_metadata().schema_descr().column(leaf);
-            matches!(column.physical_type(), Physical::INT32 | Physical::INT64 | Physical::FLOAT | Physical::DOUBLE)
-        };
-        let plain = file.plain_fields().into_iter().map(|(name, leaves)| Field {
-            description: words(&name).into_iter().chain(inside(&leaves)).reduce(|a, b| format!("{a}\n{b}")),
-            number: leaves.len() == 1 && numeric(leaves[0]) && !file.leaves[leaves[0]].steps.iter().any(|s| matches!(s, Step::Each(_))),
-            name,
+        let numeric = |leaf: &usize| is_number(&file.meta.file_metadata().schema_descr().column(*leaf));
+        let one = |wanted: &Wanted| wanted.leaves.last().filter(|_| wanted.leaves.len() == 1).copied();
+        let plain = file.plain_fields().into_iter().map(|wanted| Field {
+            description: words(&wanted).into_iter().chain(inside(&wanted)).reduce(|a, b| format!("{a}\n{b}")),
+            number: one(&wanted).is_some_and(|leaf| numeric(&leaf) && !file.leaves[leaf].steps.iter().any(|s| matches!(s, Step::Each(_)))),
+            name: wanted.name,
             ..Field::default()
         });
-        let picked = fields_of(server.form, &server.layer.name).unwrap_or_default().into_iter().filter(|name| name.contains('[')).filter_map(|name| {
-            let wanted = file.wanted(&name)?;
-            let last = *wanted.leaves.last()?;
-            Some(Field { description: words(&name), number: wanted.leaves.len() == 1 && numeric(last), name, ..Field::default() })
+        let named = fields_of(server.form, &server.layer.name).unwrap_or_default();
+        let picked = named.iter().filter_map(|name| file.wanted(name)).filter(|wanted| wanted.picks.iter().any(|p| matches!(p, Pick::Where(_)))).map(|wanted| Field {
+            description: words(&wanted),
+            number: one(&wanted).is_some_and(|leaf| numeric(&leaf)),
+            name: wanted.name,
+            ..Field::default()
         });
         Ok(Offered {
             name: server.layer.name.clone(),
@@ -1106,8 +1219,9 @@ impl Session for Extract<'_> {
                 notes.push(Note::EmptyFiltered { field: field.clone(), count: Some(*empty as u64) });
             }
         }
-        if self.nowhere > 0 {
-            notes.push(Note::WithoutPosition { rows: self.nowhere });
+        let nowhere = self.nowhere.borrow().len() as u64;
+        if nowhere > 0 {
+            notes.push(Note::WithoutPosition { rows: nowhere });
         }
         notes
     }
