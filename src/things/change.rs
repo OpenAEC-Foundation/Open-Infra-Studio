@@ -961,7 +961,7 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
         let options: Vec<String> = answers(question).into_iter().map(|(c, w)| format!("{c} ({w})")).collect();
         return Err(format!("ANSWER={answer} · {} {}", tr("kies uit", "choose from"), options.join(", ")));
     }
-    if (question, answer) == ("gone", "redraw") {
+    if (question, answer) == ("gone", "redraw") && ids.is_empty() {
         return super::update::redraw(ids);
     }
     let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
@@ -969,6 +969,9 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
     let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
     if things.is_empty() {
         return Ok((json!({"answered": 0}), tr("Geen objecten met deze vraag.", "No objects with this question.").into()));
+    }
+    if (question, answer) == ("gone", "redraw") {
+        return super::update::redraw(&things.iter().map(|t| t.id).collect());
     }
     let layer = if answer == "design" { Layer::Designed } else { Layer::Corrected };
     let mut writes = Vec::with_capacity(things.len());
