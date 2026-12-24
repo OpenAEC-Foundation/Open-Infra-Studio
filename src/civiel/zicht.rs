@@ -442,6 +442,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
     let name = if al.name.is_empty() { "as".to_string() } else { al.name.clone() };
     let mut runs: Vec<(String, Out)> = Vec::new();
+    let asked = super::rerun::question((&req.choice, req.need, req.eye, req.object, req.lane, req.clear, &req.layers));
     let mut all_deficits = Vec::new();
     let graph_h = 50.0 * k;
     let row = 8.0 * k;
@@ -452,7 +453,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     for (rs, fw) in rows.iter().zip(&ways) {
         let mut out = Out::default();
         let way = if *fw { "heen" } else { "terug" };
-        let run = super::rerun::key("zichtafstand", &format!("{} {way}", super::api::handle_text(h)));
+        let run = super::rerun::key("zichtafstand", &format!("{} {way} {asked}", super::api::handle_text(h)));
         let at = match (req.at, first_at, super::rerun::place_of(&run, &frame.name, head)?) {
             (Some(a), None, _) => a,
             (Some(a), Some(_), _) => [a[0], a[1] - graph_h - row - 30.0 * k],

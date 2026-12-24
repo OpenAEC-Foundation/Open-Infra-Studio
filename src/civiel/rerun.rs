@@ -10,6 +10,13 @@ pub fn key(tool: &str, subject: &str) -> String {
     format!("{tool}:{subject}")
 }
 
+pub fn question(asked: impl std::fmt::Debug) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    format!("{asked:?}").hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
 pub fn drawn(key: &str) -> Vec<Handle> {
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n == key).flat_map(|(_, _, hs)| hs).collect()
 }
@@ -65,11 +72,7 @@ pub fn replace<R>(
 }
 
 pub fn place_of(key: &str, layer: &str, head: f64) -> Result<Option<XY>, String> {
-    place_among(&drawn(key), layer, head)
-}
-
-pub fn place_among(handles: &[Handle], layer: &str, head: f64) -> Result<Option<XY>, String> {
-    let corner = bridge::entities(handles)?.iter().flatten().find_map(|e| match e {
+    let corner = bridge::entities(&drawn(key))?.iter().flatten().find_map(|e| match e {
         EntityType::LwPolyline(l) if l.is_closed && l.common.layer == layer => {
             l.vertices.iter().map(|v| [v.location.x, v.location.y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])])
         }

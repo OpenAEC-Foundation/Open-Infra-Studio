@@ -22,6 +22,14 @@ pub(super) fn observation_key(h: Handle) -> String {
     format!("{:X}", u64::from(h))
 }
 
+pub(crate) fn keep_declared(now: &EntityType, arriving: &mut EntityType) {
+    let declared = HeightReference::from_object(now);
+    let corrected = HeightReference::read(now, PRIOR_DATUM, PRIOR_SYSTEM).known();
+    if declared.known() && (corrected || !HeightReference::from_object(arriving).known()) {
+        declared.correct(arriving);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeightReference {
     pub datum: String,

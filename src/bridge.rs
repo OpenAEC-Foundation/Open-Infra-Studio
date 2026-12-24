@@ -1669,6 +1669,33 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     });
 }
 
+pub fn index_in_order(kind: &str, handles: &[Handle]) {
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        if !all.iter().any(|(k, n, _)| k == kind && n.is_empty()) {
+            all.push((kind.to_string(), String::new(), Vec::new()));
+        }
+        for (_, _, order) in all.iter_mut().filter(|(k, n, _)| k == kind && n.is_empty()) {
+            let place: HashMap<Handle, usize> = order.iter().enumerate().map(|(at, h)| (*h, at)).collect();
+            let mut at = handles.iter().find_map(|h| place.get(h)).copied().unwrap_or(order.len());
+            let mut before: Vec<Vec<Handle>> = vec![Vec::new(); order.len() + 1];
+            for handle in handles {
+                match place.get(handle) {
+                    Some(known) => at = known + 1,
+                    None => before[at].push(*handle),
+                }
+            }
+            let old = std::mem::take(order);
+            for (new, known) in before.into_iter().zip(old.into_iter().map(Some).chain([None])) {
+                order.extend(new.into_iter().chain(known));
+            }
+        }
+        index_store(&all);
+        Ok(())
+    });
+}
+
 const INDEX_STEP: (&str, &str) = ("Objectindex", "Object index");
 
 fn in_step<R>(write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {

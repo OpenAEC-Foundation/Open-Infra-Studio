@@ -396,7 +396,7 @@ pub fn settlement_command(opt: &crate::civiel::CivielOptions, req: Request, prog
     }
     out.put(&g_l, [coloured(curve.iter().map(|(d, s)| [tx(*d), ty(*s)]).collect(), false, &g_l, k, Some((200, 30, 30)), None)]);
     out.put(&t_l, [side_text(&ctx, [g0x, g0y + gh + 4.0 * k], &tf!("Zetting – tijd in {}, {}", "Settlement – time at {}, {}", format!("{cx:.0}, {cy:.0}"), format!("{} mm", num(detail.total * 1000.0, 0))), 2.0, &t_l, false)]);
-    let run = rerun::over("zettingskaart", reach.unwrap_or([lo[0], lo[1], right[0], right[1]]));
+    let run = rerun::key("zettingskaart", &given.map_or_else(|| "ontwerp".into(), rerun::question));
     let handles = rerun::replace_each(tr("Zettingskaart", "Settlement map"), vec![(run, out)])?;
     api::note("method", format!("{:?}", req.method));
     api::note("years", req.years);

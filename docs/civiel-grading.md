@@ -143,7 +143,7 @@ If several design surfaces overlap in plan (for example a corridor running throu
 
 ## Mass haul (`CIV_MASS_HAUL`)
 
-The cumulative volume along an axis: every interval adds the reused cut times the factor and subtracts the fill. Made again for the same axis, the diagram replaces the earlier one in its place. The diagram follows the classical mass diagram method (see Sources):
+The cumulative volume along an axis: every interval adds the reused cut times the factor and subtracts the fill. Made again for the same axis with the same factors and source, the diagram replaces the earlier one in its place; with other factors it is drawn beside it. The diagram follows the classical mass diagram method (see Sources):
 - the **mass line** rises in cut and falls in fill;
 - **balance points** are where it crosses the balance line (zero): between two of them cut and fill balance;
 - the area between the mass line and the balance line is the **haul** (m³ × distance), shaded forward (cut moved ahead) and back;

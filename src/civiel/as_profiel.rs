@@ -981,7 +981,7 @@ pub(super) fn lay(
     Ok(Laid { handles, axis, changed, unmatched: 0 })
 }
 
-fn axis_run(h: Handle) -> String {
+pub(super) fn axis_run(h: Handle) -> String {
     super::rerun::key("as", &super::api::handle_text(h))
 }
 

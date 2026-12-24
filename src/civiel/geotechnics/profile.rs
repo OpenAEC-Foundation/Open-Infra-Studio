@@ -85,7 +85,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let legend_w = 120.0 * k;
     let height = row + (zhi - zlo) * v * f + 26.0 * k;
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
-    let own = rerun::key("grondprofiel", &format!("{} {}", api::handle_text(axis), req.name.as_deref().unwrap_or_default()));
+    let own = rerun::key("grondprofiel", &format!("{} {}", api::handle_text(axis), rerun::question((&req.name, &req.kinds, req.radius, req.max, req.min_layer, &req.soil))));
     let at = req.at.or(rerun::place_of(&own, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", [head + len * f + legend_w, height], as_profiel::clear_area(&ctx, &al), 30.0 * k);
         [spot[0] + head, spot[1]]

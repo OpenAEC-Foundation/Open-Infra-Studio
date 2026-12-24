@@ -309,7 +309,7 @@ pub struct RailRequest {
     pub v: f64,
     pub vmin: Option<f64>,
     pub cant: Vec<f64>,
-    pub tracks: usize,
+    pub tracks: Option<usize>,
     pub distance: Option<f64>,
     pub diagram: Option<XY>,
 }
@@ -339,7 +339,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     }
     let (f, k) = (ctx.f, ctx.k);
     let plan = cant_plan(&al, f, req.v, req.vmin, &req.cant, &table);
-    let distance = req.distance.unwrap_or(table.spoorafstand.v);
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
     let track_name = |e: &EntityType| super::data_value(e, "spoor").filter(|_| super::data_value(e, "verschuiving_m").is_none());
@@ -349,11 +348,15 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         None => {
             let numbers = |e: &EntityType| track_name(e).and_then(|name| ["Spoor ", "Track "].iter().find_map(|word| name.strip_prefix(word)?.parse::<usize>().ok()));
             let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
-            tracks.retain(|(_, e)| if al.name.is_empty() { numbers(e).is_some() } else { track_name(e).as_ref() == Some(&al.name) });
+            let numbered = |(_, e): &Drawn| numbers(e).is_some();
+            let may_be = |track: &Drawn| if al.name.is_empty() { numbered(track) } else { track_name(&track.1).as_ref() == Some(&al.name) };
+            let same_place = |((_, before), _): &Drawn| before.same_line(&al, SAME_PLACE_M * f);
             let from_this_line = line.map(|h| drawn_from("spoor", h)).unwrap_or_default();
-            let same = tracks.iter().position(|((h, _), _)| from_this_line.contains(h))
-                .or_else(|| tracks.iter().position(|((_, before), _)| before.same_line(&al, SAME_PLACE_M * f)))
-                .or((name_given && tracks.len() == 1).then_some(0));
+            let the_only_one = name_given && tracks.iter().filter(|track| may_be(track)).count() == 1;
+            let same = tracks.iter().position(|track| may_be(track) && from_this_line.contains(&track.0.0))
+                .or_else(|| tracks.iter().position(|track| may_be(track) && same_place(track)))
+                .or_else(|| tracks.iter().position(|track| the_only_one && may_be(track)))
+                .or_else(|| tracks.iter().position(|track| numbered(track) && same_place(track)));
             let earlier = same.map(|at| tracks.swap_remove(at));
             if al.name.is_empty() {
                 al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
@@ -361,6 +364,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
             earlier
         }
     };
+    let beside: Vec<EntityType> = match &earlier {
+        Some(((h, _), _)) => crate::bridge::entities(&super::rerun::drawn(&as_profiel::axis_run(*h)))?.into_iter().flatten().filter(|e| super::data_value(e, "verschuiving_m").is_some()).collect(),
+        None => Vec::new(),
+    };
+    let tracks = req.tracks.unwrap_or(1 + beside.len());
+    let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+    let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
     let data = vec![
@@ -381,7 +391,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [ctx.text(at, &label, 1.8, crate::emit::readable(dir), &axis_t, None)]);
     }
     let mut parallel = 0;
-    for n in 1..req.tracks.max(1) {
+    for n in 1..tracks {
         let d = distance * n as f64;
         let Some(lw) = al.offset_polyline(d * f) else { continue };
         let pd = record(&[("spoor", format!("{} {}", al.name, n + 1)), ("as", al.name.clone()), ("verschuiving_m", format!("{d:.3}"))]);
@@ -573,7 +583,8 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let number = |e: &EntityType| super::data_value(e, "wissel").and_then(|name| name.strip_prefix('W')?.parse::<usize>().ok());
     let mut turnouts = rail_axes(&doc, &axis);
     let next = turnouts.iter().filter_map(|(_, e)| number(e)).max().unwrap_or(0) + 1;
-    turnouts.retain(|(_, e)| name.as_deref().map_or_else(|| number(e).is_some(), |name| has(e, "wissel", name)));
+    let numbered = |(_, e): &Drawn| number(e).is_some();
+    let may_be = |turnout: &Drawn| name.as_deref().map_or_else(|| numbered(turnout), |name| has(&turnout.1, "wissel", name));
     let on_this_track = drawn_from("wissel", main_h);
     let same_choice = |((_, al), e): &Drawn| name.is_some()
         || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
@@ -581,8 +592,9 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
         let ((was, was_dir), (now, dir)) = (al.at(0.0), track.at(0.0));
         has(e, "zijde", zijde) && (was[0] - now[0]).hypot(was[1] - now[1]) <= SAME_PLACE_M * f && (was_dir - dir).cos() > 0.0
     };
-    let same = turnouts.iter().position(|turnout| on_this_track.contains(&turnout.0.0) && same_choice(turnout))
-        .or_else(|| turnouts.iter().position(same_place));
+    let same = turnouts.iter().position(|turnout| may_be(turnout) && on_this_track.contains(&turnout.0.0) && same_choice(turnout))
+        .or_else(|| turnouts.iter().position(|turnout| may_be(turnout) && same_place(turnout)))
+        .or_else(|| turnouts.iter().position(|turnout| numbered(turnout) && same_place(turnout)));
     let earlier = same.map(|at| turnouts.swap_remove(at));
     let wname = name.or_else(|| super::data_value(&earlier.as_ref()?.1, "wissel")).unwrap_or_else(|| format!("W{next}"));
     track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));

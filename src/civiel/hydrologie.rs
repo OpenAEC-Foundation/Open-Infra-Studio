@@ -1035,6 +1035,7 @@ struct Model {
     to_drawing: Box<dyn Fn(XY) -> Option<XY>>,
     to_grid: Box<dyn Fn(XY) -> Option<XY>>,
     source: String,
+    on_tin: bool,
 }
 
 fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(String)) -> Result<Model, String> {
@@ -1045,7 +1046,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
             let label = terrain.checked(None)?;
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
             let grid = grid_from_tin(terrain.tin(), req.cell, ctx.f)?;
-            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
+            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), on_tin: true, source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {
             return Err(tr("geen TIN in de tekening: maak er een (CIV_TIN) of kies BRON=AHN", "no TIN in the drawing: make one (CIV_TIN) or choose BRON=AHN"));
@@ -1080,7 +1081,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         if scrs == dcrs { Some(q) } else { crate::gis::crs::transform(&scrs, &dcrs, q).ok() }
     });
     crate::bridge::note_source(src.attribution());
-    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
+    Ok(Model { grid, to_drawing, to_grid, on_tin: false, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
 }
 
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {
@@ -1122,6 +1123,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     let k = ctx.k;
     let cell_a = g.cell_m * g.cell_m;
     let mut runs: Vec<(String, Out)> = Vec::new();
+    let [catchments_run, ponds_run] = if m.on_tin { ["stroomgebied-tin", "plassen-tin"] } else { ["stroomgebied", "plassen"] };
     let radius = (req.snap / g.cell_m).round().max(0.0) as usize;
     let mut cells: Vec<usize> = Vec::new();
     let mut names: Vec<(String, XY)> = Vec::new();
@@ -1189,7 +1191,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
                 }
                 out.put(&line_l, [t]);
             }
-            runs.push((super::rerun::at("stroomgebied", *outlet), out));
+            runs.push((super::rerun::at(catchments_run, *outlet), out));
             let q = ctx.from_drawing(at);
             rows.push(serde_json::json!({"stroomgebied": sg, "afvoerpunt": name, "oppervlakte_m2": (area * 10.0).round() / 10.0, "cellen": count[i], "x": (q[0] * 100.0).round() / 100.0, "y": (q[1] * 100.0).round() / 100.0}));
             summary.push(format!("{sg} ({name}) {} m²", super::percelen::m2(area)));
@@ -1253,7 +1255,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
         }
         let corners = [[g.x0, g.y0], [g.x0 + g.w as f64 * g.cell, g.y0 + g.h as f64 * g.cell]].map(|p| (m.to_drawing)(p).unwrap_or(p));
         let area = [corners[0][0].min(corners[1][0]), corners[0][1].min(corners[1][1]), corners[0][0].max(corners[1][0]), corners[0][1].max(corners[1][1])];
-        runs.push((super::rerun::over("plassen", area), out));
+        runs.push((super::rerun::over(ponds_run, area), out));
     }
     if runs.iter().all(|(_, out)| out.is_empty()) {
         let why = if skipped.is_empty() { String::new() } else { format!(": {}", skipped.join(", ")) };
