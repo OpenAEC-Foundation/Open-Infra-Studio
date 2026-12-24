@@ -97,7 +97,8 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let text = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::T)?;
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let mut out = Out::default();
-    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into()), ground.recorded()]);
+    let [ground_source, ground_place] = ground.recorded();
+    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into()), ground_source, ground_place]);
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(zhi));
     out.put(&frame, [coloured(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame, k, None, Some(&data))]);
     out.put(&frame, [coloured(vec![[at[0], y0], [at[0], y1]], false, &frame, k, None, None), coloured(vec![[x0, y0 + row], [x1, y0 + row]], false, &frame, k, None, None)]);

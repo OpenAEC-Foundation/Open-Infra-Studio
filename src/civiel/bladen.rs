@@ -523,7 +523,8 @@ impl Sheets {
     }
 
     fn on_ground(set: &str, ground: &Maaiveld) -> Sheets {
-        Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string()), ground.recorded()]) }
+        let [source, place] = ground.recorded();
+        Sheets { out: Out::default(), mark: record(&[("bladen", set.to_string()), source, place]) }
     }
 
     fn put(&mut self, spec: &LayerSpec, e: impl IntoIterator<Item = EntityType>) {
@@ -745,7 +746,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
-    msg.push_str(&replaced.or(along).other_ground(&ctx, &ground).unwrap_or_default());
+    let was = if replaced.is_unknown() { &along } else { &replaced };
+    msg.push_str(&was.other_ground(&ctx, &ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {
         let (a, b) = (req.exaggeration, vert.v);
         msg.push_str(&crate::lang::tr_format!(" Overhoging {a}× verlaagd naar {b}× zodat het profiel op het blad past.", " Vertical exaggeration {a}× lowered to {b}× so the profile fits the sheet."));

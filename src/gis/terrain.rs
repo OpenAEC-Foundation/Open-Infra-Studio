@@ -375,6 +375,10 @@ impl Source {
         let mut ground = self.sampler(self.native)?;
         let mut top = surface.map(|s| s.sampler_in(&self.crs, s.native)).transpose()?;
         let n = positions.len();
+        ground.load(positions.iter().map(|(_, at)| *at));
+        if let Some(top) = &mut top {
+            top.load(positions.iter().map(|(_, at)| *at));
+        }
         let mut out = Vec::with_capacity(n);
         for (k, (chainage, at)) in positions.into_iter().enumerate() {
             if k % 200 == 0 {

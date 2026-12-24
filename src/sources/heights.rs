@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -19,6 +19,7 @@ const PIT_WALL_METRES: f32 = 50.0;
 const PIT_WALL_STEEPNESS: f64 = 10.0;
 const DEEPEST_STREET: f32 = -50.0;
 const MOST_PIT_SHARE: f64 = 0.05;
+const PIXELS_BESIDE: f64 = 4.0;
 
 fn impossible(z: f32) -> bool {
     z.is_finite() && !(EARTH[0]..=EARTH[1]).contains(&z)
@@ -58,6 +59,18 @@ impl Raw {
     fn beside(at: Lattice, cell: usize) -> impl Iterator<Item = usize> {
         let (c, r) = (cell % at.w, cell / at.w);
         (r.saturating_sub(1)..=(r + 1).min(at.h - 1)).flat_map(move |r| (c.saturating_sub(1)..=(c + 1).min(at.w - 1)).map(move |c| r * at.w + c))
+    }
+
+    fn may_have_a_pit(&self) -> bool {
+        let Lattice { w, h, .. } = self.at;
+        let wall = |a: usize, b: usize| (self.z[a] - self.z[b]).abs() > PIT_WALL_METRES;
+        self.z.iter().any(|z| impossible(*z)) || (0..h).any(|r| {
+            (0..w).any(|c| {
+                let cell = r * w + c;
+                let (east, south) = (c + 1 < w, r + 1 < h);
+                (east && wall(cell, cell + 1)) || (south && wall(cell, cell + w)) || (east && south && (wall(cell, cell + w + 1) || wall(cell + 1, cell + w)))
+            })
+        })
     }
 
     fn pits(&self, metres_per_unit: f64) -> Vec<(usize, f32)> {
@@ -127,6 +140,36 @@ pub trait Grids: Sync {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault>;
 }
 
+pub type Tile = (i64, i64);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tiling {
+    pub west: f64,
+    pub north: f64,
+    pub side: f64,
+    pub pixel: f64,
+    pub across: i64,
+}
+
+impl Tiling {
+    pub fn range(&self, b: [f64; 4]) -> [i64; 4] {
+        let nth = |from_edge: f64| ((from_edge / self.side).floor() as i64).clamp(0, self.across - 1);
+        [nth(b[0] - self.west), nth(b[2] - self.west), nth(self.north - b[3]), nth(self.north - b[1])]
+    }
+
+    fn around(&self, [x, y]: XY) -> impl Iterator<Item = Tile> {
+        let beside = PIXELS_BESIDE * self.pixel;
+        let [c0, c1, r0, r1] = self.range([x - beside, y - beside, x + beside, y + beside]);
+        (r0..=r1).flat_map(move |row| (c0..=c1).map(move |column| (column, row)))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Wanted {
+    pub bbox: [f64; 4],
+    pub tiles: BTreeSet<Tile>,
+}
+
 pub trait Coverage: Send {
     fn crs(&self) -> String;
     fn cell(&self) -> Option<f64>;
@@ -145,7 +188,14 @@ pub trait Coverage: Send {
     fn on_own_cells(&self, bbox: [f64; 4], cell: f64) -> ([f64; 4], f64) {
         (bbox, cell)
     }
+    fn tiling(&self, _cell: f64) -> Option<Tiling> {
+        None
+    }
+    fn fetch_ahead(&mut self, _server: &Server, _wanted: &[Wanted], _cell: f64) {}
     fn read(&mut self, server: &Server, bbox: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault>;
+    fn read_tiles(&mut self, server: &Server, bbox: [f64; 4], cell: f64, _tiles: &BTreeSet<Tile>) -> Result<Vec<Raw>, Fault> {
+        self.read(server, bbox, cell)
+    }
 }
 
 pub fn band(form: &Form, layer: &Layer) -> u32 {
@@ -273,6 +323,28 @@ impl Ground {
         self.coverage.extent().is_some_and(|[w, s, e, n]| east <= w || west >= e || north <= s || south >= n)
     }
 
+    fn in_metres(&self, mut pieces: Vec<Raw>) -> Vec<Raw> {
+        if self.factor != 1.0 {
+            for piece in &mut pieces {
+                piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
+            }
+        }
+        pieces
+    }
+
+    fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
+        let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
+        self.coverage.fetch_ahead(&server, wanted, cell);
+    }
+
+    fn read_tiles(&mut self, bbox: [f64; 4], cell: f64, tiles: &BTreeSet<Tile>) -> Result<Vec<Raw>, String> {
+        let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
+        let pieces = server.heights_on(tiles, self.coverage.as_mut(), bbox, cell)?;
+        Ok(self.in_metres(pieces))
+    }
+
     fn read(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
@@ -280,12 +352,8 @@ impl Ground {
         let mut left = READS;
         loop {
             left -= 1;
-            let mut pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
-            if self.factor != 1.0 {
-                for piece in &mut pieces {
-                    piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
-                }
-            }
+            let pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
+            let pieces = self.in_metres(pieces);
             let Some((_, wrong)) = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied()) else { return Ok(pieces) };
             if left == 0 {
                 return pieces.into_iter().map(|p| p.without_pits(metres_per_unit)).collect::<Option<_>>().ok_or_else(|| {
@@ -430,11 +498,18 @@ impl Ground {
     }
 }
 
+struct Block {
+    tiles: BTreeSet<Tile>,
+    whole: bool,
+    pieces: Vec<Raw>,
+}
+
 pub struct Sampler {
     ground: Arc<Mutex<Ground>>,
     to_native: Option<Transformer>,
     cell: f64,
-    blocks: HashMap<(i64, i64), Vec<Raw>>,
+    tiling: Option<Tiling>,
+    blocks: HashMap<(i64, i64), Block>,
     joined: bool,
     pub error: Option<String>,
 }
@@ -442,41 +517,87 @@ pub struct Sampler {
 impl Sampler {
     pub fn new(ground: Arc<Mutex<Ground>>, crs: &str, cell: f64) -> Result<Sampler, String> {
         crs::ensure(crs)?;
-        let (to_native, cell, joined) = {
+        let (to_native, cell, tiling, joined) = {
             let g = ground.lock().unwrap();
             let to_native = (crs::normalize(crs) != crs::normalize(&g.crs)).then(|| Transformer::new(crs, &g.crs)).transpose()?;
             let cell = if to_native.is_none() { cell.max(g.native) } else { g.native_in_crs().max(f64::MIN_POSITIVE) };
-            (to_native, cell, g.between_cells)
+            (to_native, cell, g.coverage.tiling(cell), g.between_cells)
         };
-        Ok(Sampler { ground, to_native, cell, blocks: HashMap::new(), joined, error: None })
+        Ok(Sampler { ground, to_native, cell, tiling, blocks: HashMap::new(), joined, error: None })
     }
 
     pub fn error(&self) -> Option<String> {
         self.error.clone()
     }
 
-    pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
-        let [x, y] = match &self.to_native {
-            Some(t) => t.apply([x, y]).ok()?,
-            None => [x, y],
-        };
-        let span = SAMPLER_CELLS * self.cell;
-        let key = ((x / span).floor() as i64, (y / span).floor() as i64);
-        if !self.blocks.contains_key(&key) {
-            let m = 4.0 * self.cell;
-            let b = [key.0 as f64 * span - m, key.1 as f64 * span - m, (key.0 + 1) as f64 * span + m, (key.1 + 1) as f64 * span + m];
-            let mut ground = self.ground.lock().unwrap();
-            let pieces = match ground.read(b, self.cell, &never) {
-                Ok(p) => p,
-                Err(_) if ground.lies_outside(b) => Vec::new(),
-                Err(e) => {
-                    self.error.get_or_insert(e);
-                    Vec::new()
-                }
-            };
-            self.blocks.insert(key, pieces);
+    fn in_native(&self, x: f64, y: f64) -> Option<XY> {
+        match &self.to_native {
+            Some(t) => t.apply([x, y]).ok(),
+            None => Some([x, y]),
         }
-        height_in(self.blocks.get(&key)?, x, y, self.joined)
+    }
+
+    fn key(&self, [x, y]: XY) -> (i64, i64) {
+        let span = SAMPLER_CELLS * self.cell;
+        ((x / span).floor() as i64, (y / span).floor() as i64)
+    }
+
+    fn area(&self, key: (i64, i64)) -> [f64; 4] {
+        let (span, m) = (SAMPLER_CELLS * self.cell, 4.0 * self.cell);
+        [key.0 as f64 * span - m, key.1 as f64 * span - m, (key.0 + 1) as f64 * span + m, (key.1 + 1) as f64 * span + m]
+    }
+
+    fn is_read(&self, at: XY) -> bool {
+        self.blocks.get(&self.key(at)).is_some_and(|block| block.whole || self.tiling.is_some_and(|tiling| tiling.around(at).all(|tile| block.tiles.contains(&tile))))
+    }
+
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        let points: Vec<XY> = points.into_iter().filter_map(|[x, y]| self.in_native(x, y)).collect();
+        self.read_around(&points);
+    }
+
+    fn read_around(&mut self, points: &[XY]) {
+        let mut wanted: BTreeMap<(i64, i64), Wanted> = BTreeMap::new();
+        for at in points.iter().copied().filter(|at| !self.is_read(*at)) {
+            let key = self.key(at);
+            let block = wanted.entry(key).or_insert_with(|| Wanted { bbox: self.area(key), tiles: self.blocks.get(&key).map(|b| b.tiles.clone()).unwrap_or_default() });
+            block.tiles.extend(self.tiling.iter().flat_map(|tiling| tiling.around(at)));
+        }
+        let shared = self.ground.clone();
+        let mut ground = shared.lock().unwrap();
+        if wanted.len() > 1 {
+            ground.fetch_ahead(&wanted.values().cloned().collect::<Vec<_>>(), self.cell);
+        }
+        for (key, Wanted { bbox, tiles }) in wanted {
+            let block = self.read_block(&mut ground, bbox, tiles);
+            self.blocks.insert(key, block);
+        }
+    }
+
+    fn read_block(&mut self, ground: &mut Ground, bbox: [f64; 4], tiles: BTreeSet<Tile>) -> Block {
+        let part = self.tiling.map(|_| ground.read_tiles(bbox, self.cell, &tiles));
+        let read = match part {
+            Some(Ok(pieces)) if !pieces.iter().any(Raw::may_have_a_pit) => return Block { tiles, whole: false, pieces },
+            Some(Err(e)) => Err(e),
+            Some(Ok(_)) | None => ground.read(bbox, self.cell, &never),
+        };
+        let pieces = match read {
+            Ok(pieces) => pieces,
+            Err(_) if ground.lies_outside(bbox) => Vec::new(),
+            Err(e) => {
+                self.error.get_or_insert(e);
+                Vec::new()
+            }
+        };
+        Block { tiles, whole: true, pieces }
+    }
+
+    pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
+        let at = self.in_native(x, y)?;
+        if !self.is_read(at) {
+            self.read_around(&[at]);
+        }
+        height_in(&self.blocks.get(&self.key(at))?.pieces, at[0], at[1], self.joined)
     }
 }
 

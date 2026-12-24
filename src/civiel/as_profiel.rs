@@ -1204,6 +1204,7 @@ pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
 }
 
 fn heights(ground: &mut Maaiveld, pts: &[XY], f: f64) -> Vec<Option<f64>> {
+    ground.load(pts.iter().copied());
     pts.iter().map(|p| ground.height(*p, f)).collect()
 }
 
@@ -1547,6 +1548,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (left, right) = (layout.links, layout.rechts);
     let around = read_around(&doc, layout.area(&al))?;
     progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
+    ground.load(sections.iter().flat_map(|(_, points, p)| points.iter().chain([p])).copied());
     let mut views = Vec::new();
     for (i, (s, points, p)) in sections.iter().enumerate() {
         if i % 10 == 0 {

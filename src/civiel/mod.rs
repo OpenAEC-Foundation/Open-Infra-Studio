@@ -322,11 +322,19 @@ impl Out {
     fn write_to(self, label: &str, mode: LayerWrite<'_>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         bridge::with_import_undo(label, || {
             let all = self.into_entities();
+            let first_data = if matches!(mode, LayerWrite::Draw) {
+                all.iter().find_map(|e| e.common().extended_data.get_record(bridge::XDATA_APP).cloned())
+            } else {
+                None
+            };
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
                 LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
+            if let (Some(h), Some(r)) = (handles.first(), first_data) {
+                bridge::register_object_data(*h, r);
+            }
             api::note("elementen", handles.len());
             Ok(handles)
         })
@@ -420,6 +428,7 @@ pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
     surface: Option<crate::gis::terrain::Sampler>,
+    to_source: Option<crs::Transformer>,
     site: Site,
     f: f64,
 }
@@ -453,11 +462,38 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 const SAME_GROUND_M: f64 = 0.0055;
 const TIN: &str = "tin";
 pub(crate) const GROUND_RECORD: &str = "maaiveld_bron";
+pub(crate) const GROUND_PLACE_RECORD: &str = "maaiveld_plaats";
 const LABELS_BEFORE_NAMES: [(&str, &str); 2] = [("AHN4 maaiveld (DTM)", "ahn4"), ("Terrain Tiles (SRTM/NASA, USGS 3DEP)", "terrain-tiles")];
 
-#[derive(Clone, Debug, Default)]
-struct LaidOn {
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectArea([f64; 4]);
+
+impl ProjectArea {
+    fn of(site: &Site) -> Option<ProjectArea> {
+        site.bbox_lonlat().ok().map(ProjectArea)
+    }
+
+    fn recorded_on(e: &EntityType) -> Option<ProjectArea> {
+        let sides: Vec<f64> = data_value(e, GROUND_PLACE_RECORD)?.split(';').filter_map(|side| side.parse().ok()).collect();
+        sides.try_into().ok().map(ProjectArea)
+    }
+
+    fn overlaps(&self, other: &ProjectArea) -> bool {
+        let ([w, s, e, n], [west, south, east, north]) = (self.0, other.0);
+        w <= east && west <= e && s <= north && south <= n
+    }
+}
+
+impl std::fmt::Display for ProjectArea {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.map(|side| format!("{side:.6}")).join(";"))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaidOn {
     names: BTreeSet<String>,
+    areas: Vec<ProjectArea>,
     reference: heights::HeightReference,
     levels: Vec<(XY, f64)>,
     before_names: bool,
@@ -475,7 +511,7 @@ impl LaidOn {
             };
             let name = data_value(e, GROUND_RECORD).filter(|name| !name.is_empty()).or_else(|| text.and_then(name_in_label).map(str::to_owned));
             if let Some(name) = name {
-                return LaidOn { names: [name].into(), ..LaidOn::default() };
+                return LaidOn { names: [name].into(), areas: ProjectArea::recorded_on(e).into_iter().collect(), ..LaidOn::default() };
             }
             was.before_names |= source.is_none();
             without_name |= data_value(e, GROUND_RECORD).is_some();
@@ -497,7 +533,7 @@ impl LaidOn {
     }
 
     fn or(&self, other: LaidOn) -> LaidOn {
-        if self.is_unknown() { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
+        if self.is_unknown() || !self.names_the_ground_here(bridge::site().as_ref()) { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
     }
 
     fn other_ground(&self, ctx: &Ctx, now: &Maaiveld) -> Option<String> {
@@ -509,6 +545,14 @@ impl LaidOn {
             let from: Vec<String> = self.names.iter().map(|name| ground_name(name)).collect();
             tr_format!(" Let op: het maaiveld kwam uit {} en komt nu uit {}.", " Note: the ground came from {} and now comes from {}.", from.join(" + "), now.label())
         })
+    }
+
+    fn names_the_ground_here(&self, site: Option<&Site>) -> bool {
+        let Some(site) = site else { return false };
+        match self.areas.is_empty() {
+            true => self.names.contains(TIN) || self.names.iter().any(|name| chosen_by_v2026_52(site, name)),
+            false => ProjectArea::of(site).is_some_and(|here| self.areas.iter().any(|area| area.overlaps(&here))),
+        }
     }
 
     fn is_unknown(&self) -> bool {
@@ -547,8 +591,7 @@ impl LaidOn {
     }
 
     fn chosen_before_names(&self, ctx: &Ctx, site: &Site, candidates: &[crate::gis::terrain::Candidate]) -> Result<Option<Hoogtebron>, NoSource> {
-        let ahn = crs::in_netherlands_of_v2026_52(site.lon, site.lat);
-        let Some(chosen) = candidates.iter().find(|c| if ahn { c.is_ahn() } else { c.id() == "terrain-tiles" }) else { return Ok(None) };
+        let Some(chosen) = candidates.iter().find(|c| chosen_by_v2026_52(site, c.id())) else { return Ok(None) };
         let mut bron = hoogtebron_of(ctx, site.clone(), chosen.open(site, Model::Ground)?).map_err(NoSource::NotRead)?;
         Ok(self.has_heights(&mut bron)?.then_some(bron))
     }
@@ -567,10 +610,10 @@ impl LaidOn {
             let src = candidate.open(&site, Model::Ground)?;
             hoogtebron_of(ctx, site.clone(), src).map_err(NoSource::NotRead)
         };
-        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())) {
+        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())).filter(|_| self.names_the_ground_here(Some(&site))) {
             return open(named).map(Some);
         }
-        if self.names.contains(TIN) {
+        if self.names.contains(TIN) || (!self.proves_a_reference() && self.levels.is_empty()) {
             return Ok(None);
         }
         let mut silent = None;
@@ -590,7 +633,7 @@ fn others_lie_elsewhere(ctx: &Ctx, now: &Maaiveld, id: &str) -> Option<String> {
     let index = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| ["grading", "kantlijn", "corridor", "grondprofiel"].contains(&kind.as_str()));
     let drawn = index.filter_map(|(_, _, handles)| LaidOn::drawn(&handles).ok());
     let (named, nameless): (Vec<_>, Vec<_>) = drawn.chain(graaf::all_laid_on()).chain(riool::all_laid_on(ctx)).partition(|was| !was.names.is_empty());
-    let mut names: BTreeSet<String> = named.into_iter().filter(|was| !was.names.contains(id)).flat_map(|was| was.names).collect();
+    let mut names: BTreeSet<String> = named.into_iter().filter(|was| !was.names.contains(id) && was.names_the_ground_here(ctx.site.as_ref())).flat_map(|was| was.names).collect();
     if matches!(now, Maaiveld::Bron(_)) {
         let (before_names, by_heights): (Vec<_>, Vec<_>) = nameless.into_iter().partition(|was| was.before_names);
         let sources = before_names.first().into_iter().chain(&by_heights).filter_map(|was| was.source(ctx).ok().flatten());
@@ -600,6 +643,10 @@ fn others_lie_elsewhere(ctx: &Ctx, now: &Maaiveld, id: &str) -> Option<String> {
         let on: Vec<String> = names.iter().map(|name| ground_name(name)).collect();
         tr_format!(" Let op: andere civiele objecten in deze tekening liggen op {}.", " Note: other civil objects in this drawing lie on {}.", on.join(" + "))
     })
+}
+
+fn chosen_by_v2026_52(site: &Site, source: &str) -> bool {
+    if crs::in_netherlands_of_v2026_52(site.lon, site.lat) { source.starts_with("ahn") } else { source == "terrain-tiles" }
 }
 
 fn name_in_label(text: &str) -> Option<&'static str> {
@@ -622,8 +669,11 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
-    let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
-    Ok(Hoogtebron { src, ground, surface, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+}
+
+fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
+    (site.crs != src.crs).then(|| crs::Transformer::new(&site.crs, &src.crs)).transpose()
 }
 
 impl Hoogtebron {
@@ -631,7 +681,12 @@ impl Hoogtebron {
         let site = height_site(ctx)?;
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
-        Ok(Hoogtebron { src, ground, surface: None, site, f: ctx.f })
+        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+    }
+
+    pub(crate) fn with_surface(self) -> Result<Hoogtebron, String> {
+        let surface = Source::surface_for(&self.site, &self.src).map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
+        Ok(Hoogtebron { surface, ..self })
     }
 
     pub fn source(&self) -> &Source {
@@ -662,7 +717,7 @@ impl Hoogtebron {
 
     fn in_src(&self, p: XY) -> Option<XY> {
         let q = self.site.from_drawing(p, self.f);
-        if self.site.crs == self.src.crs { Some(q) } else { crs::transform(&self.site.crs, &self.src.crs, q).ok() }
+        self.to_source.as_ref().map_or(Some(q), |to| to.apply(q).ok())
     }
 
     pub fn height(&mut self, p: XY) -> Option<f64> {
@@ -678,7 +733,12 @@ impl Hoogtebron {
         }
     }
 
-    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        let points: Vec<XY> = points.into_iter().filter_map(|p| self.in_src(p)).collect();
+        self.ground.load(points);
+    }
+
+    pub(crate) fn load_small_project(&mut self) {
         const SMALLEST_TILE: f64 = 500.0;
         const MOST_TILES: usize = 25;
         let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
@@ -692,16 +752,12 @@ impl Hoogtebron {
         if spots.len() > MOST_TILES {
             return;
         }
-        let load = &|heights: &mut crate::gis::terrain::Sampler| {
-            for [x, y] in &spots {
-                heights.height(*x, *y);
-            }
-        };
+        let spots = &spots;
         std::thread::scope(|threads| {
-            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
-                threads.spawn(move || load(surface));
+            if let Some(surface) = self.surface.as_mut() {
+                threads.spawn(move || surface.load(spots.iter().copied()));
             }
-            load(&mut self.ground);
+            self.ground.load(spots.iter().copied());
         });
     }
 
@@ -851,8 +907,12 @@ impl Maaiveld {
         }
     }
 
-    fn recorded(&self) -> (&'static str, String) {
-        (GROUND_RECORD, self.id().unwrap_or_default())
+    fn recorded(&self) -> [(&'static str, String); 2] {
+        let area = match self {
+            Maaiveld::Bron(b) => ProjectArea::of(&b.site),
+            Maaiveld::Tin(_) | Maaiveld::Puntenwolk(_) => None,
+        };
+        [(GROUND_RECORD, self.id().unwrap_or_default()), (GROUND_PLACE_RECORD, area.map(|area| area.to_string()).unwrap_or_default())]
     }
 
     fn id(&self) -> Option<String> {
@@ -868,6 +928,12 @@ impl Maaiveld {
             Maaiveld::Tin(g) => g.sample(p).map(|(_, z)| z / f),
             Maaiveld::Bron(b) => b.height(p),
             Maaiveld::Puntenwolk(s) => s.height(p),
+        }
+    }
+
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        if let Maaiveld::Bron(b) = self {
+            b.load(points);
         }
     }
 

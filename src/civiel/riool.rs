@@ -253,11 +253,12 @@ pub struct Put {
     pub stelsel_iri: Option<String>,
     pub bron_naam: Option<String>,
     ground_names: BTreeSet<String>,
+    ground_area: Option<super::ProjectArea>,
 }
 
 impl Put {
     pub fn new(naam: String, xy: Metric, stelsel: Stelsel, maat: [f64; 2]) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, ground_names: BTreeSet::new() }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, ground_names: BTreeSet::new(), ground_area: None }
     }
 
     fn ground_label(&self, z: f64) -> String {
@@ -1187,8 +1188,10 @@ impl Grond {
             inputs.unspecified();
         }
         net.references = self.validate(inputs)?.into();
+        let area = self.site.as_ref().and_then(super::ProjectArea::of);
         for k in 0..net.putten.len() {
             net.putten[k].ground_names = self.names_at_manhole(&net.putten[k]);
+            net.putten[k].ground_area = area;
         }
         for i in 0..net.leidingen.len() {
             net.leidingen[i].ground_names = self.names_along_pipe(net, i, ground_parts(net.lengte(i), step));
@@ -1412,7 +1415,7 @@ impl Gelezen {
             .filter(|p| !p.maaiveld_vast && drawn_height(ctx, tins, p.xy).is_none())
             .filter_map(|p| Some((drawn_at(ctx.site.as_ref(), ctx.f, p.xy), p.direct_ground()?)))
             .collect();
-        super::LaidOn { names: self.laid.ground_names(), reference: self.laid.references.resolve().unwrap_or_default(), levels, ..super::LaidOn::default() }
+        super::LaidOn { names: self.laid.ground_names(), areas: self.laid.putten.iter().filter_map(|p| p.ground_area).collect(), reference: self.laid.references.resolve().unwrap_or_default(), levels, ..super::LaidOn::default() }
     }
 }
 
@@ -1563,6 +1566,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.stelsel_iri = data_value(e, "stelsel_uri");
         p.bron_naam = data_value(e, "bron_naam");
         p.ground_names = recorded_ground_names(e);
+        p.ground_area = super::ProjectArea::recorded_on(e);
         let shift = rec.map_or(0.0, |r| r.distance(cur));
         let is_moved = shift > 1e-3;
         if is_moved {
@@ -1768,6 +1772,7 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
         ("bestaand", if p.bestaand { "ja".into() } else { String::new() }),
         ("referentie", referentie.code().into()),
         (super::GROUND_RECORD, joined_names(&p.ground_names)),
+        (super::GROUND_PLACE_RECORD, p.ground_area.map(|area| area.to_string()).unwrap_or_default()),
     ];
     if let Some(iri) = &p.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));

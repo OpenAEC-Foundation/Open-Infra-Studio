@@ -121,6 +121,7 @@ impl PluginRequestSender for Drawing {
             | PluginRequest::EndUndoGroup
             | PluginRequest::WriteRecord { .. }
             | PluginRequest::SetDirty
+            | PluginRequest::BumpGeometry
             | PluginRequest::PushInfo(_)
             | PluginRequest::PushError(_) => PluginResponse::Ok,
             other => return Err(PluginRequestError(format!("onverwacht hostverzoek: {other:?}"))),
