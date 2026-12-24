@@ -337,8 +337,10 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
 fn quantities(kind: &Kind, shapes: &[&EntityType], unit_factor: f64) -> Vec<Property> {
     let parts: Vec<_> = shapes.iter().map(|e| (crate::identity::part_of(e).map_or(0, |p| p.1), crate::identity::ring_of(e), *e)).collect();
     let (length, area) = super::amounts(&parts);
+    let encloses = parts.iter().any(|(_, ring, _)| ring.is_some());
     super::quantity::rules(kind)
         .into_iter()
+        .filter(|rule| *rule != Rule::Area || encloses)
         .filter_map(|rule| {
             let (name, value) = match rule {
                 Rule::Length => ("Length", Measure::Length(length / unit_factor)),
@@ -564,6 +566,7 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
             (solids, None)
         }
         Section::Mark { level, base } => match kind.shape {
+            Shape::Area if rings(shapes, &|x, y| [x, y]).is_empty() && kind.is_a_boundary() => (Ok(Vec::new()), None),
             Shape::Area => (lying(kind, r, level.as_ref(), *base, shapes, cx), None),
             Shape::Line if level.is_none() => (Ok(Vec::new()), None),
             shape => match foot(kind, r, level.as_ref(), None, base.filter(|_| shape == Shape::Point), shapes, cx) {

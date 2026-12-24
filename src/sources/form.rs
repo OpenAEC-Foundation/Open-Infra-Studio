@@ -32,6 +32,12 @@ pub enum Subject {
     Landcover,
 }
 
+impl Subject {
+    pub fn draws_lines_of_law(self) -> bool {
+        matches!(self, Subject::Parcels | Subject::Zoning | Subject::Protected | Subject::Admin)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Allowed {

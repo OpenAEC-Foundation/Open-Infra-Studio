@@ -804,7 +804,7 @@ pub fn create_quantities(kinds_wanted: Vec<String>, at: Option<XY>, scale: f64, 
     let spec = json!({"name": format!("Q{}", taken + 1), "kinds": kinds_wanted, "scale": scale});
     let mut view = Stored { id, what: quantity::WHAT.into(), frozen: false, spec };
     let marked = marked(&view, &doc, &shown, &kinds);
-    let (rows, style) = quantity::prepare(&view, &shown, &kinds, &marked, true)?;
+    let (rows, style) = quantity::prepare(&view, &shown, &kinds, &marked, &crate::things::place::placed_in(), true)?;
     let at = match at {
         Some(at) => at,
         None => {

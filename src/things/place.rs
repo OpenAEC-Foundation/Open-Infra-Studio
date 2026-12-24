@@ -8,12 +8,12 @@ use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
-use super::kinds::{without_revision, Kind, Kinds};
+use super::kinds::{without_revision, Kind, Kinds, Shape};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{Look, Looks, View};
-use super::border::Border;
+use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
 use crate::gis::crs::{Placement, Transformer};
@@ -106,7 +106,7 @@ fn view_record(id: Uuid, looks: &Looks) -> Named {
     )
 }
 
-fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, border: Option<&Border>, kind: &Kind) -> Result<(Geometry, Placed, Reach), String> {
     use meaning::Geometry as G;
     let placed = match parts.first().map(|p| &p.geometry) {
         Some(G::Point(v)) => Placed::Point { at: to(v.x, v.y)?, radius: 0.0 },
@@ -137,7 +137,7 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, b
         }
         None => return Err(tr("geen geometrie", "no geometry").into()),
     };
-    fitted(placed, border, cut)
+    fitted(placed, border, kind)
 }
 
 fn geometry_of(placed: &Placed) -> Geometry {
@@ -148,13 +148,16 @@ fn geometry_of(placed: &Placed) -> Geometry {
     }
 }
 
-pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+pub(crate) fn fitted(placed: Placed, border: Option<&Border>, kind: &Kind) -> Result<(Geometry, Placed, Reach), String> {
     let Some(border) = border else { return Ok((geometry_of(&placed), placed, Reach::Inside)) };
     let reach = match border.holds(&placed)? {
         true => Reach::Inside,
-        false if cut => Reach::Cut,
+        false if kind.cut_at_area => Reach::Cut,
         false => Reach::Outside,
     };
+    if let (Reach::Cut, true, Placed::Areas(polygons)) = (reach, kind.is_a_boundary(), &placed) {
+        return boundary_within(polygons, border);
+    }
     let placed = match placed {
         Placed::Lines(lines) if reach == Reach::Cut => Placed::Lines(border.cut_lines(&lines)?),
         Placed::Areas(polygons) if reach == Reach::Cut => Placed::Areas(border.cut_areas(&polygons)?),
@@ -166,9 +169,21 @@ pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Resu
         Placed::Areas(polygons) => polygons.is_empty(),
     };
     if nothing_left {
-        return Err(tr("ligt buiten het projectgebied", "lies outside the project area").into());
+        return Err(outside_the_area());
     }
     Ok((geometry_of(&placed), placed, reach))
+}
+
+fn boundary_within(polygons: &[Vec<Vec<[f64; 2]>>], border: &Border) -> Result<(Geometry, Placed, Reach), String> {
+    let within = Placed::Areas(border.cut_areas(polygons)?);
+    let Some(middle) = plan::anchor(&within) else { return Err(outside_the_area()) };
+    let lines = border.outline_within(polygons)?;
+    let (placed, reach) = if lines.is_empty() { (Placed::Point { at: middle, radius: 0.0 }, Reach::Around) } else { (Placed::Lines(lines), Reach::Cut) };
+    Ok((geometry_of(&placed), placed, reach))
+}
+
+fn outside_the_area() -> String {
+    tr("ligt buiten het projectgebied", "lies outside the project area").into()
 }
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
@@ -265,7 +280,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) if !kind.text_only => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only && kind.shape == Shape::Point => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -292,7 +307,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
 
 fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<(Ready, Reach), String> {
     let to = |x: f64, y: f64| -> Result<[f64; 2], String> { Ok(setting.site.to_drawing(transform.apply([x, y])?, setting.unit_factor)) };
-    let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind.cut_at_area)?;
+    let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind)?;
     let id = Uuid::new_v4();
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
@@ -315,6 +330,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
 pub(crate) enum Reach {
     Inside,
     Cut,
+    Around,
     Outside,
 }
 
@@ -416,6 +432,12 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         let id = Uuid::new_v4();
         let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "reason": r.reason})).collect();
+        let mut causes: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
+        for r in &outcome.refused {
+            let (objects, words) = causes.entry(r.cause.clone()).or_default();
+            *objects += 1;
+            words.extend(r.word.clone());
+        }
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
         let mut datums: BTreeMap<String, usize> = BTreeMap::new();
@@ -438,6 +460,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 Ok((mut r, reach)) => {
                     match reach {
                         Reach::Cut => *reached.entry("cut_at_area").or_default() += 1,
+                        Reach::Around => *reached.entry("around_area").or_default() += 1,
                         Reach::Outside => *reached.entry("reach_outside_area").or_default() += 1,
                         Reach::Inside => {}
                     }
@@ -458,7 +481,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     }
                     things.push(r);
                 }
-                Err(reason) => refused.push(json!({"row": thing.row, "source": source, "reason": reason})),
+                Err(reason) => {
+                    causes.entry(reason.clone()).or_default().0 += 1;
+                    refused.push(json!({"row": thing.row, "source": source, "reason": reason}));
+                }
             }
         }
         drop(features);
@@ -483,6 +509,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report[why.field()] = json!(n);
         }
         report["refused"] = json!(refused.len());
+        report["refused_because"] = causes.into_iter().map(|(cause, (objects, words))| json!({"cause": cause, "count": objects, "words": words})).collect();
         refused.truncate(50);
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
@@ -509,10 +536,16 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
+        if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {
+            report["caution"] = json!(format!("{} «{caution}»", tr("de leverancier zegt:", "the supplier says:")));
+        }
+        if let Some(updated) = &delivery.updated {
+            report["updated"] = json!(updated);
+        }
         let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
-            transform.accuracy().describe()
+            format!("{} {}", tr("omgerekend naar het stelsel van de tekening,", "converted to the drawing's coordinate system,"), transform.accuracy().describe())
         });
         let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
@@ -556,6 +589,29 @@ impl Prepared {
             short.into_iter().chain([d.report["without_grid"].clone()])
         }).filter_map(|s| s.as_str().map(str::to_owned)).collect()
     }
+}
+
+pub(crate) fn placed_in() -> Vec<Area> {
+    let mut areas: Vec<Area> = Vec::new();
+    for area in earlier_deliveries().unwrap_or_default().values().flat_map(|header| super::update::areas_of(&header.area)) {
+        if !areas.contains(&area) {
+            areas.push(area);
+        }
+    }
+    areas
+}
+
+pub(crate) fn runs_on(geometry: &Geometry, kind: &Kind, areas: &[Area], borders: &Borders) -> bool {
+    if !kind.cut_at_area {
+        return false;
+    }
+    let along = |border: &Border, a: [f64; 2], b: [f64; 2]| border.runs_through(a) && border.runs_through(b);
+    let cut_by = |border: &Border| match geometry {
+        Geometry::Point(_) => kind.is_a_boundary(),
+        Geometry::Lines(lines) => lines.iter().filter_map(|line| line.first().zip(line.last())).any(|(a, b)| [a, b].into_iter().any(|p| border.runs_through([p[0], p[1]]))),
+        Geometry::Areas(polygons) => polygons.iter().flatten().any(|ring| (0..ring.len()).any(|i| along(border, ring[i], ring[(i + 1) % ring.len()]))),
+    };
+    areas.iter().filter_map(|area| borders.of(area).ok()).any(|border| cut_by(&border))
 }
 
 pub fn cancelled_text() -> String {
@@ -881,6 +937,44 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
     distinct(["earlier_companion", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
+pub fn refused(report: &Json) -> Option<String> {
+    const NAMED: usize = 3;
+    let mut causes: BTreeMap<&str, (u64, BTreeSet<&str>)> = BTreeMap::new();
+    for because in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["refused_because"].as_array().into_iter().flatten()) {
+        let (objects, words) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
+        *objects += because["count"].as_u64().unwrap_or(0);
+        words.extend(because["words"].as_array().into_iter().flatten().filter_map(Json::as_str));
+    }
+    let mut causes: Vec<_> = causes.into_iter().collect();
+    causes.sort_by_key(|(_, (objects, _))| std::cmp::Reverse(*objects));
+    let several = causes.len() > 1;
+    let mut said: Vec<String> = causes.iter().take(NAMED).map(|(cause, (objects, words))| {
+        let some: Vec<&str> = words.iter().take(NAMED).map(|word| if word.is_empty() { tr("leeg", "empty") } else { *word }).collect();
+        let words = match some.len() {
+            0 => String::new(),
+            _ => format!(" = {}{}", some.join(", "), if words.len() > NAMED { ", …" } else { "" }),
+        };
+        let times = if several { format!(" ({objects})") } else { String::new() };
+        format!("{cause}{words}{times}")
+    }).collect();
+    said.extend((causes.len() > NAMED).then(|| "…".to_owned()));
+    report["refused"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} {}: {}", tr("niet geplaatst", "not placed"), said.join("; ")))
+}
+
+pub fn beyond_the_area(report: &Json) -> Vec<String> {
+    let total = |key: &str| report["layers"].as_array().into_iter().flatten().filter_map(|l| l[key].as_u64()).sum::<u64>();
+    let said = [
+        ("cut_at_area", tr("afgesneden op de rand van het gebied; alleen het deel erbinnen is getekend", "cut at the edge of the area; only the part inside is drawn")),
+        ("around_area", tr("om het hele gebied heen: er loopt hier geen grens, alleen de naam is getekend", "around the whole area: no boundary runs here, only the name is drawn")),
+    ];
+    said.into_iter().filter(|(key, _)| total(key) > 0).map(|(key, what)| format!("{} {what}", total(key))).collect()
+}
+
+pub fn updated(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["updated"].as_str())).into_iter()
+        .map(|day| format!("{} {day}", tr("bijgewerkt door de leverancier op", "last updated by the supplier on"))).collect()
+}
+
 pub fn says(report: &Json) -> String {
     let n = |k: &str| report[k].as_u64().unwrap_or(0);
     let mut parts = vec![format!("{}: {} {}", report["form"].as_str().unwrap_or(""), n("placed"), tr("geplaatst", "placed"))];
@@ -902,18 +996,19 @@ pub fn says(report: &Json) -> String {
     if !earlier.is_empty() {
         parts.push(format!("{} {}", tr("in deze tekening staan ook objecten uit een andere uitgave van dit formulier:", "this drawing also holds objects from another revision of this form:"), earlier.join(", ")));
     }
-    if n("refused") > 0 {
-        parts.push(format!("{} {}", n("refused"), tr("geweigerd", "refused")));
-    }
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
     parts.extend(nothing_here(report));
+    parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
+    parts.extend(beyond_the_area(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
+    parts.extend(["reading", "caution"].into_iter().flat_map(once));
+    parts.extend(updated(report));
     for layer in &layers {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
@@ -928,15 +1023,12 @@ pub fn says(report: &Json) -> String {
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
     let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
     parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
-    if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
-        parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
-    }
     parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
     parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
-    parts.extend(["reading", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
