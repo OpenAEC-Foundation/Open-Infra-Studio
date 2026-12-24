@@ -122,6 +122,12 @@ impl Frame {
 
 static LOOKED: LazyLock<Mutex<HashMap<u64, Look>>> = LazyLock::new(Default::default);
 
+pub const TO_THE_SITE: &str = "TO_THE_SITE";
+
+fn around(outer: &Area, inner: &Area) -> bool {
+    outer.crs == inner.crs && outer.bbox[0] <= inner.bbox[0] && outer.bbox[1] <= inner.bbox[1] && outer.bbox[2] >= inner.bbox[2] && outer.bbox[3] >= inner.bbox[3]
+}
+
 struct Here {
     doc: CadDocument,
     journal: Journal,
@@ -359,6 +365,41 @@ fn drawn_elsewhere(drawn: &[[f64; 2]], shape: &Shape, kind: &Kind, areas: &[Area
     stands_apart(drawn, &corners_of(placed), &|p| border.as_ref().is_some_and(|b| b.runs_through(*p)), (to - from) * metres_per_unit)
 }
 
+fn reaching(areas: &[Area], also: Option<&Area>) -> Vec<Area> {
+    let mut all: Vec<Area> = Vec::new();
+    for area in also.into_iter().filter(|_| !areas.is_empty()).chain(areas) {
+        if !all.iter().any(|other| around(other, area)) {
+            all.retain(|other| !around(area, other));
+            all.push(area.clone());
+        }
+    }
+    all
+}
+
+fn grows_with_the_area(shape: &Shape, kind: &Kind, before: &[Area], now: &[Area], borders: &Borders, metres_per_unit: f64) -> Option<f64> {
+    if !kind.cut_at_area || before == now {
+        return None;
+    }
+    let drawn_in = |areas: &[Area]| {
+        let placed = placed_of(shape, borders.site, borders.unit);
+        let border = borders.around(areas, &placed).ok()??;
+        place::fitted(placed, Some(&border), kind).ok()
+    };
+    let (cut, had, _) = drawn_in(before)?;
+    if !place::runs_on(&cut, kind, before, borders) {
+        return None;
+    }
+    let (_, has, _) = drawn_in(now)?;
+    if matches!((&had, &has), (Placed::Point { .. }, Placed::Point { .. })) {
+        return None;
+    }
+    let (had, has) = (corners_of(had), corners_of(has));
+    let [from, to] = [0.0, 1.0].map(|x| borders.site.from_drawing([x, 0.0], borders.unit)[0]);
+    let metres = (to - from) * metres_per_unit;
+    let nearest = |p: &[f64; 2]| had.iter().map(|q| (p[0] - q[0]).hypot(p[1] - q[1])).fold(f64::INFINITY, f64::min) * metres;
+    has.iter().map(nearest).max_by(f64::total_cmp).filter(|farthest| *farthest >= STANDS_ELSEWHERE_METRES)
+}
+
 fn drawn_as_supplied(t: &Thing) -> Option<&Record> {
     t.record.as_ref().filter(|r| t.fp_ok && shape_is_mine(t, r).is_none())
 }
@@ -448,6 +489,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     let here = Here::read()?;
     let mut timings: BTreeMap<&str, u64> = BTreeMap::from([("read_ms", started.elapsed().as_millis() as u64)]);
     let wanted = a.str("FORM");
+    let also = a.str(TO_THE_SITE).map(|_| Area { crs: site.crs.clone(), bbox: site.bbox() });
     let mut members: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     let mut gone_here: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, t) in here.things.iter().enumerate() {
@@ -513,6 +555,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     seen
                 }
             };
+            let areas = reaching(&areas, also.as_ref());
             if areas.is_empty() {
                 return Err(format!("{form_id} · {}", tr("de levering zegt niet voor welk gebied ze kwam; geef AREA=…", "the delivery does not say for which area it came; give AREA=…")));
             }
@@ -666,6 +709,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 if let Some(m) = drawn_elsewhere(&drawn_corners(&here.doc, t), &shapes[*j], kind, &placed_in, &borders, metres_per_unit) {
                     d.moved = Some(Moved::By(m));
                     set_right.push(m);
+                } else if let Some(m) = grows_with_the_area(&shapes[*j], kind, &placed_in, &reaching(&placed_in, also.as_ref()), &borders, metres_per_unit) {
+                    d.moved = Some(Moved::Reshaped(m));
                 }
             }
             if let Some(most) = set_right.iter().copied().max_by(f64::total_cmp) {
@@ -776,7 +821,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 .filter_map(|(i, _, _)| {
                     let t = &here.things[old_list[*i].index];
                     let placed_in = here.headers.get(&t.record.as_ref()?.origin.as_ref()?.delivery).map(|h| areas_of(&h.area)).filter(|a| !a.is_empty())?;
-                    Some((t.id, placed_in))
+                    Some((t.id, reaching(&placed_in, also.as_ref())))
                 })
                 .collect::<HashMap<Uuid, Vec<Area>>>();
             let mut beyond = Vec::new();
