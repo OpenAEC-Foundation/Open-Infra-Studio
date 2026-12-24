@@ -27,6 +27,10 @@ pub fn runs(tool: &str) -> Vec<(String, Vec<Handle>)> {
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n.starts_with(&prefix)).map(|(_, n, hs)| (n, hs)).collect()
 }
 
+fn runs_drawing(handles: &std::collections::HashSet<Handle>) -> Vec<String> {
+    bridge::index_read().into_iter().filter(|(k, _, hs)| k == KIND && hs.iter().any(|h| handles.contains(h))).map(|(_, n, _)| n).collect()
+}
+
 pub struct Left {
     pub handles: Vec<Handle>,
     pub beside_the_kerb: String,
@@ -79,13 +83,14 @@ fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw
     let present: Vec<(Handle, String)> = old.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
     let removed = bridge::remove_drawn(label, &present)?;
     let removed_set: std::collections::HashSet<Handle> = removed.iter().copied().collect();
+    let taken_over = runs_drawing(&removed_set);
     bridge::index_forget(&removed_set);
     let left: Vec<Handle> = present.iter().map(|(h, _)| *h).filter(|h| !removed_set.contains(h)).collect();
     if let Some(key) = key {
         keep(key, &[drawn.as_slice(), left.as_slice()].concat());
     }
     let gone: Vec<&EntityType> = old.iter().filter(|e| removed_set.contains(&e.common().handle)).collect();
-    let beside_the_kerb = super::kerbs::left_by_this_run(&gone, &drawn);
+    let beside_the_kerb = super::kerbs::left_by(key.unwrap_or_default(), &taken_over, &gone, &drawn);
     super::api::note("vervangen", removed.len());
     Ok((r, drawn, Left { handles: left, beside_the_kerb }))
 }

@@ -99,6 +99,7 @@ fn nearest(lines: &[Alignment], p: XY) -> Option<(XY, f64)> {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Beside {
+    run: String,
     handle: String,
     soort: Kind,
     plek: XY,
@@ -107,7 +108,7 @@ struct Beside {
 }
 
 impl Beside {
-    fn standing(e: &EntityType, kerbs: &[Alignment], f: f64) -> Option<Beside> {
+    fn standing(run: &str, e: &EntityType, kerbs: &[Alignment], f: f64) -> Option<Beside> {
         let soort = Kind::of(e)?;
         let shape = Shape::of(e)?;
         if !kerbs.iter().any(|k| shape.gap(k) <= AGAINST_M * f) {
@@ -115,7 +116,7 @@ impl Beside {
         }
         let plek = shape.centre();
         let (band, afstand) = nearest(kerbs, plek)?;
-        Some(Beside { handle: api::handle_text(e.common().handle), soort, plek, band, afstand })
+        Some(Beside { run: run.into(), handle: api::handle_text(e.common().handle), soort, plek, band, afstand })
     }
 
     fn unmoved(&self, e: &EntityType, f: f64) -> bool {
@@ -177,8 +178,8 @@ fn unit() -> f64 {
     bridge::target().map_or(1.0, |t| t.unit_factor)
 }
 
-pub fn left_by_this_run(gone: &[&EntityType], drawn: &[Handle]) -> String {
-    said_or_why(replaced(gone, drawn))
+pub fn left_by(run: &str, taken_over: &[String], gone: &[&EntityType], drawn: &[Handle]) -> String {
+    said_or_why(replaced(run, taken_over, gone, drawn))
 }
 
 pub fn left_in_the_drawing() -> String {
@@ -189,33 +190,39 @@ fn said_or_why(said: Result<String, String>) -> String {
     said.unwrap_or_else(|why| trf!(" Wat tegen de band stond, is niet na te gaan ({}).", " What stood against the kerb could not be checked ({}).", why))
 }
 
-fn replaced(gone: &[&EntityType], drawn: &[Handle]) -> Result<String, String> {
+fn replaced(run: &str, taken_over: &[String], gone: &[&EntityType], drawn: &[Handle]) -> Result<String, String> {
     let gone: Vec<Alignment> = gone.iter().filter(|e| is_design_kerb(e)).filter_map(|e| Alignment::from_entity(e)).collect();
-    if gone.is_empty() {
+    let known = read();
+    let now_known: Vec<Beside> = known.iter().cloned().map(|b| if taken_over.contains(&b.run) { Beside { run: run.into(), ..b } } else { b }).collect();
+    if gone.is_empty() && now_known.iter().all(|b| b.run != run) {
         return Ok(String::new());
     }
     let f = unit();
-    let known = read();
-    let mut beside = unmoved(known.clone(), f)?;
-    for e in objects_in(around(gone.iter().map(Alignment::bbox).flat_map(corners), AGAINST_M * f))? {
-        if let Some(b) = Beside::standing(&e, &gone, f).filter(|b| beside.iter().all(|(k, _)| k.handle != b.handle)) {
-            beside.push((b, e));
-        }
-    }
-    if beside.is_empty() && known.is_empty() {
+    let near_gone = if gone.is_empty() { Vec::new() } else { objects_in(around(gone.iter().map(Alignment::bbox).flat_map(corners), AGAINST_M * f))? };
+    let against_gone: Vec<(Beside, EntityType)> = near_gone.into_iter().filter_map(|e| Some((Beside::standing(run, &e, &gone, f)?, e))).collect();
+    let mut beside = unmoved(now_known, f)?;
+    if against_gone.is_empty() && known.is_empty() {
         return Ok(String::new());
     }
-    let (ours, others): (Vec<_>, Vec<_>) = kerbs_in(around(beside.iter().map(|(b, _)| b.plek), SEARCH_M * f))?.into_iter().partition(|(h, _)| drawn.contains(h));
+    let (ours, others): (Vec<_>, Vec<_>) = kerbs_in(around(against_gone.iter().chain(&beside).map(|(b, _)| b.plek), SEARCH_M * f))?.into_iter().partition(|(h, _)| drawn.contains(h));
     let [ours, others] = [ours, others].map(|kerbs| kerbs.into_iter().map(|(_, line)| line).collect::<Vec<_>>());
     let standing = [ours.as_slice(), &others].concat();
+    for (b, e) in against_gone {
+        if !b.left_behind(&standing, f) || nearest(&others, b.plek).is_some_and(|(_, other)| other < b.afstand) {
+            continue;
+        }
+        match beside.iter_mut().find(|(k, _)| k.handle == b.handle) {
+            Some((k, _)) if k.run == run => {}
+            Some(of_another) => *of_another = (b, e),
+            None => beside.push((b, e)),
+        }
+    }
     beside.retain(|(b, _)| b.left_behind(&standing, f));
     let left: Vec<&Beside> = beside.iter().map(|(b, _)| b).collect();
     if left != known.iter().collect::<Vec<_>>() {
         bridge::json_record_write(RECORD, &serde_json::to_string(&left).map_err(|e| e.to_string())?)?;
     }
-    let of_this_run = [gone, ours].concat();
-    let away = |kerbs: &[Alignment], b: &Beside| nearest(kerbs, b.plek).map_or(f64::MAX, |(_, d)| d);
-    beside.retain(|(b, _)| away(&of_this_run, b) <= away(&others, b).min(SEARCH_M * f));
+    beside.retain(|(b, _)| b.run == run);
     Ok(said(&beside, &standing, f))
 }
 
