@@ -261,9 +261,21 @@ fn tolerance(old_crs: &str, new_crs: &str) -> f64 {
 
 struct Old {
     index: usize,
-    number_lost: bool,
+    recorded: Option<String>,
     identifier_parts: Vec<Json>,
     supplied: Supplied,
+}
+
+impl Old {
+    fn number_lost(&self) -> bool {
+        self.recorded.is_some() && self.supplied.identifier.is_none()
+    }
+}
+
+fn numbers_under_another_name(olds: &mut [Old], delivered: &HashSet<String>) {
+    if olds.iter().any(|old| old.number_lost() && old.recorded.as_ref().is_some_and(|number| delivered.contains(number))) {
+        olds.iter_mut().filter(|old| old.number_lost()).for_each(|old| old.supplied.identifier = old.recorded.clone());
+    }
 }
 
 fn number_in(form: &Form, layer: &str, made_with: &str, feature: &Json, recorded: Option<String>) -> Option<String> {
@@ -293,8 +305,9 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
             let recorded = r.origin.as_ref().and_then(|o| o.source.clone());
             let identifier = number_in(now, layer, &format!("{}@{}", form.id, form.revision), &features[thing.row], recorded.clone());
-            let identifier_parts = now.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
-            out.push(Old { index: i, identifier_parts, number_lost: recorded.is_some() && identifier.is_none(), supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
+            let numbered_by = if identifier.is_some() { now } else { form };
+            let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
+            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
         }
     }
     Ok(out)
@@ -532,7 +545,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
             }
             let clock = Instant::now();
-            let old_list = olds(&here, &form, list, layer, &site, &crs_new)?;
+            let mut old_list = olds(&here, &form, list, layer, &site, &crs_new)?;
+            numbers_under_another_name(&mut old_list, &features.iter().filter_map(|f| meaning::identifier_of(&form, layer, f)).collect());
             *timings.entry("delivery_ms").or_default() += clock.elapsed().as_millis() as u64;
             let borders = Borders::new(&site, here.unit_factor);
             let narrowed = a.str("AREA").is_some();
@@ -540,7 +554,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
             let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
-            let stable = meaning_of.proven_stable() && !old_list.iter().any(|o| o.number_lost);
+            let stable = meaning_of.proven_stable() && !old_list.iter().any(Old::number_lost);
             let olds_supplied: Vec<Supplied> = old_list.iter().map(|o| o.supplied.clone()).collect();
             let compared = |features: Vec<Json>, timings: &mut BTreeMap<&str, u64>| -> Result<Compared, String> {
                 let clock = Instant::now();

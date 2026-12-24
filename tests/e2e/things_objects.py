@@ -681,14 +681,14 @@ def check_ifc(name, first, again, count):
     assert {k: t["guid"] for k, t in first.items()} == {k: t["guid"] for k, t in again.items()}, "GlobalIds after save-as"
     if name == "lyon-trees":
         assert {(t["class"], t["predefined"]) for t in first.values()} == {("IfcGeographicElement", "VEGETATION")}
-        tree = first[("lyon-trees@9", next(s for f, s in first if f == "lyon-trees@9"))]
+        tree = first[("lyon-trees@1009", next(s for f, s in first if f == "lyon-trees@1009"))]
         assert "body" not in tree and "OpenInfra_Tree" in tree["psets"], tree
     elif name == "invented-buildings":
-        tall = first[("invented-buildings-sample@1", "900101")]
+        tall = first[("invented-buildings-sample@1001", "900101")]
         assert tall["class"] == "IfcBuilding" and abs(height(tall) - 125.60) < 0.005, (tall["class"], tall.get("body"))
-        courtyard = first[("invented-buildings@1", "500304")]
+        courtyard = first[("invented-buildings@1001", "500304")]
         assert courtyard["body"]["voids"] >= 1, courtyard["body"]
-        mass = first[("invented-building-masses@1", "500304")]
+        mass = first[("invented-building-masses@1001", "500304")]
         assert (mass["class"], mass["predefined"], mass["object_type"]) == ("IfcBuildingElementProxy", "USERDEFINED", "Building mass"), mass
         assert "OpenInfra_BuildingMass" in mass["psets"] and abs(mass["body"]["volume"] - courtyard["body"]["volume"]) < 1e-3, (mass["psets"], mass["body"], courtyard["body"])
         print("invented buildings: 900101 is", round(height(tall), 3), "m tall; 500304 has", courtyard["body"]["voids"], "courtyard(s); building_mass from JSON alone:", mass["class"], mass["object_type"])
@@ -1132,7 +1132,7 @@ def things_on_the_ground(root):
             if tall and crown:
                 bodies += 1
                 assert abs(base - level(*at[s])) < 1e-6 and abs(t["body"]["top"] - (base + tall)) < 1e-3, (s, base, t["body"], level(*at[s]))
-        assert bodies > 0 and "body" in after[("lyon-trees@9", six)], bodies
+        assert bodies > 0 and "body" in after[("lyon-trees@1009", six)], bodies
         print(f"lyon IFC with the ground: {bodies} of {len(after)} trees have a body standing on it, top at ground + height;", " ".join(line for line in log.splitlines() if line.startswith("bodies")))
         print("with ground:", with_ground)
     finally:
