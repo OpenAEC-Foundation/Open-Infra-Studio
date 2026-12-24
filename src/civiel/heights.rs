@@ -59,7 +59,7 @@ impl HeightReference {
         !self.datum.is_empty() || !self.system.is_empty()
     }
 
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         if self.datum.is_empty() { &self.system } else { &self.datum }
     }
 
@@ -143,7 +143,7 @@ impl HeightReference {
         !self.known() || (source.known() && self.agrees(source))
     }
 
-    fn agrees(&self, other: &Self) -> bool {
+    pub(super) fn agrees(&self, other: &Self) -> bool {
         fn name(s: &str) -> String {
             let s = s.to_lowercase();
             if s.trim_end_matches('.').split('.').all(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_alphabetic()) {
@@ -328,7 +328,7 @@ impl HeightReferences {
         self.add(HeightReference::default());
     }
 
-    fn resolve(&self) -> Result<HeightReference, String> {
+    pub(super) fn resolve(&self) -> Result<HeightReference, String> {
         let known = self.0.iter().filter(|r| r.known());
         let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
             let only_designs = !self.0.is_empty() && self.0.iter().all(|r| r.as_ground);

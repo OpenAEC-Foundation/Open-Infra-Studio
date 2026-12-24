@@ -39,6 +39,7 @@ impl PluginRequestSender for Drawing {
                 A::Handles(handles)
             }
             Q::WriteRecord { .. } => A::Bool(true),
+            Q::UpdateXRecords { updates } => A::UpdateXRecordsResult(Ok(updates.iter().map(|_| Ok(Handle::from(1002u64))).collect())),
             Q::PushInfo(msg) => { self.done.send(Ok(msg)).unwrap(); A::Ok }
             Q::PushError(msg) => { self.done.send(Err(msg)).unwrap(); A::Ok }
             other => return Err(PluginRequestError(format!("onverwacht verzoek: {other:?}"))),
