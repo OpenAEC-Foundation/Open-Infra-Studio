@@ -1539,7 +1539,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             continue;
         }
         let kind = klic::kind(feat);
-        let Some(obj) = nlcs::klic_object(thema, kind) else { continue };
+        let Some(obj) = klic::object(feat) else { continue };
         let num = |k: &str| klic::attr(feat, k).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
         let depth = klic_depth(thema);
         let casing = imkl::is_container(kind);
@@ -1591,7 +1591,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     super::api::note("objecten_in_levering", lev.with_a_place());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
     Ok(crate::lang::tr_format!(
-        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema.{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme.{} — {n} entities.",
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte en diameter AANGENOMEN: het gebruikelijke per thema.{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth and diameter ASSUMED: what is usual per theme.{} — {n} entities.",
         lev.meldnummer,
         drawn.total(),
         lev.with_a_place(),

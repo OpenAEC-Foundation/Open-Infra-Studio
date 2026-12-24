@@ -183,6 +183,8 @@ fn pr57_line_detail_keeps_its_geometry_and_openable_pdf() {
         contents: Default::default(),
         extras,
         source: delivery,
+        file: String::new(),
+        not_read: Vec::new(),
     };
     let drawing = Arc::new(Drawing::default());
     let target = bridge::Target {

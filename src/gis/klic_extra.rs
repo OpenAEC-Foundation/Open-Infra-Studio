@@ -204,26 +204,37 @@ pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
     x
 }
 
-pub(super) fn gi_xml(path: &Path) -> Result<(String, String), String> {
+#[derive(Default)]
+pub(super) struct GiFile {
+    pub name: String,
+    pub xml: String,
+    pub not_read: Vec<String>,
+}
+
+fn stem(name: &str) -> String {
+    Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string()
+}
+
+pub(super) fn gi_xml(path: &Path) -> Result<GiFile, String> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if matches!(ext.as_deref(), Some("xml") | Some("gml")) {
         let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        return Ok((path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string(), xml));
+        return Ok(GiFile { name: stem(&path.to_string_lossy()), xml, ..GiFile::default() });
     }
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
-    let name = (0..zip.len())
-        .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
-        .find(|n| n.rsplit('/').next().is_some_and(|f| f.starts_with("GI_gebiedsinformatielevering") && f.to_ascii_lowercase().ends_with(".xml")))
+    let is_delivery = |n: &String| n.rsplit('/').next().is_some_and(|f| f.starts_with("GI_gebiedsinformatielevering") && f.to_ascii_lowercase().ends_with(".xml"));
+    let mut names = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string())).filter(is_delivery).collect::<Vec<_>>().into_iter();
+    let name = names
+        .next()
         .ok_or_else(|| tr("geen GI_gebiedsinformatielevering-xml in de zip", "no GI_gebiedsinformatielevering xml in the zip").to_string())?;
     let mut s = String::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_string(&mut s).map_err(|e| e.to_string())?;
-    let stem = name.rsplit('/').next().unwrap_or(&name).trim_end_matches(".xml").to_string();
-    Ok((stem, s))
+    Ok(GiFile { name: stem(&name), xml: s, not_read: names.map(|n| stem(&n)).collect() })
 }
 
 pub fn read(path: &Path) -> Result<Extras, String> {
-    parse(&gi_xml(path)?.1)
+    parse(&gi_xml(path)?.xml)
 }
 
 fn invalid_attachment_path(rel: &str) -> String {
