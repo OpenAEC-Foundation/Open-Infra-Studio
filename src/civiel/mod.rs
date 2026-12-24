@@ -126,13 +126,12 @@ pub fn set_settings(o: CivielOptions) {
 
 pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
     let style = Style::of(&after);
-    if let Some(target) = bridge::target() {
-        if style != Style::of(before) {
-            keep_style(target.tab_id, style);
-        }
-        Style::of(&store().lock().unwrap()).put_on(&mut after);
+    if let Some(target) = bridge::target().filter(|_| style != Style::of(before)) {
+        keep_style(target.tab_id, style);
     }
-    *store().lock().unwrap() = after;
+    let mut shared = store().lock().unwrap();
+    Style::of(&shared).put_on(&mut after);
+    *shared = after;
 }
 
 pub(crate) const STYLE_RECORD: &str = "CIVIEL";

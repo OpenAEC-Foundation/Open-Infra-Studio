@@ -3633,22 +3633,28 @@ impl App {
         let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64, suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).speed(speed).suffix(suffix));
         };
+        let open = bridge::target().is_some();
         group(ui, tr("Tekenen", "Drawing"), |ui| {
             ui.horizontal(|ui| {
-                ui.label(tr("Schaal", "Scale"));
-                egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
-                        ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
-                    }
-                });
-                ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
-                    for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
-                    }
+                ui.add_enabled_ui(open, |ui| {
+                    ui.label(tr("Schaal", "Scale"));
+                    egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
+                        for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                            ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
+                        }
+                    });
+                    ui.label(tr("Tekenstatus", "Drawing status"));
+                    egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
+                        for st in nlcs::Status::ALL {
+                            ui.selectable_value(&mut o.nlcs.status, st, st.label());
+                        }
+                    });
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Teksten", "Labels"));
             });
+            if !open {
+                ui.label(tr("De schaal en de tekenstatus horen bij een tekening. Open eerst een tekening om ze te kiezen.", "The scale and the drawing status belong to a drawing. Open a drawing first to choose them."));
+            }
             ui.label(RichText::new(tr("Alles op NLCS-lagen: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.", "All features use NLCS layers: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.")).small().weak());
         });
         ui.columns(2, |cols| {
