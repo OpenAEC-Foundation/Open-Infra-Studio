@@ -6,7 +6,7 @@ use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw, Wanted};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw, Wanted};
 
 pub struct Reader;
 
@@ -159,6 +159,7 @@ struct Grid {
     band: u32,
     nodata: Vec<f64>,
     version: &'static str,
+    averages: bool,
     ahead: HashMap<String, Result<http::Fetched, Fault>>,
 }
 
@@ -179,6 +180,10 @@ impl Coverage for Grid {
         self.described.extent
     }
 
+    fn coarser(&self) -> Coarser {
+        if self.averages { Coarser::Averaged } else { Coarser::Picked }
+    }
+
     fn fetch_ahead(&mut self, server: &Server, wanted: &[Wanted], cell: f64) {
         let urls: Vec<String> = wanted.iter().map(|w| self.address(server, self.version, w.bbox, cell)).collect();
         self.ahead.clear();
@@ -190,19 +195,21 @@ impl Coverage for Grid {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let version = if self.ahead.contains_key(&self.address(server, VERSION, b, cell)) { VERSION } else { self.version };
-        let body = match self.fetched(server, version, b, cell) {
+        let raw = match self.asked(server, version, b, cell) {
+            Err(fault) if self.averages && may_know_another_version(&fault) => {
+                self.averages = false;
+                return Err(fault);
+            }
             Err(fault) if version == VERSION && may_know_another_version(&fault) => {
                 if let Some(tiff) = describe_in(server, FIRST_VERSION).ok().and_then(|d| d.tiff) {
                     self.described.tiff = Some(tiff);
                 }
-                let body = self.fetched(server, FIRST_VERSION, b, cell).map_err(|_| fault)?;
+                let raw = self.asked(server, FIRST_VERSION, b, cell).map_err(|_| fault)?;
                 self.version = FIRST_VERSION;
-                body
+                raw
             }
             answered => answered?,
         };
-        let empty: Vec<f64> = self.nodata.iter().copied().chain(self.described.nodata).collect();
-        let (raw, _) = geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?;
         Ok(vec![raw])
     }
 }
@@ -211,19 +218,27 @@ impl Grid {
     fn address(&self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> String {
         let d = &self.described;
         let [x, y] = &d.labels;
-        let native = d.cell.or(server.form.cell);
         let base = ask(&plain(&server.form.url), version, "GetCoverage");
         let mut url = if version == FIRST_VERSION {
-            let step = native.map_or(cell, |native| cell.max(native));
+            let step = d.cell.map_or(cell, |own| cell.max(own));
             let format = d.tiff.as_deref().unwrap_or("GeoTIFF");
             format!("{base}&COVERAGE={}&CRS={}&BBOX={},{},{},{}&RESX={step}&RESY={step}&FORMAT={format}", d.id, d.crs, b[0], b[1], b[2], b[3])
         } else {
             format!("{base}&COVERAGEID={}&SUBSET={x}({},{})&SUBSET={y}({},{})&FORMAT={}", d.id, b[0], b[2], b[1], b[3], self.format)
         };
-        if let Some(native) = native.filter(|native| version != FIRST_VERSION && cell > native * 1.01) {
-            url.push_str(&format!("&SCALEFACTOR={}", native / cell));
+        if let Some(own) = d.cell.filter(|own| version != FIRST_VERSION && cell > own * 1.01) {
+            url.push_str(&format!("&SCALEFACTOR={}", own / cell));
+        }
+        if version != FIRST_VERSION && self.averages {
+            url.push_str("&INTERPOLATION=AVERAGE");
         }
         url
+    }
+
+    fn asked(&mut self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Raw, Fault> {
+        let body = self.fetched(server, version, b, cell)?;
+        let empty: Vec<f64> = self.nodata.iter().copied().chain(self.described.nodata).collect();
+        Ok(geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?.0)
     }
 
     fn fetched(&mut self, server: &Server, version: &str, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {
@@ -242,7 +257,8 @@ impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         let described = describe(server)?;
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| "image/tiff".into());
-        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form), version: VERSION, ahead: HashMap::new() }))
+        let described = Described { cell: described.cell.or(server.form.cell), ..described };
+        Ok(Box::new(Grid { described, format, band: heights::band(server.form, server.layer), nodata: heights::nodata(server.form), version: VERSION, averages: true, ahead: HashMap::new() }))
     }
 }
 

@@ -566,7 +566,9 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: ctx.site.as_ref().map(|site| site.drawing_rect(ctx.f)), ..Delivery::default() };
+    let [west, south, east, north] = site.drawing_rect(f);
+    let edge = grid.cell * f;
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), ..Delivery::default() };
     let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
     let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
