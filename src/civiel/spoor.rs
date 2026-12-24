@@ -342,12 +342,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
     let track_name = |e: &EntityType| super::data_value(e, "spoor").filter(|_| super::data_value(e, "verschuiving_m").is_none());
+    let numbers = |e: &EntityType| track_name(e).and_then(|name| ["Spoor ", "Track "].iter().find_map(|word| name.strip_prefix(word)?.parse::<usize>().ok()));
     let mut tracks = rail_axes(&doc, &axis);
+    let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
     let earlier = match along {
         Some(h) => tracks.into_iter().find(|((of, _), _)| *of == h),
         None => {
-            let numbers = |e: &EntityType| track_name(e).and_then(|name| ["Spoor ", "Track "].iter().find_map(|word| name.strip_prefix(word)?.parse::<usize>().ok()));
-            let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
             let numbered = |(_, e): &Drawn| numbers(e).is_some();
             let may_be = |track: &Drawn| if al.name.is_empty() { numbered(track) } else { track_name(&track.1).as_ref() == Some(&al.name) };
             let same_place = |((_, before), _): &Drawn| before.same_line(&al, SAME_PLACE_M * f);
@@ -357,13 +357,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
                 .or_else(|| tracks.iter().position(|track| may_be(track) && same_place(track)))
                 .or_else(|| tracks.iter().position(|track| the_only_one && may_be(track)))
                 .or_else(|| tracks.iter().position(|track| numbered(track) && same_place(track)));
-            let earlier = same.map(|at| tracks.swap_remove(at));
-            if al.name.is_empty() {
-                al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
-            }
-            earlier
+            same.map(|at| tracks.swap_remove(at))
         }
     };
+    if al.name.is_empty() {
+        al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
+    }
     let beside: Vec<EntityType> = match &earlier {
         Some(((h, _), _)) => crate::bridge::entities(&super::rerun::drawn(&as_profiel::axis_run(*h)))?.into_iter().flatten().filter(|e| super::data_value(e, "verschuiving_m").is_some()).collect(),
         None => Vec::new(),
