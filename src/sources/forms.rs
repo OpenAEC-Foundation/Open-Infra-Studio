@@ -1171,10 +1171,11 @@ fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
     Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn needs_key(spot: Option<&recognise::Spot>, refusal: Option<String>) -> Failed {
+fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
+    let technique = spot.as_ref().map(|s| s.technique);
     Failed {
-        message: [Some(Found::NeedsKey(None).says()), refusal].into_iter().flatten().collect::<Vec<_>>().join(" "),
-        data: json!({"found": "needs_key", "technique": spot.map(|s| s.technique), "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
+        message: Found::NeedsKey { spot, refusal }.says(),
+        data: json!({"found": "needs_key", "technique": technique, "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
     }
 }
 
@@ -1202,14 +1203,14 @@ fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
 fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
     let Fault::Locked(says) = fault else { return failed(fault) };
     store::ask_for_key(&spot.url);
-    needs_key(Some(spot), Some(says))
+    needs_key(Some(spot.clone()), Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
     let found = recognise::recognise(address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey(spot) => return Err(needs_key(spot.as_ref(), None)),
+        Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }

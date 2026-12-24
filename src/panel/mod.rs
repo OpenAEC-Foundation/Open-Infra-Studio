@@ -158,6 +158,7 @@ where
     }
     redraw(host);
     std::thread::spawn(move || {
+        crate::things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
         let cancelled = move || stop.load(Ordering::SeqCst);
         let apply = work(&cancelled);

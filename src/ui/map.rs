@@ -174,6 +174,10 @@ impl MapView {
                 self.request(key);
                 None
             }
+            Some(Slot::After(open)) => {
+                ctx.request_repaint_after(open.saturating_duration_since(Instant::now()));
+                None
+            }
             Some(_) => None,
             None => {
                 drop(slots);

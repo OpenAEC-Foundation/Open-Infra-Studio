@@ -363,6 +363,9 @@ impl Caller {
     }
 
     fn may_ask(&self, url: &str, asking: Asking) -> Result<(), Error> {
+        if crate::things::stopping() {
+            return Err(Error { unasked: true, retry_after: Some(1), ..tr("Afgebroken.", "Cancelled.").into() });
+        }
         let Some(server) = origin(url).filter(|_| asking != Asking::HowLong) else { return Ok(()) };
         let refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
         let service = if asking.is_one_file() { Asking::Service } else { asking };
