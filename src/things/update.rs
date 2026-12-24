@@ -1535,7 +1535,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
             time: g.at.clone(),
             count: taken.len() as u32,
             licence: g.form.licence_said(),
-            attribution: g.form.attribution.clone(),
+            attribution: g.form.credit_at(&g.at),
             complete: g.complete,
             fields: Vec::new(),
             crs: g.crs.clone(),

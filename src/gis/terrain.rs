@@ -124,7 +124,7 @@ impl Source {
             _ => (short, label),
         };
         let native = if !heights::any_form() && form.id == "terrain-tiles" { 5.0 } else { native };
-        let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
+        let attribution = Some(ground.attribution()).filter(|credit| !credit.is_empty()).unwrap_or_else(|| ground.name());
         let (datum, proven_model) = (ground.datum, ground.model);
         drop(ground);
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
