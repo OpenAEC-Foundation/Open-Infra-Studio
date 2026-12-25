@@ -2,9 +2,9 @@
   "attribution": "Náttúrufræðistofnun, IS 50V (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-pipes2",
-    "checked": "2026-12-22T18:43:26.568460586+01:00",
-    "digest": "1dc2cff1de4b0f1e",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:10:17.721032794+01:00",
+    "digest": "77cc91dc30e4c0b7",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "173 objects, 6 pieces of evidence found",
+    "result": "173 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         -21.2,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-pipes",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "is-contour",
   "label": {
@@ -86,10 +86,6 @@
       "properties.interval": {
         "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
         "says": "Classification of contour and depth lines by interval."
-      },
-      "status": {
-        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
-        "says": "The layer haedarlinur shows contour lines at 20 m and 100 m intervals."
       }
     },
     "identifier": [
@@ -111,16 +107,13 @@
           "5": "auxiliary"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Contour lines per 20 m, Iceland (IS 50V)"
   },
   "provider": "Náttúrufræðistofnun",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

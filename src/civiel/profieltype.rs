@@ -569,7 +569,8 @@ pub fn draw(opt: &super::CivielOptions, a: &Assembly, at: XY) -> Result<usize, S
         out.put(&text_l, [crate::emit::text(pt(0.0, 3.2), &title, 0.25 * f, 0.0, &text_l.name, Some(&data))]);
         y -= (6.0 + (-zlo).max(1.0)) * f;
     }
-    out.write(&trf!("Profieltype {}", "Assembly {}", a.name))
+    let run = super::rerun::at("profieltype", at);
+    Ok(super::rerun::replace_each(&trf!("Profieltype {}", "Assembly {}", a.name), vec![(run, out)])?.len())
 }
 
 #[cfg(test)]

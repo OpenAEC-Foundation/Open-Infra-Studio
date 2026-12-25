@@ -2,9 +2,9 @@
   "attribution": "Geoloogiline baaskaart, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east21",
-    "checked": "2026-12-22T20:58:33.077242771+01:00",
-    "digest": "6968e7cf1efe0814",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:10:21.111884918+01:00",
+    "digest": "cc323093604cce62",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "12 objects, 7 pieces of evidence found",
+    "result": "12 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         658969,
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-geology-borehole",
   "label": {
@@ -94,10 +94,6 @@
       "properties.depth.unit": {
         "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
         "says": "Andmepunkti sügavus täpsusega 0,01 m"
-      },
-      "status": {
-        "at": "field objekt_en",
-        "says": "Borehole"
       }
     },
     "identifier": [
@@ -115,9 +111,6 @@
         ],
         "unit": "m"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -126,7 +119,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "subsurface",
   "technique": "wfs",
   "terms": {

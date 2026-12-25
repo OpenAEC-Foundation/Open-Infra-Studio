@@ -7,9 +7,11 @@ use uuid::Uuid;
 
 use super::{fixed, level, number, tag, Drawn, Look, Looks, Sheet, Shown, Stored, View};
 use crate::civiel::doorsnede::inside_intervals;
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::things::datums::{self, Converted, Place};
 use crate::things::ground::{self, level_of, rise, Foot, Ground, Lacking, Level, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Plan, Quantity, Section};
 use crate::things::place::status_of;
@@ -27,7 +29,7 @@ pub struct Spec {
     pub kinds: Vec<String>,
     pub scale: f64,
     pub at: Option<XY>,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
 }
 
 impl Spec {
@@ -44,7 +46,7 @@ impl Spec {
             kinds: spec["kinds"].as_array().map(|k| k.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             scale: spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(200.0),
             at: spec.get("at").and_then(point),
-            datum: spec["datum"].as_u64().map(|d| d as u32),
+            datum: spec["datum"].as_u64().map(|d| Datum::known(d as u32)).or_else(|| spec["datum"].as_str().and_then(Datum::declared)),
         })
     }
 
@@ -234,7 +236,7 @@ fn length_of(r: &Record, kind: &Kind, name: &str) -> Option<f64> {
     }
 }
 
-fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<u32> {
+fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<Datum> {
     match r.value(kind, name) {
         Value::Elevation(e) => e.datum(),
         _ => None,
@@ -299,7 +301,7 @@ fn named(kind: &Kind, r: &Record, looks: &Looks) -> Option<String> {
 }
 
 struct Frame {
-    datum: Option<u32>,
+    datum: Option<Datum>,
     looks: Looks,
 }
 
@@ -311,9 +313,9 @@ impl Frame {
                 "{} {} {}, {} {}",
                 what,
                 l.words("in", "in"),
-                super::datum_name(*d),
+                d.name(),
                 l.words("doorsnede in", "section in"),
-                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), super::datum_name)
+                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), Datum::name)
             ),
             Level::Unreferenced => format!("{what} {}", l.words("zonder peil", "without datum")),
             _ => format!("{what} {}", l.words("onbekend", "unknown")),
@@ -487,13 +489,14 @@ impl Frame {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, size: &str, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
+fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
     let r = &shown.record;
     let l = &frame.looks;
     let d = hit.d;
     let listed = |reason: String| (None, Some(Listed { shown, kind, at: d, reason, drawn: false }));
-    let Some(diameter) = length_of(r, kind, size).filter(|s| *s > 0.0) else {
-        return listed(frame.missing(&kind.property_name(size, l.language), &Level::Unknown));
+    let bore = match kind.bore(&|n| r.value(kind, n)) {
+        Ok(bore) => bore,
+        Err(name) => return listed(frame.missing(&kind.property_name(&name, l.language), &Level::Unknown)),
     };
     let bottom = match (invert, cover) {
         (Some(invert), _) => match frame.level_along(r, kind, invert, hit.along) {
@@ -506,22 +509,27 @@ fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Fra
                 return listed(frame.missing(&kind.property_name(cover, l.language), &Level::Unknown));
             };
             match frame.ground_at(base, ground, hit.at) {
-                Ok(g) => g - c - diameter,
+                Ok(g) => g - c - bore.height,
                 Err(reason) => return listed(reason),
             }
         }
         (None, None) => return listed(l.words("geen hoogte", "no level").to_string()),
     };
-    let centre = [d, bottom + diameter / 2.0];
+    let centre = [d, bottom + bore.height / 2.0];
+    let mark = if bore.is_round() {
+        Mark::Circle(centre, bore.width / 2.0)
+    } else {
+        Mark::Closed(bore.outline().into_iter().map(|[x, z]| [d + x * l.unit_factor, bottom + z]).collect())
+    };
     let words = named(kind, r, l).map_or_else(String::new, |w| format!("{w}  "));
     (Some(Item {
         shown,
         kind,
         at: d,
-        marks: vec![Mark::Circle(centre, diameter / 2.0)],
-        label: Some(([d, bottom + diameter], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
+        marks: vec![mark],
+        label: Some(([d, bottom + bore.height], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
         hatch: Vec::new(),
-        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": diameter, "cover": cover.and_then(|c| length_of(r, kind, c))}),
+        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": bore.is_round().then_some(bore.width), "width": bore.width, "height": bore.height, "cover": cover.and_then(|c| length_of(r, kind, c))}),
         on_ground: invert.is_none(),
     }), None)
 }
@@ -597,7 +605,7 @@ fn mark<'a>(shown: &'a Shown, kind: &'a Kind, reach: &Reach, frame: &Frame, leve
     let own = level.map(|n| (n, level_of(r, kind, n, frame.datum)));
     let z = match own {
         Some((_, Level::At(z))) => Ok(z),
-        Some((name, other)) if base.is_none() => Err(frame.missing(&kind.property_name(name, l.language), &other)),
+        Some((name, other)) if base.is_none() || matches!(other, Level::Other(_)) => Err(frame.missing(&kind.property_name(name, l.language), &other)),
         _ => match base {
             Some(_) => frame.ground_at(base, ground, at),
             None if frame.datum.is_none() => Ok(0.0),
@@ -686,8 +694,10 @@ pub fn fitting_scale(length: f64, height: f64) -> f64 {
 pub fn draw(view: &Stored, shown: &[Shown], kinds: &Kinds, ground: Option<&Ground>) -> Result<Drawn, String> {
     let spec = Spec::of(&view.spec)?;
     let looks = super::looks(spec.scale)?;
-    let project = crate::bridge::site().and_then(|s| crate::things::place::project_datum(&s));
-    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground))
+    let site = crate::bridge::site();
+    let project = site.as_ref().and_then(crate::things::place::project_datum);
+    let place = datums::place(site, looks.unit_factor);
+    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground, place))
 }
 
 fn ground_line(line: &Cut, ground: &Ground, unit: f64) -> Vec<Vec<XY>> {
@@ -756,7 +766,7 @@ fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a K
                 }
             }
             (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => crossing(lines).into_iter().for_each(|c| hit(Reached::Crossing(c))),
-            (Geometry::Point(p), Section::Mark { .. }) => {
+            (Geometry::Point(p), Section::Mark { .. }) if !kind.is_a_boundary() => {
                 if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| *off <= band + 1e-9) {
                     hit(Reached::Mark(Reach::Point(d, [p[0], p[1]])));
                 }
@@ -808,7 +818,7 @@ pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>,
     Ok(Met { facts: facts(&hits, ground), things: things(&hits) })
 }
 
-fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<u32, usize> {
+fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<Datum, usize> {
     let mut datums = BTreeMap::new();
     for (s, kind) in of {
         for name in kind.section.iter().flat_map(|section| elevations(section, kind)) {
@@ -820,7 +830,7 @@ fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<u3
     datums
 }
 
-fn most_used(datums: &BTreeMap<u32, usize>) -> Option<u32> {
+fn most_used(datums: &BTreeMap<Datum, usize>) -> Option<Datum> {
     datums.iter().max_by_key(|(d, n)| (**n, std::cmp::Reverse(**d))).map(|(d, _)| *d)
 }
 
@@ -830,7 +840,7 @@ impl Frame {
         match (section, reached) {
             (Section::PointVertical { top, bottom, crown, base, .. }, Reached::Point(cut)) => point_vertical(shown, kind, cut, self, top, bottom.as_ref(), crown.as_ref(), *base, ground),
             (Section::AreaExtrusion { bottom, top, base }, Reached::Spans(spans)) => area_extrusion(shown, kind, &spans, self, bottom, top, open, *base, ground),
-            (Section::LineCircle { invert, cover, size, base }, Reached::Crossing(c)) => line_circle(shown, kind, &c, self, invert.as_ref(), cover.as_ref(), size, *base, ground),
+            (Section::LineCircle { invert, cover, base, .. }, Reached::Crossing(c)) => line_circle(shown, kind, &c, self, invert.as_ref(), cover.as_ref(), *base, ground),
             (Section::LineBox { bottom, top, height, width, base }, Reached::Crossing(c)) => line_box(shown, kind, &c, self, bottom, top, height.as_ref(), width.as_ref(), *base, ground),
             (Section::Mark { level, base }, Reached::Mark(reach)) => mark(shown, kind, &reach, self, level.as_ref(), *base, ground),
             _ => (None, None),
@@ -838,7 +848,8 @@ impl Frame {
     }
 }
 
-pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<u32>, ground: Option<&Ground>) -> Drawn {
+#[allow(clippy::too_many_arguments)]
+pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<Datum>, ground: Option<&Ground>, place: Place) -> Drawn {
     let line = Cut::new(&spec.line);
     let u = looks.unit_factor;
     let hits = cut_hits(spec, &line, shown, kinds, u);
@@ -850,6 +861,11 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
         .or_else(|| project.filter(|p| datums.contains_key(p) || ground.and_then(|g| g.datum) == Some(*p)))
         .or_else(|| most_used(&datums))
         .or_else(|| ground.and_then(|g| g.datum));
+    let mut converted = datum.map(|to| Converted::new(to, place));
+    let raised = converted.as_mut().and_then(|c| c.ground(ground?, line.at(line.length() / 2.0)));
+    let ground = raised.as_ref().or(ground);
+    let moved: Vec<Option<Shown>> = hits.iter().map(|h| Some(Shown { record: converted.as_mut()?.record(&h.shown.record, h.kind, h.shown.point())?, ..h.shown.clone() })).collect();
+    let hits = hits.into_iter().zip(&moved).map(|(hit, moved)| Hit { shown: moved.as_ref().unwrap_or(hit.shown), ..hit });
     let frame = Frame { datum, looks };
     let surface = ground.filter(|g| datum.is_some() && g.level(datum) == Level::At(0.0)).map(|g| (ground_line(&line, g, u), g.names.clone()));
     let open = frame.looks.paper(12.0) / u;
@@ -862,7 +878,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     }
     items.sort_by(|a, b| a.at.total_cmp(&b.at));
     listed.sort_by(|a, b| (a.drawn, a.at).partial_cmp(&(b.drawn, b.at)).unwrap_or(std::cmp::Ordering::Equal));
-    let mut drawn = Drawn { things, ..render(view, spec, &line, frame, items, listed, surface) };
+    let mut drawn = Drawn { things, ..render(view, spec, &line, frame, items, listed, surface, converted) };
     if let Some((_, title)) = drawn.entities.iter_mut().find(|(_, e)| matches!(e, EntityType::Text(_)) && crate::identity::view_of(e).is_some_and(|(_, tag)| tag == "section-frame")) {
         crate::identity::state_facts(title, facts);
     }
@@ -888,7 +904,7 @@ pub struct Tracer<'a> {
     pub kinds: &'a Kinds,
     pub looks: Looks,
     pub ground: Option<&'a Ground>,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
 }
 
 #[derive(Clone, Copy)]
@@ -948,7 +964,7 @@ fn straightened(points: Vec<XY>) -> Vec<XY> {
 }
 
 impl Tracer<'_> {
-    pub fn common_datum(shown: &[Shown], kinds: &Kinds, ground: Option<u32>, project: Option<u32>) -> Option<u32> {
+    pub fn common_datum(shown: &[Shown], kinds: &Kinds, ground: Option<Datum>, project: Option<Datum>) -> Option<Datum> {
         let datums = datums_of(shown.iter().filter_map(|s| Some((s, kinds.get(&s.record.kind)?))));
         ground.or_else(|| project.filter(|p| datums.contains_key(p))).or_else(|| most_used(&datums))
     }
@@ -971,17 +987,17 @@ impl Tracer<'_> {
         let missing = |name: &str| frame.missing(&kind.property_name(name, l.language), &Level::Unknown);
         let ends = |names: &[String], along: f64| frame.level_along(r, kind, names, along);
         let spans: Result<Vec<(f64, f64, f64)>, String> = match kind.section.as_ref()? {
-            Section::LineCircle { invert, cover, size, base } => run
+            Section::LineCircle { invert, cover, base, .. } => run
                 .points
                 .iter()
                 .map(|(d, along, at)| {
-                    let diameter = length_of(r, kind, size).filter(|s| *s > 0.0);
+                    let height = kind.bore(&|n| r.value(kind, n)).map(|bore| bore.height);
                     let low = match (invert, cover) {
                         (Some(invert), _) => ends(invert, *along)?.ok_or_else(|| missing(&invert[0]))?,
-                        (None, Some(cover)) => frame.ground_at(*base, self.ground, *at)? - length_of(r, kind, cover).ok_or_else(|| missing(cover))? - diameter.ok_or_else(|| missing(size))?,
+                        (None, Some(cover)) => frame.ground_at(*base, self.ground, *at)? - length_of(r, kind, cover).ok_or_else(|| missing(cover))? - height.clone().map_err(|name| missing(&name))?,
                         (None, None) => return Err(l.words("geen hoogte", "no level").to_string()),
                     };
-                    Ok((*d, low, low + diameter.unwrap_or(0.0)))
+                    Ok((*d, low, low + height.unwrap_or(0.0)))
                 })
                 .collect(),
             Section::LineBox { bottom, top, height, .. } if self.levelled(shown, kind) => run
@@ -1080,7 +1096,8 @@ impl Tracer<'_> {
     }
 }
 
-fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>) -> Drawn {
+#[allow(clippy::too_many_arguments)]
+fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>, converted: Option<Converted>) -> Drawn {
     let looks = &frame.looks;
     let u = looks.unit_factor;
     let length = line.length();
@@ -1200,11 +1217,16 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     y -= looks.paper(5.0);
     let unit = looks.length_unit();
     let reference = match frame.datum {
-        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), super::datum_name(d)).replace("  ", " "),
+        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), d.name()).replace("  ", " "),
         None => format!("{} {unit} {}", looks.words("Hoogtes in", "Heights in"), looks.words("boven maaiveld; maaiveldhoogte niet bekend", "above ground; ground level not known")),
     };
     pen.text(&frame_text, pen.raw([left, y]), &reference, frame_text.paper, 0.0, LEFT, view, "section-frame");
     let row = looks.paper(frame_text.paper * 1.7);
+    let datums_said = converted.as_ref().map(|c| c.says(&|nl, en| looks.words(nl, en))).unwrap_or_default();
+    for words in &datums_said {
+        y -= row;
+        pen.text(&frame_text, pen.raw([left, y]), words, frame_text.paper, 0.0, LEFT, view, "section-frame");
+    }
     let mut standing: BTreeMap<String, usize> = BTreeMap::new();
     for item in items.iter().filter(|i| i.on_ground) {
         *standing.entry(looks.kind_name(item.kind)).or_default() += 1;
@@ -1261,8 +1283,10 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     }
     let report = json!({
         "name": spec.name,
-        "datum": frame.datum.map(|d| format!("EPSG:{d}")),
+        "datum": frame.datum.map(|d| d.to_string()),
         "relative": frame.datum.is_none(),
+        "datums": converted.as_ref().map(Converted::json),
+        "datums_said": datums_said,
         "length": length,
         "zref": zref,
         "ztop": ztop,

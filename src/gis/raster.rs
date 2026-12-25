@@ -485,10 +485,30 @@ fn paste_wms_tile(
     }
 }
 
+fn is_a_whole_jpeg(bytes: &[u8]) -> bool {
+    let mut at = 2;
+    while let Some(next) = bytes.get(at..at + 2) {
+        at += match next {
+            [0xff, 0xd9] => return true,
+            [0xff, 0x00 | 0x01 | 0xd0..=0xd7] => 2,
+            [0xff, marker] if *marker != 0xff => {
+                let Some(length) = bytes.get(at + 2..at + 4) else { return false };
+                2 + usize::from(u16::from_be_bytes([length[0], length[1]])).max(2)
+            }
+            _ => 1,
+        };
+    }
+    false
+}
+
+pub(crate) fn what_to_do() -> &'static str {
+    tr("Probeer het later opnieuw, of kies een andere foto of kaart.", "Try again later, or choose another photo or map.")
+}
+
 fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> Result<RgbaImage, Error> {
     let bytes = caller.get_image(url)?;
-    if bytes.starts_with(&[0xff, 0xd8]) && !bytes.ends_with(&[0xff, 0xd9]) {
-        return Err(tr("WMS-deel bevat een afgebroken JPEG.", "WMS part contains a truncated JPEG.").into());
+    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
+        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -497,9 +517,10 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orth
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
     reader.limits(limits);
-    let img = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
+    let img = reader.decode().map_err(|e| if matches!(e, image::ImageError::Limits(_)) { another_size() } else { e.to_string() })?.into_rgba8();
     if img.dimensions() != (width, height) {
-        return Err(tr("WMS-deel heeft afwijkende afmetingen.", "WMS part has unexpected dimensions.").into());
+        return Err(another_size().into());
     }
     if pdok_orthophoto && (width > 1 || height > 1) {
         let first = img.get_pixel(0, 0);
@@ -596,7 +617,7 @@ fn import_wms_mosaic(
     missing.sort_unstable();
     if missing.len() == parts as usize {
         let last_error = last_error.unwrap_or_else(|| "".into());
-        return Err(last_error.told(|says| format!("{} ({parts}). {says}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying"))));
+        return Err(last_error.told(|says| format!("{}: {}. {}", tr("Geen bruikbaar beeld van de leverancier, ook niet bij de tweede poging", "No usable image from the supplier, not at the second try either"), says.trim_end_matches('.'), what_to_do())));
     }
     if !direct {
         progress(format!("{} {}…", tr("Kaartbeeld herprojecteren naar", "Reprojecting map image to"), site.crs));
@@ -1712,14 +1733,14 @@ mod tests {
     }
 
     #[test]
-    fn wms_retries_truncated_jpeg() {
+    fn wms_retries_a_cut_off_jpeg_and_takes_a_whole_one_with_bytes_after_its_end() {
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&coloured_tile()).unwrap();
         let truncated = jpeg[..jpeg.len() - 2].to_vec();
         let site = Site { width: 2.0, height: 2.0, ..Site::default() };
         let (result, requests, dir) = wms_fixture(vec![vec![
             ("image/jpeg", truncated),
-            ("image/jpeg", jpeg),
+            ("image/jpeg", [jpeg, vec![0; 35]].concat()),
         ]], TINY_WMS, None, &site, 1.0, "image/jpeg");
         assert_eq!(requests.len(), 2, "{result:?}");
         assert_eq!(requests[0], requests[1]);

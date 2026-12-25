@@ -2,9 +2,9 @@
   "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord4",
-    "checked": "2026-12-22T18:47:51.105623093+01:00",
-    "digest": "eb77c656f860c71a",
+    "by": "checker-gap-40",
+    "checked": "2026-12-24T14:39:59.442311674+01:00",
+    "digest": "500fafc4a52f7918",
     "expect": {
       "values": [
         {
@@ -41,10 +41,31 @@
           "layer": "ExportCadGroup_1700042/KKParcel.shp",
           "property": "position",
           "tolerance": 0.02
+        },
+        {
+          "equals": "existing",
+          "id": "17000420304",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "17000420835",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "17000420826",
+          "layer": "ExportCadGroup_1700042/KKParcel.shp",
+          "property": "status",
+          "tolerance": 0
         }
       ]
     },
-    "result": "121 objects, 160 pieces of evidence found",
+    "result": "121 objects, 256 pieces of evidence found",
     "sample": {
       "area": [
         316232,
@@ -192,15 +213,22 @@
         "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
         "says": "kadastra objekta kadastra apzīmējumu"
       },
+      "quality": {
+        "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+        "says": "7201060310 (3) Projektēta zemes vienība"
+      },
       "status": {
-        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
-        "says": "publicēti aktuālie dati par kadastra objektiem"
+        "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+        "says": "7201060110 (1) Uzmērīta zemes vienība"
       }
     },
     "identifier": [
       "CODE"
     ],
     "identity": "unknown",
+    "keep": [
+      "OBJECTCODE"
+    ],
     "kind": "parcel",
     "position": null,
     "properties": {
@@ -208,16 +236,36 @@
         "from": "CODE"
       }
     },
+    "quality": {
+      "from": "OBJECTCODE",
+      "says": [
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "7201060110 (1) Uzmērīta zemes vienība"
+        },
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "7201060310 (3) Projektēta zemes vienība"
+        }
+      ]
+    },
     "status": {
-      "all": "existing"
+      "field": "OBJECTCODE",
+      "map": {
+        "7201060110": "existing"
+      }
     }
   },
   "name": {
     "en": "Parcels of Liepāja (cadastral map)",
     "lv": "Zemes vienības Liepājā (Kadastra karte)"
   },
+  "note": {
+    "en": "Status unknown means: the boundary was never surveyed and can still shift. That holds for about one in eight parcels, and more than half of the land. The State Land Service calls such a parcel 'designed' (code 7201060310). Only surveyed parcels count as existing.",
+    "nl": "Status onbekend betekent: de grens is nooit ingemeten en kan nog verschuiven. Dat geldt voor ongeveer een op de acht percelen, en meer dan de helft van de grond. De Letse kadasterdienst noemt zo'n perceel 'ontworpen' (code 7201060310). Alleen ingemeten percelen tellen als bestaand."
+  },
   "provider": "Valsts zemes dienests",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "file",
   "terms": {

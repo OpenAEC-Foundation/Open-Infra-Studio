@@ -1,10 +1,12 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Vector3};
 
 use crate::civiel::heights::HeightReference;
 use crate::civiel::levering;
 use crate::civiel::terrein::{clip_to_triangle, terrain_status, Plane};
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::things::kinds::{Base, Kind};
@@ -16,10 +18,10 @@ pub enum Level {
     At(f64),
     Unknown,
     Unreferenced,
-    Other(u32),
+    Other(Datum),
 }
 
-pub fn level_of(r: &Record, kind: &Kind, name: &str, datum: Option<u32>) -> Level {
+pub fn level_of(r: &Record, kind: &Kind, name: &str, datum: Option<Datum>) -> Level {
     match r.value(kind, name) {
         Value::Elevation(e) => match (e.datum(), datum) {
             (None, _) => Level::Unreferenced,
@@ -48,6 +50,8 @@ pub fn rise(kind: &Kind, r: &Record, bottom: &str, top: &str) -> Option<f64> {
     })
 }
 
+type Raise = Rc<dyn Fn(XY) -> Option<f64>>;
+
 const STATUS: char = 'B';
 
 fn is_ground(e: &EntityType) -> bool {
@@ -68,9 +72,10 @@ pub fn print<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> u64 {
 }
 
 pub struct Ground {
-    surface: RefCell<levering::Ground>,
+    surface: Rc<RefCell<levering::Ground>>,
     unit: f64,
-    pub datum: Option<u32>,
+    raise: Option<Raise>,
+    pub datum: Option<Datum>,
     pub names: String,
     pub print: u64,
 }
@@ -81,21 +86,34 @@ impl Ground {
         if surface.is_empty() {
             return Ok(None);
         }
-        let datum = surface.reference().ok().as_ref().and_then(epsg);
+        let datum = surface.reference().ok().as_ref().and_then(datum_of);
         let names = surface.names();
-        Ok(Some(Ground { surface: RefCell::new(surface), unit, datum, names, print: print(doc.entities()) }))
+        Ok(Some(Ground { surface: Rc::new(RefCell::new(surface)), unit, raise: None, datum, names, print: print(doc.entities()) }))
+    }
+
+    pub fn raised(&self, datum: Datum, raise: Raise) -> Ground {
+        Ground { surface: self.surface.clone(), unit: self.unit, raise: Some(raise), datum: Some(datum), names: self.names.clone(), print: self.print }
+    }
+
+    fn metres(&self, p: XY, z: f64) -> Option<f64> {
+        Some(z / self.unit + self.raise.as_ref().map_or(Some(0.0), |raise| raise(p))?)
     }
 
     pub fn at(&self, p: XY) -> Option<f64> {
-        self.surface.borrow_mut().sample(p).map(|(_, z)| z / self.unit)
+        let (_, z) = self.surface.borrow_mut().sample(p)?;
+        self.metres(p, z)
     }
 
     pub fn lay(&self, t: [XY; 3]) -> Option<Vec<[[f64; 3]; 3]>> {
         let pieces = self.surface.borrow_mut().lay(t)?;
-        Some(pieces.into_iter().map(|piece| piece.map(|p| [p[0], p[1], p[2] / self.unit])).collect())
+        let whole = |piece: [[f64; 3]; 3]| {
+            let [a, b, c] = piece.map(|p| self.metres([p[0], p[1]], p[2]).map(|z| [p[0], p[1], z]));
+            Some([a?, b?, c?])
+        };
+        pieces.into_iter().map(whole).collect()
     }
 
-    pub fn level(&self, datum: Option<u32>) -> Level {
+    pub fn level(&self, datum: Option<Datum>) -> Level {
         match (self.datum, datum) {
             (None, _) => Level::Unreferenced,
             (Some(g), Some(d)) if g == d => Level::At(0.0),
@@ -119,13 +137,14 @@ impl Ground {
         if let Some((lo, hi)) = extent(rings.iter().flat_map(|r| r.iter())) {
             let faces = self.surface.borrow().faces_near(lo, hi);
             for face in faces {
-                if lowest_corner(&face, self.unit) >= low {
+                let Some(raise) = self.metres([face[0][0], face[0][1]], 0.0) else { continue };
+                if lowest_corner(&face, self.unit) + raise >= low {
                     continue;
                 }
                 let plane = Plane::of(face);
                 for ring in &rings {
                     for q in clip_to_triangle(ring, face.map(|c| [c[0], c[1]]), 0.0) {
-                        low = low.min(self.at(q).unwrap_or_else(|| plane.z(q) / self.unit));
+                        low = low.min(self.at(q).unwrap_or_else(|| plane.z(q) / self.unit + raise));
                     }
                 }
             }
@@ -168,20 +187,9 @@ fn extent<'a>(points: impl Iterator<Item = &'a XY>) -> Option<(XY, XY)> {
     })
 }
 
-pub(crate) fn epsg(r: &HeightReference) -> Option<u32> {
-    let named = [r.datum.trim(), r.system.trim()];
-    for text in named {
-        let upper = text.to_ascii_uppercase();
-        if let Some(code) = upper.split("EPSG:").nth(1).map(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>()).and_then(|c| c.parse().ok()) {
-            return Some(code);
-        }
-    }
-    include_str!("../../assets/kinds/datums.tsv")
-        .lines()
-        .skip(1)
-        .filter_map(|l| l.split_once('\t'))
-        .find(|(_, name)| named.iter().any(|t| t.eq_ignore_ascii_case(name.trim())))
-        .and_then(|(code, _)| code.parse().ok())
+pub(crate) fn datum_of(r: &HeightReference) -> Option<Datum> {
+    let written = [r.datum.trim(), r.system.trim()];
+    written.iter().find_map(|t| Datum::coded(t)).or_else(|| written.iter().find_map(|t| Datum::written(t)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,7 +218,7 @@ pub enum Lacking {
     Ground(Level),
 }
 
-pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, base: Option<Base>, datum: Option<u32>, ground: Option<&Ground>, plan: &[Piece]) -> Result<Foot, Lacking> {
+pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, base: Option<Base>, datum: Option<Datum>, ground: Option<&Ground>, plan: &[Piece]) -> Result<Foot, Lacking> {
     let own = bottom.map(|b| (b, level_of(r, kind, b, datum)));
     match own {
         Some((_, Level::At(z))) => return Ok(Foot::Own(z)),
@@ -236,7 +244,7 @@ pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, ba
     }
 }
 
-pub fn laid(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, t: [XY; 3]) -> Result<Vec<[[f64; 3]; 3]>, Lacking> {
+pub fn laid(base: Option<Base>, ground: Option<&Ground>, datum: Option<Datum>, t: [XY; 3]) -> Result<Vec<[[f64; 3]; 3]>, Lacking> {
     match (base, ground) {
         (Some(_), Some(g)) => match g.level(datum) {
             Level::At(_) => g.lay(t).ok_or(Lacking::Ground(Level::Unknown)),
@@ -246,7 +254,7 @@ pub fn laid(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, t: 
     }
 }
 
-pub fn at_ground(base: Option<Base>, ground: Option<&Ground>, datum: Option<u32>, p: XY) -> Result<f64, Lacking> {
+pub fn at_ground(base: Option<Base>, ground: Option<&Ground>, datum: Option<Datum>, p: XY) -> Result<f64, Lacking> {
     match (base, ground) {
         (Some(_), Some(g)) => match g.level(datum) {
             Level::At(_) => g.at(p).ok_or(Lacking::Ground(Level::Unknown)),

@@ -19,6 +19,7 @@ const VIEW_RECORD: &str = "oi.record";
 const AT: &str = "oi.at";
 const OF: &str = "oi.of";
 const FACTS: &str = "oi.facts";
+const WORDS: &str = "oi.words";
 const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -178,14 +179,30 @@ pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-pub fn state_facts(e: &mut EntityType, facts: u64) {
+fn state(e: &mut EntityType, what: &str, print: u64) {
     let Some(mut r) = view_tie(e).cloned() else { return };
-    r.add_value(XDataValue::String(format!("{FACTS}={facts:016x}")));
+    r.add_value(XDataValue::String(format!("{what}={print:016x}")));
     e.common_mut().extended_data.upsert_record(r);
 }
 
+fn stated(e: &EntityType, what: &str) -> Option<u64> {
+    u64::from_str_radix(field(view_tie(e)?, what)?, 16).ok()
+}
+
+pub fn state_facts(e: &mut EntityType, facts: u64) {
+    state(e, FACTS, facts);
+}
+
 pub fn facts_of(e: &EntityType) -> Option<u64> {
-    u64::from_str_radix(field(view_tie(e)?, FACTS)?, 16).ok()
+    stated(e, FACTS)
+}
+
+pub fn state_words(e: &mut EntityType, words: u64) {
+    state(e, WORDS, words);
+}
+
+pub fn words_of(e: &EntityType) -> Option<u64> {
+    stated(e, WORDS)
 }
 
 pub fn mark_copied(e: &mut EntityType, from: Uuid) {
@@ -226,7 +243,7 @@ pub fn part_of(e: &EntityType) -> Option<(Uuid, u32)> {
 }
 
 fn fragment(e: &EntityType) -> bool {
-    crate::things::shape::is_fragment(e) && e.common().extended_data.get_record(crate::things::record::APP).is_some() && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
+    crate::things::shape::is_fragment(e) && crate::things::record::carried_by(e) && e.common().extended_data.get_record(APP).is_some_and(|r| field(r, RING).is_some() || field(r, PATH).is_some())
 }
 
 pub fn imported(object: Uuid, part: u32, source: Option<&str>) -> ExtendedDataRecord {
@@ -526,13 +543,11 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
     let mut keys: HashMap<String, usize> = HashMap::new();
     let mut objects: Vec<(Option<Uuid>, Described, Vec<usize>)> = Vec::new();
     let mut carried = Vec::new();
-    let mut first: Option<(usize, ExtendedDataRecord)> = None;
     for (i, e) in entities.iter().enumerate() {
         if let Some(record) = e.common().extended_data.get_record(APP) {
             if let Some((id, part)) = stored_in(record) {
                 carried.push((id, i, part));
             }
-            first.get_or_insert_with(|| (i, record.clone()));
             continue;
         }
         let Some(data) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
@@ -562,14 +577,13 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         l.retired.retain(|r| !l.taken.contains(&r.id));
         let open: Vec<usize> = (0..objects.len()).filter(|&o| objects[o].0.is_none()).collect();
         let new: Vec<&Described> = open.iter().map(|&o| &objects[o].1).collect();
-        let old: Vec<&Described> = l.retired.iter().map(|r| &r.what).collect();
-        let pairs = pair(&old, &new);
+        let pairs = pair(&l.retired, &new);
         let ids: Vec<(usize, (Uuid, Option<String>))> = pairs.iter().map(|&(n, o)| (open[n], (l.retired[o].id, l.retired[o].source.clone()))).collect();
         l.taken.extend(ids.iter().map(|x| x.1 .0));
         drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
         ids.into_iter().collect()
     });
-    let mut stamped = Stamped { first, fresh: Vec::new(), continued: carried };
+    let mut stamped = Stamped { fresh: Vec::new(), continued: carried };
     for (o, (terrain, what, members)) in objects.into_iter().enumerate() {
         let (object, source) = match (terrain, continued.get(&o)) {
             (Some(t), _) => (t, None),
@@ -580,11 +594,8 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         for (part, &i) in members.iter().enumerate() {
             let identity = Identity { object, part: part as u32, state: State::Stored };
             let record = identity.record_from(source);
-            entities[i].common_mut().extended_data.add_record(record.clone());
+            entities[i].common_mut().extended_data.add_record(record);
             parts.push((i, part as u32));
-            if stamped.first.as_ref().is_none_or(|(at, _)| i < *at) {
-                stamped.first = Some((i, record));
-            }
         }
         if terrain.is_some() || continued.contains_key(&o) {
             stamped.continued.extend(parts.into_iter().map(|(i, part)| (object, i, part)));
@@ -596,18 +607,12 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
 }
 
 pub struct Stamped {
-    first: Option<(usize, ExtendedDataRecord)>,
     fresh: Vec<(Described, Vec<(usize, u32)>)>,
     continued: Vec<(Uuid, usize, u32)>,
 }
 
 impl Stamped {
     pub fn written(self, handles: &[Handle]) {
-        if let Some((i, record)) = self.first {
-            if let Some(&h) = handles.get(i) {
-                register(h, record);
-            }
-        }
         LINEAGE.with(|l| {
             if let Some(l) = l.borrow_mut().as_mut() {
                 for (id, i, part) in self.continued {
@@ -668,10 +673,10 @@ impl Described {
     }
 }
 
-fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
+fn pair(old: &[Retired], new: &[&Described]) -> Vec<(usize, usize)> {
     let mut by_record: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
-    for (o, d) in old.iter().enumerate() {
-        by_record.entry(d.record.as_str()).or_default().push_back(o);
+    for (o, r) in old.iter().enumerate() {
+        by_record.entry(r.what.record.as_str()).or_default().push_back(o);
     }
     let mut old_free = vec![true; old.len()];
     let mut new_free = vec![true; new.len()];
@@ -684,8 +689,8 @@ fn pair(old: &[&Described], new: &[&Described]) -> Vec<(usize, usize)> {
         }
     }
     let mut olds: HashMap<&str, Vec<usize>> = HashMap::new();
-    for o in (0..old.len()).filter(|&o| old_free[o]) {
-        olds.entry(old[o].name.as_str()).or_default().push(o);
+    for o in (0..old.len()).filter(|&o| old_free[o] && old[o].gone) {
+        olds.entry(old[o].what.name.as_str()).or_default().push(o);
     }
     let mut news: HashMap<&str, usize> = HashMap::new();
     for n in (0..new.len()).filter(|&n| new_free[n]) {
@@ -726,6 +731,7 @@ struct Retired {
     id: Uuid,
     source: Option<String>,
     what: Described,
+    gone: bool,
 }
 
 thread_local! {
@@ -755,20 +761,34 @@ impl Retiring {
         let mut out = Vec::new();
         for (&h, records) in handles.iter().zip(records_of(handles)) {
             let Some((identity, data)) = records else { continue };
-            let Some((id, part)) = stored_in(&identity) else { continue };
-            let source = source_in(&identity).filter(|s| from_source(s) == id);
-            out.push((h, id, part, source, data.as_ref().map(Described::of)));
+            out.extend(leaving(h, &identity, data.as_ref()));
         }
         Retiring(out)
     }
 
+    pub fn of(entities: &[EntityType]) -> Retiring {
+        let records = |e: &EntityType| {
+            let c = e.common();
+            leaving(c.handle, c.extended_data.get_record(APP)?, c.extended_data.get_record(crate::bridge::XDATA_APP))
+        };
+        Retiring(entities.iter().filter_map(records).collect())
+    }
+
     pub fn announce(&self) {
+        self.lend(true);
+    }
+
+    pub fn announce_same_only(&self) {
+        self.lend(false);
+    }
+
+    fn lend(&self, gone: bool) {
         LINEAGE.with(|l| {
             if let Some(l) = l.borrow_mut().as_mut() {
                 for (_, id, ..) in &self.0 {
                     l.lent.entry(*id).or_default();
                 }
-                retire(l, self.0.iter());
+                retire(l, self.0.iter(), gone);
             }
         });
     }
@@ -792,10 +812,9 @@ impl Retiring {
                 rewrites.extend(copies.into_iter().map(|(h, part)| (h, Identity { object, part, state: State::Stored }.record_from(None))));
             }
             l.retired.retain(|r| !surviving.contains(&r.id));
-            retire(l, self.0.iter().filter(|r| !surviving.contains(&r.1)));
-            let old: Vec<&Described> = l.retired.iter().map(|r| &r.what).collect();
+            retire(l, self.0.iter().filter(|r| !surviving.contains(&r.1)), true);
             let new: Vec<&Described> = l.fresh.iter().map(|f| &f.what).collect();
-            let pairs = pair(&old, &new);
+            let pairs = pair(&l.retired, &new);
             for &(n, o) in &pairs {
                 let (id, source) = (l.retired[o].id, l.retired[o].source.clone());
                 l.taken.insert(id);
@@ -814,17 +833,27 @@ impl Retiring {
 
 type Leaving = (Handle, Uuid, u32, Option<String>, Option<Described>);
 
-fn retire<'a>(l: &mut Lineage, leaving: impl Iterator<Item = &'a Leaving>) {
-    let known: std::collections::HashSet<Uuid> = l.retired.iter().map(|r| r.id).collect();
+fn leaving(handle: Handle, identity: &ExtendedDataRecord, data: Option<&ExtendedDataRecord>) -> Option<Leaving> {
+    let (id, part) = stored_in(identity)?;
+    let source = source_in(identity).filter(|s| from_source(s) == id);
+    Some((handle, id, part, source, data.map(Described::of)))
+}
+
+fn retire<'a>(l: &mut Lineage, leaving: impl Iterator<Item = &'a Leaving>, gone: bool) {
+    let mut known: HashMap<Uuid, &mut bool> = l.retired.iter_mut().map(|r| (r.id, &mut r.gone)).collect();
     let mut objects: BTreeMap<Uuid, (u32, Option<String>, Described)> = BTreeMap::new();
     for (_, id, part, source, what) in leaving {
+        if let Some(known) = known.get_mut(id) {
+            **known |= gone;
+            continue;
+        }
         let Some(what) = what else { continue };
-        if l.taken.contains(id) || known.contains(id) || objects.get(id).is_some_and(|(p, ..)| p <= part) {
+        if l.taken.contains(id) || objects.get(id).is_some_and(|(p, ..)| p <= part) {
             continue;
         }
         objects.insert(*id, (*part, source.clone(), what.clone()));
     }
-    l.retired.extend(objects.into_iter().map(|(id, (_, source, what))| Retired { id, source, what }));
+    l.retired.extend(objects.into_iter().map(|(id, (_, source, what))| Retired { id, source, what, gone }));
 }
 
 fn records_of(handles: &[Handle]) -> Vec<Option<(ExtendedDataRecord, Option<ExtendedDataRecord>)>> {

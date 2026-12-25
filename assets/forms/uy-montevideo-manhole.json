@@ -2,9 +2,9 @@
   "attribution": "Intendencia de Montevideo",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-uy-montevideo-manhole",
-    "checked": "2026-12-22T15:11:49.593445931+01:00",
-    "digest": "e6d9d15ceb86efdc",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T15:06:45.062837332+01:00",
+    "digest": "b83ce2dfb183bc89",
     "expect": {
       "count": [
         33,
@@ -70,16 +70,10 @@
           "id": "157190",
           "property": "cover_level",
           "tolerance": 0.0
-        },
-        {
-          "equals": "existing",
-          "id": "140830",
-          "property": "status",
-          "tolerance": 0.0
         }
       ]
     },
-    "result": "33 objects, 7 pieces of evidence found",
+    "result": "33 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         576500.0,
@@ -102,7 +96,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam-africa",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "uy-montevideo-manhole",
   "label": {
@@ -1473,10 +1467,6 @@
             }
           }
         }
-      },
-      "status": {
-        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/ce1c63e4-90a0-4517-8db8-6442ec8d42ea/formatters/xml",
-        "says": "contiene los puntos singulares de la red de saneamiento"
       }
     },
     "identifier": [
@@ -1505,9 +1495,6 @@
           "says": "referida al cero Wharton"
         }
       ]
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -1515,7 +1502,7 @@
     "es": "Saneamiento (Puntos singulares): cámaras, Montevideo"
   },
   "provider": "Intendencia de Montevideo",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

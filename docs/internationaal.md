@@ -62,9 +62,12 @@ Commands: `GIS_FILE [path]` (window) and `GIS_FILE_IMPORT <path> [EPSG:code] [SU
 `GIS_Q_GWSW` fetches the GWSW collections from the PDOK OGC API (`beheer-stedelijk-watersystemen-gwsw`, CC0): pipes, connection pipes, manholes, structures, pumps and connection points.
 
 Each object goes on the most specific NLCS RI object, chosen in this order:
-1. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
-2. the material;
-3. the diameter.
+1. what NLCS has for the object itself, such as a culvert, a casing pipe or a pressure main;
+2. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
+3. the material;
+4. the diameter.
+
+An object whose system the source does not state goes on an `OVERIG` object, and its object data says "system not given". A manhole without a size is drawn as a 1.0 m circle and says "size not given".
 
 An example layer is `B-XX-RI-GWA_RIOOLLEIDING_BETON_600-G`.
 
@@ -78,7 +81,10 @@ Manholes carry their name on the PUTNUMMER object, and every object carries its 
 |---|---|
 | New object | drawn |
 | Changed object (other geometry, to the millimetre) | its entities are removed and it is drawn again |
-| Object no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object in the import area that is no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object outside the import area | left alone: the BGT was not asked about it |
+| Object on that layer that is in the BGT after all | drawn again on its own layer |
+| Object you moved, reshaped, recoloured, copied or put on another layer | left as it is; the message counts these, and how many of them differ in the BGT by now. Erase one and update again to get the BGT's version |
 | Drawing work without Open Infra object data | left alone |
 
 The message gives the counts. Cadastre and KLIC can follow the same way.

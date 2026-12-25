@@ -234,7 +234,7 @@ pub fn covering(lonlat: [f64; 4]) -> Vec<Offer> {
             covers: f.coverage.as_ref().is_some_and(|c| c.bbox[0] <= lonlat[0] && c.bbox[1] <= lonlat[1] && c.bbox[2] >= lonlat[2] && c.bbox[3] >= lonlat[3]),
             name: f.called("en").to_owned(),
             subject: f.subject.map(|s| serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
-            attribution: f.attribution.clone(),
+            attribution: f.credit(),
             form: f.id,
         })
         .collect();

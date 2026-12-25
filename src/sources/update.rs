@@ -94,7 +94,7 @@ fn nothing(v: Option<&Value>) -> bool {
     match v {
         None => true,
         Some(Value::Unknown(Reason::Absent | Reason::DeclaredEmpty | Reason::Sentinel)) => true,
-        Some(Value::Text(t)) | Some(Value::Term(t)) => t.trim().is_empty(),
+        Some(Value::Text(t)) => t.trim().is_empty(),
         _ => false,
     }
 }
@@ -110,7 +110,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => close(*x, *y),
         (Some(Value::Elevation(x)), Some(Value::Elevation(y))) => x.datum() == y.datum() && close(x.metres(), y.metres()),
-        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => same_text(x, y),
+        (Some(Value::Text(x)), Some(Value::Text(y))) => same_text(x, y),
         (Some(Value::Table(x)), Some(Value::Table(y))) => x == y,
         (Some(Value::Unknown(x)), Some(Value::Unknown(y))) => x == y,
         _ => false,
@@ -255,20 +255,24 @@ fn place_key(s: &Supplied) -> String {
 }
 
 fn content_key(s: &Supplied) -> String {
-    let mut out = format!("{}|{:?}", without_revision(&s.kind), s.status);
+    let mut out = without_revision(&s.kind).to_string();
     for (name, v) in &s.properties {
         if nothing(Some(v)) {
             continue;
         }
         let said = match v {
             Value::Number(n) => format!("{n:.9e}"),
-            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum()),
-            Value::Text(t) | Value::Term(t) => undotted(t).to_string(),
+            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum().map(|d| d.to_string())),
+            Value::Text(t) => undotted(t).to_string(),
             other => format!("{other:?}"),
         };
         out.push_str(&format!("|{name}={said}"));
     }
     out
+}
+
+fn content_and_status_key(s: &Supplied) -> String {
+    format!("{:?}|{}", s.status, content_key(s))
 }
 
 fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, Option<usize>> {
@@ -280,6 +284,15 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
 }
 
 const NEAR: f64 = 10.0;
+
+fn near(a: &Supplied, b: &Supplied) -> bool {
+    let (p, q) = (anchor(&a.shape), anchor(&b.shape));
+    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
+}
+
+fn near_with_a_status_not_stated(a: &Supplied, b: &Supplied) -> bool {
+    near(a, b) && [a, b].iter().any(|s| s.status == Status::Unknown)
+}
 
 pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64) -> Comparison {
     let mut c = Comparison::default();
@@ -315,18 +328,18 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
             if lasting(n, &count).is_some() { c.added.push(j) } else { new_left.push(j) }
         }
     }
-    let stages: [&dyn Fn(&Supplied) -> String; 3] = [&|s| format!("{}#{}", place_key(s), content_key(s)), &place_key, &content_key];
-    for (stage, key) in stages.iter().enumerate() {
+    let same_place = |content: fn(&Supplied) -> String| move |s: &Supplied| format!("{}#{}", place_key(s), content(s));
+    type Joins = fn(&Supplied, &Supplied) -> bool;
+    let same_key: Joins = |_, _| true;
+    let stages: [(&dyn Fn(&Supplied) -> String, Joins); 5] =
+        [(&same_place(content_and_status_key), same_key), (&same_place(content_key), same_key), (&place_key, same_key), (&content_and_status_key, near), (&content_key, near_with_a_status_not_stated)];
+    for (key, joins) in stages {
         let a = unique(old_left.iter().map(|&i| (i, key(&old[i]))));
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
         let mut matched = Vec::new();
         for (k, i) in &a {
             if let (Some(i), Some(Some(j))) = (i, b.get(k)) {
-                let near = stage < 2 || {
-                    let (p, q) = (anchor(&old[*i].shape), anchor(&new[*j].shape));
-                    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-                };
-                if near {
+                if joins(&old[*i], &new[*j]) {
                     matched.push((*i, *j));
                 }
             }
@@ -338,11 +351,7 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         }
     }
     for &j in &new_left {
-        let q = anchor(&new[j].shape);
-        let contested = old_left.iter().any(|&i| {
-            let p = anchor(&old[i].shape);
-            without_revision(&old[i].kind) == without_revision(&new[j].kind) && (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-        });
+        let contested = old_left.iter().any(|&i| without_revision(&old[i].kind) == without_revision(&new[j].kind) && near(&old[i], &new[j]));
         if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
     }
     c.unmatched_old = old_left;

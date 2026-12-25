@@ -8,6 +8,10 @@ mod crs {
 }
 #[path = "../../src/xmldoc.rs"]
 mod xmldoc;
+#[path = "../../src/gis/units.rs"]
+mod units;
+#[path = "../../src/gis/gml_curve.rs"]
+mod gml_curve;
 #[path = "../../src/gis/klic_extra.rs"]
 mod klic_extra;
 

@@ -2,9 +2,9 @@
   "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west22",
-    "checked": "2026-12-22T19:22:31.655633964+01:00",
-    "digest": "e3ea23e852c59692",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:59:24.175949118+01:00",
+    "digest": "2b6173a90f3cca92",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "es-navarra-catastro-mixed-parcel",
   "label": {
@@ -93,7 +93,7 @@
       },
       "status": {
         "at": "page https://idena.navarra.es/metadata/spaSITNACATAST_Pol_ParcelaMixta.xml",
-        "says": "Delimitación de las parcelas mixtas de Navarra en catastro."
+        "says": "los distintos elementos que constituyen el Catastro de Navarra, entre ellos las parcelas mixtas"
       }
     },
     "identifier": [
@@ -126,7 +126,7 @@
   },
   "provider": "Gobierno de Navarra (IDENA)",
   "request_crs": "EPSG:25830",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

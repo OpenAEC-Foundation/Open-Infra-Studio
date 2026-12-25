@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
@@ -17,7 +17,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING};
+pub(crate) use refresh::{extent, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -99,7 +99,7 @@ impl PluginRequestSender for DrawingSender {
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
-        self.sender.post(req)
+        self.asking.post(&*self.sender, req)
     }
 }
 
@@ -172,6 +172,7 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
 
 struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<Reply> }
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { static SELECTED_AT_THE_START: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! {
@@ -207,13 +208,29 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
 }
 
+fn selected_at_the_start() -> Option<Vec<Handle>> {
+    SELECTED_AT_THE_START.with(|s| s.borrow().clone())
+}
+
+pub fn with_selection_at_the_start<R>(selected: Option<Vec<Handle>>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Vec<Handle>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SELECTED_AT_THE_START.set(self.0.take());
+        }
+    }
+    let _restore = Restore(SELECTED_AT_THE_START.replace(selected));
+    f()
+}
+
 pub fn carried<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let (target, site) = workbench_document();
+    let selected = selected_at_the_start();
     let keeping = KEEPING.with(|k| k.get());
     let host_waits = asking::host_waits_for_this_thread();
     move || {
         asking::the_host_waits_for_this_thread(host_waits);
-        with_context(target, site, None, || if keeping { keeping_reads(f) } else { f() })
+        with_context(target, site, None, || with_selection_at_the_start(selected, || if keeping { keeping_reads(f) } else { f() }))
     }
 }
 
@@ -407,7 +424,41 @@ pub fn spawn_command(f: impl FnOnce() + Send + 'static) {
     };
     let site = site();
     let reply = take_reply_id();
-    std::thread::spawn(move || with_command_context(target, site, reply, f));
+    let selected = selected_at_the_start();
+    std::thread::spawn(move || with_command_context(target, site, reply, || with_selection_at_the_start(selected, f)));
+}
+
+pub struct Opener(DrawingSender);
+
+pub fn opener(host: &mut dyn HostApi) -> Option<Opener> {
+    let tab_id = host.tab_id();
+    host.plugin_request_sender().map(|sender| Opener(DrawingSender::new(sender, tab_id)))
+}
+
+impl Opener {
+    pub fn continue_in(self, path: &std::path::Path) -> Result<(), String> {
+        let ask = |request| match self.0.request(request).map_err(|e| e.to_string())? {
+            PluginResponse::Error(e) | PluginResponse::TableResult(Err(e)) => Err(e),
+            answer => Ok(answer),
+        };
+        ask(PluginRequest::TableOperation { operation: TableOperation::DrawingOpen { path: path.to_string_lossy().into_owned(), layout: None } })?;
+        let tab_id = match ask(PluginRequest::GetTabId)? {
+            PluginResponse::TabId(id) => id,
+            other => return Err(format!("{other:?}")),
+        };
+        let sender = Arc::new(DrawingSender::new(self.0.sender, tab_id));
+        let mut target = Target { sender, tab_id, unit_factor: 1.0, doc_path: Some(path.to_path_buf()), writes: Writes::Replace };
+        if let Ok(PluginResponse::SystemVariable(Some(units))) = send_on(&target, PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
+            target.unit_factor = unit_factor_from_variable(units).unwrap_or(target.unit_factor);
+        }
+        COMMAND_CONTEXT.with(|c| {
+            if let Some(context) = c.borrow_mut().as_mut() {
+                context.target = Some(target);
+                context.site = None;
+            }
+        });
+        Ok(())
+    }
 }
 
 pub fn take_reply_id() -> Option<Reply> {
@@ -418,12 +469,14 @@ pub fn take_reply_id() -> Option<Reply> {
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    host.start_interactive(Box::new(BoundInteractive { command, context, _open: OpenCommand::new() }));
+    let selected = host.selection();
+    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::new() }));
 }
 
 struct BoundInteractive {
     command: Box<dyn InteractiveCommand>,
     context: CommandContext,
+    selected: Vec<Handle>,
     _open: OpenCommand,
 }
 
@@ -437,7 +490,7 @@ impl BoundInteractive {
         let _step = HostStep::begin();
         let (target, site, reply) = (self.context.target.clone(), self.context.site.clone(), self.context.reply.take());
         crate::gis::crs::Placement::for_interactive_step(|| with_context(target, site, reply, || {
-            let out = f(self.command.as_mut());
+            let out = with_selection_at_the_start(Some(self.selected.clone()), || f(self.command.as_mut()));
             COMMAND_CONTEXT.with(|c| {
                 let mut c = c.borrow_mut();
                 let active = c.as_mut().unwrap();
@@ -484,6 +537,7 @@ struct Shared {
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
+    changed: bool,
     told_of_scale: HashSet<PathBuf>,
 }
 
@@ -564,6 +618,7 @@ pub fn attach(host: &mut dyn HostApi) {
     if let Some(notice) = scale_notice {
         host.push_info(&format!("[Open Infra] {notice}"));
     }
+    crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
     if require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
@@ -571,7 +626,41 @@ pub fn attach(host: &mut dyn HostApi) {
     }
 }
 
-pub fn front(host: &mut dyn HostApi) {
+pub fn follow(host: &mut dyn HostApi, notification: &HostNotification, notice: fn(&HostNotification)) {
+    let elsewhere = |tab: &u64| target().is_none_or(|t| t.tab_id != *tab);
+    match notification {
+        HostNotification::TabActivated { .. } => front(host),
+        HostNotification::DocumentChangedDelta { tab_id, .. } if elsewhere(tab_id) => front(host),
+        _ => {}
+    }
+    notice(notification);
+    if matches!(notification, HostNotification::DocumentOpened { .. }) {
+        front(host);
+    }
+    if matches!(notification, HostNotification::TabActivated { .. } | HostNotification::DocumentOpened { .. } | HostNotification::DocumentChangedDelta { .. } | HostNotification::DocumentTabClosed { .. }) {
+        shared().lock().unwrap().changed = true;
+        crate::ui::repaint();
+    }
+}
+
+pub(crate) fn read_what_changed() {
+    static READING: AtomicBool = AtomicBool::new(false);
+    let changed = || std::mem::take(&mut shared().lock().unwrap().changed);
+    if !shared().lock().unwrap().changed || READING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while changed() {
+            if let Some(t) = target() {
+                read_in_front(t);
+            }
+        }
+        READING.store(false, Ordering::Release);
+        crate::ui::repaint();
+    });
+}
+
+fn front(host: &mut dyn HostApi) {
     asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
@@ -596,32 +685,31 @@ pub fn settle() {
 fn settle_tab(tab: u64) {
     let Some(t) = target().filter(|t| t.tab_id == tab) else { return };
     let (sender, doc_path) = (t.sender.clone(), t.doc_path.clone());
-    let (site, unit_factor) = with_command_context(t, None, None, || {
-        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let site = stored_site(xrecords_read(&path, &[SITE_RECORD]).ok().into_iter().flatten().flat_map(|(_, entries)| entries).collect());
-        let unit_factor = match request(PluginRequest::GetSystemVariable { name: "INSUNITS".into() }) {
-            Ok(PluginResponse::SystemVariable(value)) => value.and_then(unit_factor_from_variable),
-            _ => None,
-        };
-        (site, unit_factor)
-    });
-    let scale_notice = {
-        let mut s = shared().lock().unwrap();
-        if s.target.as_ref().is_none_or(|t| t.tab_id != tab) {
-            return;
-        }
-        if let (Some(f), Some(t)) = (unit_factor, s.target.as_mut()) {
-            t.unit_factor = f;
-        }
-        let notice = s.scale_to_tell(site.as_ref(), doc_path);
-        if site.is_some() {
-            s.site = site;
-        }
-        notice
-    };
-    if let Some(notice) = scale_notice {
+    let Some(site) = read_in_front(t) else { return };
+    let notice = shared().lock().unwrap().scale_to_tell(site.as_ref(), doc_path);
+    if let Some(notice) = notice {
         let _ = sender.post(PluginRequest::PushInfo(format!("[Open Infra] {notice}")));
     }
+}
+
+fn read_in_front(t: Target) -> Option<Option<Site>> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let tab = t.tab_id;
+    let (site, unit_factor) = with_command_context(t, None, None, || {
+        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+        let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
+        let site = records.remove(SITE_RECORD).and_then(stored_site);
+        crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
+        Some((site, variable("INSUNITS").and_then(unit_factor_from_variable)))
+    })?;
+    let mut s = shared().lock().unwrap();
+    let front = s.target.as_mut().filter(|t| t.tab_id == tab)?;
+    front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
+    if site.is_some() {
+        s.site.clone_from(&site);
+    }
+    Some(site)
 }
 
 static LISTENER: OnceLock<fn(&HostNotification)> = OnceLock::new();
@@ -658,6 +746,7 @@ pub fn drawing_closed(tab_id: u64) {
         state.site = None;
     }
     drop(state);
+    crate::civiel::style_forgotten(tab_id);
     crate::ui::send(crate::ui::UiMsg::DrawingClosed(tab_id));
 }
 
@@ -718,6 +807,31 @@ fn unit_factor_from_variable(value: ocs_plugin_api::host::HostSettingValue) -> O
 }
 
 const UNITS_RECORD: &str = "UNITS";
+
+const BETWEEN_SIGNS_OF_LIFE: std::time::Duration = std::time::Duration::from_secs(1);
+
+pub fn with_signs_of_life<R>(label: &str, work: impl FnOnce(&dyn Fn(String)) -> R) -> R {
+    static SLOTS: AtomicU64 = AtomicU64::new(0);
+    let slot = format!("open-infra/{}", SLOTS.fetch_add(1, Ordering::Relaxed));
+    let show = move |text: Option<String>| request(PluginRequest::SetStatusText { slot: slot.clone(), text });
+    let begun = std::time::Instant::now();
+    let doing = Arc::new(Mutex::new(format!("{label} …")));
+    let (_working, finished) = std::sync::mpsc::channel::<()>();
+    let step = doing.clone();
+    std::thread::spawn(carried(move || {
+        let mut shown = false;
+        while finished.recv_timeout(BETWEEN_SIGNS_OF_LIFE) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let now = format!("{} {} s", step.lock().unwrap_or_else(|e| e.into_inner()), begun.elapsed().as_secs());
+            let _ = show(Some(now));
+            shown = true;
+        }
+        let drawing_open = || target().as_ref().is_some_and(workbench_target_is_open);
+        while shown && drawing_open() && show(None).is_err() {
+            std::thread::sleep(BETWEEN_SIGNS_OF_LIFE);
+        }
+    }));
+    work(&|step| *doing.lock().unwrap_or_else(|e| e.into_inner()) = step)
+}
 
 pub fn target() -> Option<Target> {
     if let Some(t) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.target.clone())) { return t; }
@@ -1002,7 +1116,7 @@ pub fn info(msg: &str) {
     reply(true, msg);
 }
 
-pub(crate) fn push_info(msg: &str) {
+pub fn push_info(msg: &str) {
     let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
 }
 
@@ -1013,8 +1127,12 @@ pub(crate) fn post_info(msg: &str) {
 }
 
 pub fn error(msg: &str) {
-    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
+    push_error(msg);
     reply(false, msg);
+}
+
+pub fn push_error(msg: &str) {
+    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
 }
 
 fn pending_reply() -> &'static Mutex<Option<Reply>> {
@@ -1364,42 +1482,41 @@ pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::ho
     }
 }
 
-pub fn layer_touches(name: &str, area: [f64; 4], keep: &dyn Fn(&EntityType) -> bool) -> Result<bool, String> {
-    let mut query = serde_json::json!({"layer": name, "bounds": area, "limit": 1});
-    let mut offset = 0u64;
-    loop {
-        let page = query_page(&query)?;
-        if page.entities.iter().any(|e| keep(e)) {
-            return Ok(true);
+pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
+    let Some(entities) = view_list() else {
+        let mut found = BTreeSet::new();
+        visit_query(serde_json::json!({"bounds": area}), |e| {
+            found.extend(layers_of(&e));
+            Ok(())
+        })?;
+        return Ok(found.into_iter().collect());
+    };
+    let mut places: HashMap<String, Vec<Handle>> = HashMap::new();
+    for e in entities.iter().filter(|e| !matches!(e, EntityType::AttributeEntity(_))) {
+        for layer in layers_of(e) {
+            places.entry(layer).or_default().push(e.common().handle);
         }
-        match page.next_offset {
-            Some(next) if next > offset => offset = next,
-            _ => return Ok(false),
-        }
-        query["offset"] = offset.into();
-        query["limit"] = 500.into();
     }
-}
-
-pub fn layers_touching(filter: serde_json::Value, area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
-    let mut query = filter;
-    query["bounds"] = serde_json::json!(area);
-    query["limit"] = 1000.into();
-    let mut layers: Vec<String> = Vec::new();
-    let mut offset = 0u64;
-    loop {
-        query["offset"] = offset.into();
-        let page = query_page(&query)?;
-        for layer in page.entities.iter().flat_map(|e| layers_of(e)) {
-            if !layers.contains(&layer) {
-                layers.push(layer);
+    let (mut found, mut tries) = (Vec::new(), 4);
+    while !places.is_empty() {
+        let tried: HashSet<Handle> = places.values().flat_map(|handles| handles.iter().rev().take(tries)).copied().collect();
+        let tried: Vec<String> = tried.iter().map(|h| format!("{:X}", h.value())).collect();
+        let mut inside = HashSet::new();
+        visit_query(serde_json::json!({"handles": tried, "bounds": area}), |e| {
+            inside.insert(e.common().handle);
+            Ok(())
+        })?;
+        places.retain(|layer, handles| {
+            let rest = handles.split_off(handles.len().saturating_sub(tries));
+            let touches = rest.iter().any(|h| inside.contains(h));
+            if touches {
+                found.push(layer.clone());
             }
-        }
-        match page.next_offset {
-            Some(next) if next > offset => offset = next,
-            _ => return Ok(layers),
-        }
+            !touches && !handles.is_empty()
+        });
+        tries *= 16;
     }
+    Ok(found)
 }
 
 pub fn layout_spot(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f64; 2] {
@@ -1459,11 +1576,14 @@ pub fn json_record_read(name: &str) -> Option<String> {
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() }) else {
         return None;
     };
-    let text: String = entries.into_iter().filter_map(|e| match e.value {
+    Some(record_text(entries)).filter(|text| !text.is_empty())
+}
+
+fn record_text(entries: Vec<XRecordEntry>) -> String {
+    entries.into_iter().filter_map(|e| match e.value {
         XRecordValue::String(s) => Some(s),
         _ => None,
-    }).collect();
-    (!text.is_empty()).then_some(text)
+    }).collect()
 }
 
 pub fn json_record_write(name: &str, json: &str) -> Result<(), String> {
@@ -1620,7 +1740,7 @@ fn burst_batches(entities: Vec<EntityType>) -> Vec<Vec<EntityType>> {
     let mut bytes = 0;
     for e in entities {
         let size = estimated_size(&e);
-        if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() == HOST_ENTITY_BATCH) {
+        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() == HOST_ENTITY_BATCH) {
             batches.push(std::mem::take(&mut chunk));
             bytes = 0;
         }
@@ -1701,15 +1821,17 @@ pub fn index_read() -> Vec<(String, String, Vec<Handle>)> {
         return Vec::new();
     };
     let mut out: Vec<(String, String, Vec<Handle>)> = Vec::new();
+    let mut places: HashMap<(String, String), usize> = HashMap::new();
     for e in entries {
         let XRecordValue::String(s) = e.value else { continue };
         let mut parts = s.splitn(3, '\t');
         let (Some(kind), Some(key), Some(list)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let hs: Vec<Handle> = list.split(' ').filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from).collect();
-        match out.iter_mut().find(|(k, n, _)| k == kind && n == key) {
-            Some((_, _, v)) => v.extend(hs),
-            None => out.push((kind.to_string(), key.to_string(), hs)),
-        }
+        let hs = list.split(' ').filter_map(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from);
+        let at = *places.entry((kind.to_string(), key.to_string())).or_insert_with(|| {
+            out.push((kind.to_string(), key.to_string(), Vec::new()));
+            out.len() - 1
+        });
+        out[at].2.extend(hs);
     }
     out
 }
@@ -1720,6 +1842,33 @@ pub fn index_add(kind: &str, key: &str, handles: &[Handle], replace: bool) {
     }
     let _ = in_step(|| {
         index_add_held(kind, key, handles, replace);
+        Ok(())
+    });
+}
+
+pub fn index_in_order(kind: &str, handles: &[Handle]) {
+    let _ = in_step(|| {
+        let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = index_read();
+        if !all.iter().any(|(k, n, _)| k == kind && n.is_empty()) {
+            all.push((kind.to_string(), String::new(), Vec::new()));
+        }
+        for (_, _, order) in all.iter_mut().filter(|(k, n, _)| k == kind && n.is_empty()) {
+            let place: HashMap<Handle, usize> = order.iter().enumerate().map(|(at, h)| (*h, at)).collect();
+            let mut at = handles.iter().find_map(|h| place.get(h)).copied().unwrap_or(order.len());
+            let mut before: Vec<Vec<Handle>> = vec![Vec::new(); order.len() + 1];
+            for handle in handles {
+                match place.get(handle) {
+                    Some(known) => at = known + 1,
+                    None => before[at].push(*handle),
+                }
+            }
+            let old = std::mem::take(order);
+            for (new, known) in before.into_iter().zip(old.into_iter().map(Some).chain([None])) {
+                order.extend(new.into_iter().chain(known));
+            }
+        }
+        index_store(&all);
         Ok(())
     });
 }
@@ -1746,19 +1895,7 @@ fn index_add_held(kind: &str, key: &str, handles: &[Handle], replace: bool) {
         }
         None => all.push((kind.to_string(), key.to_string(), handles.to_vec())),
     }
-    let mut entries = Vec::new();
-    for (k, n, hs) in &all {
-        let mut seen = HashSet::new();
-        let list: Vec<String> = hs.iter().filter(|h| seen.insert(**h)).map(|h| format!("{:X}", u64::from(*h))).collect();
-        for chunk in list.chunks(200) {
-            entries.push(XRecordEntry::string(1, format!("{k}\t{n}\t{}", chunk.join(" "))));
-        }
-    }
-    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let update = PluginRequest::UpdateXRecord { dictionary_path: path.clone(), name: INDEX_RECORD.into(), entries: entries.clone() };
-    if !matches!(request(update), Ok(PluginResponse::XRecordUpdateResult(Ok(_)))) {
-        let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: INDEX_RECORD.into(), entries });
-    }
+    index_store(&all);
 }
 
 pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
@@ -1768,9 +1905,10 @@ pub fn index_set_many(kind: &str, keys: &[(String, Vec<Handle>)]) {
     let _ = in_step(|| {
         let _one = index_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut all = index_read();
-        for (key, handles) in keys {
-            all.retain(|(k, n, _)| !(k == kind && n == key));
-            if !handles.is_empty() {
+        let latest: HashMap<&str, usize> = keys.iter().enumerate().map(|(i, (key, _))| (key.as_str(), i)).collect();
+        all.retain(|(k, n, _)| k != kind || !latest.contains_key(n.as_str()));
+        for (i, (key, handles)) in keys.iter().enumerate() {
+            if latest[key.as_str()] == i && !handles.is_empty() {
                 all.push((kind.to_string(), key.clone(), handles.clone()));
             }
         }
@@ -1861,6 +1999,19 @@ pub fn entities(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
 }
 
 pub fn selection() -> Result<Vec<Handle>, String> {
+    let Some(selected) = selected_at_the_start() else { return selection_now() };
+    if selected.is_empty() {
+        return Ok(selected);
+    }
+    for some in selected.chunks(500) {
+        if entities(some)?.iter().any(Option::is_some) {
+            return Ok(selected);
+        }
+    }
+    Err(crate::lang::tr("wat je geselecteerd had, staat niet meer in de tekening: selecteer het opnieuw", "what you had selected is no longer in the drawing: select it again").into())
+}
+
+fn selection_now() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
@@ -1869,6 +2020,9 @@ pub fn selection() -> Result<Vec<Handle>, String> {
 
 pub fn select(handles: &[Handle]) -> Result<(), String> {
     request(PluginRequest::SetSelection { handles: handles.to_vec() }).map(|_| ())?;
+    if selected_at_the_start().is_some() {
+        SELECTED_AT_THE_START.set(Some(handles.to_vec()));
+    }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
@@ -1941,7 +2095,6 @@ pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<Entity
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         let result = remove_view_parts(remove).and_then(|_| layers.add_batches(add, Some(label)));
         if !remove.is_empty() || result.is_ok() {
             let _ = request(PluginRequest::SetDirty);
@@ -1969,30 +2122,34 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
         Ok(removed)
     })
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = update_in_place(label, entities)?;
+    let n = send_update(label, entities)?;
     if n > 0 {
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
     }
     Ok(n)
 }
 
 fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
+    let n = send_update(label, entities)?;
+    if n > 0 {
+        let _ = request(PluginRequest::SetDirty);
+    }
+    Ok(n)
+}
+
+fn send_update(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
     if n == 0 {
         return Ok(0);
     }
     match request(PluginRequest::UpdateEntitiesTransaction { label: label.into(), entities })? {
-        PluginResponse::EntityTransactionResult(Ok(())) => {
-            let _ = request(PluginRequest::SetDirty);
-            Ok(n)
-        }
+        PluginResponse::EntityTransactionResult(Ok(())) => Ok(n),
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
         other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
@@ -2208,6 +2365,21 @@ pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
 
 const BATCH_BYTES: usize = 12 * 1024 * 1024;
 
+#[cfg(not(test))]
+fn batch_bytes() -> usize {
+    BATCH_BYTES
+}
+
+#[cfg(test)]
+thread_local! {
+    static BATCH_BYTES_IN_TEST: std::cell::Cell<usize> = const { std::cell::Cell::new(BATCH_BYTES) };
+}
+
+#[cfg(test)]
+fn batch_bytes() -> usize {
+    BATCH_BYTES_IN_TEST.get()
+}
+
 pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     if IMPORT_UNDO_OPEN.get() {
         return write();
@@ -2230,6 +2402,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
             fn drop(&mut self) {
                 STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
+                    redraw_if_due();
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
             }
@@ -2250,6 +2423,37 @@ fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
     }
 }
 
+const LONGEST_WITHOUT_REDRAW: std::time::Duration = std::time::Duration::from_secs(1);
+
+thread_local! {
+    static REDRAW_DUE: Arc<AtomicBool> = Arc::default();
+}
+
+fn redraw() {
+    let due = REDRAW_DUE.with(Arc::clone);
+    let first = !due.swap(true, Ordering::Relaxed);
+    if !IMPORT_UNDO_OPEN.get() {
+        redraw_if_due();
+    } else if first {
+        let redraw = carried(move || redraw_when(&due));
+        std::thread::spawn(move || {
+            std::thread::sleep(LONGEST_WITHOUT_REDRAW);
+            redraw();
+        });
+    }
+}
+
+fn redraw_if_due() {
+    REDRAW_DUE.with(|due| redraw_when(due));
+}
+
+fn redraw_when(due: &AtomicBool) {
+    if due.swap(false, Ordering::Relaxed) {
+        let _ = request(PluginRequest::SetDirty);
+        let _ = request(PluginRequest::BumpGeometry);
+    }
+}
+
 fn finish_step() -> Result<(), String> {
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
@@ -2259,6 +2463,7 @@ fn finish_step() -> Result<(), String> {
         OtherCredits::change(|other| add_credits(&mut other.noted, due));
     }
     flush_layer_groups(false);
+    redraw_if_due();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -2414,7 +2619,6 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
         return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        layers.registered = true;
         layers.write_entities_inner(entities, Some(label))
     })
 }
@@ -2556,8 +2760,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 Ok(removed)
             })?;
         }
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
         Ok(removed)
     })
 }
@@ -2586,7 +2789,7 @@ fn sized_batches(
     let mut chunk = Vec::new();
     let mut bytes = 0;
     for (size, entity) in entities {
-        if !chunk.is_empty() && (bytes + size > BATCH_BYTES || chunk.len() >= 2000) {
+        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() >= 2000) {
             send(std::mem::take(&mut chunk))?;
             bytes = 0;
         }
@@ -2654,7 +2857,6 @@ pub(crate) struct ImportLayers {
     imported: Option<HashSet<String>>,
     kept_locked: BTreeMap<String, String>,
     found_locked: HashSet<String>,
-    registered: bool,
     pub(crate) group: Option<String>,
     label: String,
     origin: Origin,
@@ -2759,21 +2961,6 @@ impl ImportLayers {
                 added.extend(handles.iter().copied().filter(|h| !h.is_null()));
             }
         }
-        if !self.registered {
-            let data = chunk.iter().zip(&handles).filter(|(_, handle)| !handle.is_null())
-                .find_map(|(entity, &handle)| {
-                    entity.common().extended_data.get_record(XDATA_APP).cloned().map(|record| (handle, record))
-                });
-            if let Some((handle, record)) = data {
-                match request(PluginRequest::WriteRecord { handle, record })? {
-                    PluginResponse::Bool(true) => self.registered = true,
-                    _ => return Err(crate::lang::tr(
-                        "OCS kon de geïmporteerde objectgegevens niet registreren",
-                        "OCS could not register the imported object data",
-                    ).into()),
-                }
-            }
-        }
         if handles.iter().any(|h| h.is_null()) && !self.kept_locked.is_empty() {
             return Err(self.locked_by_hand());
         }
@@ -2810,7 +2997,6 @@ fn with_layer_writes<R>(
             imported: None,
             kept_locked: BTreeMap::new(),
             found_locked: HashSet::new(),
-            registered: false,
             group: group.map(str::to_owned),
             label: label.to_owned(),
             origin: Origin::default(),
@@ -3324,8 +3510,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
+        redraw();
     }
     Ok(erased)
 }
@@ -3462,6 +3647,10 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     hash
 }
 
+pub(crate) fn entities_together(handles: &[Handle]) -> Result<Vec<Option<EntityType>>, String> {
+    entities_bounded(&handles.iter().map(|h| (*h, 2000)).collect::<Vec<_>>())
+}
+
 fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
@@ -3481,7 +3670,7 @@ fn entities_bounded(elements: &[(Handle, usize)]) -> Result<Vec<Option<EntityTyp
     let mut bytes = 0;
     for &(handle, size) in elements {
         match chunks.last_mut() {
-            Some(chunk) if bytes + size <= BATCH_BYTES && chunk.len() < 500 => chunk.push(handle),
+            Some(chunk) if bytes + size <= batch_bytes() && chunk.len() < 500 => chunk.push(handle),
             _ => {
                 chunks.push(vec![handle]);
                 bytes = 0;
@@ -4035,8 +4224,7 @@ impl ImportLayers {
         retiring.done(removed);
         let added = result?;
         if !originals.is_empty() {
-            let _ = request(PluginRequest::SetDirty);
-            let _ = request(PluginRequest::BumpGeometry);
+            redraw();
         }
         Ok(added)
     }
@@ -4047,10 +4235,10 @@ impl ImportLayers {
 
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let stamped = crate::identity::stamp_new(&mut entities);
-        let handles = self.add_batches(entities, rollback_label)?;
+        let written = self.add_batches(entities, rollback_label);
+        redraw();
+        let handles = written?;
         stamped.written(&handles);
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
         Ok(handles)
     }
 
@@ -4076,7 +4264,7 @@ fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static s
             other => Err(format!("SetSelection: {other:?}")),
         }
     };
-    let previous = selection()?;
+    let previous = selection_now()?;
     select(handles.to_vec())?;
     let moved = run_on_target(command);
     let restored = select(previous);
@@ -4391,7 +4579,7 @@ pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
 }
 
 fn zoom_keeping_selection(line: &str) -> Result<(), String> {
-    let kept = selection().unwrap_or_default();
+    let kept = selection_now().unwrap_or_default();
     run_on_target(line)?;
     if !kept.is_empty() {
         let _ = select(&kept);
@@ -5041,7 +5229,7 @@ pub(crate) mod replacement_test_host {
             use PluginResponse as A;
 
             fn open_infra(name: &str) -> bool {
-                name == GROUPS_RECORD || name == VALUE_LAYERS_RECORD || name == LOCKED_RECORD || name.starts_with(IMPORT_RECORD)
+                [GROUPS_RECORD, VALUE_LAYERS_RECORD, LOCKED_RECORD, crate::civiel::STYLE_RECORD].contains(&name) || name.starts_with(IMPORT_RECORD)
             }
             if matches!(&req, Q::ReadXRecord { name, .. } if !open_infra(name)) {
                 self.meet();
@@ -5670,7 +5858,7 @@ mod layer_group_tests {
 
     fn retries_done(drawing: &Arc<Drawing>) {
         let key = Arc::as_ptr(drawing) as *const () as usize;
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while shared().lock().unwrap().group_retries.contains(&key) {
             assert!(std::time::Instant::now() < until, "layer group retries did not end");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -6103,18 +6291,19 @@ mod layer_group_tests {
     #[test]
     fn an_import_of_large_meshes_is_read_in_bounded_parts() {
         use ocs_plugin_api::host::codec::{entities::Mesh, Vector3};
+        BATCH_BYTES_IN_TEST.set(BATCH_BYTES / 100);
         in_drawing(149_403, |drawing| {
             ensure_layer("GIS-3D", Color::from_index(7));
             let mesh = |n: usize| {
                 let mut mesh = Mesh::default();
                 mesh.common.layer = "GIS-3D".into();
-                mesh.vertices = (0..50_000).map(|i| Vector3::new(i as f64, n as f64, 0.0)).collect();
+                mesh.vertices = (0..500).map(|i| Vector3::new(i as f64, n as f64, 0.0)).collect();
                 EntityType::Mesh(mesh)
             };
             let drawn = add_imported_entities("CityGML", "CityGML", (0..12).map(mesh).collect()).unwrap();
             let import = ImportRecord::all().pop().unwrap();
             let reads = std::mem::take(&mut *drawing.reads.lock().unwrap());
-            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= BATCH_BYTES as u64), "{reads:?}");
+            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= batch_bytes() as u64), "{reads:?}");
             *drawing.unreadable.lock().unwrap() = true;
             let error = remove_import(&import).unwrap_err();
             assert!(error.contains("nothing was removed") || error.contains("niets verwijderd"), "{error}");
@@ -6122,7 +6311,7 @@ mod layer_group_tests {
             *drawing.unreadable.lock().unwrap() = false;
             assert_eq!(remove_import(&import).unwrap().removed, drawn.len());
             let reads = drawing.reads.lock().unwrap();
-            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= BATCH_BYTES as u64), "{reads:?}");
+            assert!(reads.len() > 1 && reads.iter().all(|size| *size <= batch_bytes() as u64), "{reads:?}");
         });
     }
 

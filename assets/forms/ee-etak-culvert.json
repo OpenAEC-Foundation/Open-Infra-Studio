@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-baltic",
-    "checked": "2026-12-22T11:29:35.414960707+01:00",
-    "digest": "d6a35e508e3a4ad7",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:56:42.463521750+01:00",
+    "digest": "ab8cc8ffd8f8f1eb",
     "expect": {
       "values": [
         {
@@ -26,6 +26,9 @@
       "crs": "EPSG:3301"
     }
   },
+  "countries": [
+    "EE"
+  ],
   "coverage": {
     "box": [
       21.7,
@@ -34,11 +37,14 @@
       59.8
     ]
   },
-  "countries": ["EE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-culvert",
+  "label": {
+    "en": "Culverts",
+    "nl": "Duikers"
+  },
   "layers": [
     {
       "name": "etak:e_206_truup_j"
@@ -57,8 +63,8 @@
         "says": "LAYER E_206_truup_j kood: 206 – culvert"
       },
       "status": {
-        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
-        "says": "Topograafiliste andmete hõive kord ja üldist tähtsust omavad topograafilised nähtused"
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -71,17 +77,13 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Culverts",
-    "nl": "Duikers"
-  },
   "name": {
     "en": "Culverts (Estonia, ETAK)",
     "et": "Truubid (ETAK)"
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {
