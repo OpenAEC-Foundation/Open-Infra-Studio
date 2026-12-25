@@ -374,8 +374,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let placement = super::crs::Placement::start();
             let (img, bbox) = to_site(&placement, site, img, bbox, &crs)?;
-            let file = dir.join(format!("{name}.png"));
-            let file = super::raster::save(&img, &file)?;
+            let file = super::raster::save_unless_there(&img, &dir, &name, false)?;
             let placed = PlacedImage::of(&img, file.clone(), bbox);
             let group = bridge::file_source(path);
             let layer = bridge::gis_layer("GIS", &name);
@@ -422,8 +421,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let placement = super::crs::Placement::start();
     let (shade, sbbox) = to_site(&placement, site, shade, bbox, crs)?;
-    let file = dir.join(format!("{name}_relief.png"));
-    let file = super::raster::save(&shade, &file)?;
+    let file = super::raster::save_unless_there(&shade, dir, &format!("{name}_relief"), false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
