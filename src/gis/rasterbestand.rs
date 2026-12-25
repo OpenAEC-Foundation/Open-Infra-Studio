@@ -382,7 +382,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let label = format!("Raster {name}");
             let refreshed = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                bridge::refresh_import(&label, &group, emit::images(site, &[placed], &layer, f, 0), &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
+                bridge::refresh_map(&label, &group, emit::images(site, &[placed], &layer, f, 0), &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
             })?;
             let n = refreshed.in_drawing();
             let summary = crate::lang::tr_format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", "{name}: {}×{} px placed ({crs}) — {n} entity on {layer}.", img.width(), img.height());
@@ -453,7 +453,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let refreshed = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        bridge::refresh_import(&label, group, ents, &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
+        bridge::refresh_map(&label, group, ents, &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
     })?;
     let n = refreshed.in_drawing();
     let summary = crate::lang::tr_format!(

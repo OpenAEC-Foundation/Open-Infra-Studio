@@ -1063,7 +1063,8 @@ pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, d
 pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
-        image_to_back(&refreshed.drawn, layers)?;
+        let pictures: Vec<Handle> = super::entities(&refreshed.drawn)?.into_iter().flatten().filter(|drawn| matches!(drawn, EntityType::RasterImage(_))).map(|picture| picture.common().handle).collect();
+        image_to_back(&pictures, layers)?;
         Ok(refreshed)
     })
 }
@@ -1074,7 +1075,7 @@ impl ImportLayers {
     }
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
-        let area = entities.iter().filter_map(extent).reduce(union);
+        let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 
