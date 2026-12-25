@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east18",
-    "checked": "2026-12-22T20:32:11.695471230+01:00",
-    "digest": "9b1140ab7b47fc2e",
+    "by": "checker-gap-40",
+    "checked": "2026-12-24T14:45:14.520087679+01:00",
+    "digest": "5c4855ce9a8ab469",
     "expect": {
       "values": [
         {
@@ -12,6 +12,12 @@
           "id": "39444309",
           "property": "position",
           "tolerance": 0.02
+        },
+        {
+          "equals": "existing",
+          "id": "39444309",
+          "property": "status",
+          "tolerance": 0
         }
       ]
     },
@@ -99,8 +105,8 @@
         "says": "StavebniObjekt"
       },
       "status": {
-        "at": "layer",
-        "says": "StavebniObjekt"
+        "at": "page https://www.zakonyprolidi.cz/cs/2009-111",
+        "says": "stavebním objektem dokončená budova zapisovaná do katastru nemovitostí"
       }
     },
     "identifier": [
@@ -116,8 +122,12 @@
   "name": {
     "en": "Buildings (Czechia, RÚIAN)"
   },
+  "note": {
+    "en": "Only completed buildings are registered, so a building that is going up is missing here. Dams, dikes, weirs, tailings ponds and structures for shipping, which the register counts as buildings, are left out.",
+    "nl": "Alleen voltooide gebouwen worden geregistreerd, dus een gebouw in aanbouw ontbreekt hier. Dammen, dijken, stuwen, slibbekkens en bouwwerken voor de scheepvaart, die het register als gebouw telt, staan er niet bij."
+  },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "arcgis_layer",
   "terms": {

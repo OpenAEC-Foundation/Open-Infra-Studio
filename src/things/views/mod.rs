@@ -180,12 +180,13 @@ pub struct Looks {
     pub scale: f64,
     pub unit_factor: f64,
     pub language: &'static str,
+    pub dotted: bool,
 }
 
 impl Looks {
     pub fn new(region: Region, scale: f64, unit_factor: f64) -> Looks {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-        Looks { standard: Standard::of(region), scale, unit_factor, language }
+        Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer() }
     }
 
     pub fn paper(&self, mm: f64) -> f64 {
@@ -198,6 +199,9 @@ impl Looks {
     }
 
     fn status(&self, status: Status) -> (String, Option<String>) {
+        if self.dotted && self.standard == Standard::Neutral && status == Status::Unknown {
+            return (DOTTED.into(), None);
+        }
         match self.status_row(status) {
             Some(r) => (r.layer.clone(), Some(r.linetype.clone()).filter(|l| !l.is_empty())),
             None => (serde_json::to_value(status).ok().and_then(|v| v.as_str().map(str::to_uppercase)).unwrap_or_default(), None),
@@ -215,7 +219,7 @@ impl Looks {
         let mut name = template.to_owned();
         for (property, unit) in kinds::placeholders(template).ok()? {
             let (mark, text) = match (said(&property)?, unit.as_deref()) {
-                (Value::Term(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
+                (Value::Text(term), None) => (format!("{{{property}}}"), self.word(kind, &property, &term)?.to_owned()),
                 (Value::Number(metres), Some("mm")) => (format!("{{{property}:mm}}"), format!("{:.0}", metres * 1000.0)),
                 _ => return None,
             };
@@ -229,7 +233,7 @@ impl Looks {
         let name = kind.split('@').next().unwrap_or(kind);
         let find = |v: View| rows().iter()
             .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
-            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Term(found)) if found == *t)))
+            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
             .find_map(|r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)));
         let shape = find(View::Shape);
         let own = find(view);
@@ -261,6 +265,13 @@ impl Looks {
             listed: row.is_some() && (self.standard == Standard::Neutral || nlcs_object.is_some()),
             linetype: None,
         }
+    }
+
+    pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
+        on_the_dotted_layer(layer)
+            || [Standard::Nlcs, Standard::Neutral].into_iter().any(|standard| {
+                Status::ALL.into_iter().any(|status| Looks { standard, ..*self }.look(kind, View::Shape, status, said).layer.name.eq_ignore_ascii_case(layer))
+            })
     }
 
     pub fn sheet(&self, sheet: Sheet, text: bool) -> Look {
@@ -313,7 +324,19 @@ impl Looks {
     }
 }
 
-fn status_word(status: Status, language: &str) -> &'static str {
+const DOTTED: &str = "UNKN";
+
+pub fn view_on_the_dotted_layer(layer: &str) -> Option<View> {
+    let name = layer.to_ascii_uppercase();
+    let (subject, view) = [View::Label, View::Hatch].into_iter().find_map(|view| Some((name.strip_suffix(view.suffix())?, view))).unwrap_or((&name, View::Shape));
+    subject.strip_suffix(DOTTED)?.ends_with('-').then_some(view)
+}
+
+pub fn on_the_dotted_layer(layer: &str) -> bool {
+    view_on_the_dotted_layer(layer).is_some()
+}
+
+pub fn status_word(status: Status, language: &str) -> &'static str {
     let (nl, en) = match status {
         Status::Existing => ("bestaand", "existing"),
         Status::Planned => ("nieuw", "planned"),
@@ -321,18 +344,9 @@ fn status_word(status: Status, language: &str) -> &'static str {
         Status::Removed => ("te verwijderen", "to be removed"),
         Status::Disused => ("buiten gebruik", "out of use"),
         Status::Temporary => ("tijdelijk", "temporary"),
-        Status::Unknown => ("status onbekend", "status unknown"),
+        Status::Unknown => ("niet vermeld", "not stated"),
     };
     if language == "nl" { nl } else { en }
-}
-
-pub fn datum_name(epsg: u32) -> String {
-    include_str!("../../../assets/kinds/datums.tsv")
-        .lines()
-        .skip(1)
-        .filter_map(|l| l.split_once('\t'))
-        .find(|(code, _)| code.parse() == Ok(epsg))
-        .map_or_else(|| format!("EPSG:{epsg}"), |(_, name)| name.trim().to_string())
 }
 
 pub fn fixed(value: f64, decimals: usize, language: &str) -> String {
@@ -392,6 +406,17 @@ pub struct Shown {
     pub area: f64,
 }
 
+impl Shown {
+    pub fn point(&self) -> XY {
+        let first = match &self.geometry {
+            Geometry::Point(p) => Some([p[0], p[1]]),
+            Geometry::Lines(lines) => lines.iter().flatten().next().map(|p| [p[0], p[1]]),
+            Geometry::Areas(polygons) => polygons.iter().flatten().flatten().next().copied(),
+        };
+        first.unwrap_or_default()
+    }
+}
+
 pub fn things(doc: &CadDocument) -> Vec<Shown> {
     counted(doc).into_iter().map(|(_, s)| s).collect()
 }
@@ -400,7 +425,7 @@ pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
     let ids = Identities::read(doc, Uuid::nil());
     let mut groups: BTreeMap<Uuid, (Uuid, Vec<(u32, Option<Ring>, &EntityType)>)> = BTreeMap::new();
     for e in doc.entities() {
-        if crate::identity::view_of(e).is_some() || e.common().extended_data.get_record(record::APP).is_none() {
+        if crate::identity::view_of(e).is_some() || !record::carried_by(e) {
             continue;
         }
         let id = ids.get(e.common().handle);
@@ -425,7 +450,7 @@ pub(super) fn fractions(parts: &[Vec<XY>]) -> Vec<Vec<f64>> {
 }
 
 pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) -> Option<Shown> {
-    let record = parts.iter().find_map(|(_, _, e)| match Record::decode(e.common().extended_data.get_record(record::APP)?) {
+    let record = parts.iter().find_map(|(_, _, e)| match record::of(e)? {
         Read::Thing(r) => Some(r),
         _ => None,
     })?;
@@ -804,7 +829,7 @@ pub fn create_quantities(kinds_wanted: Vec<String>, at: Option<XY>, scale: f64, 
     let spec = json!({"name": format!("Q{}", taken + 1), "kinds": kinds_wanted, "scale": scale});
     let mut view = Stored { id, what: quantity::WHAT.into(), frozen: false, spec };
     let marked = marked(&view, &doc, &shown, &kinds);
-    let (rows, style) = quantity::prepare(&view, &shown, &kinds, &marked, true)?;
+    let (rows, style) = quantity::prepare(&view, &shown, &kinds, &marked, &crate::things::place::placed_in(), true)?;
     let at = match at {
         Some(at) => at,
         None => {

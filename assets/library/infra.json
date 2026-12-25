@@ -162,7 +162,7 @@
   {
     "id": "asfalt-rood",
     "name_nl": "Rood asfalt deklaag 30 mm",
-    "name_en": "Red asphalt wearing course",
+    "name_en": "Red asphalt surface course 30 mm",
     "category": "verharding",
     "object_id": 2468,
     "nlcs_version": "5.0.2",
@@ -980,7 +980,7 @@
   {
     "id": "opsluitband-150x250",
     "name_nl": "Opsluitband 150×250",
-    "name_en": "Opsluitband 150×250",
+    "name_en": "Edging kerb 150×250",
     "category": "banden",
     "object_id": 2405,
     "nlcs_version": "5.0.2",
@@ -1054,7 +1054,7 @@
   {
     "id": "opsluitband-100x200",
     "name_nl": "Opsluitband 100×200",
-    "name_en": "Opsluitband 100×200",
+    "name_en": "Edging kerb 100×200",
     "category": "banden",
     "object_id": 2401,
     "nlcs_version": "5.0.2",
@@ -1128,7 +1128,7 @@
   {
     "id": "trottoirband",
     "name_nl": "Trottoirband",
-    "name_en": "Trottoirband",
+    "name_en": "Footway kerb",
     "category": "banden",
     "object_id": 2439,
     "nlcs_version": "5.0.2",
@@ -1202,7 +1202,7 @@
   {
     "id": "inritband",
     "name_nl": "Inritband",
-    "name_en": "Inritband",
+    "name_en": "Dropped kerb",
     "category": "banden",
     "object_id": 2395,
     "nlcs_version": "5.0.2",
@@ -1276,7 +1276,7 @@
   {
     "id": "gazonband",
     "name_nl": "Gazonband",
-    "name_en": "Gazonband",
+    "name_en": "Lawn edging",
     "category": "banden",
     "object_id": 2377,
     "nlcs_version": "5.0.2",
@@ -1350,7 +1350,7 @@
   {
     "id": "verloopband",
     "name_nl": "Verloopband",
-    "name_en": "Verloopband",
+    "name_en": "Transition kerb",
     "category": "banden",
     "object_id": 2376,
     "nlcs_version": "5.0.2",
@@ -1424,7 +1424,7 @@
   {
     "id": "persleiding-pe63",
     "name_nl": "Persleiding HDPE Ø63 SDR17",
-    "name_en": "Pressure sewer HDPE 63",
+    "name_en": "Pressure main HDPE Ø63 SDR17",
     "category": "riolering",
     "object_id": 2054,
     "nlcs_version": "5.0.2",
@@ -1523,7 +1523,7 @@
   {
     "id": "afsluiter-pe63",
     "name_nl": "Afsluiter Ø63",
-    "name_en": "Afsluiter 63",
+    "name_en": "Isolation valve Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -1605,7 +1605,7 @@
   {
     "id": "balkeerklep-pe63",
     "name_nl": "Balkeerklep Ø63",
-    "name_en": "Balkeerklep 63",
+    "name_en": "Ball check valve Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -1687,7 +1687,7 @@
   {
     "id": "pig-stuk-pe63",
     "name_nl": "PIG-stuk Ø63",
-    "name_en": "PIG-stuk 63",
+    "name_en": "Pigging tee Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -1777,7 +1777,7 @@
   {
     "id": "ontluchter-pe63",
     "name_nl": "Ontluchter Ø63",
-    "name_en": "Ontluchter 63",
+    "name_en": "Air release valve Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -1859,7 +1859,7 @@
   {
     "id": "bocht-pe63",
     "name_nl": "Bocht Ø63",
-    "name_en": "Bocht 63",
+    "name_en": "Bend Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -1949,7 +1949,7 @@
   {
     "id": "t-stuk-pe63",
     "name_nl": "T-stuk Ø63",
-    "name_en": "T-stuk 63",
+    "name_en": "Tee Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2039,7 +2039,7 @@
   {
     "id": "persleiding-pe75",
     "name_nl": "Persleiding HDPE Ø75 SDR17",
-    "name_en": "Pressure sewer HDPE 75",
+    "name_en": "Pressure main HDPE Ø75 SDR17",
     "category": "riolering",
     "object_id": 2054,
     "nlcs_version": "5.0.2",
@@ -2138,7 +2138,7 @@
   {
     "id": "afsluiter-pe75",
     "name_nl": "Afsluiter Ø75",
-    "name_en": "Afsluiter 75",
+    "name_en": "Isolation valve Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2220,7 +2220,7 @@
   {
     "id": "balkeerklep-pe75",
     "name_nl": "Balkeerklep Ø75",
-    "name_en": "Balkeerklep 75",
+    "name_en": "Ball check valve Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2302,7 +2302,7 @@
   {
     "id": "pig-stuk-pe75",
     "name_nl": "PIG-stuk Ø75",
-    "name_en": "PIG-stuk 75",
+    "name_en": "Pigging tee Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2392,7 +2392,7 @@
   {
     "id": "ontluchter-pe75",
     "name_nl": "Ontluchter Ø75",
-    "name_en": "Ontluchter 75",
+    "name_en": "Air release valve Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2474,7 +2474,7 @@
   {
     "id": "bocht-pe75",
     "name_nl": "Bocht Ø75",
-    "name_en": "Bocht 75",
+    "name_en": "Bend Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2564,7 +2564,7 @@
   {
     "id": "t-stuk-pe75",
     "name_nl": "T-stuk Ø75",
-    "name_en": "T-stuk 75",
+    "name_en": "Tee Ø75",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2654,7 +2654,7 @@
   {
     "id": "reductie-75-63",
     "name_nl": "Verloop Ø75 naar Ø63",
-    "name_en": "Reducer 75 to 63",
+    "name_en": "Reducer Ø75 to Ø63",
     "category": "riolering",
     "object_id": 2068,
     "nlcs_version": "5.0.2",
@@ -2744,7 +2744,7 @@
   {
     "id": "dwa-pvc315",
     "name_nl": "DWA PVC Ø315",
-    "name_en": "DWA PVC Ø315",
+    "name_en": "Foul sewer PVC Ø315",
     "category": "riolering",
     "object_id": 3940,
     "nlcs_version": "5.0.2",
@@ -2834,7 +2834,7 @@
   {
     "id": "hwa-pvc315",
     "name_nl": "HWA PVC Ø315",
-    "name_en": "HWA PVC Ø315",
+    "name_en": "Storm sewer PVC Ø315",
     "category": "hemelwater",
     "object_id": 3710,
     "nlcs_version": "5.0.2",
@@ -2924,7 +2924,7 @@
   {
     "id": "drain-pp160",
     "name_nl": "Drain PP Ø160",
-    "name_en": "Drain PP Ø160",
+    "name_en": "Drainage pipe PP Ø160",
     "category": "hemelwater",
     "object_id": 1638,
     "nlcs_version": "5.0.2",
@@ -3014,7 +3014,7 @@
   {
     "id": "duiker-beton300",
     "name_nl": "Duiker beton Ø300",
-    "name_en": "Duiker beton Ø300",
+    "name_en": "Concrete culvert Ø300",
     "category": "hemelwater",
     "object_id": 1429,
     "nlcs_version": "5.0.2",
@@ -3104,7 +3104,7 @@
   {
     "id": "inspectieput-pers",
     "name_nl": "Inspectieput persriool 1250×1250",
-    "name_en": "Inspectieput persriool 1250×1250",
+    "name_en": "Pressure sewer manhole 1250×1250",
     "category": "riolering",
     "object_id": 2074,
     "nlcs_version": "5.0.2",
@@ -3186,7 +3186,7 @@
   {
     "id": "inspectieput-dwa",
     "name_nl": "Inspectieput DWA",
-    "name_en": "Inspectieput DWA",
+    "name_en": "Foul sewer manhole",
     "category": "riolering",
     "object_id": 2257,
     "nlcs_version": "5.0.2",
@@ -3268,7 +3268,7 @@
   {
     "id": "inspectieput-hwa",
     "name_nl": "Inspectieput HWA",
-    "name_en": "Inspectieput HWA",
+    "name_en": "Storm sewer manhole",
     "category": "hemelwater",
     "object_id": 1839,
     "nlcs_version": "5.0.2",
@@ -3350,7 +3350,7 @@
   {
     "id": "drainageput",
     "name_nl": "Drainageput",
-    "name_en": "Drainageput",
+    "name_en": "Drainage manhole",
     "category": "hemelwater",
     "object_id": 1656,
     "nlcs_version": "5.0.2",
@@ -3432,7 +3432,7 @@
   {
     "id": "slokop",
     "name_nl": "Slokop roosterput",
-    "name_en": "Slokop roosterput",
+    "name_en": "Grated overflow gully",
     "category": "hemelwater",
     "object_id": 1832,
     "nlcs_version": "5.0.2",
@@ -3514,7 +3514,7 @@
   {
     "id": "uitstroombak",
     "name_nl": "Uitstroombak beton",
-    "name_en": "Uitstroombak beton",
+    "name_en": "Concrete outfall structure",
     "category": "hemelwater",
     "object_id": 3500,
     "nlcs_version": "5.0.2",
@@ -3670,7 +3670,7 @@
   {
     "id": "waterleiding",
     "name_nl": "Waterleiding",
-    "name_en": "Waterleiding",
+    "name_en": "Water main",
     "category": "nuts",
     "object_id": 1365,
     "nlcs_version": "5.0.2",
@@ -3760,7 +3760,7 @@
   {
     "id": "glasvezel",
     "name_nl": "Glasvezel",
-    "name_en": "Glasvezel",
+    "name_en": "Optical fibre cable",
     "category": "nuts",
     "object_id": 750,
     "nlcs_version": "5.0.2",
@@ -3842,7 +3842,7 @@
   {
     "id": "laagspanning",
     "name_nl": "Laagspanningskabel",
-    "name_en": "Laagspanningskabel",
+    "name_en": "Low-voltage cable",
     "category": "nuts",
     "object_id": 878,
     "nlcs_version": "5.0.2",
@@ -3924,7 +3924,7 @@
   {
     "id": "mantelbuis-water",
     "name_nl": "Mantelbuis water Ø160",
-    "name_en": "Mantelbuis water Ø160",
+    "name_en": "Water duct Ø160",
     "category": "nuts",
     "object_id": 1358,
     "nlcs_version": "5.0.2",
@@ -4014,7 +4014,7 @@
   {
     "id": "mantelbuis-data75",
     "name_nl": "Mantelbuis data Ø75",
-    "name_en": "Mantelbuis data Ø75",
+    "name_en": "Data duct Ø75",
     "category": "nuts",
     "object_id": 786,
     "nlcs_version": "5.0.2",
@@ -4104,7 +4104,7 @@
   {
     "id": "mantelbuis-laad75",
     "name_nl": "Mantelbuis laden Ø75",
-    "name_en": "Mantelbuis laden Ø75",
+    "name_en": "EV charging duct Ø75",
     "category": "nuts",
     "object_id": 969,
     "nlcs_version": "5.0.2",
@@ -4194,7 +4194,7 @@
   {
     "id": "mantelbuis-laad110",
     "name_nl": "Mantelbuis laden Ø110",
-    "name_en": "Mantelbuis laden Ø110",
+    "name_en": "EV charging duct Ø110",
     "category": "nuts",
     "object_id": 969,
     "nlcs_version": "5.0.2",
@@ -4284,7 +4284,7 @@
   {
     "id": "watermeterput",
     "name_nl": "Watermeterput 1160×910",
-    "name_en": "Watermeterput 1160×910",
+    "name_en": "Water meter chamber 1160×910",
     "category": "nuts",
     "object_id": 1361,
     "nlcs_version": "5.0.2",
@@ -4366,7 +4366,7 @@
   {
     "id": "meterkast",
     "name_nl": "Meterkast",
-    "name_en": "Meterkast",
+    "name_en": "Meter cabinet",
     "category": "nuts",
     "object_id": 953,
     "nlcs_version": "5.0.2",
@@ -4440,7 +4440,7 @@
   {
     "id": "trafostation",
     "name_nl": "Trafostation 3600×2000",
-    "name_en": "Trafostation 3600×2000",
+    "name_en": "Transformer substation 3600×2000",
     "category": "nuts",
     "object_id": 984,
     "nlcs_version": "5.0.2",
@@ -4514,7 +4514,7 @@
   {
     "id": "hydrant",
     "name_nl": "Brandhydrant",
-    "name_en": "Brandhydrant",
+    "name_en": "Fire hydrant",
     "category": "nuts",
     "object_id": 1281,
     "nlcs_version": "5.0.2",
@@ -4596,7 +4596,7 @@
   {
     "id": "lichtmast",
     "name_nl": "Lichtmast",
-    "name_en": "Lichtmast",
+    "name_en": "Lighting column",
     "category": "verlichting",
     "object_id": 911,
     "nlcs_version": "5.0.2",
@@ -4670,7 +4670,7 @@
   {
     "id": "bolderlamp",
     "name_nl": "Bolderverlichting",
-    "name_en": "Bolderverlichting",
+    "name_en": "Bollard light",
     "category": "verlichting",
     "object_id": 911,
     "nlcs_version": "5.0.2",
@@ -4744,7 +4744,7 @@
   {
     "id": "voedingskast-ov",
     "name_nl": "Voedingskast OV",
-    "name_en": "Voedingskast OV",
+    "name_en": "Street lighting feeder pillar",
     "category": "verlichting",
     "object_id": 3548,
     "nlcs_version": "5.0.2",
@@ -4818,7 +4818,7 @@
   {
     "id": "aftakmof-ov",
     "name_nl": "Aftakmof OV",
-    "name_en": "Aftakmof OV",
+    "name_en": "Street lighting branch joint",
     "category": "verlichting",
     "object_id": 879,
     "nlcs_version": "5.0.2",
@@ -4900,7 +4900,7 @@
   {
     "id": "laadpaal",
     "name_nl": "Laadpaal",
-    "name_en": "Laadpaal",
+    "name_en": "EV charging point",
     "category": "verlichting",
     "object_id": 953,
     "nlcs_version": "5.0.2",
@@ -4974,7 +4974,7 @@
   {
     "id": "ov-kabel-2-5",
     "name_nl": "OV kabel 4×2.5 mm²",
-    "name_en": "Lighting cable",
+    "name_en": "Street lighting cable 4×2.5 mm²",
     "category": "verlichting",
     "object_id": 901,
     "nlcs_version": "5.0.2",
@@ -5056,7 +5056,7 @@
   {
     "id": "ov-kabel-10",
     "name_nl": "OV kabel 4×10 mm²",
-    "name_en": "Lighting cable",
+    "name_en": "Street lighting cable 4×10 mm²",
     "category": "verlichting",
     "object_id": 901,
     "nlcs_version": "5.0.2",
@@ -5138,7 +5138,7 @@
   {
     "id": "ov-kabel-16",
     "name_nl": "OV kabel 4×16 mm²",
-    "name_en": "Lighting cable",
+    "name_en": "Street lighting cable 4×16 mm²",
     "category": "verlichting",
     "object_id": 901,
     "nlcs_version": "5.0.2",
@@ -5220,7 +5220,7 @@
   {
     "id": "ov-kabel-25",
     "name_nl": "OV kabel 4×25 mm²",
-    "name_en": "Lighting cable",
+    "name_en": "Street lighting cable 4×25 mm²",
     "category": "verlichting",
     "object_id": 901,
     "nlcs_version": "5.0.2",
@@ -5302,7 +5302,7 @@
   {
     "id": "boom",
     "name_nl": "Boom kroon en stam",
-    "name_en": "Boom kroon en stam",
+    "name_en": "Tree crown and trunk",
     "category": "groen",
     "object_id": 360,
     "nlcs_version": "5.0.2",
@@ -5376,7 +5376,7 @@
   {
     "id": "boom-bestaand",
     "name_nl": "Bestaande boom",
-    "name_en": "Bestaande boom",
+    "name_en": "Existing tree",
     "category": "groen",
     "object_id": 360,
     "nlcs_version": "5.0.2",
@@ -5450,7 +5450,7 @@
   {
     "id": "plantvak",
     "name_nl": "Plantvak heesters",
-    "name_en": "Plantvak heesters",
+    "name_en": "Shrub bed",
     "category": "groen",
     "object_id": 2888,
     "nlcs_version": "5.0.2",
@@ -5524,7 +5524,7 @@
   {
     "id": "kruidenrijk-gras",
     "name_nl": "Kruidenrijk gras",
-    "name_en": "Kruidenrijk gras",
+    "name_en": "Species-rich grassland",
     "category": "groen",
     "object_id": 2899,
     "nlcs_version": "5.0.2",
@@ -5598,7 +5598,7 @@
   {
     "id": "bosplantsoen",
     "name_nl": "Bosplantsoen",
-    "name_en": "Bosplantsoen",
+    "name_en": "Woodland planting",
     "category": "groen",
     "object_id": 2897,
     "nlcs_version": "5.0.2",
@@ -5672,7 +5672,7 @@
   {
     "id": "riet-oever",
     "name_nl": "Riet en waterplanten",
-    "name_en": "Riet en waterplanten",
+    "name_en": "Reeds and aquatic plants",
     "category": "groen",
     "object_id": 2892,
     "nlcs_version": "5.0.2",
@@ -5746,7 +5746,7 @@
   {
     "id": "oeverzone",
     "name_nl": "Natuurlijke oeverzone",
-    "name_en": "Natuurlijke oeverzone",
+    "name_en": "Natural bank zone",
     "category": "groen",
     "object_id": 2901,
     "nlcs_version": "5.0.2",
@@ -5820,7 +5820,7 @@
   {
     "id": "zitbank",
     "name_nl": "Zitbank 2 m",
-    "name_en": "Zitbank 2 m",
+    "name_en": "Bench 2 m",
     "category": "inrichting",
     "object_id": 3413,
     "nlcs_version": "5.0.2",
@@ -5894,7 +5894,7 @@
   {
     "id": "fietsnietje",
     "name_nl": "Fietsnietje",
-    "name_en": "Fietsnietje",
+    "name_en": "Cycle stand",
     "category": "inrichting",
     "object_id": 3406,
     "nlcs_version": "5.0.2",
@@ -5968,7 +5968,7 @@
   {
     "id": "afvalbak",
     "name_nl": "Afvalbak",
-    "name_en": "Afvalbak",
+    "name_en": "Litter bin",
     "category": "inrichting",
     "object_id": 3401,
     "nlcs_version": "5.0.2",
@@ -6042,7 +6042,7 @@
   {
     "id": "containeropstelling",
     "name_nl": "Containeropstelplaats",
-    "name_en": "Containeropstelplaats",
+    "name_en": "Waste bin collection point",
     "category": "inrichting",
     "object_id": 3414,
     "nlcs_version": "5.0.2",
@@ -6116,7 +6116,7 @@
   {
     "id": "poort",
     "name_nl": "Poort 1200 mm",
-    "name_en": "Poort 1200 mm",
+    "name_en": "Gate 1200 mm",
     "category": "inrichting",
     "object_id": 548,
     "nlcs_version": "5.0.2",
@@ -6190,7 +6190,7 @@
   {
     "id": "landhoofd",
     "name_nl": "Landhoofd schematisch",
-    "name_en": "Landhoofd schematisch",
+    "name_en": "Bridge abutment, schematic",
     "category": "inrichting",
     "object_id": 1471,
     "nlcs_version": "5.0.2",
@@ -6264,7 +6264,7 @@
   {
     "id": "faunapassage",
     "name_nl": "Faunapassage schematisch",
-    "name_en": "Faunapassage schematisch",
+    "name_en": "Wildlife crossing, schematic",
     "category": "inrichting",
     "object_id": 244,
     "nlcs_version": "5.0.2",
@@ -6338,7 +6338,7 @@
   {
     "id": "landart-palen",
     "name_nl": "Landart palen schematisch",
-    "name_en": "Landart palen schematisch",
+    "name_en": "Land art posts, schematic",
     "category": "inrichting",
     "object_id": 3416,
     "nlcs_version": "5.0.2",
@@ -6412,7 +6412,7 @@
   {
     "id": "klimboom",
     "name_nl": "Klimboom schematisch",
-    "name_en": "Klimboom schematisch",
+    "name_en": "Climbing tree, schematic",
     "category": "inrichting",
     "object_id": 3398,
     "nlcs_version": "5.0.2",
@@ -6782,7 +6782,7 @@
   {
     "id": "hoogtepunt",
     "name_nl": "Hoogtepunt NAP",
-    "name_en": "Hoogtepunt NAP",
+    "name_en": "Spot height NAP",
     "category": "annotatie",
     "object_id": 417,
     "nlcs_version": "5.0.2",
@@ -6856,7 +6856,7 @@
   {
     "id": "afschotpijl",
     "name_nl": "Afschotpijl",
-    "name_en": "Afschotpijl",
+    "name_en": "Fall arrow",
     "category": "annotatie",
     "object_id": 417,
     "nlcs_version": "5.0.2",
@@ -6938,7 +6938,7 @@
   {
     "id": "profielmarkering",
     "name_nl": "Profielmarkering",
-    "name_en": "Profielmarkering",
+    "name_en": "Section marker",
     "category": "annotatie",
     "object_id": 34,
     "nlcs_version": "5.0.2",
@@ -7012,7 +7012,7 @@
   {
     "id": "profiel-fietsstraat",
     "name_nl": "Opbouw fietsstraat",
-    "name_en": "Opbouw fietsstraat",
+    "name_en": "Cycle street build-up",
     "category": "profielen",
     "object_id": 2468,
     "nlcs_version": "5.0.2",
@@ -7097,7 +7097,7 @@
   {
     "id": "profiel-straatbaksteen",
     "name_nl": "Opbouw straatbaksteen",
-    "name_en": "Opbouw straatbaksteen",
+    "name_en": "Clay paver build-up",
     "category": "profielen",
     "object_id": 2529,
     "nlcs_version": "5.0.2",
@@ -7208,7 +7208,7 @@
   {
     "id": "profiel-halfverharding",
     "name_nl": "Opbouw halfverharding",
-    "name_en": "Opbouw halfverharding",
+    "name_en": "Unbound surfacing build-up",
     "category": "profielen",
     "object_id": 2511,
     "nlcs_version": "5.0.2",
@@ -7306,7 +7306,7 @@
   {
     "id": "profiel-wadi",
     "name_nl": "Wadi bodemopbouw",
-    "name_en": "Wadi bodemopbouw",
+    "name_en": "Infiltration swale bed build-up",
     "category": "profielen",
     "object_id": 3830,
     "nlcs_version": "5.0.2",
@@ -7404,7 +7404,7 @@
   {
     "id": "profiel-nutssleuf",
     "name_nl": "Nutsprofiel 0,8×1,2 m",
-    "name_en": "Nutsprofiel 0,8×1,2 m",
+    "name_en": "Utility trench section 0.8×1.2 m",
     "category": "profielen",
     "object_id": 414,
     "nlcs_version": "5.0.2",
@@ -7476,7 +7476,7 @@
   {
     "id": "detail-waterhof",
     "name_nl": "Aansluitdetail waterhof",
-    "name_en": "Aansluitdetail waterhof",
+    "name_en": "Water courtyard connection detail",
     "category": "profielen",
     "object_id": 2074,
     "nlcs_version": "5.0.2",
@@ -7561,7 +7561,7 @@
   {
     "id": "profiel-oever",
     "name_nl": "Oeverprofiel schematisch",
-    "name_en": "Oeverprofiel schematisch",
+    "name_en": "Bank section, schematic",
     "category": "profielen",
     "object_id": 427,
     "nlcs_version": "5.0.2",

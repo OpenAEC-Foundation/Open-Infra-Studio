@@ -208,6 +208,12 @@ pub fn register(soort: &str, naam: &str, first: Option<&Handle>, surfaces: &[Han
     bridge::json_record_write(RECORD, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
 }
 
+pub fn axis_of(soort: &str, drawn: &[Handle]) -> Option<Handle> {
+    let of_these = |d: &Drawn| d.soort == soort && api::parse_handle(&d.eerste).is_ok_and(|first| drawn.contains(&first));
+    let keys = read().into_iter().filter(of_these).flat_map(|d| d.bronnen);
+    keys.filter_map(|(key, _)| api::parse_handle(key.strip_prefix("as:")?).ok()).last()
+}
+
 fn objects_of(key: &str) -> Vec<Handle> {
     let handles = match key.split_once(':') {
         Some(("as" | "doel" | "profiel" | "vlakken", handles)) => handles,

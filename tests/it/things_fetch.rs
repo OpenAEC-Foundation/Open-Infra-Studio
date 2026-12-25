@@ -497,8 +497,16 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
     let long_filter: fn(&mut Form) = |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect();
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let none = |_: &mut Form| {};
+    let in_the_address: fn(&mut Form) = |f| {
+        f.technique = "area_in_address".into();
+        f.url += "/collections/trees/items?bbox={west},{south},{east},{north}&limit={limit}&startIndex={offset}";
+        f.request_crs = None;
+        f.answer = Some(serde_json::from_value(json!({"total": "numberMatched"})).unwrap());
+    };
     let cases = [
         Case { name: "ogc pages", source: "lyon-trees", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area and page in the address", source: "lyon-trees", quirks: paged, change: in_the_address, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area in the address, page ignored", source: "lyon-trees", quirks: Quirks { ignore_offset: true, ..paged }, change: in_the_address, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "arcgis pages", source: "invented-buildings", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
         Case { name: "page limit splits the area", source: "invented-sewer-pipes", quirks: Quirks { cap: 20, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "silent cap with a count", source: "lyon-trees", quirks: Quirks { cap: 20, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
@@ -709,4 +717,35 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
     assert!(notes(tiles(|_| false)).contains(&picture::Note::Blank));
     let once = AtomicUsize::new(0);
     assert!(!notes(tiles(move |_| once.fetch_add(1, Ordering::SeqCst) == 0)).contains(&picture::Note::Blank));
+}
+
+fn refusing(status: u16, page: &'static str) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            request_in(&mut stream);
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+        }
+    });
+    (host, asked)
+}
+
+#[test]
+fn a_server_that_refuses_is_asked_once() {
+    const FIREWALL: &str = "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 1</body></html>";
+    for (status, page) in [(401, "no"), (403, "no"), (407, "no"), (429, "no"), (200, FIREWALL)] {
+        let (host, asked) = refusing(status, page);
+        for source in ["lyon-trees", "nyc-buildings"] {
+            let form = form(source, &host);
+            let area = Area { crs: "EPSG:4326".into(), bbox: [4.825, 45.725, 4.835, 45.735] };
+            let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} });
+            assert!(!answer.is_ok_and(|delivery| delivery.complete), "{status}");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}");
+    }
 }

@@ -2,9 +2,9 @@
   "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
   "axis_order": "auto",
   "check": {
-    "by": "checker-pipes7",
-    "checked": "2026-12-22T18:59:47.561175977+01:00",
-    "digest": "b71f00c4043213ba",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:33:03.329272102+01:00",
+    "digest": "309edfe5dcc0f945",
     "expect": {
       "values": [
         {
@@ -22,7 +22,7 @@
         }
       ]
     },
-    "result": "57 objects, 7 pieces of evidence found",
+    "result": "57 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         -1000,
@@ -45,7 +45,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-pipes",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "at-vienna-contour",
   "label": {
@@ -85,10 +85,6 @@
       "properties.interval": {
         "at": "field LAYER",
         "says": "ISO_5"
-      },
-      "status": {
-        "at": "layer",
-        "says": "Höhenlinien"
       }
     },
     "identifier": [
@@ -116,16 +112,13 @@
           "ISO_5": "major"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Contour lines per metre, Vienna"
   },
   "provider": "Stadt Wien, MA 41 - Stadtvermessung",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

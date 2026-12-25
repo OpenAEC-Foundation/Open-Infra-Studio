@@ -508,15 +508,18 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
 }
 
 pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
-    drawing(site, f, to_site, unit_factor, clip, true)
+    feature_within(site, f, to_site, unit_factor, clip.then(|| site.drawing_rect(unit_factor)))
 }
 
-pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
-    drawing(site, f, to_site, unit_factor, clip, false)
+pub fn feature_within(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>) -> (Drawn, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, area, true)
 }
 
-fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool, whole: bool) -> (Drawn, Vec<XY>) {
-    let rect = site.drawing_rect(unit_factor);
+pub fn feature_within_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>) -> (Drawn, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, area, false)
+}
+
+fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>, whole: bool) -> (Drawn, Vec<XY>) {
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
     let converted: Vec<Option<Vec<XY>>> = f
         .lines
@@ -545,9 +548,11 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
             Some(area) => Stroke::of_ring(ids[&area.start], i - area.start),
             None => Stroke::Closed,
         };
-        if !clip {
+        let Some(rect) = area else {
             lines.push((pts.clone(), stroke));
-        } else if !*closed {
+            continue;
+        };
+        if !*closed {
             lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, stroke)));
         } else if !whole {
             let r = clip_ring(pts, rect);
@@ -563,7 +568,7 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
             lines.extend(clip_area(std::slice::from_ref(pts), rect).into_iter().map(|r| (r, stroke)));
         }
     }
-    let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| !clip || inside(*q, rect)).collect();
+    let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| area.is_none_or(|rect| inside(*q, rect))).collect();
     (lines, points)
 }
 

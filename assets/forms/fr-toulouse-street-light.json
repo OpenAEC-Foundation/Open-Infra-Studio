@@ -2,26 +2,26 @@
   "attribution": "Toulouse Métropole, points lumineux (Licence Ouverte 2.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west30",
-    "checked": "2026-12-22T20:27:15.548855517+01:00",
-    "digest": "e0011c5dd1b5d273",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:30.961156648+01:00",
+    "digest": "4a8ca8a8a3466c9a",
     "expect": {
       "values": [
         {
           "equals": "1.44350308 43.60288785",
           "id": "29599262",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "1.44288185 43.60409432",
           "id": "29626754",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
-    "result": "235 objects, 3 pieces of evidence found",
+    "result": "235 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         1.44,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-toulouse-street-light",
   "label": {
@@ -67,10 +67,6 @@
       "kind": {
         "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
         "says": "Localisation des points lumineux du réseau d'éclairage public"
-      },
-      "status": {
-        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/points-lumineux",
-        "says": "Localisation des points lumineux du réseau d'éclairage public"
       }
     },
     "identifier": [
@@ -79,17 +75,14 @@
     "identity": "unknown",
     "kind": "street_light",
     "position": null,
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Street lights of Toulouse",
     "fr": "Points lumineux de Toulouse"
   },
   "provider": "Toulouse Métropole",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "opendatasoft",
   "terms": {

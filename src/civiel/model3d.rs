@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
+use crate::bridge::{Delivery, Service, EVERYTHING};
 use crate::gis::bag3d::{self, Kind, Lod};
 use crate::gis::crs::XY;
 use crate::gis::downloads::{ahead, Ahead};
@@ -410,13 +411,15 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
     }
     progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::default() };
+    let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
     super::api::note("afgekapt", cut);
     super::api::note("vlakken", faces);
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
         lod.code(),
         buildings.len(),
@@ -424,7 +427,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
         if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name
-    ))
+    )))
 }
 
 pub fn fill_gaps(z: &mut [f32], w: usize, h: usize) {
@@ -483,6 +486,7 @@ struct PhotoGround {
     bron: super::Hoogtebron,
     foto: crate::gis::foto::Photo,
     grid: crate::gis::terrain::Grid,
+    gaps: String,
     photo: image::RgbaImage,
     px: f64,
 }
@@ -505,10 +509,11 @@ fn ground_to_fetch(ctx: &Ctx, cell: Option<f64>, photo: Option<&str>) -> Result<
 fn photo_ground(GroundToFetch { bron, foto, bbox, cell }: GroundToFetch, progress: &dyn Fn(String)) -> Result<PhotoGround, String> {
     progress(format!("{} {}…", bron.label(), crate::lang::tr("ophalen", "fetching")));
     let mut grid = bron.src.fetch(bbox, cell, progress)?;
+    let gaps = bron.src.gaps_said(&grid);
     fill_gaps(&mut grid.z, grid.w, grid.h);
-    let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
+    let gb = grid.bbox();
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
-    Ok(PhotoGround { bron, foto, grid, photo, px })
+    Ok(PhotoGround { bron, foto, grid, gaps, photo, px })
 }
 
 pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -519,7 +524,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
 
 fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::lang::tr;
-    let PhotoGround { bron, foto, grid, photo, px } = ground;
+    let PhotoGround { bron, foto, grid, gaps, photo, px } = ground;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
     let to_site = crate::gis::vector::data_to_site(&site, &bron.src.crs, &[])?;
@@ -563,7 +568,16 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
+    let [west, south, east, north] = site.drawing_rect(f);
+    let edge = grid.cell * f;
+    let [x0, y0, x1, y1] = grid.bbox();
+    let drawn = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].into_iter()
+        .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::default() };
+    let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
+    let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);
@@ -583,11 +597,12 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         tr("elementen op", "elements on"),
         layer.name
     );
+    msg.push_str(&gaps);
     if let Some(note) = foto.licence_note() {
         msg.push(' ');
         msg.push_str(note);
     }
-    Ok(msg)
+    Ok(refreshed.tell(msg))
 }
 
 fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::terrain::Grid)>> {
@@ -595,7 +610,7 @@ fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::ter
     G.get_or_init(Default::default)
 }
 
-fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<f64, String> {
+fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<(f64, String), String> {
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
         let bron = super::hoogtebron(ctx)?;
@@ -605,7 +620,7 @@ fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) ->
     }
     let grid = &cache.as_ref().unwrap().1;
     let wet = grid.z.iter().filter(|z| !z.is_finite() || (**z as f64) < level).count();
-    Ok(wet as f64 / grid.z.len().max(1) as f64)
+    Ok((wet as f64 / grid.z.len().max(1) as f64, grid.beside_said()))
 }
 
 pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -645,11 +660,11 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
         let handles = out.write_handles(crate::lang::tr("Waterpeil", "Water level"))?;
         crate::bridge::index_add("waterpeil", "vlak", &handles, true);
     }
-    let share = share_below(&ctx, b, level, progress)?;
+    let (share, beside) = share_below(&ctx, b, level, progress)?;
     super::api::note("peil_m_nap", level);
     super::api::note("aandeel_lager", (share * 1000.0).round() / 1000.0);
     Ok(crate::lang::tr_format!(
-        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.",
+        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.{beside}", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.{beside}",
         nap(level, 2),
         share * 100.0,
         if moved > 0 { crate::lang::tr(" — vlak verschoven", " — surface moved") } else { crate::lang::tr(" — watervlak geplaatst op T-…-OG-WATER-G", " — water surface placed on T-…-OG-WATER-G") }
@@ -989,16 +1004,25 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, mut bron: super::Hoo
         }
     }
     progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
-    let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
+    let delivery = Delivery {
+        service: Service::Named("BGT 3D".into()),
+        asked: data.iter().map(|(collection, _)| collection.clone()).collect(),
+        only_labelled: Some("BGT 3D".into()),
+        area: Some(area),
+        clipped: true,
+        ..Delivery::default()
+    };
+    let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()], &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
     super::api::note("lijnen", lines);
     super::api::note("symbolen", symbols);
     super::api::note("driehoeken", faces);
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.",
         if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
-    ))
+    )))
 }
 
 enum Made {
@@ -1371,13 +1395,15 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let relief_source = format!("{kind} {file}");
     let relief = match super::terrein::Tin::from_faces(&relief_faces) {
+        Some(tin) if super::levering::Deliveries::read(&super::document(&["tin"], &[])?)?.holds(opt.nlcs.status, &relief_source, None, &tin) => None,
         Some(tin) => {
             use super::levering::{Origin, Placement};
             let placement = Placement::plan(&super::levering::Choice::Default, opt.nlcs.status, Origin::Model, &[(&tin, Default::default())])?;
             let name = format!("{} {file}", crate::lang::tr("Reliëf", "Relief"));
             let mut own = Out::default();
-            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &format!("{kind} {file}"), 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
+            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &relief_source, 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
             if let Some(c) = rgb((128, 140, 104)) {
                 for e in own.entities_mut().filter(|e| matches!(e, EntityType::Mesh(_))) {
                     e.common_mut().color = c;
@@ -1388,11 +1414,18 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         None => None,
     };
-    let (n, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
-        let handles = out.write_import(kind, &crate::bridge::file_source(path))?;
+    let delivery = crate::bridge::Delivery {
+        service: crate::bridge::Service::File,
+        area: Some(area),
+        apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
+        ..Default::default()
+    };
+    let (refreshed, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
+        let refreshed = out.refresh(kind, &crate::bridge::file_source(path), &delivery)?;
+        let handles = &refreshed.drawn;
         let mut placed = None;
         if let Some((placement, status, id)) = &relief {
-            let found = crate::bridge::entities(&handles).unwrap_or_default();
+            let found = crate::bridge::entities(handles).unwrap_or_default();
             let mine: Vec<Handle> = handles
                 .iter()
                 .zip(&found)
@@ -1403,21 +1436,22 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             let replaced = placement.apply(kind, &mine)?;
             placed = Some(placement.report(replaced, &mine));
         }
-        Ok((handles.len(), placed))
+        Ok((refreshed, placed))
     })?;
     super::api::note("objecten", done);
     super::api::note("buiten_gebied", outside);
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(crate::import::followed_by(crate::lang::tr_format!(
+    let n = refreshed.in_drawing();
+    Ok(refreshed.tell(crate::import::followed_by(crate::lang::tr_format!(
         "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
         if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
         if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
-    ), &way_out))
+    ), &way_out)))
 }
 
 pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
@@ -1444,7 +1478,13 @@ pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
     Ok(if pct <= 0.0 { crate::lang::tr_format!("Maaiveld weer dicht: {n} vlakken.", "Ground opaque again: {n} surfaces.") } else { crate::lang::tr_format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", "Ground {pct:.0} % transparent: {n} surfaces{}; cables, pipes and CPTs stay opaque.", if all { crate::lang::tr(" (ook gebouwen)", " (also buildings)") } else { "" }) })
 }
 
-pub fn klic_depth(thema: &str) -> f64 {
+pub fn usual_klic_depth<'a>(themes: impl Iterator<Item = &'a str>) -> f64 {
+    themes.map(usual_cover).reduce(f64::max).unwrap_or(ANY_OTHER_COVER)
+}
+
+const ANY_OTHER_COVER: f64 = 0.8;
+
+fn usual_cover(thema: &str) -> f64 {
     match thema {
         "datatransport" => 0.6,
         "laagspanning" => 0.6,
@@ -1456,14 +1496,11 @@ pub fn klic_depth(thema: &str) -> f64 {
         "warmte" => 0.8,
         "rioolVrijverval" => 2.0,
         "rioolOnderOverOfOnderdruk" => 1.2,
-        _ => 0.8,
+        _ => ANY_OTHER_COVER,
     }
 }
 
-fn klic_radius(thema: &str, diameter: Option<f64>) -> f64 {
-    if let Some(d) = diameter.filter(|d| *d > 0.0) {
-        return (d / 2000.0).clamp(0.02, 1.5);
-    }
+fn usual_klic_radius(thema: &str) -> f64 {
     match thema {
         "datatransport" | "laagspanning" => 0.03,
         "middenspanning" | "hoogspanning" | "landelijkHoogspanningsnet" => 0.05,
@@ -1517,8 +1554,27 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     }
 }
 
+fn ground_nearby(bron: &mut super::Hoogtebron, p: XY, area: [f64; 4], f: f64) -> Option<f64> {
+    [5.0, 10.0, 20.0, 40.0, 80.0].into_iter().find_map(|away: f64| {
+        let around = (0..16).map(|k| std::f64::consts::TAU * k as f64 / 16.0).map(|turn| [p[0] + turn.cos() * away * f, p[1] + turn.sin() * away * f]);
+        let measured: Vec<f64> = around.filter(|q| crate::gis::vector::inside(*q, area)).filter_map(|q| bron.height(q)).collect();
+        (!measured.is_empty()).then(|| measured.iter().sum::<f64>() / measured.len() as f64)
+    })
+}
+
+fn told_of_the_ground(nearby: usize, unknown: usize) -> String {
+    let mut told = String::new();
+    if nearby > 0 {
+        told.push_str(&crate::lang::tr_format!(" LET OP: maaiveld (deels) niet gemeten, bijvoorbeeld onder een gebouw; daar is een gemeten hoogte in de buurt gebruikt: {nearby}.", " NOTE: ground (partly) not measured, under a building for example; a measured height nearby is used there: {nearby}."));
+    }
+    if unknown > 0 {
+        told.push_str(&crate::lang::tr_format!(" LET OP: geen maaiveldhoogte, dus gerekend vanaf 0 m NAP: {unknown}.", " NOTE: no ground height, so counted from 0 m NAP: {unknown}."));
+    }
+    told
+}
+
 pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
-    use crate::gis::klic;
+    use crate::gis::{imkl, klic};
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
@@ -1528,7 +1584,10 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let f = ctx.f;
     let area = site.drawing_rect(f);
     let mut out = Out::default();
-    let (mut tubes, mut points, mut metres, mut given) = (0usize, 0usize, 0.0f64, 0usize);
+    let (mut tubes, mut points, mut metres) = (0usize, 0usize, 0.0f64);
+    let mut drawn = klic::Drawn::default();
+    let mut widths = klic::Widths::default();
+    let (mut with_ground_nearby, mut without_ground) = (0usize, 0usize);
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
     for (i, feat) in lev.features.iter().enumerate() {
@@ -1536,26 +1595,45 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             progress(format!("KLIC in 3D: {}/{total}…", i + 1));
         }
         let thema = klic::thema(feat);
-        if thema == "graafpolygoon" {
+        if thema == imkl::REQUEST_AREA_THEME {
             continue;
         }
         let kind = klic::kind(feat);
-        let Some(obj) = nlcs::klic_object(thema, kind) else { continue };
-        let num = |k: &str| klic::attr(feat, k).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
-        let depth_given = num("diepte").or_else(|| num("diepteTovMaaiveld")).filter(|d| *d > 0.0 && *d < 30.0);
-        given += depth_given.is_some() as usize;
-        let depth = depth_given.unwrap_or_else(|| klic_depth(thema));
-        let casing = matches!(kind, "Mantelbuis" | "Kabelbed" | "Duct");
-        let r = klic_radius(thema, num("diameter").or_else(|| num("buisdiameter"))) * if casing { 1.6 } else { 1.0 } * scale;
+        let Some(obj) = klic::object(feat) else { continue };
+        let position = klic::Position::of(feat);
+        let depth = usual_klic_depth(klic::themes(feat));
+        let casing = imkl::is_container(kind);
+        let width = klic::Widths::stated(feat);
+        let r = width.map_or_else(|| usual_klic_radius(thema) * if casing { super::doorsnede::AROUND_THE_CABLE } else { 1.0 }, |d| d / 2.0) * scale;
         let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G);
         let (cr, cg, cb) = nlcs::imkl_rgb(thema);
         let colour = Some(if casing { Color::Rgb { r: 150, g: 150, b: 150 } } else { Color::Rgb { r: cr, g: cg, b: cb } });
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC 3D".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
-        pairs.push(("diepte_m".into(), format!("{depth:.2}")));
-        pairs.push(("diepte_bron".into(), if depth_given.is_some() { "levering" } else { "aangenomen (gebruikelijke dekking)" }.into()));
+        if position == klic::Position::Underground {
+            pairs.push(("diepte_m".into(), format!("{depth:.2}")));
+        }
+        let level = match position {
+            klic::Position::OnTheGround => "op het maaiveld, volgens de levering",
+            klic::Position::AboveTheGround => "boven de grond, volgens de levering; hoogte onbekend, getekend op het maaiveld",
+            klic::Position::Underground if klic::themes(feat).count() > 1 => "aangenomen (gebruikelijke dekking, de diepste van de thema's)",
+            klic::Position::Underground => "aangenomen (gebruikelijke dekking)",
+        };
+        let unused = if position == klic::Position::Underground && klic::depths_of_its_own(feat) > 0 { "; de levering geeft een eigen diepte die nog niet is gebruikt" } else { "" };
+        pairs.push(("diepte_bron".into(), format!("{level}{unused}")));
+        if !feat.lines.is_empty() {
+            pairs.push(("dikte_bron".into(), if width.is_some() { "diameter uit de levering" } else { "aangenomen (gebruikelijke dikte)" }.into()));
+        }
         let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
         let mut m = MeshBuilder::default();
+        let (mut nearby, mut unknown) = (false, false);
+        let mut ground_at = |p: XY| {
+            let measured = smooth_ground(&mut bron, p, f);
+            let ground = measured.or_else(|| ground_nearby(&mut bron, p, area, f));
+            nearby |= measured.is_none() && ground.is_some();
+            unknown |= ground.is_none();
+            ground.unwrap_or(0.0)
+        };
         for (line, _) in &feat.lines {
             let pts: Vec<XY> = line.iter().filter_map(|p| to(*p)).collect();
             for part in crate::gis::vector::clip_line(&pts, area) {
@@ -1564,19 +1642,26 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
                 }
                 let dense = densify(&part, 1.0 * f, false);
                 metres += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f;
-                let line3: Vec<P3> = dense.iter().map(|p| [p[0], p[1], (smooth_ground(&mut bron, *p, f).unwrap_or(0.0) - depth - r) * f]).collect();
+                let line3: Vec<P3> = dense.iter().map(|p| [p[0], p[1], (ground_at(*p) + if position == klic::Position::Underground { -depth - r } else { r }) * f]).collect();
                 tube(&mut m, &line3, r * f);
             }
         }
         for p in feat.points.iter().filter_map(|p| to(*p)).filter(|p| crate::gis::vector::inside(*p, area)) {
-            let g = smooth_ground(&mut bron, p, f).unwrap_or(0.0);
-            column(&mut m, [p[0], p[1], (g - depth - 0.3) * f], [p[0], p[1], (g - 0.05) * f], 0.25 * scale * f);
+            let g = ground_at(p);
+            let (bottom, top) = if position == klic::Position::Underground { (g - depth - 0.3, g - 0.05) } else { (g, g + 0.5) };
+            column(&mut m, [p[0], p[1], bottom * f], [p[0], p[1], top * f], 0.25 * scale * f);
             points += 1;
         }
         if m.is_empty() {
             continue;
         }
-        tubes += !feat.lines.is_empty() as usize;
+        if !feat.lines.is_empty() {
+            tubes += 1;
+            widths.add(feat);
+        }
+        drawn.add(feat);
+        with_ground_nearby += nearby as usize;
+        without_ground += unknown as usize;
         *per_theme.entry(thema.to_string()).or_default() += 1;
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
@@ -1584,19 +1669,38 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
     }
     progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
-    let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
+    let label = format!("{} in 3D", lev.import_label());
+    let delivery = Delivery {
+        service: Service::Named(label.clone()),
+        asked: vec![EVERYTHING.into()],
+        once_named: lev.once_labelled().map(|label| format!("{label} in 3D")),
+        only_labelled: Some("KLIC 3D".into()),
+        complete: lev.contents.is_complete(),
+        area: Some(area),
+        clipped: true,
+        ..Delivery::default()
+    };
+    let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());
-    super::api::note("diepte_uit_levering", given);
-    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(crate::lang::tr_format!(
-        "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.", "KLIC {} in 3D: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth {} — {n} entities.",
+    super::api::note("diepte_uit_levering", 0);
+    super::api::note("diameter_uit_levering", widths.from_the_delivery);
+    super::api::note("getekend", drawn.total());
+    super::api::note("objecten_in_levering", lev.with_a_place());
+    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
+    Ok(refreshed.tell(crate::lang::tr_format!(
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{}{}{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{}{}{} — {n} entities.",
         lev.meldnummer,
+        drawn.total(),
+        lev.with_a_place(),
         metres,
         themes.join(", "),
-        if given > 0 { crate::lang::tr_format!("{given}× uit de levering, verder de gebruikelijke dekking per thema", "{given}× from the delivery, otherwise the usual cover per theme") } else { crate::lang::tr("de gebruikelijke dekking per thema (de levering geeft geen diepte)", "the usual cover per theme (the delivery gives no depth)").into() }
-    ))
+        widths.told(),
+        told_of_the_ground(with_ground_nearby, without_ground),
+        lev.told(&drawn, klic::View::Model),
+    )))
 }
 
 #[cfg(test)]

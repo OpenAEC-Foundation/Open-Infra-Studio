@@ -2,9 +2,9 @@
   "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-luhu",
-    "checked": "2026-12-22T18:57:37.828716005+01:00",
-    "digest": "51094aa31a9bae92",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:16:21.798323866+01:00",
+    "digest": "c1cc3346b5856e8e",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "53 objects, 3 pieces of evidence found",
+    "result": "53 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         76000,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lu-act-water-body",
   "label": {
@@ -80,10 +80,6 @@
       "kind": {
         "at": "page https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
         "says": "surface d'eau naturelle ou artificielle, permanente ou non"
-      },
-      "status": {
-        "at": "page https://data.public.lu/api/1/datasets/bd-l-tc-surface-deau/",
-        "says": "surface d'eau naturelle ou artificielle, permanente ou non"
       }
     },
     "identifier": [
@@ -91,17 +87,14 @@
     ],
     "identity": "unknown",
     "kind": "water_body",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Rivers, ponds and basins as areas (Luxembourg)",
     "fr": "BD-L-TC surface d'eau (Luxembourg)"
   },
   "provider": "Administration du cadastre et de la topographie, Luxembourg",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "file",
   "terms": {

@@ -3,6 +3,7 @@ pub mod change;
 pub mod check;
 mod border;
 pub mod copies;
+pub mod datums;
 pub mod follow;
 pub mod geodata;
 pub mod ground;
@@ -16,15 +17,17 @@ pub mod place;
 pub mod present;
 pub mod reconcile;
 pub mod record;
+pub mod schema;
 pub mod shape;
 pub mod store;
 pub mod update;
 pub mod views;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use ocs_plugin_api::host::codec::{EntityType, Handle};
@@ -71,6 +74,7 @@ static INDEX: LazyLock<Mutex<HashMap<u64, Index>>> = LazyLock::new(Default::defa
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+thread_local! { static STOP_BUTTON: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) }; }
 
 pub fn notice(notification: &HostNotification) {
     overview::notice(notification);
@@ -281,7 +285,15 @@ pub(crate) fn stopped() -> bool {
 }
 
 pub(crate) fn stopping() -> bool {
-    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst)
+    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst) || stop_button().is_some_and(|stop| stop.load(Ordering::SeqCst))
+}
+
+pub(crate) fn stop_button() -> Option<Arc<AtomicBool>> {
+    STOP_BUTTON.with_borrow(Clone::clone)
+}
+
+pub(crate) fn this_thread_heeds(stop: Option<Arc<AtomicBool>>) {
+    STOP_BUTTON.set(stop);
 }
 
 pub(crate) fn setting(target: &Target, site: &Site) -> Result<place::Setting, String> {
@@ -348,7 +360,7 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
         let request = request(a, &site)?;
         let mut setting = setting(&target, &site)?;
         if let Some(d) = a.str("DATUM") {
-            setting.datum = crate::sources::form::epsg(d);
+            setting.datum = crate::datum::Datum::declared(d);
         }
         Ok::<_, String>((request, setting))
     });
@@ -416,6 +428,37 @@ pub(crate) fn deliveries() -> Result<HashSet<Uuid>, String> {
         .collect())
 }
 
+fn as_set(kind: Option<&Kind>, property: &str, value: &mut Json) {
+    let Some(p) = kind.and_then(|k| k.property(property)) else { return };
+    if value["type"] != "number" {
+        return;
+    }
+    if let Some(stored) = value["value"].as_f64() {
+        value["value"] = json!(p.for_people(stored));
+        value["unit"] = json!(p.unit_for_people());
+    }
+}
+
+fn record_as_set(kind: Option<&Kind>, record: &mut Json) {
+    for (property, values) in record["properties"].as_object_mut().into_iter().flatten() {
+        for value in values.as_array_mut().into_iter().flatten() {
+            as_set(kind, property, &mut value[1]);
+        }
+    }
+}
+
+fn change_as_set(kinds: &Kinds, checkpoint: &journal::Checkpoint, change: &journal::Change) -> Json {
+    let mut out = json!(change);
+    for (thing, written) in change.things.iter().zip(out["things"].as_array_mut().into_iter().flatten()) {
+        let kind = checkpoint.kind_of(&thing.id).and_then(|k| kinds.get(k));
+        for (patch, written) in thing.patch.iter().zip(written["patch"].as_array_mut().into_iter().flatten()) {
+            as_set(kind, &patch.property, &mut written["old"]);
+            as_set(kind, &patch.property, &mut written["new"]);
+        }
+    }
+    out
+}
+
 fn inspect(a: &Args) -> Result<Json, String> {
     let t0 = Instant::now();
     let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
@@ -453,7 +496,7 @@ fn inspect(a: &Args) -> Result<Json, String> {
         "asks": report.asks,
         "counts": report.counts,
         "changes": j.changes.len(),
-        "journal": j.changes.iter().rev().take(20).collect::<Vec<_>>(),
+        "journal": j.changes.iter().rev().take(20).map(|c| change_as_set(&kinds, &j.checkpoint, c)).collect::<Vec<_>>(),
         "deliveries": headers,
         "views": views,
         "kinds": copies::kinds_here()?.iter().map(Kind::id).collect::<Vec<_>>(),
@@ -471,6 +514,9 @@ fn inspect(a: &Args) -> Result<Json, String> {
         let from_source = |t: &&reconcile::Thing| source.is_none_or(|s| t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.source.as_deref()).is_some_and(|id| crate::sources::meaning::names(s, id)));
         for t in report.things.iter().filter(|t| wanted.is_none_or(|w| w == t.id)).filter(from_source) {
             let mut v = serde_json::to_value(t).map_err(|e| e.to_string())?;
+            if t.record.is_some() {
+                record_as_set(kinds.get(&t.kind), &mut v["record"]);
+            }
             if let Some(said) = t.record.as_ref().map(|r| sayings.of(r)).filter(|s| !s.is_empty()) {
                 v["said"] = json!(said);
             }
@@ -510,7 +556,7 @@ fn section(a: &Args) -> Result<Json, String> {
         kinds: listed(a, "KINDS"),
         scale: a.f64("SCALE")?.unwrap_or(200.0),
         at: drawn(a, "AT")?.and_then(|p| p.first().copied()),
-        datum: a.str("DATUM").and_then(crate::sources::form::epsg),
+        datum: a.str("DATUM").and_then(crate::datum::Datum::declared),
     };
     views::section::Spec::of(&spec.json())?;
     views::create_section(spec, a.f64("SCALE")?.is_none())
@@ -547,6 +593,9 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                     n => format!("{n} {}", tr("objecten gesneden.", "objects cut.")),
                 };
                 let mut says = format!("{} {} {}; {what}", tr("Doorsnede", "Section"), v["name"].as_str().unwrap_or_default(), tr("getekend onder de kaart", "drawn below the map"));
+                for sentence in v["datums_said"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
+                    says.push_str(&format!(" {sentence}."));
+                }
                 let unknown_ground = v["relative"] == true && cut > 0;
                 if unknown_ground {
                     says.push(' ');
@@ -597,5 +646,5 @@ fn view(a: &Args) -> Result<Json, String> {
 
 pub fn marked_disused(e: &EntityType) -> bool {
     e.common().linetype.eq_ignore_ascii_case(views::DISUSED)
-        && e.common().extended_data.get_record(record::APP).is_some_and(|r| matches!(record::Record::decode(r), record::Read::Thing(t) if place::status_of(&t) == record::Status::Disused))
+        && matches!(record::of(e), Some(record::Read::Thing(t)) if place::status_of(&t) == record::Status::Disused)
 }

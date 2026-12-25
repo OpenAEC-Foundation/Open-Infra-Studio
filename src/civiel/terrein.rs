@@ -289,36 +289,33 @@ impl Tin {
                 *count.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
             }
         }
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
         for t in &self.triangles {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 if count[&(a.min(b), a.max(b))] == 1 {
-                    next.insert(a, b);
+                    next.entry(a).or_default().push(b);
                 }
             }
         }
-        let mut rings = Vec::new();
-        let mut done = HashSet::new();
         let mut starts: Vec<usize> = next.keys().copied().collect();
         starts.sort();
-        for s in starts {
-            if done.contains(&s) {
-                continue;
-            }
-            let mut ring = Vec::new();
-            let mut v = s;
-            while done.insert(v) {
-                ring.push(self.points[v]);
-                match next.get(&v) {
-                    Some(n) => v = *n,
-                    None => break,
+        let mut rings: Vec<Vec<usize>> = Vec::new();
+        for start in starts {
+            let mut path = vec![start];
+            let mut passed = HashMap::from([(start, 0)]);
+            while let Some(v) = path.last().and_then(|at| next.get_mut(at)).and_then(Vec::pop) {
+                if let Some(&at) = passed.get(&v) {
+                    let ring = path.split_off(at);
+                    ring.iter().for_each(|corner| { passed.remove(corner); });
+                    rings.push(ring);
                 }
+                passed.insert(v, path.len());
+                path.push(v);
             }
-            if ring.len() >= 3 {
-                rings.push(ring);
-            }
+            rings.push(path);
         }
-        rings
+        rings.retain(|ring| ring.len() >= 3);
+        rings.into_iter().map(|ring| ring.into_iter().map(|corner| self.points[corner]).collect()).collect()
     }
 }
 
@@ -487,7 +484,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
-        TinSource::Auto | TinSource::Selection => crate::bridge::selection().unwrap_or_default().into_iter().collect(),
+        TinSource::Auto | TinSource::Selection => crate::bridge::selection()?.into_iter().collect(),
         TinSource::Ahn | TinSource::Form(_) | TinSource::Puntenwolk(_) => HashSet::new(),
         TinSource::Points => doc
             .model_space_entities()
@@ -514,6 +511,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut claims = Vec::new();
     let mut spacing = opt.ahn_spacing;
     let mut site_edge = None;
+    let mut gaps = String::new();
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
             TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
@@ -551,7 +549,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             claims = bron.source().claims_said();
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
-        let pts = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
+        let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
+        gaps = without_height;
         (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
@@ -613,8 +612,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let (handles, replaced) = handles;
     let written = handles.len();
     Ok(tr_format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}",
-        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}",
+        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{gaps}",
+        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{gaps}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),
@@ -640,12 +639,13 @@ pub(crate) fn terrain_status(e: &EntityType) -> Option<char> {
     if prefix.len() == 1 && layer.contains(TRIANGULATION) { prefix.chars().next() } else { None }
 }
 
-fn selected_faces(doc: &CadDocument) -> HashSet<Handle> {
-    let sel: HashSet<Handle> = crate::bridge::selection().unwrap_or_default().into_iter().collect();
-    doc.model_space_entities()
+fn selected_faces(doc: &CadDocument) -> Result<HashSet<Handle>, String> {
+    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
+    Ok(doc
+        .model_space_entities()
         .filter(|e| matches!(e, EntityType::Face3D(_) | EntityType::Mesh(_)) && sel.contains(&e.common().handle))
         .map(|e| e.common().handle)
-        .collect()
+        .collect())
 }
 
 pub(super) struct Subject {
@@ -693,7 +693,7 @@ pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(T
         Ok(Some((c.tin, said, subject)))
     };
     let design = || -> Result<Option<(Tin, String, Subject)>, String> { Ok(Tin::design(doc)?.map(|t| (t, String::new(), Subject::of('N', [])))) };
-    let faces = selected_faces(doc);
+    let faces = selected_faces(doc)?;
     match which {
         Surface::Status('N') => design(),
         Surface::Status(c) => {
@@ -733,7 +733,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["tin"], &[])?;
-    let (tin, said, _) = surface_tin(&doc, which)?.ok_or(tr("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken", "no terrain: make a TIN first (Surface → Make TIN) or select 3D faces"))?;
+    let (tin, said, subject) = surface_tin(&doc, which)?.ok_or(tr("geen terrein: maak eerst een TIN (Oppervlak → TIN maken) of selecteer 3D-vlakken", "no terrain: make a TIN first (Surface → Make TIN) or select 3D faces"))?;
     let caveat = GroundClaim::read(&said).and_then(GroundClaim::caveat);
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
@@ -788,7 +788,9 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     if count == 0 {
         return Err(tr_format!("geen hoogtelijnen met interval {interval} m (hoogteverschil {:.2} m)", "no contours at an interval of {interval} m (height difference {:.2} m)", hi - lo));
     }
-    let written = out.write(tr("Hoogtelijnen terrein", "Terrain contours"))?;
+    let run = super::rerun::key("hoogtelijnen", &subject.key());
+    let title = tr("Hoogtelijnen terrein", "Terrain contours");
+    let written = super::rerun::replace(title, Some(&run), Ok, || out.write(title))?.0;
     Ok(tr_format!("{count} hoogtelijnen van het terrein ({} driehoeken){said}, {} tot {} m om de {} m — {written} elementen.", "{count} contours of the terrain ({} triangles){said}, {} to {} m every {} m — {written} elements.", tin.triangles.len(), nap(lo, 2), nap(hi, 2), interval))
 }
 
@@ -958,6 +960,17 @@ pub(super) struct Comparison {
 }
 
 impl Comparison {
+    pub(super) fn design_subject(&self) -> Option<Subject> {
+        let side = if self.order.is_some() && self.design_faces.is_some() { 'B' } else { 'N' };
+        self.design.as_ref().map(|_| Subject::of(side, self.design_faces.iter().flatten().copied()))
+    }
+
+    pub(super) fn keys(&self) -> (String, String) {
+        let design = self.design_subject().map_or("PEIL".to_string(), |subject| subject.key());
+        let ground = self.ground_faces.as_ref().map_or("B".to_string(), |faces| Subject::of('G', faces.iter().copied()).key());
+        (design, ground)
+    }
+
     pub(super) fn sources(&self) -> Vec<Source<'_>> {
         fn of(faces: &Option<Vec<Handle>>, status: char) -> Source<'_> {
             faces.as_ref().map_or(Source::AllSurfaces(status), |hs| Source::Surfaces(hs))
@@ -970,7 +983,7 @@ impl Comparison {
 pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Option<Handle>) -> Result<Comparison, String> {
     use crate::lang::tr;
     let auto = matches!(against, Against::Selection);
-    let picked = if auto { selected_faces(doc) } else { HashSet::new() };
+    let picked = if auto { selected_faces(doc)? } else { HashSet::new() };
     let groups = TerrainGroups::new(doc);
     let face = |e: &&EntityType| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_));
     let delivery = |e: &EntityType| crate::object_data::value(e, TERRAIN_ID).map(|_| groups.key(e));
@@ -1118,6 +1131,8 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let compared = volume_surfaces(&doc, against, ground)?;
     let sources = afgeleid::sources(&doc, &compared.sources());
+    let (design_key, ground_key) = compared.keys();
+    let run = super::rerun::key("grondverzet", &format!("{design_key} {ground_key}"));
     let Comparison { ground, design: picked, selected, order, said, .. } = compared;
     let f = ctx.f;
     let level = opt.level * f;
@@ -1191,9 +1206,12 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         }
         out.put(&text_l, [t]);
     }
-    let handles = out.write_handles(tr("Grondverzet", "Earthwork"))?;
-    afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)?;
-    let n = handles.len();
+    let title = tr("Grondverzet", "Earthwork");
+    let draw = || {
+        let handles = out.write_handles(title)?;
+        afgeleid::register(afgeleid::EARTHWORK, lines[0].as_str(), handles.first(), &[], sources)
+    };
+    let n = super::rerun::replace(title, Some(&run), Ok, draw)?.1.len();
     super::api::note("afgraven_m3", w.cut);
     super::api::note("ophogen_m3", w.fill);
     super::api::note("afgraven_m2", w.cut_area);

@@ -59,6 +59,9 @@ fn host(operation: TableOperation) -> Result<(), String> {
 }
 
 pub fn save(path: &Path) -> Result<(), String> {
+    if format(path) == Some(Format::Ifcx) {
+        crate::things::schema::state()?;
+    }
     host(TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() }).map_err(|e| format!("{}: {}: {e}", path.display(), tr("niet opgeslagen", "not saved")))
 }
 
@@ -143,7 +146,7 @@ impl Drop for Scratch {
     }
 }
 
-pub fn import(from: &Path) -> Result<String, String> {
+pub fn import(from: &Path, opener: bridge::Opener) -> Result<String, String> {
     if !matches!(format(from), Some(Format::Dwg | Format::Dxf)) {
         return Err(format!("{}: {}", from.display(), tr("importeren kan uit DWG of DXF", "importing goes from DWG or DXF")));
     }
@@ -152,7 +155,8 @@ pub fn import(from: &Path) -> Result<String, String> {
         return Err(format!("{} {}", project.display(), tr("bestaat al. Open dat project, of verplaats het eerst.", "already exists. Open that project, or move it first.")));
     }
     convert(from, &project)?;
-    host(TableOperation::DrawingOpen { path: project.to_string_lossy().into_owned(), layout: None })?;
+    opener.continue_in(&project)?;
+    save(&project)?;
     crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
     Ok(format!("{} {}", tr("Geïmporteerd als project:", "Imported as project:"), project.display()))
 }

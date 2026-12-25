@@ -11,6 +11,7 @@ use super::reconcile::{Finding, Report};
 use super::record::{Layer, Record, Status, Target, Value};
 use super::shape::Geometry;
 use super::views::{self, Shown};
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
@@ -77,7 +78,7 @@ pub struct Marked {
     pub conflicts: Vec<Conflict>,
 }
 
-type Stated = Option<(f64, Option<u32>)>;
+type Stated = Option<(f64, Option<Datum>)>;
 
 #[derive(Clone)]
 struct PipeEnds {
@@ -127,7 +128,7 @@ fn rising_pipes(shown: &[Shown], kinds: &Kinds) -> BTreeMap<Uuid, Marked> {
         let Some(kind) = kinds.get(&s.record.kind) else { continue };
         let Some(Section::LineCircle { invert: Some(invert), .. }) = &kind.section else { continue };
         let [at_start, at_end] = invert.as_slice() else { continue };
-        if status_of(&s.record) == Status::Removed || !matches!(s.record.value(kind, FLOW), Value::Term(t) if t == BY_GRAVITY) {
+        if status_of(&s.record) == Status::Removed || !matches!(s.record.value(kind, FLOW), Value::Text(t) if t == BY_GRAVITY) {
             continue;
         }
         let (Some((start, of)), Some((end, datum))) = (s.record.value(kind, at_start).number(), s.record.value(kind, at_end).number()) else { continue };

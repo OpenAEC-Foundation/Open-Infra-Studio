@@ -8,14 +8,18 @@ use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
 use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
+use crate::areas;
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::sources::fetch::Area;
 use crate::sources::meaning::undotted;
+use crate::things::shape::Geometry;
 use crate::things::copies::FORM_PATH;
-use crate::things::kinds::{Count, Kind, Kinds, Plan, Quantity, Unit};
+use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
-use crate::things::place::status_of;
-use crate::things::record::{Layer, Value};
+use crate::things::border::Borders;
+use crate::things::place::{placed_in, runs_on, status_of};
+use crate::things::record::{Layer, Status, Value};
 
 pub const WHAT: &str = "quantities";
 
@@ -87,7 +91,31 @@ impl Key {
 pub(crate) struct Rows {
     pub(crate) entries: Vec<Row>,
     things: usize,
+    cut: usize,
     facts: u64,
+    words: u64,
+}
+
+impl Rows {
+    pub(crate) fn differ_only_in_words<'a>(&self, before: impl IntoIterator<Item = &'a EntityType>) -> bool {
+        before.into_iter().find_map(|e| Some((crate::identity::facts_of(e)?, crate::identity::words_of(e)))).is_some_and(|(facts, words)| facts == self.facts && words != Some(self.words))
+    }
+}
+
+pub(crate) struct Wording(Vec<[String; 2]>);
+
+impl Wording {
+    fn of(rows: &[Row]) -> Wording {
+        Wording(rows.iter().map(|r| r.worded.clone()).collect())
+    }
+
+    pub(crate) fn print(&self) -> u64 {
+        super::facts(self.0.iter().map(|worded| worded.join("\n")))
+    }
+
+    pub(crate) fn stands_in(&self, texts: &HashSet<&str>) -> bool {
+        (0..2).any(|language| self.0.iter().all(|worded| description_lines(&worded[language], DESCRIPTION_COLUMNS).into_iter().all(|line| texts.contains(line))))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +129,9 @@ pub struct Row {
     pub things: Vec<Uuid>,
     pub sources: Vec<String>,
     keys: Vec<Key>,
+    on_another: usize,
+    in_another_row: f64,
+    worded: [String; 2],
 }
 
 impl Row {
@@ -117,16 +148,20 @@ impl Row {
     }
 
     pub fn description(&self, looks: &Looks) -> String {
-        if self.by.is_empty() {
-            return match self.rule {
-                Rule::Count => looks.words("aantal", "count"),
-                Rule::Length => looks.words("lengte", "length"),
-                Rule::Area => looks.words("oppervlakte, zonder binnenplaatsen", "area, without courtyards"),
-            }
-            .to_string();
-        }
-        self.by.join(", ")
+        described(self.rule, &self.by, looks)
     }
+}
+
+fn described(rule: Rule, by: &[String], looks: &Looks) -> String {
+    if by.is_empty() {
+        return match rule {
+            Rule::Count => looks.words("aantal", "count"),
+            Rule::Length => looks.words("lengte", "length"),
+            Rule::Area => looks.words("oppervlakte, zonder binnenplaatsen", "area, without courtyards"),
+        }
+        .to_string();
+    }
+    by.join(", ")
 }
 
 fn label_unit(kind: &Kind, property: &str) -> Option<Unit> {
@@ -140,7 +175,7 @@ fn unit_text(unit: Unit) -> String {
     serde_json::to_value(unit).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-fn key(kind: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Key {
+fn key(kind: &Kind, group: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Key {
     let r = &shown.record;
     let conflicting = property == levels::DEPTH && marked.contains(&shown.id) && !matches!(r.layer_of(property), Some(Layer::Corrected | Layer::Designed));
     let (number, text) = if conflicting {
@@ -149,11 +184,10 @@ fn key(kind: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Ke
         (Some(status_of(r) as u8 as f64), None)
     } else {
         match r.value(kind, property) {
-            Value::Term(t) => {
-                let rank = kind.property(property).and_then(|p| p.terms.iter().position(|x| *x == t)).map(|i| i as f64);
-                (rank, Some(t))
+            Value::Text(t) if !t.trim().is_empty() => {
+                let rank = group.property(property).and_then(|p| p.terms.iter().position(|x| *x == t)).map(|i| i as f64);
+                (rank, Some(undotted(&t).to_owned()))
             }
-            Value::Text(t) if !t.trim().is_empty() => (None, Some(undotted(&t).to_owned())),
             Value::Number(n) => (Some(n), None),
             Value::Elevation(e) => (Some(e.metres()), None),
             _ => (None, None),
@@ -164,25 +198,27 @@ fn key(kind: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Ke
     Key { number_bits, text, measured, conflicting }
 }
 
-fn label(kind: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -> String {
+fn label(kind: &Kind, group: &Kind, shown: &Shown, property: &str, looks: &Looks, key: &Key) -> String {
     if key.conflicting {
-        return format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend, hoogtes spreken elkaar tegen", "unknown, levels contradict each other"));
+        return format!("{} {}", group.property_name(property, looks.language), looks.words("onbekend, hoogtes spreken elkaar tegen", "unknown, levels contradict each other"));
     }
     let text = if property == "status" {
-        looks.status_word(status_of(&shown.record)).to_string()
+        match status_of(&shown.record) {
+            Status::Unknown => looks.words("status niet vermeld", "status not stated").to_string(),
+            status => looks.status_word(status).to_string(),
+        }
     } else {
         match shown.record.value(kind, property) {
-            Value::Term(t) => kind.property(property).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, looks.language)),
-            Value::Text(t) if !t.trim().is_empty() => t,
-            Value::Number(n) => {
-                let unit = label_unit(kind, property).filter(|_| kind.property(property).and_then(|p| p.quantity) != Some(Quantity::Number));
-                match unit {
-                    Some(u) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
-                    None => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            Value::Text(t) if !t.trim().is_empty() => group.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
+            Value::Number(n) => match (label_unit(group, property), group.property(property)) {
+                (_, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) => {
+                    format!("{} {}", group.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
                 }
-            }
+                (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
+                (None, _) => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
+            },
             Value::Elevation(e) => level(e.metres(), looks.language),
-            _ => format!("{} {}", kind.property_name(property, looks.language), looks.words("onbekend", "unknown")),
+            _ => format!("{} {}", group.property_name(property, looks.language), looks.words("onbekend", "unknown")),
         }
     };
     if key.measured { format!("{text} ({})", looks.words("gemeten", "measured")) } else { text }
@@ -206,44 +242,82 @@ pub(crate) fn needs_levels(view: &Stored, kinds: &Kinds) -> bool {
 
 pub fn rows<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, wanted: &[String], looks: &Looks, marked: &HashSet<Uuid>) -> Vec<Row> {
     let selected: Vec<_> = wanted.iter().filter_map(|s| s.split('@').next()).collect();
-    grouped(shown, kinds, &selected, looks, marked, true).entries
+    grouped(shown, kinds, &selected, looks, marked, &|_, _| false, true).entries
 }
 
-fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, selected: &[&str], looks: &Looks, marked: &HashSet<Uuid>, details: bool) -> Rows {
+fn counted_together(a: &Kind, b: &Kind) -> bool {
+    a.kind == b.kind && a.count == b.count
+}
+
+fn newest_of_each_group<'k>(found: impl Iterator<Item = &'k Kind>) -> Vec<&'k Kind> {
+    let mut groups: Vec<&Kind> = Vec::new();
+    for kind in found {
+        match groups.iter_mut().find(|g| counted_together(g, kind)) {
+            Some(newest) if newest.revision < kind.revision => *newest = kind,
+            Some(_) => {}
+            None => groups.push(kind),
+        }
+    }
+    groups
+}
+
+fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, selected: &[&str], looks: &Looks, marked: &HashSet<Uuid>, runs_on: &dyn Fn(&Kind, &Shown) -> bool, details: bool) -> Rows {
+    let counted: Vec<(&Shown, &Kind)> = shown
+        .into_iter()
+        .filter_map(|s| Some((s, kinds.get(&s.record.kind)?)))
+        .filter(|(_, kind)| !kind.count.is_empty() && (selected.is_empty() || selected.contains(&kind.kind.as_str())))
+        .collect();
+    let groups = newest_of_each_group(counted.iter().map(|(_, kind)| *kind));
+    let things = counted.len();
+    let cut = counted.iter().filter(|(s, kind)| runs_on(kind, s)).count();
     let mut found = Vec::new();
     let mut at = HashMap::new();
-    let mut things = 0;
-    for s in shown {
-        let Some(kind) = kinds.get(&s.record.kind) else { continue };
-        if kind.count.is_empty() || !(selected.is_empty() || selected.contains(&kind.kind.as_str())) {
-            continue;
-        }
-        things += 1;
+    let (mut in_row, mut in_kind) = (areas::Counted::default(), areas::Counted::default());
+    for (s, kind) in counted {
+        let Some((g, group)) = groups.iter().enumerate().find(|(_, g)| counted_together(g, kind)) else { continue };
         for (n, count) in kind.count.iter().enumerate() {
+            if matches!(count, Count::Area { .. }) && !matches!(s.geometry, Geometry::Areas(_)) {
+                continue;
+            }
             let (rule, by, amount) = match count {
                 Count::Count { by } => (Rule::Count, by, 1.0),
                 Count::Length { by, .. } => (Rule::Length, by, s.length / looks.unit_factor),
                 Count::Area { by } => (Rule::Area, by, s.area / (looks.unit_factor * looks.unit_factor)),
             };
-            let keys: Vec<_> = by.iter().map(|p| key(kind, s, p, marked)).collect();
-            let id = (kind.kind.as_str(), kind.revision, n, keys);
-            let i = *at.entry(id).or_insert_with_key(|(_, _, _, keys)| {
+            let keys: Vec<_> = by.iter().map(|p| key(kind, group, s, p, marked)).collect();
+            let id = (g, n, keys);
+            let i = *at.entry(id).or_insert_with_key(|(_, _, keys)| {
                 let unknown = by.iter().zip(keys).filter(|(_, k)| !k.known()).map(|(p, _)| p.clone()).collect();
+                let labels = |looks: &Looks| by.iter().zip(keys).map(|(p, k)| label(kind, group, s, p, looks, k)).collect::<Vec<_>>();
                 found.push(Row {
-                    kind: kind.id(),
-                    kind_name: looks.kind_name(kind),
+                    kind: group.id(),
+                    kind_name: looks.kind_name(group),
                     rule,
-                    by: by.iter().zip(keys).map(|(p, k)| label(kind, s, p, looks, k)).collect(),
+                    by: labels(looks),
                     unknown,
                     amount: 0.0,
                     things: Vec::new(),
                     sources: Vec::new(),
                     keys: keys.clone(),
+                    on_another: 0,
+                    in_another_row: 0.0,
+                    worded: ["nl", "en"].map(|language| Looks { language, ..*looks }).map(|looks| described(rule, &labels(&looks), &looks)),
                 });
                 found.len() - 1
             });
             let row = &mut found[i];
-            row.amount += amount;
+            let (mut again, mut elsewhere) = (false, false);
+            if rule == Rule::Area {
+                let status = status_of(&s.record);
+                let outline = areas::outline(&s.geometry, looks.unit_factor);
+                again = in_row.before((i, status), outline, s.area);
+                elsewhere = in_kind.before((g, n, status), outline, s.area);
+            }
+            row.on_another += usize::from(elsewhere);
+            if !again {
+                row.amount += amount;
+                row.in_another_row += if elsewhere { amount } else { 0.0 };
+            }
             if details || row.things.is_empty() {
                 row.things.push(s.id);
             }
@@ -257,16 +331,22 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
             a.keys.iter().zip(&b.keys).map(|(x, y)| x.order(y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)
         })
     });
-    let facts = facts(&found);
-    Rows { entries: found, things, facts }
+    let (facts, words) = (facts(&found), Wording::of(&found).print());
+    Rows { entries: found, things, cut, facts, words }
 }
 
 fn facts(rows: &[Row]) -> u64 {
-    super::facts(rows.iter().map(|r| format!("{} {:?} {:?} {:.3}", r.kind, r.rule, r.keys, r.amount)))
+    let shared = |r: &Row| if r.on_another > 0 { format!(" {} {:.3}", r.on_another, r.in_another_row) } else { String::new() };
+    super::facts(rows.iter().map(|r| format!("{} {:?} {:?} {:.3}{}", r.kind, r.rule, r.keys, r.amount, shared(r))))
 }
 
-pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, ground: u64) -> Result<u64, String> {
-    Ok(prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, false)?.0.facts)
+fn on_another_note(rows: &[Row], looks: &Looks) -> Option<String> {
+    crate::hoeveelheden::on_another_note(rows.iter().map(|r| r.on_another).sum(), looks)
+}
+
+pub(crate) fn facts_now<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, ground: u64) -> Result<(u64, Wording), String> {
+    let (rows, _) = prepare(view, shown, kinds, &Levels { marked: HashSet::new(), ground }, &[], false)?;
+    Ok((rows.facts, Wording::of(&rows.entries)))
 }
 
 pub(crate) fn report(rows: &[Row], looks: &Looks) -> Json {
@@ -316,13 +396,16 @@ pub(crate) fn sources_credited() -> Vec<String> {
     out
 }
 
-pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, details: bool) -> Result<(Rows, Looks), String> {
+pub(crate) fn prepare<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, Levels { marked, ground }: &Levels, placed_in: &[Area], details: bool) -> Result<(Rows, Looks), String> {
     let scale = view.spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(500.0);
     let looks = super::looks(scale)?;
     let selected = wanted(view);
-    let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, details);
+    let site = bridge::site().filter(|_| !placed_in.is_empty());
+    let borders = site.as_ref().map(|site| Borders::new(site, looks.unit_factor));
+    let runs_on = |kind: &Kind, s: &Shown| s.record.origin.is_some() && borders.as_ref().is_some_and(|borders| runs_on(&s.geometry, kind, placed_in, borders));
+    let mut rows = grouped(shown.clone(), kinds, &selected, &looks, marked, &runs_on, details);
     if !marked.is_empty() {
-        rows.facts = grouped(shown, kinds, &selected, &looks, &HashSet::new(), false).facts;
+        Rows { facts: rows.facts, words: rows.words, .. } = grouped(shown, kinds, &selected, &looks, &HashSet::new(), &|_, _| false, false);
     }
     if needs_levels(view, kinds) {
         rows.facts = rows.facts.wrapping_add(*ground);
@@ -338,13 +421,17 @@ pub(crate) fn layout(view: &Stored, rows: &Rows, looks: &Looks, credits: &[Strin
 pub(crate) fn complete(view: &Stored, rows: &Rows, looks: &Looks) -> Drawn {
     let mut drawn = layout(view, rows, looks, &sources_credited());
     drawn.report["rows"] = report(&rows.entries, looks);
+    drawn.report["cut_at_area"] = json!(rows.cut);
     drawn
 }
 
 pub fn draw<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown> + Clone, kinds: &Kinds, levels: &Levels) -> Result<Drawn, String> {
-    let (rows, looks) = prepare(view, shown, kinds, levels, true)?;
+    let (rows, looks) = prepare(view, shown, kinds, levels, &placed_in(), true)?;
     Ok(complete(view, &rows, &looks))
 }
+
+const COLUMNS: [f64; 5] = [0.0, 32.0, 112.0, 137.0, 154.0];
+const DESCRIPTION_COLUMNS: usize = ((COLUMNS[2] - COLUMNS[1] - 4.0) / 2.0) as usize;
 
 fn description_lines(mut words: &str, columns: usize) -> Vec<&str> {
     let mut lines = Vec::new();
@@ -372,16 +459,16 @@ fn description_lines(mut words: &str, columns: usize) -> Vec<&str> {
 
 pub fn table(view: Uuid, rows: &[Row], looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let things = rows.iter().flat_map(|r| r.things.iter()).collect::<HashSet<_>>().len();
-    let mut drawn = render(view, &Rows { entries: rows.to_vec(), things, facts: facts(rows) }, looks, at, credits);
+    let mut drawn = render(view, &Rows { entries: rows.to_vec(), things, cut: 0, facts: facts(rows), words: Wording::of(rows).print() }, looks, at, credits);
     drawn.report["rows"] = report(rows, looks);
     drawn
 }
 
-fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
+fn render(view: Uuid, Rows { entries: rows, things, cut, facts, words }: &Rows, looks: &Looks, at: XY, credits: &[String]) -> Drawn {
     let lines = looks.sheet(Sheet::Table, false);
     let texts = looks.sheet(Sheet::Table, true);
     let k = looks.paper(1.0);
-    let cols = [0.0, 32.0, 112.0, 137.0, 154.0];
+    let cols = COLUMNS;
     let row_h = 6.0;
     let p = |x: f64, y: f64| [at[0] + x * k, at[1] - y * k];
     let mut out: Vec<(crate::nlcs::LayerSpec, EntityType)> = Vec::new();
@@ -410,7 +497,7 @@ fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Look
     let mut after_wrapped_row = false;
     for (n, r) in rows.iter().enumerate() {
         let description = r.description(looks);
-        let lines = description_lines(&description, ((cols[2] - cols[1] - 4.0) / 2.0) as usize);
+        let lines = description_lines(&description, DESCRIPTION_COLUMNS);
         let line_h = 3.5;
         let height = row_h + (lines.len() - 1) as f64 * line_h;
         let middle = y + height / 2.0;
@@ -433,7 +520,7 @@ fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Look
         y += height;
         let last = rows.get(n + 1).is_none_or(|o| o.kind != r.kind || o.rule != r.rule);
         if last && n > subtotal_start {
-            let total = rows[subtotal_start..=n].iter().map(|o| o.amount).sum();
+            let total = rows[subtotal_start..=n].iter().map(|o| o.amount - o.in_another_row).sum();
             dividers.push(y);
             text(cols[1] + 2.0, y + row_h / 2.0, looks.words("totaal", "total"), 2.0, Left, view, "quantity-total");
             text(cols[3] - 2.0, y + row_h / 2.0, &r.rule.formatted(looks, total), 2.0, Right, view, "quantity-total");
@@ -467,13 +554,23 @@ fn render(view: Uuid, Rows { entries: rows, things, facts }: &Rows, looks: &Look
     let made = chrono::Local::now().format("%Y-%m-%d").to_string();
     let note = format!("{} {} · {} {made}", things, looks.words("objecten geteld uit de tekening", "things counted from the drawing"), looks.words("stand", "as of"));
     let noted = text(0.0, foot, &note, 1.8, Left, view, "quantity-frame");
+    let on_another = on_another_note(rows, looks);
+    if let Some(note) = &on_another {
+        foot += row_h * 0.6;
+        text(0.0, foot, note, 1.8, Left, view, "quantity-frame");
+    }
+    if *cut > 0 {
+        foot += row_h * 0.6;
+        text(0.0, foot, &format!("{cut} {}", looks.words("afgesneden op de rand van het projectgebied; alleen het deel erbinnen telt mee", "cut at the edge of the project area; only the part inside is counted")), 1.8, Left, view, "quantity-frame");
+    }
     if !credits.is_empty() {
         foot += row_h * 0.6;
         text(0.0, foot, &format!("{}: {}", looks.words("Bronnen", "Sources"), credits.join("; ")), 1.8, Left, view, "quantity-frame");
     }
     crate::identity::state_facts(&mut written[noted].1, *facts);
+    crate::identity::state_words(&mut written[noted].1, *words);
     out.append(&mut written);
-    Drawn { entities: out, report: json!({"rows": [], "at": at, "size": [width * k, (foot + 3.0) * k]}), things: Vec::new() }
+    Drawn { entities: out, report: json!({"rows": [], "notes": on_another, "at": at, "size": [width * k, (foot + 3.0) * k]}), things: Vec::new() }
 }
 
 #[cfg(test)]

@@ -3,12 +3,15 @@ use std::path::Path;
 
 use ocs_plugin_api::host::codec::{tables::AppId, CadDocument, DwgReader, DwgWriter, DxfVersion, EntityType, Handle};
 use ocs_plugin_api::host::XDataValue;
+use serde_json::{json, Map};
 use uuid::Uuid;
 
+use open_infra::datum::Datum;
 use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingChange};
+use open_infra::things::kinds::{Kind, Kinds};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
-use open_infra::things::record::{Cell, Elevation, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::record::{Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 use open_infra::things::shape::{self, Geometry};
 
 pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
@@ -36,17 +39,27 @@ fn layer(doc: &mut CadDocument, name: &str) {
     }
 }
 
+fn kind_of(record: &Record) -> Kind {
+    Kinds::shipped().unwrap().get(&record.kind).unwrap().clone()
+}
+
+fn with_the_class_of_its_kind(mut record: Record) -> Record {
+    let ifc = kind_of(&record).ifc.unwrap();
+    (record.class, record.predefined) = (Some(ifc.class), ifc.predefined);
+    record
+}
+
 fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: Option<f64>, label: Option<&str>) -> Placed {
     let id = Uuid::new_v4();
     layer(doc, "OIS-THINGS");
     let parts = shape::parts(geometry, "OIS-THINGS", radius);
     record.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = record.encode().expect("record fits");
+    let node = record.node(id, &kind_of(&record)).expect("record fits");
     let mut handles = Vec::new();
     for p in parts {
         let mut e = p.entity;
         e.common_mut().extended_data.add_record(open_infra::identity::thing_part(id, p.part, p.ring, p.path));
-        e.common_mut().extended_data.add_record(data.clone());
+        node.onto(&mut e).unwrap();
         handles.push(doc.add_entity(e).unwrap());
     }
     if let Some(text) = label {
@@ -54,22 +67,41 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
         t.common_mut().extended_data.add_record(open_infra::identity::thing_view(id, "label", uuid::Uuid::nil()));
         handles.push(doc.add_entity(t).unwrap());
     }
-    Placed { id, record, handles }
+    Placed { id, record: with_the_class_of_its_kind(record), handles }
+}
+
+fn with_what_a_later_version_says(mut r: Record) -> Record {
+    let fields = |json| serde_json::from_value(json).unwrap();
+    r.origin.as_mut().unwrap().more = fields(json!({"heightOrder": "-1"}));
+    r.others = fields(json!({
+        "openaec::infra::vertical_position": "on_ground_surface",
+        "openaec::infra::statements": [
+            {"property": "openaec::infra::vertical_position", "layer": "supplied", "text": "underground"},
+            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"}
+        ]
+    }));
+    let surveyed = fields(json!({"by": "survey"}));
+    r.set("protected", Layer::Supplied, Kept::UNREAD);
+    r.set("protected", Layer::Corrected, Kept::UNREAD);
+    r.kept = BTreeMap::from([
+        (("protected".into(), Layer::Supplied), Kept { more: fields(json!({"flag": false})), ..Kept::default() }),
+        (("protected".into(), Layer::Corrected), Kept { more: surveyed.clone(), attribute: Some(json!(true)), ..Kept::default() }),
+        (("height".into(), Layer::Corrected), Kept { read_as: Some(Value::Number(6.5)), more: surveyed, ..Kept::default() }),
+    ]);
+    r
 }
 
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.datum = Some(5709);
-    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()) });
-    r.owner = Some((Uuid::new_v4(), 7));
+    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()), more: Map::new() });
     r.set("height", Layer::Supplied, Value::Number(6.0));
     r.set("height", Layer::Corrected, Value::Number(6.5));
     r.set("height", Layer::Designed, Value::Number(0.0));
     r.set("crown_diameter", Layer::Supplied, Value::Number(3.0));
     r.set("trunk_circumference", Layer::Supplied, Value::Number(0.42));
     r.set("species", Layer::Supplied, Value::Text("Poirier à fleurs 'Chanticleer'".into()));
-    r.set("health", Layer::Supplied, Value::Term("good".into()));
+    r.set("health", Layer::Supplied, Value::Text("good".into()));
     r.set("planted", Layer::Supplied, Value::Unknown(Reason::Sentinel));
     r.set("pit", Layer::Supplied, Value::Unknown(Reason::DeclaredEmpty));
     r.set("roots", Layer::Supplied, Value::Unknown(Reason::Conflict));
@@ -82,7 +114,7 @@ fn every_kind_of_value(delivery: Uuid) -> Record {
 fn plain(kind: &str, delivery: Uuid, source: &str) -> Record {
     let mut r = Record::new(kind);
     r.status = vec![(Layer::Supplied, Status::Existing)];
-    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None });
+    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None, more: Map::new() });
     r
 }
 
@@ -99,7 +131,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     }
     let delivery = Uuid::new_v4();
     let mut things = Vec::new();
-    let tree = every_kind_of_value(delivery);
+    let tree = with_what_a_later_version_says(every_kind_of_value(delivery));
     things.push(put(doc, &Geometry::Point([852128.17193845, 6514386.46496959, 0.0]), tree, Some(1.5), Some("Pirus calleryana")));
     let mut placeholder = plain("tree@1", delivery, "87762");
     placeholder.set("crown_diameter", Layer::Supplied, Value::Unknown(Reason::Placeholder));
@@ -111,6 +143,10 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     let mut pipe = plain("sewer_pipe@1", delivery, "P01011");
     pipe.set("diameter", Layer::Supplied, Value::Number(0.15));
     pipe.set("invert_start", Layer::Supplied, Value::Unknown(Reason::Sentinel));
+    let town = Datum::named("EPSG: none, town datum (Invented)");
+    pipe.set("invert_end", Layer::Supplied, Value::Elevation(Elevation::new(2.75, Datum::named("unknown"))));
+    pipe.set("invert_end", Layer::Corrected, Value::Elevation(Elevation::new(2.5, None)));
+    pipe.set("invert_end", Layer::Designed, Value::Elevation(Elevation::new(2.25, town)));
     things.push(put(doc, &Geometry::Lines(vec![vec![[391882.14, 6464250.41, 0.0], [391870.0, 6464252.0, 0.0]]]), pipe, None, None));
     let mut bent = plain("sewer_pipe@1", delivery, "P01012");
     bent.set("diameter", Layer::Supplied, Value::Number(0.15));
@@ -133,7 +169,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
             patch: vec![
                 Patch { property: "height".into(), layer: Layer::Designed, old: None, new: Some(Value::Number(0.0)) },
                 Patch { property: "layers".into(), layer: Layer::Corrected, old: Some(Value::Unknown(Reason::Absent)), new: things[0].record.effective("layers").cloned() },
-                Patch { property: "species".into(), layer: Layer::Supplied, old: Some(Value::Text("x".into())), new: Some(Value::Term("y".into())) },
+                Patch { property: "species".into(), layer: Layer::Supplied, old: Some(Value::Text("x".into())), new: Some(Value::Text("y".into())) },
             ],
         }],
     };
@@ -177,8 +213,7 @@ fn check(back: &CadDocument, drawn: &Drawn, version: DxfVersion) {
                 assert_eq!((view, tag.as_str()), (t.id, "label"), "{version:?}");
                 continue;
             }
-            let r = e.common().extended_data.get_record(open_infra::things::record::APP).unwrap_or_else(|| panic!("{version:?}: record of {} lost", t.id));
-            assert_eq!(Record::decode(r), Read::Thing(t.record.clone()), "{version:?}");
+            assert_eq!(open_infra::things::record::of(e), Some(Read::Thing(t.record.clone())), "{version:?}: record of {} lost", t.id);
             assert_eq!(open_infra::identity::part_of(e).map(|p| p.0), Some(t.id), "{version:?}");
         }
     }
@@ -230,6 +265,63 @@ fn things_survive_in_an_autocad_drawing() {
     }
 }
 
+const PACKED: &str = "tests/fixtures/dwg/things-packed-d4d62ce.dwg";
+
+fn packed_things() -> Vec<(Uuid, Geometry, Record)> {
+    let delivery = Uuid::from_u128(0xD1);
+    let mut tree = every_kind_of_value(delivery);
+    tree.relations = vec![("pit".into(), Target::Thing(Uuid::from_u128(3))), ("manhole".into(), Target::Source("src:S0037321".into()))];
+    let mut pipe = plain("sewer_pipe@2", delivery, "P01012");
+    pipe.rev = 3;
+    pipe.set("diameter", Layer::Supplied, Value::Number(0.15));
+    pipe.set("flow", Layer::Supplied, Value::Text("gravity".into()));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.25, Some(Datum::NAP))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))));
+    pipe.set("invert_end", Layer::Supplied, Value::Elevation(Elevation::new(-1.5, None)));
+    pipe.measured = BTreeMap::from([("diameter".to_string(), Some(0.01)), ("invert_start".to_string(), None)]);
+    let mut building = plain("building@1", delivery, "700101");
+    building.set("roof_height", Layer::Supplied, Value::Number(42.5));
+    let courtyard = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0], [0.0, 0.0]], vec![[10.0, 10.0], [20.0, 10.0], [20.0, 20.0], [10.0, 20.0], [10.0, 10.0]]];
+    vec![
+        (Uuid::from_u128(1), Geometry::Point([852128.17193845, 6514386.46496959, 0.0]), tree),
+        (Uuid::from_u128(2), Geometry::Lines(vec![vec![[0.0, 50.0, 0.0], [5.0, 52.0, 0.0], [9.0, 51.0, 0.0], [14.0, 55.0, 0.0]]]), pipe),
+        (Uuid::from_u128(3), Geometry::Areas(vec![courtyard, vec![vec![[100.0, 0.0], [110.0, 0.0], [110.0, 5.0], [100.0, 0.0]]]]), building),
+    ]
+}
+
+fn packed_journal() -> Vec<Change> {
+    let patch = |property: &str, layer, old, new| Patch { property: property.into(), layer, old, new };
+    vec![
+        Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
+        Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), person: 1, cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
+            patch("flow", Layer::Supplied, Some(Value::Text("pressure".into())), Some(Value::Text("gravity".into()))),
+            patch("invert_start", Layer::Corrected, None, Some(Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))))),
+            patch("species", Layer::Supplied, Some(Value::Text("x".into())), Some(Value::Unknown(Reason::Absent))),
+        ] }] },
+    ]
+}
+
+#[test]
+fn a_drawing_with_packed_records_keeps_every_thing_and_value() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(PACKED);
+    let doc: CadDocument = DwgReader::from_file(&path).unwrap().read().unwrap().into();
+    let journal = journal::read(&journal::records_in(&doc, journal::PATH)).unwrap();
+    assert_eq!(journal.changes, packed_journal());
+    let report = reconcile(&doc, &journal.checkpoint, &HashMap::new(), &HashSet::from([Uuid::from_u128(0xD1)]));
+    assert_eq!((report.things.len(), report.unchanged), (3, 3), "{:?}", report.counts);
+    let found: HashMap<Uuid, Record> = report.things.into_iter().map(|t| (t.id, t.record.unwrap())).collect();
+    for (id, _, mut record) in packed_things() {
+        record.fp = found[&id].fp;
+        assert_eq!(found[&id], record);
+        let read = Some(Read::Thing(record.clone()));
+        let entity = doc.entities().find(|e| open_infra::things::record::of(e) == read).unwrap();
+        let mut again = entity.clone();
+        record.node(id, &kind_of(&record)).unwrap().onto(&mut again).unwrap();
+        assert_eq!(open_infra::things::record::of(&again), Some(Read::Thing(with_the_class_of_its_kind(record))), "written again in the form of now");
+        assert!(again.common().extended_data.get_record("OPENINFRA_THING").is_none(), "the packed record makes way");
+    }
+}
+
 #[test]
 fn things_leave_as_whole_objects_and_come_back_with_their_values() {
     use open_infra::geoexport;
@@ -244,8 +336,8 @@ fn things_leave_as_whole_objects_and_come_back_with_their_values() {
     let building = put(&mut doc, &Geometry::Areas(vec![courtyard, shed]), plain("building@1", delivery, "700101"), None, Some("B1"));
     let mut pipe = plain("sewer_pipe@2", delivery, "P7");
     pipe.set("diameter", Layer::Supplied, Value::Number(0.3));
-    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(5709))));
-    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(5709))));
+    pipe.set("invert_start", Layer::Supplied, Value::Elevation(Elevation::new(-1.0, Some(Datum::NAP))));
+    pipe.set("invert_start", Layer::Corrected, Value::Elevation(Elevation::new(-1.85, Some(Datum::NAP))));
     pipe.set("invert_end", Layer::Supplied, Value::Unknown(Reason::Sentinel));
     let pipe = put(&mut doc, &Geometry::Lines(vec![vec![[60.0, 60.0, 0.0], [90.0, 60.0, 0.0]]]), pipe, None, Some("300"));
     let mut site = open_infra::gis::site::Site::default();
@@ -287,7 +379,7 @@ fn a_symbol_stands_at_its_level_in_ifc() {
     for (i, (kind, level, z)) in symbols.into_iter().enumerate() {
         let mut record = plain(kind, delivery, &format!("S{i}"));
         if !level.is_empty() {
-            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(5709))));
+            record.set(level, Layer::Supplied, Value::Elevation(Elevation::new(z, Some(Datum::NAP))));
         }
         put(&mut doc, &Geometry::Point([10.0 * i as f64, 5.0, 0.0]), record, Some(0.5), None);
     }
@@ -311,18 +403,18 @@ fn a_symbol_stands_at_its_level_in_ifc() {
 }
 
 #[test]
-fn things_of_a_newer_version_are_still_in_the_drawing() {
+fn things_that_cannot_be_read_are_still_in_the_drawing() {
     let mut doc = CadDocument::new();
     let drawn = draw(&mut doc);
     for e in doc.entities_mut() {
         let data = &mut e.common_mut().extended_data;
         if let Some(mut record) = data.remove_record(open_infra::things::record::APP) {
-            record.values[0] = XDataValue::String("OIT9".into());
+            record.values = vec![XDataValue::String(r#"{"subject":{"attributes":{"openaec::infra::kind":9}}}"#.into())];
             data.add_record(record);
         }
     }
-    let back = save_and_read(&doc, DxfVersion::AC1032, "newer");
+    let back = save_and_read(&doc, DxfVersion::AC1032, "unreadable");
     let report = reconcile(&back, &drawn.journal.checkpoint, &HashMap::new(), &HashSet::from([drawn.delivery]));
-    assert_eq!(report.counts, BTreeMap::from([("newer".to_string(), drawn.things.len())]));
+    assert_eq!(report.counts, BTreeMap::from([("broken".to_string(), drawn.things.len())]));
     assert_eq!((report.things.len(), report.asks), (drawn.things.len(), 0));
 }

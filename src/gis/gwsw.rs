@@ -13,26 +13,87 @@ pub const COLLECTIONS: &[(&str, &str)] = &[
     ("aansluitingpunt", "Aansluitpunten"),
 ];
 
-pub fn term(v: Option<&serde_json::Value>) -> String {
-    v.and_then(|v| v.as_str()).map(|s| s.rsplit(['/', '#']).next().unwrap_or(s).to_string()).unwrap_or_default()
+fn term_of(s: &str) -> String {
+    s.rsplit(['/', '#']).next().unwrap_or(s).to_string()
 }
 
-pub fn system(kind: &str, stelseltype: &str) -> &'static str {
-    let k = format!("{} {}", kind, stelseltype).to_ascii_lowercase();
-    if k.contains("drain") {
-        "DRAINAGE"
-    } else if k.contains("druk") || k.contains("pers") {
-        "PERSLEIDING"
-    } else if k.contains("vacuum") {
-        "VACUUMLEIDING"
-    } else if k.contains("infiltr") {
-        "ITR"
-    } else if k.contains("hemelwater") || k.contains("regenwater") || k.contains("hwa") {
-        "HWA"
-    } else if k.contains("vuilwater") || k.contains("afvalwater") || k.contains("dwa") {
-        "DWA"
-    } else {
-        "GWA"
+pub fn term(v: Option<&serde_json::Value>) -> String {
+    v.and_then(|v| v.as_str()).map(term_of).unwrap_or_default()
+}
+
+pub const SYSTEM_FIELD: &str = "systeem";
+pub const SYSTEM_NOT_GIVEN: (&str, &str) = ("stelsel niet opgegeven", "system not given");
+pub const SIZE_NOT_GIVEN: (&str, &str) = ("maat niet opgegeven", "size not given");
+
+pub fn told((nl, en): (&'static str, &'static str)) -> &'static str {
+    crate::lang::tr(nl, en)
+}
+
+fn stated_system(word: &str) -> Option<&'static str> {
+    let word = word.to_ascii_lowercase();
+    let says = |parts: &[&str]| parts.iter().any(|p| word.contains(p));
+    Some(match () {
+        _ if says(&["drain", "dt_riool"]) => "DRAINAGE",
+        _ if says(&["druk", "pers", "pompunit", "mechanische", "spoelleiding"]) || word == "leidingsegment" => "PERSLEIDING",
+        _ if says(&["vacuum"]) => "VACUUMLEIDING",
+        _ if says(&["infiltr", "dit_riool"]) => "ITR",
+        _ if says(&["hemelwater", "regenwater", "hwa", "lijngoot"]) => "HWA",
+        _ if says(&["vuilwater", "afvalwater", "dwa"]) => "DWA",
+        _ if says(&["gemengd", "gwa"]) => "GWA",
+        _ => return None,
+    })
+}
+
+pub fn system(kind: &str, stelseltype: &str) -> Option<&'static str> {
+    stated_system(kind).or_else(|| stated_system(stelseltype))
+}
+
+fn names_a_network(class: &str) -> bool {
+    let class = class.to_ascii_lowercase();
+    class.contains("stelsel") || class.ends_with("riolering")
+}
+
+pub fn family(kind: &str, stelseltype: &str) -> &'static str {
+    system(kind, stelseltype).unwrap_or("OVERIG")
+}
+
+pub fn manhole_size(breadth: Option<f64>, length: Option<f64>, shape: Option<&str>) -> Option<[f64; 2]> {
+    let usable = |v: Option<f64>| v.filter(|v| (100.0..=10_000.0).contains(v));
+    let round = shape.is_none_or(|v| v.to_ascii_lowercase().contains("rond"));
+    match (usable(breadth), usable(length)) {
+        (Some(b), Some(l)) if !round && (b - l).abs() > 1.0 => Some([b, l]),
+        (b, l) => b.or(l).map(|d| [d, 0.0]),
+    }
+}
+
+pub struct Unstated {
+    pub system: bool,
+    pub size: bool,
+}
+
+impl Unstated {
+    pub fn by_source(layer: &str, field: impl Fn(&str) -> Option<String>) -> Unstated {
+        let unsaid = |k: &str, words: (&str, &str)| field(k).is_some_and(|v| v == words.0 || v == words.1);
+        let (system, size) = (unsaid("stelsel", SYSTEM_NOT_GIVEN), unsaid("afmeting", SIZE_NOT_GIVEN));
+        if field("riool").is_some() {
+            return Unstated { system, size };
+        }
+        let from_gwsw = size || ["dataset", "stelseltype", SYSTEM_FIELD].iter().any(|k| field(k).is_some());
+        if from_gwsw { Unstated::by_gwsw(layer, field) } else { Unstated { system: false, size: false } }
+    }
+
+    pub fn by_gwsw(layer: &str, field: impl Fn(&str) -> Option<String>) -> Unstated {
+        let object = crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "RI").map(|l| l.object);
+        let (Some(object), Some(kind)) = (object, field("type")) else { return Unstated { system: false, size: false } };
+        let number = |k: &str| field(k).and_then(|v| v.replace(',', ".").parse().ok());
+        Unstated {
+            system: system(&term_of(&kind), &field("stelseltype").map(|s| term_of(&s)).unwrap_or_default()).is_none(),
+            size: object.contains("PUT") && !object.contains("AANSLUIT") && manhole_size(number("breedte_put"), number("lengte_put"), field("vorm_put").as_deref()).is_none(),
+        }
+    }
+
+    pub fn words(&self) -> Vec<&'static str> {
+        [(self.system, SYSTEM_NOT_GIVEN), (self.size, SIZE_NOT_GIVEN)].into_iter().filter(|(unsaid, _)| *unsaid).map(|(_, words)| told(words)).collect()
     }
 }
 
@@ -52,10 +113,31 @@ fn material(m: &str) -> Option<&'static str> {
     })
 }
 
-pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
+fn own_pipe_object(kind: &str) -> Option<&'static str> {
+    [
+        ("duiker", "DUIKER"),
+        ("mantelbuis", "MANTELBUIS"),
+        ("overstortleiding", "OVERSTORTLEIDING"),
+        ("bergbezinkleiding", "BERGBEZINKLEIDING"),
+        ("bergingsleiding", "BERGINGSLEIDING"),
+        ("zinker", "ZINKER"),
+        ("geboordeleiding", "GEBOORDELEIDING"),
+        ("ontluchtingsleiding", "ONTLUCHTINGSLEIDING"),
+        ("blusriool", "BLUSRIOOL"),
+        ("volgeschuimdeleiding", "LOZELEIDING_VOLGESCHUIMD"),
+        ("gedammerdeleiding", "LOZELEIDING"),
+        ("lozeleiding", "LOZELEIDING"),
+        ("transport", "TRANSPORTLEIDING"),
+        ("dt_riool", "TRANSPORTLEIDING"),
+    ]
+    .into_iter()
+    .find_map(|(word, object)| kind.contains(word).then_some(object))
+}
+
+fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     let kind = term(f.props.get("type"));
-    let stelsel = term(f.props.get("stelseltype"));
-    let sys = system(&kind, &stelsel);
+    let sys = family(&kind, &term(f.props.get("stelseltype")));
+    let kind = kind.to_ascii_lowercase();
     let mat = material(&term(f.props.get("materiaal_leiding")));
     let width = f.props.get("breedte_leiding").and_then(|v| v.as_f64()).filter(|w| *w > 0.0).map(|w| w.round() as i64);
     let mut out = Vec::new();
@@ -66,44 +148,60 @@ pub fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
                 "PERSLEIDING" | "VACUUMLEIDING" => sys.to_string(),
                 s => format!("{s}_RIOOLLEIDING"),
             };
-            if let Some(m) = mat {
-                if let Some(w) = width {
-                    out.push(format!("{base}_{m}_{w}"));
+            let families: &[&str] = if stated_system(&kind).is_some() { &[sys] } else { &[sys, "OVERIG"] };
+            let own = own_pipe_object(&kind).into_iter().flat_map(|object| families.iter().map(move |family| format!("{family}_{object}")));
+            for base in own.chain([base]) {
+                if let Some(m) = mat {
+                    if let Some(w) = width {
+                        out.push(format!("{base}_{m}_{w}"));
+                    }
+                    out.push(format!("{base}_{m}"));
                 }
-                out.push(format!("{base}_{m}"));
+                out.push(base);
             }
-            out.push(base);
         }
         "aansluitingleiding" => {
-            if kind.to_ascii_lowercase().contains("kolk") {
-                out.push(format!("{sys}_KOLKAANSLUITLEIDING"));
-            }
-            out.push(format!("{sys}_PERCEELAANSLUITLEIDING"));
-            out.push(format!("{sys}_KOLKAANSLUITLEIDING"));
+            let what = if kind.contains("kolk") { "KOLKAANSLUITLEIDING" } else if kind.contains("goot") { "GOOT_LIJNGOOT" } else { "PERCEELAANSLUITLEIDING" };
+            out.push(format!("{sys}_{what}"));
+            out.push(format!("{sys}_RIOOLLEIDING"));
         }
         "beheerput" => {
-            let k = kind.to_ascii_lowercase();
-            let sub = if k.contains("blinde") { "BLINDEPUT" } else if k.contains("pomp") { "POMPPUT" } else if k.contains("overstort") { "OVERSTORTPUT" } else { "INSPECTIEPUT" };
+            let sub = if kind.contains("blinde") { "BLINDEPUT" } else if kind.contains("pomp") { "POMPPUT" } else if kind.contains("overstort") { "OVERSTORTPUT" } else { "INSPECTIEPUT" };
             out.push(format!("{sys}_RIOOLPUT_{sub}"));
+            if kind.contains("inspectie") {
+                out.push(format!("{sys}_RIOOLPUT_INSPECTIE"));
+            }
             out.push(format!("{sys}_RIOOLPUT"));
+            out.push(format!("{sys}_PUT"));
         }
         "beheerbouwwerk" | "beheerpomp" => {
-            let k = kind.to_ascii_lowercase();
-            if k.contains("uitlaat") || k.contains("overstort") {
+            if kind.contains("uitlaat") || kind.contains("uitstroom") || kind.contains("overstort") {
                 out.push(format!("{sys}_UITLAATCONSTRUCTIE"));
-            } else {
+            } else if sys != "OVERIG" || kind.contains("gemaal") || kind.contains("put") {
                 out.push(format!("{sys}_RIOOLPUT_POMPPUT"));
-                out.push("PERSLEIDING_GEMAAL".into());
+                out.push(format!("{sys}_RIOOLPUT"));
+                out.push(format!("{sys}_PUT"));
             }
+        }
+        _ if kind.contains("kolk") => {
+            for (word, object) in [("infiltratie", "INFILTRATIE"), ("trottoir", "TROTTOIRKOLK"), ("straat", "STRAATKOLK"), ("combi", "COMBIKOLK")] {
+                if kind.contains(word) {
+                    out.push(format!("{sys}_KOLK_{object}"));
+                }
+            }
+            out.push(format!("{sys}_KOLK"));
         }
         _ => {
             out.push(format!("{sys}_PERCEELAANSLUITPUNT"));
             out.push(format!("{sys}_AANSLUITPUT"));
         }
     }
-    out.push(format!("{sys}_RIOOLLEIDING"));
-    out.push("GWA_RIOOLLEIDING".into());
+    out.push(sys.to_string());
     out
+}
+
+pub fn nlcs_object(collection: &str, f: &Feature) -> Option<&'static crate::nlcs::Object> {
+    nlcs_candidates(collection, f).iter().find_map(|name| crate::nlcs::object_by_name("RI", name))
 }
 
 pub fn fetch(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Result<Vec<(String, Vec<Feature>)>, String> {
@@ -144,10 +242,8 @@ pub struct OroxPut {
     pub stelsel: usize,
     pub xy: [f64; 2],
     pub maaiveld: Option<f64>,
-    pub breedte: f64,
-    pub lengte: f64,
+    pub maat: Option<[f64; 2]>,
     pub hoogte: Option<f64>,
-    pub rond: bool,
     pub materiaal: Option<String>,
     pub ontwerp: bool,
 }
@@ -271,14 +367,19 @@ pub fn write_orox(o: &Orox) -> String {
         let of = &p.subject;
         let mut st = Statements::default();
         let ori = part(of, "Putorientatie");
-        let mut aspects = vec![ori.clone(), st.aspect(of, "BreedtePut", format!("{:.0}", p.breedte)), st.aspect(of, "LengtePut", format!("{:.0}", p.lengte))];
-        if p.rond {
-            aspects.push(st.aspect(of, "DiameterPut", format!("{:.0}", p.breedte)));
+        let mut aspects = vec![ori.clone()];
+        if let Some([breadth, length]) = p.maat {
+            let round = length <= 0.0;
+            aspects.push(st.aspect(of, "BreedtePut", format!("{breadth:.0}")));
+            aspects.push(st.aspect(of, "LengtePut", format!("{:.0}", if round { breadth } else { length })));
+            if round {
+                aspects.push(st.aspect(of, "DiameterPut", format!("{breadth:.0}")));
+            }
+            aspects.push(st.aspect(of, "VormPut", format!("gwsw:{}", if round { "Rond" } else { "Rechthoekig" })));
         }
         if let Some(h) = p.hoogte {
             aspects.push(st.aspect(of, "HoogtePut", format!("{h:.0}")));
         }
-        aspects.push(st.aspect(of, "VormPut", format!("gwsw:{}", if p.rond { "Rond" } else { "Rechthoekig" })));
         if let Some(m) = &p.materiaal {
             aspects.push(st.aspect(of, "MateriaalPut", format!("gwsw:{m}")));
         }
@@ -702,7 +803,7 @@ pub fn read_orox(text: &str) -> Result<Vec<(String, Vec<Feature>)>, String> {
     let refer = |t: Option<Term>| -> Option<String> { match t { Some(Term::Iri(i)) => Some(i), Some(Term::Lit(v)) => Some(v), _ => None } };
     let label = |n: &str| lit(n, RDFS_LABEL);
     let stelsel = |n: &str| -> Option<String> {
-        objs(n, "isPartOf").into_iter().chain(inv.get(n).map(|v| v.iter().filter(|(p, _)| gp(p, "hasPart")).map(|(_, s)| s.clone()).collect::<Vec<_>>()).unwrap_or_default()).find(|s| types(s).iter().any(|t| local(t).to_ascii_lowercase().contains("stelsel")))
+        objs(n, "isPartOf").into_iter().chain(inv.get(n).map(|v| v.iter().filter(|(p, _)| gp(p, "hasPart")).map(|(_, s)| s.clone()).collect::<Vec<_>>()).unwrap_or_default()).find(|s| types(s).iter().any(|t| names_a_network(&local(t))))
     };
     let mut puts = Vec::new();
     let mut put_of_ori: HashMap<String, String> = HashMap::new();
@@ -898,8 +999,8 @@ mod tests {
             datum: "2026-10-29".into(),
             stelsels: vec![OroxStelsel { iri: "urn:uuid:00000000-0000-0000-0000-000000000009".into(), klasse: "Vuilwaterstelsel".into(), label: "Riool 1".into() }],
             putten: vec![
-                OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), breedte: 800.0, lengte: 800.0, hoogte: Some(2150.0), rond: true, materiaal: None, ontwerp: true },
-                OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), breedte: 800.0, lengte: 800.0, hoogte: None, rond: true, materiaal: None, ontwerp: true },
+                OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), maat: Some([800.0, 0.0]), hoogte: Some(2150.0), materiaal: None, ontwerp: true },
+                OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), maat: None, hoogte: None, materiaal: None, ontwerp: true },
             ],
             leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: Some(-0.9), bob_naar: Some(-1.081), ontwerp: true, geschat: [false; 2] }],
         };
@@ -924,27 +1025,56 @@ mod tests {
         assert_eq!(put.props["maaiveldhoogte"].as_f64(), Some(1.25));
         assert_eq!(put.points[0], [104900.0, 425300.0]);
         assert_eq!(nlcs_candidates("beheerput", put)[0], "DWA_RIOOLPUT_INSPECTIEPUT");
+        let unmeasured = puts.iter().find(|f| f.props["naam"] == "P102").unwrap();
+        assert!(["breedte_put", "lengte_put", "vorm_put"].iter().all(|k| unmeasured.props.get(*k).is_none_or(|v| v.is_null())), "{:?}", unmeasured.props);
     }
 
     #[test]
     fn turtle_reader_takes_other_layouts() {
         let ttl = "@prefix gwsw: <http://data.gwsw.nl/1.6/totaal/> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
             PREFIX ex: <http://example.org/x#>\n\
-            ex:p1 a gwsw:Inspectieput ; rdfs:label 'K1'@nl ; gwsw:hasAspect ex:o1 . # comment\n\
+            ex:p1 a gwsw:Inspectieput ; rdfs:label 'K1'@nl ; gwsw:isPartOf ex:n1 ; gwsw:hasAspect ex:o1 . # comment\n\
+            ex:n1 a gwsw:Drukriolering ; rdfs:label 'Net 1' .\n\
             ex:o1 a gwsw:Putorientatie ; gwsw:hasAspect [ a gwsw:Punt ; gwsw:hasValue \"<gml:Point xmlns:gml='http://www.opengis.net/gml'><gml:pos>1.5 2.5 -1.0</gml:pos></gml:Point>\"^^<http://www.opengis.net/ont/geosparql#gmlLiteral> ] .";
         let data = read_orox(ttl).unwrap();
         let puts = &data[1].1;
         assert_eq!(puts.len(), 1);
         assert_eq!(puts[0].points[0], [1.5, 2.5]);
         assert_eq!(puts[0].props["naam"], "K1");
+        assert_eq!(term(puts[0].props.get("stelseltype")), "Drukriolering");
     }
 
     #[test]
-    fn the_first_candidates_exist_in_nlcs() {
-        for (coll, kind) in [("beheerleiding", "GemengdRiool"), ("beheerleiding", "Vuilwaterriool"), ("beheerleiding", "Infiltratieriool"), ("beheerput", "Inspectieput"), ("aansluitingleiding", "Kolkaansluitleiding"), ("beheerbouwwerk", "Uitlaatconstructie"), ("beheerbouwwerk", "Rioolgemaal")] {
-            let f = feature(&[("type", kind.into())]);
-            let found = nlcs_candidates(coll, &f).iter().any(|n| crate::nlcs::object_by_name("RI", n).is_some());
-            assert!(found, "{coll} {kind}: no NLCS object");
+    fn only_a_stated_system_gives_a_system_layer() {
+        for (collection, kind, network, wanted) in [
+            ("beheerleiding", "GemengdRiool", "", "GWA_RIOOLLEIDING"),
+            ("beheerleiding", "GemengdRiool", "Drukriolering", "GWA_RIOOLLEIDING"),
+            ("beheerleiding", "Vuilwaterriool", "GemengdStelsel", "DWA_RIOOLLEIDING"),
+            ("beheerleiding", "Infiltratieriool", "", "ITR_RIOOLLEIDING"),
+            ("beheerleiding", "DIT_riool", "", "ITR_RIOOLLEIDING"),
+            ("beheerleiding", "DT_riool", "", "DRAINAGE_TRANSPORTLEIDING"),
+            ("beheerleiding", "Drukleiding", "", "PERSLEIDING"),
+            ("beheerleiding", "VrijvervalRioolleiding", "Rioolstelsel", "OVERIG_RIOOLLEIDING"),
+            ("beheerleiding", "VrijvervalRioolleiding", "GemengdStelsel", "GWA_RIOOLLEIDING"),
+            ("beheerleiding", "Leidingsegment", "", "PERSLEIDING"),
+            ("beheerleiding", "MechanischeTransportleiding", "GemengdStelsel", "PERSLEIDING"),
+            ("beheerleiding", "VrijvervalLeidingsegment", "GemengdStelsel", "GWA_RIOOLLEIDING"),
+            ("beheerleiding", "Duiker", "GemengdStelsel", "OVERIG_DUIKER"),
+            ("beheerleiding", "Duiker", "", "OVERIG_DUIKER"),
+            ("beheerleiding", "Mantelbuis", "", "OVERIG_MANTELBUIS"),
+            ("beheerleiding", "Overstortleiding", "", "OVERIG_OVERSTORTLEIDING"),
+            ("beheerleiding", "VrijvervalTransportleiding", "", "OVERIG_TRANSPORTLEIDING"),
+            ("beheerleiding", "LozeLeiding", "", "OVERIG_LOZELEIDING"),
+            ("beheerleiding", "VolgeschuimdeLeiding", "", "OVERIG_LOZELEIDING_VOLGESCHUIMD"),
+            ("beheerput", "Inspectieput", "", "OVERIG_RIOOLPUT_INSPECTIE"),
+            ("beheerput", "Inspectieput", "GemengdStelsel", "GWA_RIOOLPUT_INSPECTIEPUT"),
+            ("beheerbouwwerk", "Uitlaatconstructie", "", "OVERIG_UITLAATCONSTRUCTIE"),
+            ("beheerbouwwerk", "Rioolgemaal", "", "OVERIG_RIOOLPUT"),
+            ("aansluitingpunt", "Straatkolk", "", "OVERIG"),
+            ("aansluitingleiding", "Kolkaansluitleiding", "GemengdStelsel", "GWA_KOLKAANSLUITLEIDING"),
+        ] {
+            let f = feature(&[("type", format!("http://data.gwsw.nl/1.6/totaal/{kind}").into()), ("stelseltype", network.into())]);
+            assert_eq!(nlcs_object(collection, &f).map(|o| o.name.as_str()), Some(wanted), "{collection} {kind} {network}");
         }
     }
 }
