@@ -83,12 +83,7 @@ fn when_sent_twice(req: &PluginRequest) -> SentTwice {
         | Q::TableOperation { .. } | Q::RunCommand { .. } => SentTwice::AnswerTellsItWasDone,
         Q::BeginUndoGroup { .. } => SentTwice::MovesTheUndoGroup { open: true },
         Q::EndUndoGroup => SentTwice::MovesTheUndoGroup { open: false },
-        Q::ExecuteCommand { .. } | Q::PushUndo { .. } | Q::StartInteractive { .. } | Q::ShowDialog { .. } | Q::TogglePanel { .. } | Q::OpInvoke { .. }
-        | Q::SolidOperation { .. } | Q::SetReferenceOnly { .. } | Q::GripDrag { .. } | Q::SetPluginGrips { .. } | Q::SetPluginGripsRef { .. }
-        | Q::SetPluginGripsBased { .. } | Q::CreateConstraint { .. } | Q::StageParametricChain { .. } | Q::RegisterPluginClass { .. }
-        | Q::StagePluginClassInstance { .. } | Q::RegisterQuadPanels { .. } | Q::UnregisterQuadPanels { .. } | Q::PanelSurfacePublish { .. }
-        | Q::PanelSurfacePatch { .. } | Q::PanelSurfacePage { .. } | Q::PanelSurfaceTablePatch { .. }
-        | Q::RegisterCommandName { .. } | Q::UnregisterCommandName { .. } => SentTwice::MayDoubleWork,
+        _ => SentTwice::MayDoubleWork,
     }
 }
 
