@@ -3,6 +3,7 @@ use ocs_plugin_api::host::codec::{Color, EntityType};
 
 use super::model3d::{MeshBuilder, P3};
 use super::{record, v3, CivielOptions, Ctx, Out};
+use crate::bridge::{Delivery, Service};
 use crate::lang::DecimalMark;
 use crate::gis::bro::{self, Grond, Interval, Kind, Point};
 use crate::gis::crs::XY;
@@ -64,9 +65,16 @@ fn find(ctx: &Ctx, kind: Kind, max: usize, progress: &dyn Fn(String)) -> Result<
     Ok((pts, cut))
 }
 
+fn registered_as(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Cpt => "BRO CPT",
+        Kind::Bhr => "BRO BHR-GT",
+    }
+}
+
 fn point_data(p: &Point) -> Vec<(&'static str, String)> {
     vec![
-        ("bron", format!("BRO {}", if p.cpt { "CPT" } else { "BHR-GT" })),
+        ("bron", registered_as(p.kind()).into()),
         ("bro_id", p.id.clone()),
         ("datum", p.date.clone()),
         ("maaiveld_m_nap", p.surface.map(|z| format!("{z:.3}")).unwrap_or_default()),
@@ -127,9 +135,20 @@ pub fn overview(opt: &CivielOptions, kinds: &[Kind], progress: &dyn Fn(String)) 
     if ids.is_empty() {
         return Err(crate::lang::tr("geen sonderingen of boringen in de BRO voor het projectgebied (alleen Nederland)", "no CPTs or boreholes in the BRO for the project area (the Netherlands only)").into());
     }
-    let n = out.write_credited(crate::lang::tr("BRO sonderingen en boringen", "BRO CPTs and boreholes"), "BRO", [BRO_CREDIT.to_owned()])?.len();
+    let refreshed = out.refresh_credited(crate::lang::tr("BRO sonderingen en boringen", "BRO CPTs and boreholes"), "BRO", [BRO_CREDIT.to_owned()], &delivery(&ctx, "BRO kaart", kinds, true))?;
+    let n = refreshed.in_drawing();
     super::api::note("objecten", ids);
-    Ok(crate::lang::tr_format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", "BRO: {} — {n} entities on MO-ONDERZOEK_SONDERING and _BORING.", counts.join(", ")))
+    Ok(refreshed.tell(crate::lang::tr_format!("BRO: {} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", "BRO: {} — {n} entities on MO-ONDERZOEK_SONDERING and _BORING.", counts.join(", "))))
+}
+
+fn delivery(ctx: &Ctx, service: &str, kinds: &[Kind], complete: bool) -> Delivery {
+    Delivery {
+        service: Service::Named(service.into()),
+        asked: kinds.iter().map(|kind| registered_as(*kind).into()).collect(),
+        complete,
+        area: ctx.site.as_ref().map(|site| site.drawing_rect(ctx.f)),
+        ..Delivery::default()
+    }
 }
 
 pub fn prism(mb: &mut MeshBuilder, c: XY, r: f64, sides: usize, z_top: f64, z_bottom: f64) {
@@ -197,7 +216,7 @@ fn graphs(ctx: &Ctx, p: &Point, at: XY, z0: f64, samples: &[bro::Sample], radius
     }
     let base = (radius + 0.2) * f;
     let z = |s: &bro::Sample| (z0 - s.depth) * f;
-    let d = record(&[("bron", "BRO CPT".into()), ("bro_id", p.id.clone()), ("grafiek", "qc 0,1 m/MPa (oost), Rf 0,25 m/% (west)".into())]);
+    let d = record(&[("bron", registered_as(Kind::Cpt).into()), ("bro_id", p.id.clone()), ("grafiek", "qc 0,1 m/MPa (oost), Rf 0,25 m/% (west)".into())]);
     let line = |pts: Vec<[f64; 3]>, c: Color| {
         let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.into_iter().map(|q| v3([q[0], q[1]], q[2])).collect()));
         let cm = e.common_mut();
@@ -294,20 +313,21 @@ pub fn columns(opt: &CivielOptions, req: &Request, progress: &dyn Fn(String)) ->
     }
     progress(crate::lang::tr("Sonderingen in 3D tekenen…", "Drawing the CPTs in 3D…").into());
     let credits = std::iter::once(BRO_CREDIT).chain(bron.as_ref().map(|b| b.attribution())).map(str::to_owned);
-    let n = out.write_credited(crate::lang::tr("BRO sonderingen 3D", "BRO CPTs 3D"), "BRO", credits)?.len();
+    let refreshed = out.refresh_credited(crate::lang::tr("BRO sonderingen 3D", "BRO CPTs 3D"), "BRO", credits, &delivery(&ctx, "BRO 3D", &req.kinds, failed.is_empty() && cut_total == 0))?;
+    let n = refreshed.in_drawing();
     let total: f64 = soils.values().sum();
     let mix: Vec<String> = soils.iter().filter(|(_, h)| **h > 0.0).map(|(s, h)| format!("{s} {:.0} %", h / total.max(1e-9) * 100.0)).collect();
     super::api::note("kolommen", list);
     super::api::note("lagen", segs);
     super::api::note("overgeslagen", failed.clone());
     super::api::note("afgekapt", cut_total);
-    Ok(crate::lang::tr_format!(
+    Ok(refreshed.tell(crate::lang::tr_format!(
         "Sonderingen 3D: {} met {segs} lagen ({}){}{} — {n} elementen op MO-ONDERZOEK_SONDERING en _BORING.", "CPTs 3D: {} with {segs} layers ({}){}{} — {n} entities on MO-ONDERZOEK_SONDERING and _BORING.",
         counts.join(", "),
         mix.join(", "),
         if failed.is_empty() { String::new() } else { crate::lang::tr_format!(", {} overgeslagen", ", {} skipped", failed.len()) },
         if cut_total > 0 { crate::lang::tr_format!(", {cut_total} verder weg niet getekend (verhoog MAX=)", ", {cut_total} farther away not drawn (raise MAX=)") } else { String::new() },
-    ))
+    )))
 }
 
 #[cfg(test)]

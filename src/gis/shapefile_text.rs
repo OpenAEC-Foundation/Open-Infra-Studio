@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -6,18 +7,30 @@ use encoding_rs::Encoding;
 use serde_json::{Map, Value};
 use shapefile::dbase::{encoding::EncodingRs, FieldValue, ReaderBuilder, Record};
 
+use super::files::beside;
 use crate::lang::tr;
 
 const HEADER: usize = 32;
+const TYPE_IN_COLUMN: usize = 11;
+const DECIMALS_IN_COLUMN: usize = 17;
+const LARGEST_EXACT_WHOLE: f64 = 9_007_199_254_740_992.0;
+const END_OF_COLUMNS: u8 = b'\r';
 const ANSI_OF_AN_UNNAMED_COMPUTER: u8 = 0x57;
 const LONGEST_LABEL: usize = 64;
 const TEXTS_TO_JUDGE_BY: usize = 1000;
 const LONGEST_CHARACTER: usize = 4;
 
-pub(crate) type Reader = shapefile::Reader<BufReader<File>, BufReader<File>>;
+pub(crate) type Reader = shapefile::Reader<BufReader<File>, NumbersInFull>;
+
+pub(crate) struct NumbersInFull {
+    file: BufReader<File>,
+    at: u64,
+    read_as: Vec<(u64, u8)>,
+}
 
 pub(crate) struct Text {
     page: CodePage,
+    whole_numbers: HashSet<String>,
     pub(crate) assumed: Option<String>,
 }
 
@@ -45,17 +58,54 @@ struct Fit {
 
 pub(crate) fn open(path: &Path) -> Result<Reader, shapefile::Error> {
     let shapes = shapefile::ShapeReader::from_path(path)?;
-    let table = path.with_extension("dbf");
+    let table = beside(path, "dbf");
     if !table.exists() {
         return Err(shapefile::Error::MissingDbf);
     }
-    let records = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED)).open(table)?;
+    let (table, has_memo) = NumbersInFull::of(File::open(&table)?);
+    let builder = ReaderBuilder::new().with_encoding(EncodingRs::from(encoding_rs::X_USER_DEFINED));
+    let memo = ["dbt", "fpt"].iter().filter(|_| has_memo).find_map(|ending| File::open(beside(path, ending)).ok());
+    let records = match memo {
+        Some(memo) => builder.build_with_memo(table, NumbersInFull { file: BufReader::new(memo), at: 0, read_as: Vec::new() })?,
+        None => builder.build(table)?,
+    };
     Ok(shapefile::Reader::new(shapes, records))
+}
+
+impl NumbersInFull {
+    fn of(mut table: File) -> (NumbersInFull, bool) {
+        let columns = columns(&mut table).map(|(columns, _)| columns).unwrap_or_default();
+        let read_as = columns.iter().enumerate().filter_map(|(nth, column)| {
+            let read_as = if holds_whole_numbers(column) { b'C' } else if column[TYPE_IN_COLUMN] == b'F' { b'N' } else { return None };
+            Some((((nth + 1) * HEADER + TYPE_IN_COLUMN) as u64, read_as))
+        }).collect();
+        let has_memo = columns.iter().any(|column| column[TYPE_IN_COLUMN] == b'M');
+        (NumbersInFull { file: BufReader::new(table), at: 0, read_as }, has_memo)
+    }
+}
+
+impl Read for NumbersInFull {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.file.read(into)?;
+        let end = self.at + read as u64;
+        for (place, read_as) in self.read_as.iter().filter(|(place, _)| (self.at..end).contains(place)) {
+            into[(place - self.at) as usize] = *read_as;
+        }
+        self.at = end;
+        Ok(read)
+    }
+}
+
+impl Seek for NumbersInFull {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
+    }
 }
 
 impl Text {
     pub(crate) fn of(shapefile: &Path) -> Text {
-        let mut table = File::open(shapefile.with_extension("dbf")).ok();
+        let mut table = File::open(beside(shapefile, "dbf")).ok();
         let claims: Vec<Claim> = claim_beside(shapefile).into_iter().chain(table.as_mut().and_then(claim_inside)).collect();
         let samples = table.as_mut().and_then(|t| accented(t).ok()).unwrap_or_default();
         let unicode = CodePage::Web(encoding_rs::UTF_8);
@@ -76,18 +126,26 @@ impl Text {
             None if page == unicode => None,
             None => Some(format!("{} {}.", tr("Het bestand zegt niet in welke codepagina de tekst staat; gelezen als", "The file does not say which code page its text is in; read as"), page.name())),
         };
-        Text { page, assumed }
+        let whole_numbers = table.as_mut().and_then(|t| columns(t).ok()).into_iter().flat_map(|(columns, _)| columns)
+            .filter(holds_whole_numbers).map(|column| page.decode(name_of(&column))).collect();
+        Text { page, whole_numbers, assumed }
     }
 
     pub(crate) fn properties(&self, record: Record) -> Map<String, Value> {
-        record.into_iter().map(|(name, value)| (self.read(&name), self.value(&value))).collect()
+        record.into_iter().map(|(name, value)| {
+            let name = self.read(&name);
+            let value = match &value {
+                FieldValue::Character(digits) if self.whole_numbers.contains(&name) => digits.as_deref().map_or(Value::Null, whole_number),
+                value => self.value(value),
+            };
+            (name, value)
+        }).collect()
     }
 
     fn value(&self, value: &FieldValue) -> Value {
         match value {
             FieldValue::Character(Some(s)) | FieldValue::Memo(s) => Value::String(self.read(s).trim().to_string()),
             FieldValue::Numeric(Some(n)) | FieldValue::Double(n) | FieldValue::Currency(n) => serde_json::Number::from_f64(*n).map(Value::Number).unwrap_or(Value::Null),
-            FieldValue::Float(Some(n)) => serde_json::Number::from_f64(*n as f64).map(Value::Number).unwrap_or(Value::Null),
             FieldValue::Integer(i) => Value::from(*i),
             FieldValue::Logical(Some(b)) => Value::Bool(*b),
             FieldValue::Date(Some(d)) => Value::String(format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())),
@@ -103,6 +161,24 @@ impl Text {
             Some(bytes) => self.page.decode(&bytes),
             None => user_defined.to_owned(),
         }
+    }
+}
+
+fn holds_whole_numbers(column: &[u8; HEADER]) -> bool {
+    matches!(column[TYPE_IN_COLUMN], b'N' | b'F') && column[DECIMALS_IN_COLUMN] == 0
+}
+
+fn name_of(column: &[u8; HEADER]) -> &[u8] {
+    column[..TYPE_IN_COLUMN].split(|b| *b == 0).next().unwrap_or_default()
+}
+
+fn whole_number(digits: &str) -> Value {
+    let digits = digits.trim();
+    match (digits.parse::<i64>(), digits.parse::<f64>()) {
+        (Ok(whole), _) => Value::from(whole),
+        (_, Ok(n)) if n.fract() == 0.0 && n.abs() <= LARGEST_EXACT_WHOLE => Value::from(n as i64),
+        (_, Ok(n)) => serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number),
+        _ => Value::Null,
     }
 }
 
@@ -213,7 +289,7 @@ fn dos(number: u16) -> Option<&'static oem_cp::code_table_type::TableType> {
 
 fn claim_beside(shapefile: &Path) -> Option<Claim> {
     let mut start = Vec::new();
-    ["cpg", "CPG"].iter().find_map(|ending| File::open(shapefile.with_extension(ending)).ok())?.take(4 * LONGEST_LABEL as u64).read_to_end(&mut start).ok()?;
+    File::open(beside(shapefile, "cpg")).ok()?.take(4 * LONGEST_LABEL as u64).read_to_end(&mut start).ok()?;
     let text = String::from_utf8_lossy(&start);
     let label = text.trim_start_matches('\u{feff}').trim();
     if label.is_empty() {
@@ -238,25 +314,37 @@ fn claim_inside(table: &mut File) -> Option<Claim> {
     }
 }
 
-fn accented(table: &mut File) -> std::io::Result<Vec<Sample>> {
+fn columns(table: &mut File) -> std::io::Result<(Vec<[u8; HEADER]>, u64)> {
     table.rewind()?;
-    let mut table = BufReader::new(table);
     let mut header = [0; HEADER];
+    let mut columns = Vec::new();
     table.read_exact(&mut header)?;
-    let first_record = u64::from(u16::from_le_bytes([header[8], header[9]]));
+    let first_record = u16::from_le_bytes([header[8], header[9]]);
+    for _ in 1..usize::from(first_record) / HEADER {
+        let mut column = [0; HEADER];
+        table.read_exact(&mut column)?;
+        if column[0] == END_OF_COLUMNS {
+            break;
+        }
+        columns.push(column);
+    }
+    table.rewind()?;
+    Ok((columns, first_record.into()))
+}
+
+fn accented(table: &mut File) -> std::io::Result<Vec<Sample>> {
+    let (described, first_record) = columns(table)?;
+    let mut table = BufReader::new(table);
     let mut samples = Vec::new();
     let mut columns = Vec::new();
     let mut record_length = 1;
-    for _ in 1..first_record / HEADER as u64 {
-        let mut column = [0; HEADER];
-        table.read_exact(&mut column)?;
+    for column in described {
         let width = usize::from(column[16]);
-        if column[11] == b'C' {
+        if column[TYPE_IN_COLUMN] == b'C' {
             columns.push(record_length..record_length + width);
         }
         record_length += width;
-        let name = column[..11].split(|b| *b == 0).next().unwrap_or_default();
-        samples.extend(Sample::accented(name, 10));
+        samples.extend(Sample::accented(name_of(&column), 10));
     }
     table.seek(SeekFrom::Start(first_record))?;
     let mut record = vec![0; record_length];

@@ -10,7 +10,7 @@ neutral	*	existing	status	EXST
 neutral	*	planned	status	NEWW			0.5	
 neutral	*	under_construction	status	UNDER_CONSTRUCTION
 neutral	*	removed	status	DEMO				OI-DASHED
-neutral	*	unknown	status	UNKN				OI-DOTTED
+neutral	*	unknown	status	EXST
 neutral	*	disused	status	DISU				DISUSED
 neutral	*	temporary	status	TEMP
 nlcs	tree		shape	GR/BOOM_KROON
@@ -386,3 +386,38 @@ neutral	*		frame	SECTION	2.0	7	0.18	CONTINUOUS
 neutral	*		cut	SECTION-CUT	3.5	1	0.35	CONTINUOUS
 neutral	*		ground	SECTION-GROUND	2.0	32	0.35	CONTINUOUS
 neutral	*		table	QUANTITIES	2.0	7	0.18	CONTINUOUS
+nlcs	survey_mark		shape	OG/HOOGTEPUNT	
+nlcs	survey_mark		label	OG/HOOGTEPUNT	1.8
+nlcs	bridge_line		shape	KW/KUNSTWERK_BRUG	
+nlcs	bridge_line		label	KW/KUNSTWERK_BRUG	1.8
+nlcs	bridge_point		shape	KW/KUNSTWERK_BRUG	
+nlcs	bridge_point		label	KW/KUNSTWERK_BRUG	1.8
+nlcs	culvert_point		shape	KW/KUNSTWERK_DUIKER	
+nlcs	culvert_point		label	KW/KUNSTWERK_DUIKER	1.8
+nlcs	outfall		shape	RI/{system}_UITLAATCONSTRUCTIE	
+nlcs	outfall		shape	RI/OVERIG_UITLAATCONSTRUCTIE	
+nlcs	outfall		label	RI/OVERIG_UITLAATCONSTRUCTIE	1.8
+nlcs	weir		shape	KW/KUNSTWERK_STUW	
+nlcs	weir		label	KW/KUNSTWERK_STUW	1.8
+nlcs	pumping_station		shape	KW/KUNSTWERK_GEMAAL	
+nlcs	pumping_station		label	KW/KUNSTWERK_GEMAAL	1.8
+nlcs	drain		shape	RI/DRAINAGE_DRAIN	
+nlcs	drain		label	RI/DRAINAGE_DRAIN	1.8
+nlcs	parcel_boundary		shape	KG/GRENS_PERCEEL	
+neutral	survey_mark		shape	SURVEY-MARK		42	0.25	CONTINUOUS
+neutral	survey_mark		label	SURVEY-MARK	1.8	42	0.13	CONTINUOUS
+neutral	bridge_line		shape	BRIDGE		172	0.25	CONTINUOUS
+neutral	bridge_line		label	BRIDGE	1.8	172	0.13	CONTINUOUS
+neutral	bridge_point		shape	BRIDGE		172	0.25	CONTINUOUS
+neutral	bridge_point		label	BRIDGE	1.8	172	0.13	CONTINUOUS
+neutral	culvert_point		shape	CULVERT		152	0.25	CONTINUOUS
+neutral	culvert_point		label	CULVERT	1.8	152	0.13	CONTINUOUS
+neutral	outfall		shape	OUTFALL		150	0.25	CONTINUOUS
+neutral	outfall		label	OUTFALL	1.8	150	0.13	CONTINUOUS
+neutral	weir		shape	WEIR		152	0.25	CONTINUOUS
+neutral	weir		label	WEIR	1.8	152	0.13	CONTINUOUS
+neutral	pumping_station		shape	PUMPING-STATION		30	0.25	CONTINUOUS
+neutral	pumping_station		label	PUMPING-STATION	1.8	30	0.13	CONTINUOUS
+neutral	drain		shape	DRAIN		150	0.25	CONTINUOUS
+neutral	drain		label	DRAIN	1.8	150	0.13	CONTINUOUS
+neutral	parcel_boundary		shape	PARCEL		212	0.25	CONTINUOUS

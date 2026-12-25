@@ -76,11 +76,35 @@ fn a_wfs_keeps_its_objects_in_place_when_a_mirrored_place_also_lies_in_the_layer
     }));
     let places = |bbox: [f64; 4]| -> Vec<Json> {
         let area = Area { crs: "EPSG:4326".into(), bbox };
-        let delivery = fetch::fetch(Request { form: &form, layer: "lakes", together: &Default::default(), area, key: None, most: None, cancelled: &|| false }).unwrap();
+        let delivery = fetch::fetch(Request { form: &form, layer: "lakes", together: &Default::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} }).unwrap();
         delivery.features.iter().map(|f| f["geometry"]["coordinates"].clone()).collect()
     };
     assert_eq!(places([10.0, 50.0, 10.01, 50.01]), [json!([10.005, 50.005])]);
     assert!(places([10.1, 50.1, 10.11, 50.11]).is_empty());
+}
+
+#[test]
+fn a_wfs_that_refuses_json_is_read_in_the_gml_it_offers() {
+    let host = serve(|own, target| {
+        if target.contains("GetCapabilities") {
+            return (200, format!(r#"<w:WFS_Capabilities version="2.0.0" xmlns:w="w" xmlns:o="o" xmlns:x="http://www.w3.org/1999/xlink"><o:OperationsMetadata><o:Operation name="GetFeature"><o:DCP><o:HTTP><o:Get x:href="{own}/wfs"/></o:HTTP></o:DCP><o:Parameter name="outputFormat"><o:Value>text/xml; subtype=gml/3.2.1</o:Value></o:Parameter></o:Operation></o:OperationsMetadata>
+                <w:FeatureTypeList><w:FeatureType><w:Name>house</w:Name><w:DefaultCRS>urn:ogc:def:crs:EPSG::3044</w:DefaultCRS></w:FeatureType></w:FeatureTypeList></w:WFS_Capabilities>"#));
+        }
+        if target.contains("OUTPUTFORMAT=") && !target.contains("gml") {
+            return (400, "<ExceptionReport><ExceptionText>InvalidParameterValue</ExceptionText></ExceptionReport>".into());
+        }
+        let house = r#"<w:member><house g:id="h1"><use>school</use><shape><g:LineString><g:posList>5645345 356440 5645327 356442</g:posList></g:LineString></shape></house></w:member>"#;
+        let unread = r#"<w:member><house g:id="h2"><shape><g:Solid/></shape></house></w:member>"#;
+        let (next, member) = if target.contains("STARTINDEX=1") { ("", unread) } else { (r#"next="page""#, house) };
+        (200, format!(r#"<w:FeatureCollection numberMatched="unknown" numberReturned="1" {next} xmlns:w="w" xmlns:g="http://www.opengis.net/gml/3.2">{member}</w:FeatureCollection>"#))
+    });
+    let site = open_infra::gis::site::Site { crs: "EPSG:25832".into(), origin_e: 356450.0, origin_n: 5645350.0, width: 200.0, height: 200.0, ..Default::default() };
+    let caps = open_infra::gis::caps::fetch_wfs(&format!("{host}/wfs")).unwrap();
+    let got = open_infra::gis::wfs::fetch(&site, &caps, &caps.types[0], 1000, &|_| {}).unwrap();
+    let [house] = got.features.as_slice() else { panic!("{} houses", got.features.len()) };
+    assert_eq!(house.lines[0].0, [[356440.0, 5645345.0], [356442.0, 5645327.0]]);
+    assert_eq!(house.props["use"], "school");
+    assert!(!got.truncated && got.gaps.len() == 1 && got.gaps[0].contains("Solid"), "{:?}", got.gaps);
 }
 
 fn slope(east: f64) -> f64 {

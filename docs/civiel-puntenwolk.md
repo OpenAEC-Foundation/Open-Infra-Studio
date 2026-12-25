@@ -23,7 +23,7 @@ Civiel → **Puntenwolk** (Point cloud):
 ## TIN from a point cloud
 
 ```
-CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EDITIE=AHN5|AHN4]
+CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=AHN5|AHN4]
         [GEBIED=x,y;x,y | x,y;x,y;x,y;…] [KLASSEN=2;9 | AUTO] [CEL=0.5] [TOL=0.10]
         [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18] [STATUS=B|N] [ID=…]
 ```
@@ -33,7 +33,8 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EDITIE=AHN5|AHN4]
 | Argument | Default | Meaning |
 |---|---|---|
 | `BESTAND` | (AHN) | A point cloud file. Without it, the AHN COPC tiles of Het Waterschapshuis. |
-| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4. |
+| `EPSG:code` | what the file states | The coordinate system of the file, when what it states is missing or wrong. The project's own code takes the numbers as they stand. |
+| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. |
 | `GEBIED` | selection, else the project area (AHN) or the whole file | Two corners or a polygon in project coordinates. A selected closed polyline (or circle) does the same. |
 | `KLASSEN` | `2;9` | ASPRS classes taken as ground: 2 ground and 9 water, as AHN classifies them. `AUTO` runs the ground filter whatever the classes say. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |
@@ -102,7 +103,7 @@ It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/ci
 
 | Format | Reader | CRS |
 |---|---|---|
-| LAS, LAZ, COPC | `las`, `copc-rs` | GeoKeys/WKT in the file (`las-crs`) |
+| LAS, LAZ, COPC | `las`, `laz` | GeoKeys/WKT in the file (`las-crs`) |
 | E57 | Open Pointcloud Studio (`pointcloud-core`) over the `e57` crate | the file's coordinate metadata (EPSG code or WKT) |
 | PLY (ASCII, binary little endian) | `pointcloud-core` | — |
 | PTS, XYZ, TXT with bare coordinates | `pointcloud-core` | — |
@@ -115,8 +116,7 @@ It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/ci
 
 Crates and licences:
 - `e57` (MIT);
-- `pointcloud-core` from OpenAEC's [Open Pointcloud Studio](https://github.com/OpenAEC-Foundation/open-pointcloud-studio) (LGPL-3.0-or-later, compatible with GPL-3.0), pinned to commit `b273590`, without its network feature;
-- `copc-rs` (MIT/Apache-2.0), taken from git at commit `1cff2a6`. The released 0.5 does not build against `las` 0.9.11 and `laz` 0.12, which `pointcloud-core` needs; upstream has fixed this but not released it yet.
+- `pointcloud-core` from OpenAEC's [Open Pointcloud Studio](https://github.com/OpenAEC-Foundation/open-pointcloud-studio) (LGPL-3.0-or-later, compatible with GPL-3.0), pinned to commit `b273590`, without its network feature.
 
 ## 3D mesh
 

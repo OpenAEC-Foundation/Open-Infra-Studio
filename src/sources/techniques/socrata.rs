@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::form::Filter;
-use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
+use crate::sources::form::{Filter, Meaning};
+use crate::sources::fetch::{askable, condition, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Tally, Technique};
 use crate::sources::meaning;
 
 pub struct Reader;
@@ -94,6 +94,7 @@ impl View {
                 number: c["dataTypeName"].as_str().is_some_and(|t| NUMBERS.contains(&t)),
                 date: c["dataTypeName"].as_str().is_some_and(|t| DATES.contains(&t)),
                 values: Vec::new(),
+                labels: BTreeMap::new(),
             }).collect(),
             identifier,
             said: self.said(),
@@ -116,6 +117,7 @@ struct Dataset<'a> {
     filter: Option<String>,
     numbers: BTreeSet<String>,
     updated: Option<String>,
+    numbered_by_row: bool,
     page: u64,
 }
 
@@ -145,14 +147,10 @@ impl Dataset<'_> {
 
     fn typed(&self, feature: &mut Json) {
         if let Some(properties) = feature["properties"].as_object_mut() {
-            properties.remove(":id");
             for (name, value) in properties.iter_mut() {
                 if self.numbers.contains(name) {
-                    let text = value.as_str().map(str::trim).unwrap_or_default();
-                    if let Ok(n) = text.parse::<i64>() {
-                        *value = Json::from(n);
-                    } else if let Some(n) = text.parse::<f64>().ok().and_then(serde_json::Number::from_f64) {
-                        *value = Json::Number(n);
+                    if let Some(number) = meaning::as_number(value) {
+                        *value = number;
                     }
                 }
             }
@@ -161,6 +159,10 @@ impl Dataset<'_> {
 }
 
 impl Technique for Reader {
+    fn own_ids_last(&self) -> bool {
+        false
+    }
+
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         if let Some((host, id)) = split(address) {
             let path = address.to_ascii_lowercase();
@@ -214,6 +216,7 @@ impl Technique for Reader {
             resource: format!("{}/resource/{id}", server.form.url.trim_end_matches('/')),
             numbers: view.numbers(),
             updated: view.updated(),
+            numbered_by_row: server.form.meaning(id).is_none_or(Meaning::numbered_by_own_id),
             filter: condition(&filters),
             select,
             shape,
@@ -243,6 +246,27 @@ impl Session for Dataset<'_> {
         self.count(&self.query(bbox, condition(filters).as_deref())).ok()
     }
 
+    fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
+        const COUNTED: &str = "ois_n";
+        let mut params = vec![
+            ("$select", format!("{},count(*) AS {COUNTED}", fields.join(","))),
+            ("$group", fields.join(",")),
+            ("$order", format!("{COUNTED} DESC")),
+            ("$limit", most.to_string()),
+        ];
+        params.extend(condition(filters).map(|c| ("$where", c)));
+        Some(self.server.json(&http::with_params(&format!("{}.json", self.resource), &params)).map(|answer| {
+            let rows: Vec<_> = answer.as_array().into_iter().flatten().map(|given| {
+                let counted = meaning::number(&given[COUNTED]).map(|n| n as u64);
+                let mut row = json!({"properties": given});
+                self.typed(&mut row);
+                (row["properties"].as_object().cloned().unwrap_or_default(), counted)
+            }).collect();
+            let whole = (rows.len() as u64) < most;
+            Tally { rows, whole }
+        }))
+    }
+
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
         let filter = self.query(bbox, self.filter.as_deref());
         let matched = match self.count(&filter) {
@@ -267,9 +291,13 @@ impl Session for Dataset<'_> {
             let returned = features.len() as u64;
             let mut fresh = 0;
             for mut feature in features {
-                if meaning::text(&feature["properties"][":id"]).is_none_or(|id| seen.insert(id)) {
+                let row = feature["properties"].as_object_mut().and_then(|p| p.remove(":id")).unwrap_or_default();
+                if meaning::text(&row).is_none_or(|id| seen.insert(id)) {
                     fresh += 1;
                     self.typed(&mut feature);
+                    if self.numbered_by_row {
+                        feature["id"] = row;
+                    }
                     part.features.push(feature);
                 }
             }

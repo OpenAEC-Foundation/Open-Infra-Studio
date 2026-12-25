@@ -98,7 +98,7 @@ pub fn send(msg: UiMsg) -> bool {
     sent
 }
 
-pub(super) fn repaint() {
+pub(crate) fn repaint() {
     request_repaint(&HANDLE.lock().unwrap());
 }
 
@@ -229,7 +229,7 @@ fn run_workbench(rx: Receiver<Message>) {
 
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_title(if product() == Product::Civiel { "Open Infra — Civiel" } else { "Open Infra — GIS-workbench" })
+                .with_title(if product() == Product::Civiel { crate::lang::tr("Open Infra — Civiel", "Open Infra — Civil design") } else { "Open Infra — GIS-workbench" })
                 .with_app_id(if product() == Product::Civiel { "open-infra-civiel" } else { "open-infra-gis" })
                 .with_inner_size([1280.0, 1000.0])
                 .with_min_inner_size([760.0, 560.0])
@@ -279,6 +279,7 @@ impl eframe::App for Window<'_> {
         if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        crate::bridge::read_what_changed();
         let opening = self.question.take();
         for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
             msg.fallback = None;

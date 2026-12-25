@@ -177,7 +177,7 @@ impl FilesPage {
                     self.message = None;
                 }
                 ui.separator();
-                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civiel"));
+                ui.weak(tr("Meetpunten voor Civiel", "Survey points for Civil design"));
                 match &fitting {
                     Ok(choices) if choices.is_empty() => {
                         ui.weak(tr("Geen beschrijving past bij dit bestand. Kies een eigen beschrijving.",

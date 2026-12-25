@@ -10,7 +10,7 @@ use super::{redraw, Panel, Part, PANEL};
 use crate::bridge;
 use crate::lang::tr;
 use crate::sources::draft;
-use crate::things::kinds::{Kind, ValueType};
+use crate::things::kinds::{Kind, Property, ValueType};
 use crate::things::record::{Layer, Record, Status, Value};
 use crate::things::{change, copies, follow, originals, record, views};
 
@@ -128,11 +128,11 @@ fn layer_word(l: Layer) -> &'static str {
     }
 }
 
-fn plain(v: &Value) -> String {
+fn plain(v: &Value, property: Option<&Property>) -> String {
     match v {
-        Value::Number(n) => draft::number(*n),
+        Value::Number(n) => draft::number(property.map_or(*n, |p| p.for_people(*n))),
         Value::Elevation(e) => draft::number(e.datum().and_then(|d| e.in_datum(d)).or_else(|| e.without_reference()).unwrap_or_else(|| e.metres())),
-        Value::Text(t) | Value::Term(t) => t.clone(),
+        Value::Text(t) => t.clone(),
         _ => String::new(),
     }
 }
@@ -174,27 +174,18 @@ fn said(kind: &Kind, r: &Record, property: &str, given: bool) -> Said {
     if empty(effective) {
         let derived = r.value(kind, property);
         if derived.number().is_some() {
-            return known(draft::says(&derived, p), tr("berekend", "calculated").into(), plain(&derived), own);
+            return known(draft::says(&derived, p), tr("berekend", "calculated").into(), plain(&derived, p), own);
         }
     }
     match effective {
         Some(Value::Unknown(reason)) => unknown(given, reason, own),
         None => unknown(given, &record::Reason::Absent, own),
-        Some(v) => known(draft::says(v, p), r.measured(property).and_then(|_| r.origin_of(property)).unwrap_or_else(|| layer_word(r.layer_of(property).unwrap_or(Layer::Supplied)).into()), plain(v), own),
+        Some(v) => known(draft::says(v, p), r.measured(property).and_then(|_| r.origin_of(property)).unwrap_or_else(|| layer_word(r.layer_of(property).unwrap_or(Layer::Supplied)).into()), plain(v, p), own),
     }
 }
 
 fn status_of(r: &Record) -> (Status, Option<Layer>) {
     r.status.iter().max_by_key(|(l, _)| *l).map_or((Status::Unknown, None), |(l, s)| (*s, Some(*l)))
-}
-
-fn unit_of(kind: &Kind, property: &str) -> &'static str {
-    use crate::things::kinds::Quantity;
-    match kind.property(property).and_then(|p| p.quantity) {
-        Some(Quantity::Length | Quantity::Elevation) => "m",
-        Some(Quantity::Area) => "m²",
-        _ => "",
-    }
 }
 
 fn same(texts: Vec<String>) -> Option<String> {
@@ -252,7 +243,7 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
             terms,
             editable: p.value_type() != ValueType::Table,
             number: p.value_type() == ValueType::Number,
-            unit: unit_of(kind, property),
+            unit: p.unit_for_people(),
         });
     }
     rows
@@ -329,7 +320,7 @@ fn read(handles: &[Handle]) -> Result<Option<Chosen>, String> {
         if let ([id], [r]) = (ids.as_slice(), list.as_slice()) {
             let (shown, _) = change::show_in(&d, *id)?;
             let form = r.origin.as_ref().map(|o| o.form.split('@').next().unwrap_or_default().to_string()).unwrap_or_default();
-            let here = copies::form_here(&form, kinds).ok().flatten();
+            let here = r.origin.as_ref().and_then(|o| copies::form_here(&o.form, kinds).ok().flatten());
             let meaning = here.as_ref().zip(r.origin.as_ref()).and_then(|(f, o)| f.meaning(&o.layer));
             let mut rows = rows_of(k, list, &|p| meaning.is_none_or(|m| m.properties.contains_key(p)));
             let known = PANEL.lock().unwrap().present.iter().find(|p| p.form == form).map(|p| p.name.clone());

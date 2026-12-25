@@ -871,7 +871,7 @@ fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY
 
 enum DropGround {
     Drawing(ocs_plugin_api::host::codec::CadDocument),
-    Fetched { flow: Flow, source: String, credit: String },
+    Fetched { flow: Flow, source: String, credit: String, gaps: String },
 }
 
 pub struct DropSession {
@@ -890,12 +890,13 @@ impl DropSession {
         } else {
             let bron = super::hoogtebron(&ctx)?;
             progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
-            let pts = bron.grid_points(&ctx, spacing, progress)?;
+            let (pts, gaps) = bron.grid_points(&ctx, spacing, progress)?;
             let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
             DropGround::Fetched {
                 flow: Flow::new(tin),
                 source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.described()),
                 credit: bron.attribution().to_owned(),
+                gaps,
             }
         };
         Ok(DropSession { ctx, ground, count: 0 })
@@ -916,10 +917,11 @@ impl DropSession {
         let f = self.ctx.f;
         let k = self.ctx.k;
         let line_l = tool_layer("OI-WATERDRUPPEL", 5);
-        let mut out = Out::default();
+        let mut runs: Vec<(String, Out)> = Vec::new();
         let mut rows = Vec::new();
         let mut texts = Vec::new();
         for (p, path) in starts.iter().zip(paths) {
+            let mut out = Out::default();
             let Some(path) = path else {
                 texts.push(t!("{:.1}, {:.1}: buiten het terrein", "{:.1}, {:.1}: outside the surface", p[0], p[1]));
                 continue;
@@ -953,6 +955,7 @@ impl DropSession {
                 tx.horizontal_alignment = TextHorizontalAlignment::Left;
             }
             out.put(&line_l, [t]);
+            runs.push((super::rerun::at("waterdruppel", *p), out));
             let q = self.ctx.from_drawing([end[0], end[1]]);
             rows.push(serde_json::json!({
                 "nummer": n,
@@ -971,16 +974,20 @@ impl DropSession {
                 nap(end[2] / f, 2)
             ));
         }
-        if out.is_empty() {
+        if runs.is_empty() {
             return Err(t!("geen waterdruppel: {}", "no water drop: {}", texts.join("; ")));
         }
-        if let DropGround::Fetched { credit, .. } = &self.ground {
-            crate::bridge::note_source(credit);
-        }
-        out.write(crate::lang::tr("Waterdruppel", "Water drop"))?;
+        let gaps = match &self.ground {
+            DropGround::Fetched { credit, gaps, .. } => {
+                crate::bridge::note_source(credit);
+                gaps.as_str()
+            }
+            DropGround::Drawing(_) => "",
+        };
+        super::rerun::replace_each(crate::lang::tr("Waterdruppel", "Water drop"), runs)?;
         super::api::note("druppels", rows);
         super::api::note("bron", source.clone());
-        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", source, texts.join("; ")))
+        Ok(t!("Waterdruppel over {} — {}.{gaps}", "Water drop over {} — {}.{gaps}", source, texts.join("; ")))
     }
 }
 
@@ -1033,6 +1040,8 @@ struct Model {
     to_drawing: Box<dyn Fn(XY) -> Option<XY>>,
     to_grid: Box<dyn Fn(XY) -> Option<XY>>,
     source: String,
+    gaps: String,
+    on_tin: bool,
 }
 
 fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(String)) -> Result<Model, String> {
@@ -1043,7 +1052,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
             let label = terrain.checked(None)?;
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
             let grid = grid_from_tin(terrain.tin(), req.cell, ctx.f)?;
-            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
+            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), on_tin: true, gaps: String::new(), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {
             return Err(tr("geen TIN in de tekening: maak er een (CIV_TIN) of kies BRON=AHN", "no TIN in the drawing: make one (CIV_TIN) or choose BRON=AHN"));
@@ -1078,7 +1087,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         if scrs == dcrs { Some(q) } else { crate::gis::crs::transform(&scrs, &dcrs, q).ok() }
     });
     crate::bridge::note_source(src.attribution());
-    Ok(Model { grid, to_drawing, to_grid, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
+    Ok(Model { grid, to_drawing, to_grid, on_tin: false, gaps: src.gaps_said(&a), source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
 }
 
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {
@@ -1119,10 +1128,11 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     let d = drainage(g);
     let k = ctx.k;
     let cell_a = g.cell_m * g.cell_m;
-    let mut out = Out::default();
+    let mut runs: Vec<(String, Out)> = Vec::new();
+    let [catchments_run, ponds_run] = if m.on_tin { ["stroomgebied-tin", "plassen-tin"] } else { ["stroomgebied", "plassen"] };
     let radius = (req.snap / g.cell_m).round().max(0.0) as usize;
     let mut cells: Vec<usize> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
+    let mut names: Vec<(String, XY)> = Vec::new();
     let mut skipped = Vec::new();
     for (name, p) in &wanted {
         let Some(c) = (m.to_grid)(*p).and_then(|q| g.cell_at(q)) else {
@@ -1139,7 +1149,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
             continue;
         }
         cells.push(c);
-        names.push(name.clone());
+        names.push((name.clone(), *p));
     }
     let mut rows = Vec::new();
     let mut summary = Vec::new();
@@ -1154,7 +1164,8 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
         let rings = outlines(g, &labels);
         let line_l = tool_layer("OI-STROOMGEBIED", 4);
         let point_l = tool_layer("OI-STROOMGEBIED-AFVOERPUNT", 1);
-        for (i, name) in names.iter().enumerate() {
+        for (i, (name, outlet)) in names.iter().enumerate() {
+            let mut out = Out::default();
             let area = count[i] as f64 * cell_a;
             let sg = format!("SG{}", i + 1);
             let dat = record(&[("stroomgebied", sg.clone()), ("afvoerpunt", name.clone()), ("oppervlakte_m2", format!("{area:.1}")), ("cellen", count[i].to_string()), ("bron", m.source.clone())]);
@@ -1186,6 +1197,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
                 }
                 out.put(&line_l, [t]);
             }
+            runs.push((super::rerun::at(catchments_run, *outlet), out));
             let q = ctx.from_drawing(at);
             rows.push(serde_json::json!({"stroomgebied": sg, "afvoerpunt": name, "oppervlakte_m2": (area * 10.0).round() / 10.0, "cellen": count[i], "x": (q[0] * 100.0).round() / 100.0, "y": (q[1] * 100.0).round() / 100.0}));
             summary.push(format!("{sg} ({name}) {} m²", super::percelen::m2(area)));
@@ -1203,6 +1215,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
         }
         let rings = outlines(g, &label);
         let pond_l = tool_layer("OI-PLAS", 150);
+        let mut out = Out::default();
         for (i, p) in found.iter().enumerate() {
             let name = t!("Plas {}", "Pond {}", i + 1);
             let dat = record(&[
@@ -1246,13 +1259,16 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
             pond_total.0 += 1;
             pond_total.1 += p.volume;
         }
+        let corners = [[g.x0, g.y0], [g.x0 + g.w as f64 * g.cell, g.y0 + g.h as f64 * g.cell]].map(|p| (m.to_drawing)(p).unwrap_or(p));
+        let area = [corners[0][0].min(corners[1][0]), corners[0][1].min(corners[1][1]), corners[0][0].max(corners[1][0]), corners[0][1].max(corners[1][1])];
+        runs.push((super::rerun::over(ponds_run, area), out));
     }
-    if out.is_empty() {
+    if runs.iter().all(|(_, out)| out.is_empty()) {
         let why = if skipped.is_empty() { String::new() } else { format!(": {}", skipped.join(", ")) };
         return Err(t!("niets te tekenen ({}){why}", "nothing to draw ({}){why}", m.source));
     }
     let what = if cells.is_empty() { crate::lang::tr("Plassen", "Ponds") } else { crate::lang::tr("Stroomgebieden", "Catchments") };
-    out.write(what)?;
+    super::rerun::replace_each(what, runs)?;
     super::api::note("stroomgebieden", rows);
     super::api::note("plassen", pond_rows);
     super::api::note("bron", m.source.clone());
@@ -1279,7 +1295,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     if !skipped.is_empty() {
         msg.push_str(&t!(" — overgeslagen: {}", " — skipped: {}", skipped.join(", ")));
     }
-    Ok(msg + ".")
+    Ok(msg + "." + &m.gaps)
 }
 
 #[cfg(test)]

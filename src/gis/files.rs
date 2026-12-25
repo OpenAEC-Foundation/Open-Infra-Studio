@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{value::RawValue, Map, Value};
 
@@ -80,7 +80,7 @@ pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileD
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "geojson" | "json" => geojson(&std::fs::read(path).map_err(|e| io(path, e))?),
-        "shp" | "dbf" | "shx" => shapefile(&path.with_extension("shp")),
+        "shp" | "dbf" | "shx" => shapefile(&beside(path, "shp")),
         "gpkg" => geopackage(path, layer),
         "kml" => kml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         "kmz" => kmz(path),
@@ -135,7 +135,7 @@ fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
     name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
 }
 
-fn epsg_from_name(name: &str) -> Option<String> {
+pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
     if last == "CRS84" || name == "CRS:84" {
@@ -166,8 +166,18 @@ pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
 
+pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
+    let usual = path.with_extension(ending);
+    if usual.is_file() {
+        return usual;
+    }
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let same_name = |file: &PathBuf| file.file_name().zip(usual.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    std::fs::read_dir(folder).ok().and_then(|files| files.flatten().map(|file| file.path()).find(same_name)).unwrap_or(usual)
+}
+
 fn prj_text(path: &Path) -> std::io::Result<String> {
-    let bytes = std::fs::read(path.with_extension("prj"))?;
+    let bytes = std::fs::read(beside(path, "prj"))?;
     let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
     Ok(wkt.trim_start_matches('\u{feff}').to_owned())
 }
@@ -176,7 +186,7 @@ pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
     let wkt = match prj_text(path) {
         Ok(wkt) => wkt,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(path.with_extension("prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
+        Err(_) => return Err(beside(path, "prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
     };
     crs_from_wkt(&wkt).map(Some).ok_or_else(|| wkt_name(&wkt))
 }
@@ -1158,7 +1168,7 @@ impl Wkt<'_> {
     }
 }
 
-fn wkt(text: &str, f: &mut Feature) -> bool {
+pub(crate) fn wkt(text: &str, f: &mut Feature) -> bool {
     let text = text.trim();
     let text = text.split_once(';').filter(|(srid, _)| srid.to_ascii_uppercase().starts_with("SRID=")).map_or(text, |(_, rest)| rest);
     let mut reader = Wkt { text: text.as_bytes(), at: 0 };

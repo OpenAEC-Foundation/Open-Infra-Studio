@@ -116,7 +116,7 @@ impl Source {
                 None => ground.native * scale_at(&ground.crs, site.lon, site.lat).map_or(1.0, |k| 1.0 / k),
             }
         };
-        let short = ground.attribution().split(" (").next().filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| ground.name());
+        let short = Some(form.credit_of_any_year()).map(|credit| credit.split(" (").next().unwrap_or_default().to_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| ground.name());
         let label = if form.layers.len() > 1 { format!("{short} {layer}") } else { short.clone() };
         let (short, label) = match (heights::any_form(), form.id.as_str()) {
             (false, "ahn4") => ("AHN".to_owned(), label),
@@ -124,7 +124,7 @@ impl Source {
             _ => (short, label),
         };
         let native = if !heights::any_form() && form.id == "terrain-tiles" { 5.0 } else { native };
-        let attribution = if ground.attribution().is_empty() { ground.name() } else { ground.attribution().to_owned() };
+        let attribution = Some(ground.attribution()).filter(|credit| !credit.is_empty()).unwrap_or_else(|| ground.name());
         let (datum, proven_model) = (ground.datum, ground.model);
         drop(ground);
         Ok(Source { datum, proven_model, ground: shared, crs, model, native, short, label, attribution })
@@ -206,7 +206,7 @@ impl Source {
     }
 
     fn silent(source: &str, why: &str) -> String {
-        format!("{source} {} ({why}). {}", tr("geeft nu geen hoogtes", "gives no heights now"),
+        format!("{} '{source}' {} ({why}). {}", tr("hoogtebron", "height source"), tr("geeft nu geen hoogtes", "gives no heights now"),
             tr("Er is geen andere hoogtebron voor in de plaats genomen.", "No other height source was used in its place."))
     }
 
@@ -346,8 +346,8 @@ impl Source {
         self.ground.lock().unwrap().claims_said()
     }
 
-    pub fn notes(&self, grid: &Grid) -> Vec<Note> {
-        self.ground.lock().unwrap().notes(grid)
+    pub fn gaps_said(&self, grid: &Grid) -> String {
+        self.ground.lock().unwrap().gaps(grid).iter().map(|n| format!(" {}", n.says())).collect()
     }
 
     pub fn fetch(&self, bbox: [f64; 4], cell: f64, progress: &dyn Fn(String)) -> Result<Grid, String> {
@@ -434,11 +434,20 @@ pub struct Grid {
     pub w: usize,
     pub h: usize,
     pub z: Vec<f32>,
+    pub beside: Option<f64>,
 }
 
 impl Grid {
     pub fn blank(x0: f64, y1: f64, cell: f64, w: usize, h: usize) -> Self {
-        Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h] }
+        Self { x0, y1, cell, w, h, z: vec![f32::NAN; w * h], beside: None }
+    }
+
+    pub fn bbox(&self) -> [f64; 4] {
+        [self.x0, self.y1 - self.h as f64 * self.cell, self.x0 + self.w as f64 * self.cell, self.y1]
+    }
+
+    pub fn beside_said(&self) -> String {
+        self.beside.map(|metres| format!(" {}", Note::Beside { metres }.says())).unwrap_or_default()
     }
 
     pub fn at(&self, col: usize, row: usize) -> Option<f64> {

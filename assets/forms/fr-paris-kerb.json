@@ -2,26 +2,26 @@
   "attribution": "Ville de Paris, Direction de la Voirie et des Déplacements (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west32",
-    "checked": "2026-12-22T20:27:03.127929631+01:00",
-    "digest": "99a47d8ba7efca2a",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:03:33.215619655+01:00",
+    "digest": "cba87d1cee4117e7",
     "expect": {
       "values": [
         {
           "equals": "2.33587797 48.85796494",
           "id": "5185050",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "2.33620496 48.85759723",
           "id": "4812365",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
-    "result": "229 objects, 3 pieces of evidence found",
+    "result": "229 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         2.3345,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-paris-kerb",
   "label": {
@@ -74,10 +74,6 @@
       "kind": {
         "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
         "says": "Bordures de trottoirs, d'escaliers et pistes, bordurettes, socles de balise, quais"
-      },
-      "status": {
-        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-trottoirs",
-        "says": "Bordures de trottoirs, d'escaliers et pistes, bordurettes, socles de balise, quais"
       }
     },
     "identifier": [
@@ -86,17 +82,14 @@
     "identity": "unknown",
     "kind": "kerb",
     "position": null,
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Kerbs of the street plan of Paris",
     "fr": "Plan de voirie de Paris, bordures de trottoirs"
   },
   "provider": "Ville de Paris",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "opendatasoft",
   "terms": {

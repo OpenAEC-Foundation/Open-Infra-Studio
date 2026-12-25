@@ -9,7 +9,7 @@ use crate::sources::form::{Delivery, Form, Layer, Meaning};
 use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
-use crate::things::kinds::{Kind, Property, Quantity, ValueType};
+use crate::things::kinds::{with_unit, Kind, Property, ValueType};
 
 pub fn language() -> &'static str {
     if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }
@@ -73,7 +73,9 @@ pub fn start(spot: &Spot) -> Form {
         axis_order: Default::default(),
         limits: Default::default(),
         tiles: None,
+        catalogue: None,
         sheets: None,
+        answer: None,
         encoding: None,
         crs: None,
         cell: None,
@@ -121,16 +123,13 @@ pub fn reason(r: &Reason) -> &'static str {
 }
 
 pub fn says(value: &Value, property: Option<&Property>) -> String {
-    let quantity = property.and_then(|p| p.quantity);
     match value {
-        Value::Number(n) if matches!(quantity, Some(Quantity::Length | Quantity::Elevation)) => format!("{} m", number(*n)),
-        Value::Number(n) => number(*n),
+        Value::Number(n) => property.map_or_else(|| number(*n), |p| with_unit(&number(p.for_people(*n)), p.unit_for_people())),
         Value::Elevation(e) => match e.datum() {
-            Some(d) => format!("{} m {}", number(e.in_datum(d).unwrap_or_default()), crate::things::views::datum_name(d)),
+            Some(d) => format!("{} m {}", number(e.metres()), d.name()),
             None => format!("{} m {}", number(e.without_reference().unwrap_or_default()), tr("zonder peil", "without reference")),
         },
-        Value::Text(t) => t.clone(),
-        Value::Term(t) => property.map_or_else(|| t.clone(), |p| term_name(p, t)),
+        Value::Text(t) => property.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(r) => format!("{} ({})", tr("onbekend", "unknown"), reason(r)),
     }
@@ -184,7 +183,7 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {
         let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
-        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled }).ok()?;
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled, progress: request.progress }).ok()?;
         (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
     })
 }

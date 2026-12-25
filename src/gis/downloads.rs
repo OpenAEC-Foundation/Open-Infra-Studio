@@ -43,17 +43,21 @@ pub(crate) fn side_by_side<Job: Send, Answer: Send, Error>(
     let (jobs, queue) = mpsc::channel::<Job>();
     let queue = Mutex::new(queue);
     let abandoned = AtomicBool::new(false);
+    let stop = crate::things::stop_button();
     std::thread::scope(|scope| {
         let jobs = jobs;
         let (answers, answered) = mpsc::sync_channel(connections);
         for _ in 0..connections {
-            let (answers, queue, fetch, abandoned) = (answers.clone(), &queue, &fetch, &abandoned);
-            scope.spawn(move || loop {
-                let next = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                let Some(job) = next.ok().filter(|_| !abandoned.load(Ordering::Relaxed)) else { break };
-                let answer = catch_unwind(AssertUnwindSafe(|| fetch(&job)));
-                if answers.send((job, answer)).is_err() {
-                    break;
+            let (answers, queue, fetch, abandoned, stop) = (answers.clone(), &queue, &fetch, &abandoned, stop.clone());
+            scope.spawn(move || {
+                crate::things::this_thread_heeds(stop);
+                loop {
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Some(job) = next.ok().filter(|_| !abandoned.load(Ordering::Relaxed)) else { break };
+                    let answer = catch_unwind(AssertUnwindSafe(|| fetch(&job)));
+                    if answers.send((job, answer)).is_err() {
+                        break;
+                    }
                 }
             });
         }

@@ -1,26 +1,46 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
-use crate::lang::tr;
+use crate::{cores, lang::tr};
 
 pub type P3 = [f64; 3];
 
 #[derive(Clone, Copy, Debug)]
-struct Cell {
-    keep: P3,
+struct Cell<T> {
+    keep: (P3, T),
     keep_d: f64,
-    low: P3,
+    low: (P3, T),
 }
 
-pub struct CellGrid {
+#[derive(Default)]
+struct CellHasher(u64);
+
+impl Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|byte| self.write_i64(i64::from(*byte)));
+    }
+
+    fn write_i64(&mut self, number: i64) {
+        self.0 = (self.0.rotate_left(23) ^ number as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+type CellHash = BuildHasherDefault<CellHasher>;
+
+pub struct CellGrid<T> {
     cell: f64,
-    cells: HashMap<(i64, i64), Cell>,
+    cells: HashMap<(i64, i64), Cell<T>, CellHash>,
     max_cells: usize,
     track_low: bool,
 }
 
-impl CellGrid {
-    pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid {
-        CellGrid { cell: cell.max(1e-9), cells: HashMap::new(), max_cells: max_cells.max(16), track_low }
+impl<T: Copy> CellGrid<T> {
+    pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid<T> {
+        CellGrid { cell: cell.max(1e-9), cells: HashMap::default(), max_cells: max_cells.max(16), track_low }
     }
 
     pub fn cell(&self) -> f64 {
@@ -44,20 +64,20 @@ impl CellGrid {
         (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)
     }
 
-    pub fn add(&mut self, p: P3, wanted: bool) {
+    pub fn add(&mut self, p: P3, from: T, wanted: bool) {
         if !wanted && !self.track_low {
             return;
         }
         let k = self.key(p);
         let d = self.dist(k, p);
         let track_low = self.track_low;
-        let e = self.cells.entry(k).or_insert(Cell { keep: p, keep_d: f64::INFINITY, low: [p[0], p[1], f64::INFINITY] });
+        let e = self.cells.entry(k).or_insert(Cell { keep: (p, from), keep_d: f64::INFINITY, low: ([p[0], p[1], f64::INFINITY], from) });
         if wanted && d < e.keep_d {
-            e.keep = p;
+            e.keep = (p, from);
             e.keep_d = d;
         }
-        if track_low && p[2] < e.low[2] {
-            e.low = p;
+        if track_low && p[2] < e.low.0[2] {
+            e.low = (p, from);
         }
         if self.cells.len() > self.max_cells {
             self.coarsen();
@@ -69,14 +89,14 @@ impl CellGrid {
         let old = std::mem::take(&mut self.cells);
         for ((i, j), c) in old {
             let k = (i.div_euclid(2), j.div_euclid(2));
-            let d = if c.keep_d.is_finite() { self.dist(k, c.keep) } else { f64::INFINITY };
+            let d = if c.keep_d.is_finite() { self.dist(k, c.keep.0) } else { f64::INFINITY };
             match self.cells.get_mut(&k) {
                 Some(e) => {
                     if d < e.keep_d {
                         e.keep = c.keep;
                         e.keep_d = d;
                     }
-                    if c.low[2] < e.low[2] {
+                    if c.low.0[2] < e.low.0[2] {
                         e.low = c.low;
                     }
                 }
@@ -87,15 +107,15 @@ impl CellGrid {
         }
     }
 
-    pub fn kept(&self) -> Vec<P3> {
-        let mut v: Vec<P3> = self.cells.values().filter(|c| c.keep_d.is_finite()).map(|c| c.keep).collect();
-        v.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pub fn kept(&self) -> Vec<(P3, T)> {
+        let mut v: Vec<(P3, T)> = self.cells.values().filter(|c| c.keep_d.is_finite()).map(|c| c.keep).collect();
+        v.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         v
     }
 
-    pub fn lowest(&self) -> Vec<P3> {
-        let mut v: Vec<P3> = self.cells.values().filter(|c| c.low[2].is_finite()).map(|c| c.low).collect();
-        v.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    pub fn lowest(&self) -> Vec<(P3, T)> {
+        let mut v: Vec<(P3, T)> = self.cells.values().filter(|c| c.low.0[2].is_finite()).map(|c| c.low).collect();
+        v.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         v
     }
 }
@@ -140,7 +160,7 @@ fn hull(pts: &[P3]) -> Vec<usize> {
 struct Occupancy {
     cell: f64,
     reach: f64,
-    set: HashSet<(i64, i64)>,
+    set: HashSet<(i64, i64), CellHash>,
 }
 
 impl Occupancy {
@@ -152,6 +172,9 @@ impl Occupancy {
 
     fn near(&self, p: [f64; 2]) -> bool {
         let (i, j) = ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64);
+        if self.set.contains(&(i, j)) {
+            return true;
+        }
         let k = (self.reach / self.cell).ceil() as i64;
         for di in -k..=k {
             for dj in -k..=k {
@@ -224,6 +247,17 @@ impl Locator {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Place {
+    triangle: u32,
+    z: f64,
+    clear_of_edges: bool,
+}
+
+fn clear_of_edges([a, b, c]: [P3; 3], p: P3, margin: f64) -> bool {
+    [(a, b), (b, c), (c, a)].into_iter().all(|(q, r)| area2(p, q, r).abs() > margin * (r[0] - q[0]).hypot(r[1] - q[1]))
+}
+
 fn over_gap(o: &Occupancy, a: P3, b: P3, c: P3) -> bool {
     let longest = [(a, b), (b, c), (c, a)].iter().map(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1])).fold(0.0, f64::max);
     let n = ((longest / o.reach).ceil() as usize).clamp(1, 64);
@@ -245,17 +279,15 @@ fn over_gap(o: &Occupancy, a: P3, b: P3, c: P3) -> bool {
 fn triangulate(pts: &[P3], chosen: &[usize], centre: [f64; 2], occ: Option<&Occupancy>) -> (Vec<[usize; 3]>, Vec<bool>) {
     let d: Vec<delaunator::Point> = chosen.iter().map(|&i| delaunator::Point { x: pts[i][0] - centre[0], y: pts[i][1] - centre[1] }).collect();
     let tri = delaunator::triangulate(&d);
-    let mut tris = Vec::with_capacity(tri.triangles.len() / 3);
-    let mut holes = Vec::with_capacity(tri.triangles.len() / 3);
-    for t in tri.triangles.as_chunks::<3>().0 {
-        let ids = [chosen[t[0]], chosen[t[1]], chosen[t[2]]];
-        let [a, b, c] = ids.map(|i| pts[i]);
-        if area2(a, b, c).abs() < 1e-12 {
-            continue;
-        }
-        holes.push(occ.is_some_and(|o| over_gap(o, a, b, c)));
-        tris.push(ids);
-    }
+    let mut tris: Vec<[usize; 3]> = tri.triangles.as_chunks::<3>().0.iter().map(|t| t.map(|i| chosen[i])).collect();
+    tris.retain(|t| {
+        let [a, b, c] = t.map(|i| pts[i]);
+        area2(a, b, c).abs() >= 1e-12
+    });
+    let holes = cores::map(tris.len(), |t| {
+        let [a, b, c] = tris[t].map(|i| pts[i]);
+        occ.is_some_and(|o| over_gap(o, a, b, c))
+    });
     (tris, holes)
 }
 
@@ -297,6 +329,9 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
     }
     let mut passes = 0;
     let mut capped = false;
+    let margin = 1e-8 * (bbox[2] - bbox[0]).hypot(bbox[3] - bbox[1]);
+    let mut former: Vec<[usize; 3]> = Vec::new();
+    let mut places: Vec<Option<Place>> = vec![None; pts.len()];
     loop {
         passes += 1;
         let (tris, holes) = triangulate(pts, &chosen, centre, occ.as_ref());
@@ -304,14 +339,24 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
             return Err(tr("geen driehoeken: liggen de punten op één lijn?", "no triangles: do the points lie on one line?").into());
         }
         let loc = Locator::new(pts, &tris, bbox);
+        let now: HashMap<[usize; 3], u32> = tris.iter().copied().zip(0..).collect();
+        let kept: Vec<Option<u32>> = former.iter().map(|t| now.get(t).copied()).collect();
+        places = cores::map(pts.len(), |i| {
+            if in_set[i] {
+                return None;
+            }
+            let stays = places[i].filter(|place| place.clear_of_edges).and_then(|place| Some(Place { triangle: kept[place.triangle as usize]?, ..place }));
+            stays.or_else(|| {
+                let (t, z) = loc.find(pts, &tris, pts[i])?;
+                Some(Place { triangle: t as u32, z, clear_of_edges: clear_of_edges(tris[t].map(|v| pts[v]), pts[i], margin) })
+            })
+        });
         let mut worst: Vec<(f64, usize)> = vec![(0.0, usize::MAX); tris.len()];
         let mut max_error: f64 = 0.0;
-        for (i, p) in pts.iter().enumerate() {
-            if in_set[i] {
-                continue;
-            }
-            let Some((t, z)) = loc.find(pts, &tris, *p) else { continue };
-            let err = if holes[t] { f64::INFINITY } else { (p[2] - z).abs() };
+        for (i, place) in places.iter().enumerate() {
+            let Some(Place { triangle, z, .. }) = *place else { continue };
+            let t = triangle as usize;
+            let err = if holes[t] { f64::INFINITY } else { (pts[i][2] - z).abs() };
             if !holes[t] {
                 max_error = max_error.max(err);
             }
@@ -340,6 +385,7 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
             in_set[i] = true;
             chosen.push(i);
         }
+        former = tris;
     }
 }
 
@@ -368,13 +414,13 @@ mod tests {
     #[test]
     fn cells_keep_the_centre_point_and_the_lowest() {
         let mut g = CellGrid::new(1.0, 1000, true);
-        g.add([0.1, 0.1, 5.0], true);
-        g.add([0.45, 0.55, 6.0], true);
-        g.add([0.9, 0.9, 1.0], false);
+        g.add([0.1, 0.1, 5.0], (), true);
+        g.add([0.45, 0.55, 6.0], (), true);
+        g.add([0.9, 0.9, 1.0], (), false);
         assert_eq!(g.len(), 1);
-        assert_eq!(g.kept(), vec![[0.45, 0.55, 6.0]]);
-        assert_eq!(g.lowest(), vec![[0.9, 0.9, 1.0]]);
-        g.add([3.5, 3.5, 2.0], false);
+        assert_eq!(g.kept(), vec![([0.45, 0.55, 6.0], ())]);
+        assert_eq!(g.lowest(), vec![([0.9, 0.9, 1.0], ())]);
+        g.add([3.5, 3.5, 2.0], (), false);
         assert_eq!(g.kept().len(), 1);
         assert_eq!(g.lowest().len(), 2);
     }
@@ -383,7 +429,7 @@ mod tests {
     fn a_full_grid_coarsens() {
         let mut g = CellGrid::new(0.5, 100, false);
         for p in field(40, 0.25, |_, _| 0.0) {
-            g.add(p, true);
+            g.add(p, (), true);
         }
         assert!(g.len() <= 100, "{}", g.len());
         assert_eq!(g.cell(), 1.0);

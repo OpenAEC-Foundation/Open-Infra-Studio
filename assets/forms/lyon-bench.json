@@ -2,9 +2,9 @@
   "attribution": "Métropole de Lyon, © OpenStreetMap contributors",
   "axis_order": "auto",
   "check": {
-    "by": "checker-eu",
-    "checked": "2026-12-22T10:47:10.889038620+01:00",
-    "digest": "95213ece08125199",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:16:17.858076658+01:00",
+    "digest": "ac70758c69f08342",
     "expect": {
       "count": [
         17,
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "17 objects, 5 pieces of evidence found",
+    "result": "17 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         842566.659,
@@ -38,6 +38,9 @@
       "crs": "EPSG:2154"
     }
   },
+  "countries": [
+    "FR"
+  ],
   "coverage": {
     "box": [
       4.70770829,
@@ -46,11 +49,14 @@
       45.89398945
     ]
   },
-  "countries": ["FR"],
   "delivery": "objects",
-  "filled_by": "agent-lyon",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lyon-bench",
+  "label": {
+    "en": "Benches",
+    "nl": "Banken"
+  },
   "layers": [
     {
       "name": "metropole-de-lyon:adr_voie_lieu.adrbanc_latest"
@@ -75,10 +81,6 @@
       "properties.material": {
         "at": "page https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
         "says": "Les champs saisis sont les suivants : matériau, présence d'un dossier (O/N), code Insee, provenance."
-      },
-      "status": {
-        "at": "page https://www.data.gouv.fr/datasets/bancs-de-la-metropole-de-lyon",
-        "says": "Cette donnée renseigne l’emplacement des bancs dans la Métropole de Lyon."
       }
     },
     "identifier": [
@@ -97,20 +99,13 @@
           "pierre": "natural_stone"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
-  },
-  "label": {
-    "en": "Benches",
-    "nl": "Banken"
   },
   "name": {
     "en": "Bancs de la Métropole de Lyon"
   },
   "request_crs": "EPSG:2154",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "ogcapi_features",
   "terms": {

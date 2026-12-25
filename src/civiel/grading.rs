@@ -1024,7 +1024,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             } else {
                 let was = super::LaidOn::indexed("kantlijn", &name)?;
                 let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
-                (laid_on, other_ground) = (ground.recorded(), was.other_ground(&ground));
+                (laid_on, other_ground) = (ground.recorded(), was.other_ground(&ctx, &ground));
                 let label = ground.label();
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
                 ground.confirm()?;
@@ -1117,7 +1117,7 @@ fn edit_units(ctx: &Ctx, e: &EditArgs) -> Result<Edit, String> {
     })
 }
 
-fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
+pub(super) fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
     let Some(r) = e.common().extended_data.get_record(bridge::XDATA_APP) else { return Vec::new() };
     r.values
         .iter()
@@ -1659,10 +1659,15 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         tris,
         gradings,
         unknown.unwrap_or_default()
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }
 
-fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Vec<Handle>), String> {
+fn on_ground(ground: &Maaiveld) -> String {
+    api::note("maaiveld", ground.label());
+    tf!(" Maaiveld: {}.", " Ground: {}.", ground.label())
+}
+
+fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, super::rerun::Left), String> {
     let run = super::rerun::key("grading", &format!("{}:{name}", status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
@@ -1734,7 +1739,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         tf!("rand op {}", "edge at {}", level_text(z))
     } else {
         edge = drape(&edge, line.closed, 0.0, 0.0, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
-        tf!("rand op het maaiveld ({})", "edge on the ground ({})", ground.label())
+        tr("rand op het maaiveld", "edge on the ground").to_string()
     };
     let (target, what) = match req.to {
         SlopeTo::Ground { cut, fill, reach } => (Target::Ground { cut, fill, reach: reach * f }, tf!("naar het maaiveld (1:{} af, 1:{} op)", "to the ground (cut 1:{}, fill 1:{})", fmt_n(cut), fmt_n(fill))),
@@ -1790,7 +1795,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
         unknown.unwrap_or_default(),
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1836,24 +1841,19 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         compared.design_faces = graded;
     }
     let sources = afgeleid::sources(&doc, &compared.sources());
-    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = compared;
-    let side = if order.is_some() { 'B' } else { 'N' };
-    let (design_key, mut tag) = match (&design, req.design, &design_faces) {
-        (_, DesignPick::Bouwrijp, _) => ("BOUWRIJP".to_string(), "BOUWRIJP".to_string()),
-        (None, _, _) => ("PEIL".to_string(), "PEIL".to_string()),
-        (Some(_), _, Some(faces)) => (terrein::Subject::of(side, faces.iter().copied()).key(), terrein::Subject::of(side, faces.iter().copied()).tag()),
-        (Some(_), _, None) => ("N".to_string(), "N".to_string()),
-    };
-    let ground_key = match &ground_faces {
-        Some(faces) => {
-            match req.ground {
-                Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
-                None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
-            }
-            terrein::Subject::of('G', faces.iter().copied()).key()
+    let (mut design_key, ground_key) = compared.keys();
+    let mut tag = compared.design_subject().map_or("PEIL".to_string(), |subject| subject.tag());
+    if req.design == DesignPick::Bouwrijp {
+        design_key = "BOUWRIJP".into();
+        tag = "BOUWRIJP".into();
+    }
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, .. } = compared;
+    if let Some(faces) = &ground_faces {
+        match req.ground {
+            Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
+            None => tag.push_str(&format!("-G{}", &terrein::Subject::of('B', faces.iter().copied()).tag()[2..])),
         }
-        None => "B".to_string(),
-    };
+    }
     let whole = design_key == "N" && ground_key == "B";
     let label = tr("Grondverzet TIN-TIN", "Earthwork TIN to TIN");
     let run = super::rerun::key(VOLUME_TOOL, &format!("{design_key} {ground_key}"));

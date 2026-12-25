@@ -14,7 +14,7 @@ impl Portal for Reader {
         if !words.is_empty() {
             asked.push(("where", words.iter().map(|w| format!("\"{}\"", w.replace('"', ""))).collect::<Vec<_>>().join(" and ")));
         }
-        let json = Caller::ANONYMOUS.get_json(&http::with_params(&datasets, &asked)).ok()?;
+        let json = Caller::GUESSING.get_json(&http::with_params(&datasets, &asked)).ok()?;
         let entries = json["results"].as_array()?.iter().filter_map(|d| {
             let page = format!("{datasets}/{}", d["dataset_id"].as_str()?);
             let meta = &d["metas"]["default"];
@@ -29,7 +29,7 @@ impl Portal for Reader {
             true => address.split('?').next()?.to_owned(),
             false => format!("{}/api/explore/v2.1/catalog/datasets/{}", origin(address)?, segment_after(address, "/explore/dataset/").or_else(|| segment_after(address, "/explore/assets/")).or_else(|| segment_after(address, "/catalog/datasets/"))?),
         };
-        let json = if described { answer.json.clone() } else { Caller::ANONYMOUS.get_json(&page).ok()? };
+        let json = if described { answer.json.clone() } else { Caller::GUESSING.get_json(&page).ok()? };
         let meta = &json["metas"]["default"];
         let words = ["license", "license_url", "attributions"].map(|of| (of, said(meta[of].as_str().or(meta[of][0].as_str()))));
         Some(Listing { entries: vec![offer(&json, &page)], about: about(meta["title"].clone(), meta["publisher"].clone(), terms(&page, words), &page), ..Listing::default() })

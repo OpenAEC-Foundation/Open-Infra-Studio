@@ -347,6 +347,15 @@ only the date of its file), `leverdatum`, `later`, `gekozen` or `volgorde`),
 and the command that changes it. A city model's relief is one delivery per
 file (`Reliëf <file>`), placed and reported like any other.
 
+A LandXML file is converted from the coordinate system it states, and one
+that states none is read as the project's own. When the file is wrong or
+silent, say the system yourself; the project's own code takes the numbers
+as they stand:
+
+```
+CIV_LANDXML r1.xml EPSG:28992
+```
+
 Say where a new delivery goes when you read it:
 
 ```

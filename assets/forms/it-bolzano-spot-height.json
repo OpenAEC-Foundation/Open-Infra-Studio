@@ -2,9 +2,9 @@
   "attribution": "Provincia Autonoma di Bolzano - Alto Adige, CC0",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west12",
-    "checked": "2026-12-22T13:58:00.860147067+01:00",
-    "digest": "a7657ba12863d670",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:14:17.794787349+01:00",
+    "digest": "fd0743e2eb88efe4",
     "expect": {
       "values": [
         {
@@ -25,7 +25,7 @@
         }
       ]
     },
-    "result": "9 objects, 8 pieces of evidence found",
+    "result": "9 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         677800,
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "it-bolzano-spot-height",
   "label": {
@@ -793,10 +793,6 @@
       "properties.point_type": {
         "at": "field TYPE_IT",
         "says": "Punto quotato"
-      },
-      "status": {
-        "at": "field TYPE_IT",
-        "says": "Punto quotato"
       }
     },
     "identifier": [
@@ -818,9 +814,6 @@
       "point_type": {
         "value": "spot"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -829,7 +822,7 @@
   },
   "provider": "Provincia Autonoma di Bolzano - Alto Adige",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

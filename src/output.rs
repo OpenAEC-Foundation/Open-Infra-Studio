@@ -36,8 +36,22 @@ pub struct Output {
 
 enum Place {
     Here,
+    New(Unfinished),
     Over(Staged),
     Fresh(anchored::Publish),
+}
+
+struct Unfinished {
+    path: PathBuf,
+    done: bool,
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 struct Staged {
@@ -120,7 +134,7 @@ pub fn create(path: &Path) -> Result<Output, String> {
 
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
     let (file, place) = match fresh().map_err(std::io::Error::other)? {
-        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::Here),
+        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::New(Unfinished { path: path.to_path_buf(), done: false })),
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path).map_err(std::io::Error::other)?, true)?;
             (file, Place::Fresh(publish))
@@ -150,11 +164,12 @@ impl Output {
     pub fn abandon(self) -> bool {
         let (file, _) = self.file.into_parts();
         match self.place {
-            Place::Here => {
+            Place::New(mut unfinished) => {
                 let _ = file.set_len(0);
+                unfinished.done = true;
                 true
             }
-            Place::Over(_) | Place::Fresh(_) => false,
+            Place::Here | Place::Over(_) | Place::Fresh(_) => false,
         }
     }
 }
@@ -169,6 +184,10 @@ impl Complete {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         match self.place {
             Place::Here => Ok(self.path),
+            Place::New(mut unfinished) => {
+                unfinished.done = true;
+                Ok(self.path)
+            }
             Place::Over(staged) => {
                 staged.done().map_err(err)?;
                 Ok(self.path)

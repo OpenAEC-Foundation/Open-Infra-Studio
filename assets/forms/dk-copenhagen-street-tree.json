@@ -2,9 +2,9 @@
   "attribution": "Københavns Kommune, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord3",
-    "checked": "2026-12-22T18:47:17.701691872+01:00",
-    "digest": "8fa88fe8b19f17b9",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:59:59.858528930+01:00",
+    "digest": "5cadce97fc376bf0",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "36 objects, 4 pieces of evidence found",
+    "result": "36 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         724383,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-nordics",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "dk-copenhagen-street-tree",
   "label": {
@@ -71,10 +71,6 @@
       "properties.species": {
         "at": "field traeart",
         "says": "traeart"
-      },
-      "status": {
-        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=gadetraeer",
-        "says": "Gadetræer i Københavns Kommune."
       }
     },
     "identifier": [
@@ -87,9 +83,6 @@
       "species": {
         "from": "traeart"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -97,7 +90,7 @@
     "en": "Street trees of Copenhagen"
   },
   "provider": "Københavns Kommune",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

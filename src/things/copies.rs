@@ -14,12 +14,12 @@ fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-fn named(name: String, text: &str) -> Named {
+pub(super) fn named(name: String, text: &str) -> Named {
     let chars: Vec<char> = text.chars().collect();
     (name, chars.chunks(250).map(|c| XRecordEntry::string(1, c.iter().collect::<String>())).collect())
 }
 
-fn text(entries: &[XRecordEntry]) -> String {
+pub(super) fn text(entries: &[XRecordEntry]) -> String {
     entries.iter().filter_map(|e| e.value.as_string()).collect()
 }
 
@@ -65,6 +65,10 @@ pub fn kinds_or_shipped() -> Kinds {
 
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok()).collect()
+}
+
+pub fn newer_in_program(form: &Form) -> Option<Form> {
+    crate::sources::store::open(&form.id).ok().filter(|(own, finished)| *finished && own.revision > form.revision).map(|(own, _)| own)
 }
 
 pub fn form_here(id: &str, kinds: &Kinds) -> Result<Option<Form>, String> {

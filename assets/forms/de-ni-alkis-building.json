@@ -2,9 +2,9 @@
   "attribution": "LGLN, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:30:07.199412057+01:00",
-    "digest": "cdd6710721af79b4",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T15:06:32.211778376+01:00",
+    "digest": "56cda25e1548b2df",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "61 objects, 3 pieces of evidence found",
+    "result": "61 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         550000,
@@ -26,6 +26,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       6.6,
@@ -34,11 +37,14 @@
       54.0
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-ni-alkis-building",
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "layers": [
     {
       "filter": [
@@ -62,10 +68,6 @@
       "kind": {
         "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -73,14 +75,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
-  },
-  "label": {
-    "en": "Buildings",
-    "nl": "Gebouwen"
+    "properties": {}
   },
   "name": {
     "de": "Gebäude (Niedersachsen, ALKIS)",
@@ -88,7 +83,7 @@
   },
   "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

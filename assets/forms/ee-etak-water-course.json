@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east21",
-    "checked": "2026-12-22T20:59:29.921633847+01:00",
-    "digest": "b0c48fa1c0f80d85",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:07:39.349072736+01:00",
+    "digest": "896b4599d9e634f9",
     "expect": {
       "values": [
         {
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-water-course",
   "label": {
@@ -113,8 +113,8 @@
         "says": "40 – main ditch"
       },
       "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "kood: 203 watercourse"
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -148,7 +148,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

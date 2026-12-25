@@ -165,6 +165,8 @@ pub fn mesh_points(pts: &[[f64; 3]], voxel: f64, gap: f64, side: MeshOrientation
     }
 }
 
+const COMMAND: &str = "CIV_MESH BESTAND=";
+
 pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
@@ -181,7 +183,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut stride = 1u64;
     let mut seen = 0u64;
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let pass = bron.stream(Some(rect), 0.0, 9, progress, &mut |p, c| {
+    let pass = bron.stream(Some(rect), 0.0, 9, progress, &mut |p, c, edition| {
         if matches!(c, Some(7) | Some(18)) {
             return true;
         }
@@ -196,6 +198,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
         if !crate::gis::vector::point_in_ring([p[0], p[1]], &polygon) {
             return true;
         }
+        bron.use_points_of(edition);
         seen += 1;
         if !seen.is_multiple_of(stride) {
             return true;
@@ -212,7 +215,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
         true
     })?;
     if pts.len() < 50 {
-        return Err(trf!("{} punten in het gebied: te weinig voor een mesh", "{} points in the area: too few for a mesh", pts.len()));
+        return Err(bron.too_few(trf!("{} punten in het gebied ({}): te weinig voor een mesh", "{} points in the area ({}): too few for a mesh", pts.len(), bron.label()), COMMAND));
     }
     let plan = polygon_area(&polygon) / (f * f);
     let voxel = v.voxel.unwrap_or_else(|| {
@@ -263,6 +266,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut out = Out::default();
     out.put(&layer, ents);
     progress(tr("Mesh tekenen…", "Drawing the mesh…").into());
+    bron.note_older_edition();
     let handles = crate::bridge::credited(&name, bron.attribution(), || out.write_handles(&name))?;
     api::note("mesh", name.clone());
     api::note("laag", layer.name.clone());
@@ -278,7 +282,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     api::note("afwijking_p95_m", report.deviation.p95);
     api::note("handles", handles.iter().map(|h| api::handle_text(*h)).collect::<Vec<_>>());
     let state = if closed { tr("gesloten", "closed").to_string() } else { trf!("{} open randen", "{} open edges", report.topology.open_edges) };
-    Ok(trf!(
+    Ok(bron.way_out_after(trf!(
         "{}: {} driehoeken uit {} punten (voxel {} m, {}; 95 % van de punten binnen {} m) — {} mesh(es) op {}.",
         "{}: {} triangles from {} points (voxel {} m, {}; 95 % of the points within {} m) — {} mesh(es) on {}.",
         name,
@@ -289,7 +293,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
         puntenwolk::fmt((report.deviation.p95 * 100.0).round() / 100.0),
         n_ent,
         layer.name
-    ))
+    ), COMMAND))
 }
 
 fn polygon_area(r: &[XY]) -> f64 {

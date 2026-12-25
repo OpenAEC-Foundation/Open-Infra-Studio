@@ -31,6 +31,7 @@ struct Quirks {
     fail_from: usize,
     overlap: bool,
     conflict: bool,
+    restless: bool,
     foreign: bool,
     geographic: bool,
     swapped: bool,
@@ -297,6 +298,10 @@ impl Simulator {
         if self.quirks.conflict && offset > 0 {
             page[0]["attributes"]["top_above_ground_ft"] = json!(-1.0);
         }
+        if self.quirks.restless {
+            let request = self.requests.lock().unwrap().len();
+            page.iter_mut().for_each(|f| f["attributes"]["cad_data"] = json!(format!("[B@{request:x}")));
+        }
         let more = offset + size < chosen.len();
         (200, json!({"features": page, "exceededTransferLimit": more && !self.quirks.silent}), None)
     }
@@ -474,7 +479,7 @@ fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let never = || false;
     let key = case.quirks.key.then_some(KEY);
     let layer = form.layers[0].name.clone();
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never });
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never, progress: &|_| {} });
     (delivery, simulator)
 }
 
@@ -492,8 +497,16 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
     let long_filter: fn(&mut Form) = |f| f.filter = (0..100).map(|feet| Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(feet + 1)) }).collect();
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let none = |_: &mut Form| {};
+    let in_the_address: fn(&mut Form) = |f| {
+        f.technique = "area_in_address".into();
+        f.url += "/collections/trees/items?bbox={west},{south},{east},{north}&limit={limit}&startIndex={offset}";
+        f.request_crs = None;
+        f.answer = Some(serde_json::from_value(json!({"total": "numberMatched"})).unwrap());
+    };
     let cases = [
         Case { name: "ogc pages", source: "lyon-trees", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area and page in the address", source: "lyon-trees", quirks: paged, change: in_the_address, most: None, complete: true, short: &[], notes: &[] },
+        Case { name: "area in the address, page ignored", source: "lyon-trees", quirks: Quirks { ignore_offset: true, ..paged }, change: in_the_address, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "arcgis pages", source: "invented-buildings", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
         Case { name: "page limit splits the area", source: "invented-sewer-pipes", quirks: Quirks { cap: 20, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
         Case { name: "silent cap with a count", source: "lyon-trees", quirks: Quirks { cap: 20, count: true, ..Quirks::default() }, change: none, most: None, complete: true, short: &[], notes: &["split"] },
@@ -503,6 +516,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "deep page fails, smaller areas do not", source: "invented-sewer-pipes", quirks: Quirks { fail_deep: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
         Case { name: "server fails halfway", source: "invented-sewer-pipes", quirks: Quirks { fail_from: 2, ..paged }, change: none, most: None, complete: false, short: &["failed", "fewer"], notes: &["page-failed"] },
         Case { name: "pages overlap", source: "invented-buildings", quirks: Quirks { overlap: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["duplicates"] },
+        Case { name: "a field the form does not read differs in every answer", source: "invented-buildings", quirks: Quirks { silent: true, restless: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split", "duplicates"] },
         Case { name: "same id differs", source: "invented-buildings", quirks: Quirks { conflict: true, ..paged }, change: none, most: None, complete: false, short: &["conflict"], notes: &[] },
         Case { name: "next page on another host", source: "lyon-trees", quirks: Quirks { foreign: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
@@ -564,7 +578,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never }).map_err(|f| f.to_string());
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never, progress: &|_| {} }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -586,7 +600,7 @@ fn a_form_field_is_followed_or_refused() {
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
     let stop = || simulator.requests.lock().unwrap().len() >= 4;
-    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop }).unwrap();
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop, progress: &|_| {} }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
 }
@@ -646,7 +660,7 @@ fn a_lake_drawn_in_pieces_keeps_its_island_and_two_layers_cost_one_request() {
     let names = ["water".to_owned(), "buildings".to_owned()];
     let here = Area { crs: "EPSG:4326".into(), bbox: [5.0, 52.0, 5.01, 52.01] };
     let never = || false;
-    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never };
+    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never, progress: &|_| {} };
     let together = fetch::Together::of(&names);
     assert_eq!(["water", "buildings"].map(|layer| fetch::count(request(layer, &together)).unwrap().objects), [Some(4), Some(1)]);
     assert_eq!(simulator.requests.lock().unwrap().len(), 1);
@@ -703,4 +717,35 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
     assert!(notes(tiles(|_| false)).contains(&picture::Note::Blank));
     let once = AtomicUsize::new(0);
     assert!(!notes(tiles(move |_| once.fetch_add(1, Ordering::SeqCst) == 0)).contains(&picture::Note::Blank));
+}
+
+fn refusing(status: u16, page: &'static str) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            request_in(&mut stream);
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+        }
+    });
+    (host, asked)
+}
+
+#[test]
+fn a_server_that_refuses_is_asked_once() {
+    const FIREWALL: &str = "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 1</body></html>";
+    for (status, page) in [(401, "no"), (403, "no"), (407, "no"), (429, "no"), (200, FIREWALL)] {
+        let (host, asked) = refusing(status, page);
+        for source in ["lyon-trees", "nyc-buildings"] {
+            let form = form(source, &host);
+            let area = Area { crs: "EPSG:4326".into(), bbox: [4.825, 45.725, 4.835, 45.735] };
+            let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} });
+            assert!(!answer.is_ok_and(|delivery| delivery.complete), "{status}");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}");
+    }
 }

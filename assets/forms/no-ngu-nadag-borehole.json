@@ -2,9 +2,9 @@
   "attribution": "Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Norges geologiske undersøkelse (NGU). Kilde: NADAG; rapport/dataeier: se det enkelte borehullet i NADAG",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west18",
-    "checked": "2026-12-22T18:34:39.537221039+01:00",
-    "digest": "3abaf96e5a775b6a",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:27:35.684427754+01:00",
+    "digest": "769158806134d761",
     "expect": {
       "values": [
         {
@@ -52,7 +52,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "no-ngu-nadag-borehole",
   "label": {
@@ -730,7 +730,7 @@
       },
       "status": {
         "at": "page https://kartkatalog.geonorge.no/api/getdata/bf45a463-434d-4b4d-84dc-9325780ab5fb",
-        "says": "Punktene i NADAGs kartinnsyn representerer geotekniske borehull (GB)"
+        "says": "Formålet er å kunne gi en samlet oversikt over hvilke grunnundersøkelser som er utført hvor, og gi en mer effektiv tilgang til data."
       }
     },
     "identifier": [
@@ -786,7 +786,7 @@
   },
   "provider": "Norges geologiske undersøkelse (NGU)",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "subsurface",
   "technique": "wfs",
   "terms": {

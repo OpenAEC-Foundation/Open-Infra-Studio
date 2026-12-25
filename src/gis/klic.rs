@@ -3,43 +3,55 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::vector::{parse_geojson, Feature};
+use super::imkl::{self, Contents, LeftOut, Why};
+use super::vector::Feature;
+use crate::lang::{tr, tr_format};
 
+#[derive(Default)]
 pub struct Levering {
     pub meldnummer: String,
     pub features: Vec<Feature>,
     pub themes: BTreeMap<String, usize>,
     pub operators: Vec<String>,
-    pub skipped: usize,
+    pub contents: Contents,
     pub extras: super::klic_extra::Extras,
     pub source: std::path::PathBuf,
+    pub file: String,
+    pub not_read: Vec<String>,
+}
+
+fn is_a_request_number(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn notification_number(stem: &str) -> &str {
+    match stem.strip_prefix("GI_gebiedsinformatielevering_") {
+        Some(rest) => rest.split('_').next().unwrap_or(""),
+        None => stem.rsplit('_').nth(1).unwrap_or(""),
+    }
 }
 
 pub fn read(path: &Path) -> Result<Levering, String> {
-    let unreadable = || crate::lang::tr("geen tekenbare objecten in het bestand", "no drawable features in the file").to_string();
-    let lev = std::panic::catch_unwind(|| match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-        Some("xml") | Some("gml") => {
-            let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let meld = match stem.strip_prefix("GI_gebiedsinformatielevering_") {
-                Some(rest) => rest.split('_').next().unwrap_or(""),
-                None => stem.rsplit('_').nth(1).unwrap_or(""),
-            };
-            klic2geo::parse_gi_xml(&xml, meld)
-        }
-        _ => klic2geo::convert_zip(path),
-    }).map_err(|_| unreadable())??;
-    let fc = serde_json::json!({ "type": "FeatureCollection", "features": lev.features });
-    let mut features = parse_geojson(&fc);
-    for feature in &mut features { feature.drop_short_lines(); }
-    let seen = features.len();
-    features.retain(|feature| !feature.lines.is_empty() || !feature.points.is_empty());
-    let skipped = seen - features.len();
-    if seen > 0 && features.is_empty() { return Err(unreadable()); }
+    let super::klic_extra::GiFile { name: file, xml, not_read } = super::klic_extra::gi_xml(path)?;
+    let doc = super::klic_extra::document(&xml)?;
+    let in_the_file = doc.descendants().find(|n| n.tag_name().name() == "klicMeldnummer").and_then(|n| n.text()).map(str::trim);
+    let of_the_name = notification_number(&file);
+    let meldnummer = in_the_file.into_iter().chain([of_the_name]).find(|text| is_a_request_number(text)).unwrap_or_default().to_string();
+    let mut contents = imkl::read(&doc, &meldnummer);
+    if contents.in_file.is_empty() {
+        return Err(tr("geen KLIC-levering: er staan geen IMKL-objecten in het bestand", "not a KLIC delivery: there are no IMKL objects in the file").into());
+    }
+    let mut features = std::mem::take(&mut contents.features);
     let mut themes = BTreeMap::new();
     let mut operators: Vec<String> = Vec::new();
-    for f in &features {
-        *themes.entry(thema(f).to_string()).or_insert(0) += 1;
+    for f in &mut features {
+        let condition = Condition::of(f);
+        if thema(f) != imkl::REQUEST_AREA_THEME {
+            f.props.insert("status".into(), condition.in_words(attr(f, "currentStatus")).into());
+        }
+        for theme in self::themes(f) {
+            *themes.entry(theme.to_string()).or_insert(0) += 1;
+        }
         if let Some(op) = f.props.get("netbeheerder").and_then(Value::as_str) {
             if !operators.iter().any(|o| o == op) {
                 operators.push(op.to_string());
@@ -47,18 +59,437 @@ pub fn read(path: &Path) -> Result<Levering, String> {
         }
     }
     operators.sort();
-    let extras = super::klic_extra::read(path).unwrap_or_default();
+    let extras = super::klic_extra::extras(&doc);
     for (theme, kind) in [(super::klic_extra::THEME_EV, "eis_voorzorgsmaatregel"), (super::klic_extra::THEME_DETAIL, "extra_detailinfo")] {
         let n = extras.count(kind);
         if n > 0 {
             themes.insert(theme.to_string(), n);
         }
     }
-    Ok(Levering { meldnummer: lev.meldnummer, features, themes, operators, skipped, extras, source: path.to_path_buf() })
+    Ok(Levering { meldnummer, features, themes, operators, contents, extras, source: path.to_path_buf(), file, not_read })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Condition {
+    InUse,
+    Planned,
+    OutOfUse,
+    Unknown,
+}
+
+impl Condition {
+    fn of(f: &Feature) -> Self {
+        match attr(f, "currentStatus") {
+            Some("functional") => Condition::InUse,
+            Some("projected") => Condition::Planned,
+            Some("disused") => Condition::OutOfUse,
+            _ => Condition::Unknown,
+        }
+    }
+
+    fn in_words(self, written: Option<&str>) -> String {
+        match self {
+            Condition::InUse => "in gebruik".into(),
+            Condition::Planned => "geprojecteerd (nog niet aangelegd)".into(),
+            Condition::OutOfUse => "buiten gebruik (ligt nog in de grond)".into(),
+            Condition::Unknown => written.map_or("niet vermeld".into(), |word| format!("onbekend ({word})")),
+        }
+    }
+
+    fn on_the_label(self) -> &'static str {
+        match self {
+            Condition::InUse => "",
+            Condition::Planned => tr("(geprojecteerd)", "(planned)"),
+            Condition::OutOfUse => tr("(buiten gebruik)", "(out of use)"),
+            Condition::Unknown => tr("(status onbekend)", "(status unknown)"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    Underground,
+    OnTheGround,
+    AboveTheGround,
+}
+
+impl Position {
+    pub fn stated(vertical_position: Option<&str>) -> Self {
+        match vertical_position {
+            Some("onGroundSurface") => Position::OnTheGround,
+            Some("suspendedOrElevated") => Position::AboveTheGround,
+            _ => Position::Underground,
+        }
+    }
+
+    pub fn of(f: &Feature) -> Self {
+        Position::stated(attr(f, "verticalPosition"))
+    }
+}
+
+pub fn depths_of_its_own(f: &Feature) -> usize {
+    f.props.get(imkl::DEPTHS_OF_ITS_OWN).and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+const WIDEST_M: f64 = 3.0;
+
+const MATERIALS: [&str; 49] = [
+    "pvc", "pvc-u", "upvc", "spvc", "cpvc", "pe", "pe80", "pe100", "hdpe", "ldpe", "mdpe", "hpe", "polyetheen", "polyethylene", "pex", "pp", "polypropeen", "polypropylene", "abs", "gvk", "grp", "polyester",
+    "st", "staal", "steel", "rvs", "stainless", "gietijzer", "gietijzeren", "grijsgietijzer", "nodulairgietijzer", "grijs", "grey", "nodulair", "ductile", "cast", "iron", "castiron",
+    "beton", "concrete", "asbest", "asbestos", "asbestcement", "ac", "gres", "clay", "koper", "copper", "bitumen",
+];
+
+fn metres_in(unit: &str) -> Option<f64> {
+    match unit.to_lowercase().as_str() {
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(0.001),
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(0.01),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
+        _ => None,
+    }
+}
+
+fn names_only_materials(text: &str) -> bool {
+    let words = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | '/' | '(' | ')')).filter(|word| !word.is_empty());
+    words.map(str::to_lowercase).all(|word| MATERIALS.contains(&word.as_str()))
+}
+
+fn number_and_unit(stated: &str) -> Option<(f64, Option<f64>)> {
+    let stated = stated.trim();
+    let (number, rest) = stated.split_at(stated.find(|c: char| !matches!(c, '0'..='9' | '.' | ',')).unwrap_or(stated.len()));
+    let rest = rest.trim_start();
+    let (word, after) = rest.split_at(rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len()));
+    let unit = metres_in(word);
+    let besides = if unit.is_some() { after } else { rest };
+    names_only_materials(besides).then_some((number.replace(',', ".").parse().ok()?, unit))
+}
+
+fn as_a_width(metres: f64) -> Option<f64> {
+    (metres > 0.0 && metres <= WIDEST_M).then_some(metres)
+}
+
+pub fn width_with_its_unit(stated: &str) -> Option<f64> {
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit?)
+}
+
+pub fn width_as_written_by_hand(stated: &str) -> Option<f64> {
+    const LARGEST_IN_METRES: f64 = 5.0;
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit.unwrap_or(if number > LARGEST_IN_METRES { 0.001 } else { 1.0 }))
+}
+
+#[derive(Default)]
+pub struct Widths {
+    pub from_the_delivery: usize,
+    assumed: usize,
+    unusable: BTreeMap<String, usize>,
+}
+
+impl Widths {
+    pub fn stated(f: &Feature) -> Option<f64> {
+        attr(f, "diameter").and_then(width_with_its_unit)
+    }
+
+    pub fn add(&mut self, f: &Feature) {
+        if Self::stated(f).is_some() {
+            self.from_the_delivery += 1;
+            return;
+        }
+        self.assumed += 1;
+        if let Some(stated) = attr(f, "diameter") {
+            *self.unusable.entry(stated.to_string()).or_default() += 1;
+        }
+    }
+
+    pub fn told(&self) -> String {
+        let mut told = tr_format!(
+            " Dikte uit de levering: {}; AANGENOMEN dikte per thema, want zonder bruikbare diameter: {}.",
+            " Thickness from the delivery: {}; ASSUMED thickness per theme, for want of a usable diameter: {}.",
+            self.from_the_delivery,
+            self.assumed
+        );
+        if !self.unusable.is_empty() {
+            let values: Vec<String> = self.unusable.iter().map(|(stated, n)| format!("{n}× \"{stated}\"")).collect();
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            told.push_str(&tr_format!(" Opgegeven diameter niet bruikbaar: {}.", " Stated diameter not usable: {}.", named(&values)));
+        }
+        told
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Plan,
+    Model,
+}
+
+#[derive(Default)]
+pub struct Drawn {
+    kinds: BTreeMap<String, usize>,
+    conditions: BTreeMap<Condition, usize>,
+    with_depth: usize,
+    orphans: usize,
+    on_the_ground: usize,
+    above_the_ground: usize,
+    without_theme: usize,
+    several_themes: usize,
+    without_operator: usize,
+    not_chosen: BTreeMap<String, usize>,
+}
+
+impl Drawn {
+    pub fn add(&mut self, f: &Feature) {
+        self.add_kind(kind(f));
+        if thema(f) == imkl::REQUEST_AREA_THEME {
+            return;
+        }
+        *self.conditions.entry(Condition::of(f)).or_default() += 1;
+        self.with_depth += (depths_of_its_own(f) > 0) as usize;
+        self.orphans += object(f).is_some_and(|on| crate::nlcs::klic_object("wees", kind(f)).is_some_and(|orphan| orphan.id == on.id)) as usize;
+        self.on_the_ground += (Position::of(f) == Position::OnTheGround) as usize;
+        self.above_the_ground += (Position::of(f) == Position::AboveTheGround) as usize;
+        self.without_theme += !imkl::is_theme(thema(f)) as usize;
+        self.several_themes += (themes(f).count() > 1) as usize;
+        self.without_operator += attr(f, "netbeheerder").is_none() as usize;
+    }
+
+    pub fn add_kind(&mut self, kind: &str) {
+        *self.kinds.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn not_chosen(&mut self, kind: &str) {
+        *self.not_chosen.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn total(&self) -> usize {
+        self.kinds.values().sum()
+    }
+}
+
+const ANY_LINE: &str = "cable or pipe";
+
+fn told_as(kind: &str) -> &str {
+    if imkl::is_line(kind) { ANY_LINE } else { kind }
+}
+
+pub fn kind_label(kind: &str) -> String {
+    match kind {
+        "Elektriciteitskabel" | "Telecommunicatiekabel" | "OlieGasChemicalienPijpleiding" | "ThermischePijpleiding" | "Waterleiding" | "Rioolleiding" | "Overig" | ANY_LINE => tr("kabel of leiding", "cable or pipe"),
+        "Mantelbuis" => tr("mantelbuis", "casing"),
+        "Kabelbed" => tr("kabelbed", "cable bed"),
+        "Duct" => tr("kabelgoot (duct)", "duct"),
+        "Appurtenance" => tr("hulpstuk", "fitting"),
+        "Kast" => tr("kast", "cabinet"),
+        "Mangat" => tr("mangat", "manhole"),
+        "Mast" => tr("mast", "mast"),
+        "Toren" => tr("toren", "tower"),
+        "TechnischGebouw" => tr("technisch gebouw", "technical building"),
+        "Annotatie" => tr("tekst", "note"),
+        "Maatvoering" => tr("maatvoering", "dimension"),
+        "ExtraGeometrie" => tr("extra vorm", "extra shape"),
+        "EigenTopografie" => tr("eigen topografie van de beheerder", "operator's own topography"),
+        "DiepteTovMaaiveld" => tr("diepte onder maaiveld", "depth below ground level"),
+        "DiepteNAP" => tr("hoogte ten opzichte van NAP", "level relative to NAP"),
+        "Graafpolygoon" => tr("graafpolygoon", "dig polygon"),
+        "Orientatiepolygoon" => tr("oriëntatiepolygoon", "orientation polygon"),
+        "Informatiepolygoon" => tr("informatiepolygoon", "information polygon"),
+        "AanduidingEisVoorzorgsmaatregel" => tr("gebied met een eis voorzorgsmaatregel", "area with a precaution requirement"),
+        "ExtraDetailinfo" => tr("extra detailinfo", "extra detail"),
+        "Belang" => tr("belang van een beheerder", "operator's interest"),
+        "GebiedsinformatieAanvraag" => tr("aanvraag", "request"),
+        other => return tr_format!("{other} (soort die dit programma niet kent)", "{other} (a kind this program does not know)"),
+    }
+    .to_string()
+}
+
+fn least_worrying(kind: &str) -> usize {
+    ["Kast", "Mangat", "Mast", "Toren", "TechnischGebouw", "Maatvoering", "Annotatie", "ExtraGeometrie", "EigenTopografie"].iter().position(|k| *k == kind).map_or(0, |at| at + 1)
+}
+
+fn listed(kinds: &BTreeMap<&str, usize>) -> String {
+    let mut kinds: Vec<_> = kinds.iter().filter(|(_, n)| **n > 0).collect();
+    kinds.sort_by_key(|(kind, _)| least_worrying(kind));
+    kinds.iter().map(|(kind, n)| format!("{n}× {}", kind_label(kind))).collect::<Vec<_>>().join(", ")
+}
+
+fn named(ids: &[&str]) -> String {
+    const NAMED: usize = 3;
+    let more = ids.len().saturating_sub(NAMED);
+    let names = ids[..ids.len().min(NAMED)].join(", ");
+    if more > 0 { tr_format!("{names} en nog {more}", "{names} and {more} more") } else { names }
+}
+
+impl LeftOut {
+    pub fn label(&self) -> String {
+        kind_label(&self.kind)
+    }
+
+    pub fn reason(&self) -> &'static str {
+        match self.why {
+            Why::RouteMissing => tr("het tracé staat niet in de levering", "the route is not in the delivery"),
+            Why::NoPlace => tr("geen bruikbare plaats", "no usable place"),
+            Why::NotInRd => tr("niet in RD opgegeven", "not given in RD"),
+            Why::KindNotRead if imkl::is_depth(&self.kind) => tr("diepte, nog niet overgenomen", "depth, not taken over yet"),
+            Why::KindNotRead => tr("deze soort wordt nog niet getekend", "this kind is not drawn yet"),
+            Why::RouteWithoutObject => tr("tracé waar geen kabel of leiding bij genoemd is", "route for which no cable or pipe is named"),
+            Why::Administration => tr("gegeven zonder plaats", "record without a place"),
+        }
+    }
+}
+
+impl Levering {
+    pub fn import_label(&self) -> String {
+        format!("KLIC {}", self.meldnummer)
+    }
+
+    pub fn once_labelled(&self) -> Option<String> {
+        Some(format!("KLIC {}", notification_number(&self.file))).filter(|label| *label != self.import_label())
+    }
+
+    pub fn with_a_place(&self) -> usize {
+        let all: usize = self.contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)).map(|(_, n)| n).sum();
+        all - self.contents.left_out.iter().filter(|left| left.why == Why::Administration).count()
+    }
+
+    pub fn told(&self, drawn: &Drawn, view: View) -> String {
+        let contents = &self.contents;
+        let left = |why: Why| contents.left_out.iter().filter(move |left| left.why == why);
+        let mut told = String::new();
+        if !self.not_read.is_empty() {
+            told.push_str(&tr_format!(" LET OP: in deze zip staan meer leveringen. Gelezen is {}; NIET gelezen: {}.", " NOTE: this zip holds more deliveries. Read: {}; NOT read: {}.", self.file, self.not_read.join(", ")));
+        }
+        if !contents.in_file.keys().any(|kind| imkl::is_on_the_network(kind)) {
+            told.push_str(tr(" LET OP: in deze levering staat geen enkele kabel of leiding.", " NOTE: there is not a single cable or pipe in this delivery."));
+        }
+        if !contents.supplier_gave_everything() {
+            told.push_str(tr(" LET OP: deze levering is niet compleet. Waar niets getekend is, kan toch iets liggen.", " NOTE: this delivery is not complete. Where nothing is drawn, something may still lie."));
+            if !contents.silent_operators.is_empty() {
+                told.push_str(&tr_format!(" Geen gegevens gekregen van: {}.", " No data received from: {}.", contents.silent_operators.join(", ")));
+            }
+        }
+        for (why, nl, en) in [
+            (Why::RouteMissing, "want het tracé staat niet in de levering", "because the route is not in the delivery"),
+            (Why::NotInRd, "want de plaats is niet in RD opgegeven", "because the place is not given in RD"),
+            (Why::NoPlace, "want de plaats ontbreekt of is onleesbaar", "because the place is missing or unreadable"),
+        ] {
+            let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+            for left in left(why) {
+                *kinds.entry(told_as(&left.kind)).or_default() += 1;
+            }
+            if !kinds.is_empty() {
+                let ids: Vec<&str> = left(why).map(|left| left.id.as_str()).collect();
+                told.push_str(&tr_format!(" NIET getekend, {}: {} ({}).", " NOT drawn, {}: {} ({}).", tr(nl, en), listed(&kinds), named(&ids)));
+            }
+        }
+        let mut not_read: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
+        for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
+            let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
+            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + explained);
+            let marked = !imkl::is_on_the_network(kind);
+            if left(Why::KindNotRead).any(|left| left.kind == *kind) || (view == View::Model && marked) {
+                if !imkl::is_depth(kind) {
+                    not_read.insert(kind, missing);
+                }
+            } else {
+                *outside.entry(told_as(kind)).or_default() += missing.saturating_sub(drawn.not_chosen.get(kind).copied().unwrap_or(0));
+            }
+        }
+        if !not_read.is_empty() {
+            told.push_str(&tr_format!(" Niet getekend, wel in de levering: {}.", " Not drawn, but in the delivery: {}.", listed(&not_read)));
+        }
+        if outside.values().any(|n| *n > 0) {
+            told.push_str(&tr_format!(" Niet getekend, want buiten het projectgebied: {}.", " Not drawn, because outside the project area: {}.", listed(&outside)));
+        }
+        let not_chosen: usize = drawn.not_chosen.values().sum();
+        if not_chosen > 0 {
+            told.push_str(&tr_format!(" Niet getekend, want bij een thema dat u niet koos: {not_chosen}.", " Not drawn, because of a theme you did not choose: {not_chosen}."));
+        }
+        if !contents.partly_drawn.is_empty() {
+            let ids: Vec<&str> = contents.partly_drawn.iter().map(String::as_str).collect();
+            told.push_str(&tr_format!(" Maar deels getekend, want een deel van het tracé ontbreekt of is niet te lezen: {} ({}).", " Drawn only in part, because part of the route is missing or cannot be read: {} ({}).", ids.len(), named(&ids)));
+        }
+        let count = |condition| drawn.conditions.get(&condition).copied().unwrap_or(0);
+        let conditions = [
+            (count(Condition::OutOfUse), tr("buiten gebruik maar nog in de grond", "out of use but still in the ground")),
+            (count(Condition::Planned), tr("geprojecteerd en nog niet aangelegd", "planned and not built yet")),
+            (count(Condition::Unknown), tr("zonder leesbare status", "without a readable status")),
+        ];
+        let conditions: Vec<String> = conditions.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        if !conditions.is_empty() {
+            told.push_str(&tr_format!(
+                " Let op de status: {}. Ze staan op dezelfde lagen als wat in gebruik is; de status staat in de objectgegevens{}.",
+                " Mind the status: {}. They are on the same layers as what is in use; the status is in the object data{}.",
+                conditions.join(", "),
+                if view == View::Plan { tr(" en op het label, waar er een staat", " and on the label, where there is one") } else { "" }
+            ));
+        }
+        if view == View::Model && drawn.on_the_ground > 0 {
+            told.push_str(&tr_format!(" Volgens de levering op het maaiveld en daar getekend: {}.", " On the ground according to the delivery, and drawn there: {}.", drawn.on_the_ground));
+        }
+        if view == View::Model && drawn.above_the_ground > 0 {
+            told.push_str(&tr_format!(" Volgens de levering boven de grond, zonder hoogte, en daarom op het maaiveld getekend: {}.", " Above the ground according to the delivery, without a height, so drawn on the ground: {}.", drawn.above_the_ground));
+        }
+        told.push_str(&self.told_of_depth(drawn, view));
+        if view == View::Plan && drawn.orphans > 0 {
+            told.push_str(&tr_format!(" LET OP: weesleidingen: {} (op KL-WEESLEIDING). NLCS tekent die als losse stippen, dus ze vallen in de tekening nauwelijks op.", " NOTE: orphan lines: {} (on KL-WEESLEIDING). NLCS draws them as loose dots, so they hardly stand out in the drawing.", drawn.orphans));
+        }
+        let missing: Vec<&str> = contents.pointing_to_a_missing_depth.iter().map(String::as_str).collect();
+        if !missing.is_empty() {
+            told.push_str(&tr_format!(" Verwijst naar een diepte die niet in de levering staat: {} ({}).", " Refers to a depth that is not in the delivery: {} ({}).", missing.len(), named(&missing)));
+        }
+        if drawn.without_theme > 0 {
+            told.push_str(&tr_format!(" Thema onbekend: {} (op KL-TRACE of KL-MANTELBUIS).", " Theme unknown: {} (on KL-TRACE or KL-MANTELBUIS).", drawn.without_theme));
+        }
+        if drawn.several_themes > 0 {
+            told.push_str(&tr_format!(" Bij meer dan één thema: {}; ze staan allemaal in de objectgegevens.", " Belonging to more than one theme: {}; all are in the object data.", drawn.several_themes));
+        }
+        if drawn.without_operator > 0 {
+            told.push_str(&tr_format!(" Netbeheerder onbekend: {}.", " Network operator unknown: {}.", drawn.without_operator));
+        }
+        let loose = left(Why::RouteWithoutObject).count();
+        if loose > 0 {
+            told.push_str(&tr_format!(" Tracés waar geen kabel of leiding bij genoemd is, niet getekend: {loose}.", " Routes for which no cable or pipe is named, not drawn: {loose}."));
+        }
+        let mut records: BTreeMap<&str, usize> = BTreeMap::new();
+        for left in left(Why::Administration) {
+            *records.entry(&left.kind).or_default() += 1;
+        }
+        if !records.is_empty() {
+            told.push_str(&tr_format!(" Gegevens zonder plaats: {}.", " Records without a place: {}.", listed(&records)));
+        }
+        told
+    }
+
+    fn told_of_depth(&self, drawn: &Drawn, view: View) -> String {
+        let (depths, usual) = (self.contents.depths(), self.contents.usual_depths);
+        let stated: Vec<String> = [(depths, tr("op een punt", "at a point")), (usual, tr("gebruikelijk voor een heel net", "usual for a whole network"))].iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n}× {what}")).collect();
+        if stated.is_empty() {
+            return tr(" De levering geeft geen diepte.", " The delivery gives no depth.").into();
+        }
+        let mut told = tr_format!(" Dieptes in de levering, nog niet overgenomen: {}.", " Depths in the delivery, not taken over yet: {}.", stated.join(", "));
+        if drawn.with_depth > 0 {
+            told.push_str(&match view {
+                View::Plan => tr_format!(" Getekende objecten met een eigen diepte in de levering, die niet in de tekening staat: {}.", " Drawn objects with a depth of their own in the delivery, which is not in the drawing: {}.", drawn.with_depth),
+                View::Model => tr_format!(" LET OP: met een eigen diepte in de levering, maar hier toch op de aangenomen diepte: {}.", " NOTE: with a depth of their own in the delivery, but at the assumed depth here: {}.", drawn.with_depth),
+            });
+        }
+        told
+    }
 }
 
 pub fn thema(f: &Feature) -> &str {
     f.props.get("thema").and_then(Value::as_str).unwrap_or("onbekend")
+}
+
+pub fn themes(f: &Feature) -> impl Iterator<Item = &str> {
+    attr(f, imkl::ALL_THEMES).unwrap_or(thema(f)).split(", ")
+}
+
+pub fn object(f: &Feature) -> Option<&'static crate::nlcs::Object> {
+    let on = |theme| crate::nlcs::klic_object(theme, kind(f));
+    let shared = themes(f).skip(1).all(|theme| on(theme).map(|o| o.id) == on(thema(f)).map(|o| o.id));
+    on(if shared || !imkl::is_container(kind(f)) { thema(f) } else { imkl::UNKNOWN_THEME })
 }
 
 pub fn kind(f: &Feature) -> &str {
@@ -106,8 +537,8 @@ pub fn attributes(f: &Feature) -> Vec<(String, String)> {
     out
 }
 
-pub fn label(f: &Feature) -> String {
-    let abbr = match thema(f) {
+pub fn abbreviation(thema: &str) -> &'static str {
+    match thema {
         "laagspanning" => "LS",
         "middenspanning" => "MS",
         "hoogspanning" => "HS",
@@ -120,26 +551,34 @@ pub fn label(f: &Feature) -> String {
         "rioolVrijverval" => "RI",
         "rioolOnderOverOfOnderdruk" => "RI-P",
         "petrochemie" | "buisleidingGevaarlijkeInhoud" => "CH",
-        _ => "",
-    };
+        "wees" => "WEES",
+        "overig" => "OVERIG",
+        _ => "?",
+    }
+}
+
+pub fn label(f: &Feature) -> String {
     let operator = attr(f, "netbeheerder").map(short_operator).unwrap_or_default();
-    let mut parts: Vec<String> = [abbr.to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
+    let mut parts: Vec<String> = [abbreviation(thema(f)).to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
     if let Some(d) = attr(f, "diameter").filter(|d| !d.is_empty()) {
         parts.push(d.to_string());
     }
     if let Some(m) = attr(f, "materiaal").filter(|m| !m.is_empty() && *m != "onbekend") {
         parts.push(material(m).to_string());
     }
+    parts.extend(Some(Condition::of(f).on_the_label()).filter(|s| !s.is_empty()).map(str::to_string));
     parts.join(" ")
 }
 
 fn short_operator(name: &str) -> String {
     let skip = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
-    name.split(|c: char| c.is_whitespace() || c == '(')
-        .map(|w| w.trim_matches(')'))
-        .find(|w| !w.is_empty() && !skip.contains(w))
-        .unwrap_or(name)
-        .to_string()
+    let sorts = ["Gemeente", "Waterschap", "Hoogheemraadschap", "Provincie", "Netbeheerder", "Beheerder"];
+    let mut words = name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !skip.contains(w));
+    let first = words.next().unwrap_or(name);
+    match words.next().filter(|_| sorts.contains(&first)) {
+        Some(_) => name.to_string(),
+        None => first.to_string(),
+    }
 }
 
 fn material(code: &str) -> &str {
@@ -174,216 +613,12 @@ pub fn theme_label(thema: &str) -> &str {
         "rioolOnderOverOfOnderdruk" => "Riool onder/overdruk",
         "petrochemie" => "(Petro)chemie",
         "buisleidingGevaarlijkeInhoud" => "Buisleiding gevaarlijke inhoud",
-        "graafpolygoon" => "Graafpolygoon",
+        "wees" => "Wees",
+        "overig" => "Overig",
+        imkl::REQUEST_AREA_THEME => tr("Gebied van de aanvraag", "Area of the request"),
+        imkl::UNKNOWN_THEME => tr("Thema onbekend", "Theme unknown"),
         "eisVoorzorgsmaatregel" => "Eis voorzorgsmaatregel (gebieden)",
         "extraDetailinfo" => "Extra detailinfo",
         other => other,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const XML_NAME: &str = "GI_gebiedsinformatielevering_SYNTHETIC_1_V2.xml";
-    const XML: &str = include_str!("../../tests/fixtures/klic/GI_gebiedsinformatielevering_SYNTHETIC_1_V2.xml");
-
-    #[test]
-    fn sol_empty_klic_xml_keeps_the_complete_existing_success_message() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-empty-message-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("GI_gebiedsinformatielevering_1_1_V2.xml");
-        for text in ["<Other/>", "", "not xml"] {
-            std::fs::write(&path, text).unwrap();
-            let result = read(&path);
-            std::fs::remove_file(&path).unwrap();
-            let delivery = result.unwrap();
-            assert_eq!(delivery.meldnummer, "1");
-            assert!(delivery.features.is_empty() && delivery.themes.is_empty() && delivery.operators.is_empty());
-            assert_eq!(delivery.skipped, 0);
-            assert_eq!(format!("KLIC {}: {} objecten van {} netbeheerders.",
-                delivery.meldnummer, delivery.features.len(), delivery.operators.len()),
-                "KLIC 1: 0 objecten van 0 netbeheerders.");
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn klic_counts_only_wholly_unreadable_features_and_keeps_the_neighbour() {
-        let doc = roxmltree::Document::parse(XML).unwrap();
-        let member = doc.descendants().find(|n| n.has_tag_name("featureMember")).unwrap();
-        let dir = std::env::temp_dir().join(format!("oi-klic-skipped-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        for (coordinates, skipped) in [("NaN NaN NaN NaN", 1), ("100 200 NaN NaN", 1), ("100 200", 0), ("", 0)] {
-            let broken = XML[member.range()].replace("nl.imkl-KL9999.synthetic", "nl.imkl-KL9999.broken").replace("100 200 110 210", coordinates);
-            let text = XML.replace("</gml:FeatureCollection>", &format!("{broken}</gml:FeatureCollection>"));
-            std::fs::write(&path, text).unwrap();
-            let delivery = read(&path).unwrap();
-            assert_eq!(delivery.features.len(), 1, "{coordinates}");
-            assert_eq!(delivery.skipped, skipped, "{coordinates}");
-            assert_eq!(delivery.themes.get("water"), Some(&1));
-            assert_eq!(delivery.features[0].lines[0].0, vec![[100.0, 200.0], [110.0, 210.0]]);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn klic_unreadable_geometry_and_panics_reuse_the_existing_import_error() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-existing-error-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        let expected = crate::lang::tr("geen tekenbare objecten in het bestand", "no drawable features in the file");
-        for text in [XML.replace("100 200 110 210", "NaN NaN NaN NaN"), XML.replace("nl.imkl-KL9999.synthetic", "é-KL9999.synthetic")] {
-            std::fs::write(&path, text).unwrap();
-            assert_eq!(read(&path).err().unwrap(), expected);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn renamed_klic_xml_keeps_the_legacy_notification_number() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-renamed-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["copy_SYNTHETIC_V2.xml", "copy_SYNTHETIC_V2.gml"] {
-            let path = dir.join(name);
-            std::fs::write(&path, XML).unwrap();
-            let delivery = read(&path).unwrap();
-            assert_eq!(delivery.meldnummer, "SYNTHETIC", "{name}");
-            assert_eq!(delivery.features[0].props["melding"], "SYNTHETIC", "{name}");
-            assert_eq!(delivery.features[0].lines[0].0, vec![[100.0, 200.0], [110.0, 210.0]]);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn klic_distinguishes_unreadable_lines_from_already_empty_deliveries() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-undrawable-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        for (coordinates, rejected) in [("NaN NaN NaN NaN", true), ("100 200 NaN NaN", true), ("100 200", false), ("", false)] {
-            let text = XML.replace("100 200 110 210", coordinates);
-            assert_ne!(text, XML);
-            std::fs::write(&path, text).unwrap();
-            let result = read(&path);
-            if rejected {
-                assert!(result.is_err(), "{coordinates}");
-            } else {
-                let delivery = result.unwrap();
-                assert!(delivery.features.is_empty());
-                assert_eq!(delivery.skipped, 0);
-            }
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn klic_reader_errors_leave_the_ui_prefix_to_the_caller() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-prefix-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        for text in [XML.replace("100 200 110 210", "NaN NaN NaN NaN"), XML.replace("nl.imkl-KL9999.synthetic", "é-KL9999.synthetic")] {
-            std::fs::write(&path, text).unwrap();
-            let error = read(&path).err().expect("read error");
-            assert!(!error.starts_with("KLIC: "), "{error}");
-            assert!(!error.is_empty());
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn an_empty_klic_line_does_not_hide_a_valid_neighbour() {
-        let doc = roxmltree::Document::parse(XML).unwrap();
-        let member = doc.descendants().find(|n| n.has_tag_name("featureMember")).unwrap();
-        for coordinates in ["NaN NaN NaN NaN", "100 200 NaN NaN", ""] {
-            let broken = XML[member.range()].replace("nl.imkl-KL9999.synthetic", "nl.imkl-KL9999.broken").replace("100 200 110 210", coordinates);
-            let text = XML.replace("</gml:FeatureCollection>", &format!("{broken}</gml:FeatureCollection>"));
-            let dir = std::env::temp_dir().join(format!("oi-klic-neighbour-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let path = dir.join(XML_NAME);
-            std::fs::write(&path, text).unwrap();
-            let delivery = read(&path).unwrap();
-            assert_eq!(delivery.meldnummer, "SYNTHETIC");
-            assert!(delivery.features.iter().flat_map(|f| &f.lines).any(|(line, _)| line == &vec![[100.0, 200.0], [110.0, 210.0]]));
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-    }
-
-    #[test]
-    fn klic_accepts_a_single_drawable_point_without_a_line() {
-        let text = XML.replace("Waterleiding", "Appurtenance").replace("LineString", "Point")
-            .replace("posList", "pos").replace("100 200 110 210", "100 200");
-        let dir = std::env::temp_dir().join(format!("oi-klic-point-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        std::fs::write(&path, text).unwrap();
-        let delivery = read(&path).unwrap();
-        assert_eq!(delivery.features.len(), 1);
-        assert_eq!(delivery.features[0].points, vec![[100.0, 200.0]]);
-        assert!(delivery.features[0].lines.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn fixed_klic_xml_and_zip_preserve_the_same_delivery_and_geometry() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/klic");
-        for path in [dir.join(XML_NAME), dir.join("delivery.zip")] {
-            let delivery = read(&path).unwrap();
-            assert_eq!(delivery.meldnummer, "SYNTHETIC", "{}", path.display());
-            assert_eq!(delivery.features.len(), 1);
-            assert_eq!(delivery.features[0].lines[0].0, vec![[100.0, 200.0], [110.0, 210.0]]);
-            assert_eq!(delivery.themes.get("water"), Some(&1));
-        }
-    }
-
-    #[test]
-    fn klic_preserves_converter_errors_for_broken_xml_zip_and_missing_files() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-invalid-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for (index, text) in ["<root></different>", "<root><child></root>"].iter().enumerate() {
-            let path = dir.join(format!("invalid-{index}.xml"));
-            std::fs::write(&path, text).unwrap();
-            assert!(read(&path).is_err(), "{text}");
-        }
-        let zip = dir.join("broken.zip");
-        std::fs::write(&zip, b"not a zip").unwrap();
-        assert!(read(&zip).is_err());
-        assert!(read(&dir.join("missing.xml")).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn klic_dependency_panics_become_errors_at_the_file_boundary() {
-        let dir = std::env::temp_dir().join(format!("oi-klic-unicode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(XML_NAME);
-        std::fs::write(&path, XML.replace("nl.imkl-KL9999.synthetic", "é-KL9999.synthetic")).unwrap();
-        let result = read(&path);
-        assert!(result.is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    #[ignore]
-    fn reads_gis2bim_sample() {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../GIS2BIM/supportfiles/Sandbox/KLIC/Levering_21O072584_1.zip");
-        let lev = read(&p).expect("read");
-        println!("meldnummer {} features {} themes {:?} operators {:?}", lev.meldnummer, lev.features.len(), lev.themes, lev.operators);
-        let mut kinds = BTreeMap::new();
-        for f in &lev.features {
-            *kinds.entry(format!("{} / {} / l{} p{}", thema(f), kind(f), f.lines.len(), f.points.len())).or_insert(0) += 1;
-        }
-        for (k, n) in kinds {
-            println!("{n:5}  {k}");
-        }
-        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        for f in &lev.features {
-            for p in f.lines.iter().flat_map(|(l, _)| l.iter()).chain(f.points.iter()) {
-                b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
-            }
-        }
-        println!("extent RD {b:?}");
-        let mats: std::collections::BTreeSet<String> = lev.features.iter().filter_map(|f| attr(f, "materiaal").map(str::to_string)).collect();
-        println!("materials {mats:?}");
     }
 }

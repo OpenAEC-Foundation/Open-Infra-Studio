@@ -320,7 +320,7 @@ const SOIL_MIN: Arg = k("min_layer", "MINLAAG", Ty::Num, "Thinnest layer kept (m
 const CORRIDOR_ARGS: &[Arg] = &[
     AXIS,
     k("assembly", "SJABLOON", Ty::Choice(&["weg", "fietspad", "snelweg", "dijk"]), "Preset assembly; for any assembly (own JSON) use assembly_name"),
-    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them)"),
+    k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them); without it a corridor that already lies there is drawn again with the arguments it had"),
     k("from_station", "VAN", Ty::Num, "Start station (m), e.g. a junction's mouth"),
     k("to_station", "TOT", Ty::Num, "End station (m)"),
     k("targets", "DOELEN", Ty::Targets, "Named lines for width or level targets: name → handle"),
@@ -389,6 +389,7 @@ const LISTED_KINDS: Arg = k("kinds", "KINDS", Ty::Text, "Only these kinds of thi
 
 const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection");
 
+const FILE_CRS: Arg = w("crs", Ty::Text, "EPSG:code of the file, when what the file states is missing or wrong; the project's own code takes the numbers as they stand");
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
 
 pub static COMMANDS: &[Cmd] = &[
@@ -414,7 +415,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "GIS_FORM_FIND",
         doc: "What a web address is: a service with its layers and how many objects each has in the project area, or a data portal or dataset page with its datasets and the addresses this program can read. The first step of a new source.",
-        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them"), k("key", "KEY", Ty::Text, "Key, only when the service asks for one; it is never written in a form")],
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them")],
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
@@ -428,7 +429,6 @@ pub static COMMANDS: &[Cmd] = &[
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
         ],
     },
     Cmd {
@@ -444,7 +444,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "GIS_FORM_CHECK",
         doc: "Check a form as somebody who did not fill it in: every piece of evidence is read again where it says it stands, the sample is fetched and read, and every expected value compared. A passed check is written into the form. All faults come at once.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in"))],
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in")), k("values", "VALUES", Ty::Text, "Path of a file with the expected values, outside the git folder; only for a form whose expected values have no equals")],
     },
     Cmd {
         name: "GIS_FORM_SAVE",
@@ -465,13 +465,13 @@ pub static COMMANDS: &[Cmd] = &[
             k("form", "FORM", Ty::Text, "Id of a source from GIS_FORM_LIST, or the path of a form file"),
             k("layer", "LAYER", Ty::Text, "Only these layers of the form, with ; between them; default every layer with a meaning"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; without a code in the drawing's coordinate system; default the project area. Images: cuts the image to that part of the project area"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
             k("incomplete", "INCOMPLETE", Ty::Bool, "Objects: true places a delivery that is not complete, marked as such"),
             k("again", "AGAIN", Ty::Bool, "Objects: true places what is already there a second time"),
             k("datum", "DATUM", Ty::Text, "Objects: vertical datum of the project as EPSG:code"),
             k("resolution", "RESOLUTION", Ty::Num, "Heights and images: metres per height point or pixel; default fitted to the area"),
             k("alternative", "ALTERNATIVE", Ty::Text, "Images: name of another layer the form offers, such as another year"),
             k("fade", "FADE", Ty::Int, "Images: fade in percent, 0 to 90"),
+            k("legend", "LEGEND", Ty::Bool, "Maps: true places the supplier's legend beside the map; an aerial photo has none"),
             REPLACES,
             ABOVE,
             BELOW,
@@ -483,7 +483,6 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("form", "FORM", Ty::Text, "Only this source"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
-            k("key", "KEY", Ty::Text, "Key, only when the service asks for one"),
             k("take", "TAKE", Ty::Text, "all, new, changed, gone, shape, kind:<kind> or property:<name>, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
@@ -492,26 +491,26 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_THINGS_INSPECT",
-        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities.",
+        doc: "The placed objects as data: kind, source, status, every property with where it comes from, and their entities. A property that is a number comes with its unit, and GIS_THING takes it in that same unit. A number without a unit is as the drawing stores it, in SI: metres, m², radians, m³/s.",
         args: &[k("detail", "DETAIL", Ty::Choice(&["all", "counts"]), "counts: only how many of each, without the objects")],
     },
     Cmd {
         name: "GIS_THINGS_SECTION",
         doc: "Draw a section through the placed objects along a cut line, below the map; it follows the objects.",
         args: &[
-            req(k("line", "LINE", Ty::Points, "The cut line in drawing coordinates")),
+            req(k("line", "LINE", Ty::Points, "The cut line (project coordinates)")),
             k("name", "NAME", Ty::Text, "Name of the section"),
             k("width", "WIDTH", Ty::Num, "Width of the strip looked at (m), default 2"),
             LISTED_KINDS,
             k("scale", "SCALE", Ty::Num, "Plot scale 1:scale, default 200"),
-            k("at", "AT", Ty::Point, "Where to draw it; default below the map"),
+            k("at", "AT", Ty::Point, "Where to draw it (project coordinates); default below the map"),
             k("datum", "DATUM", Ty::Text, "Vertical datum of the section as EPSG:code"),
         ],
     },
     Cmd {
         name: "GIS_THINGS_QUANTITIES",
         doc: "Draw a quantity table of the placed objects; it follows the objects.",
-        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
+        args: &[LISTED_KINDS, k("at", "AT", Ty::Point, "Where to draw it (project coordinates)"), k("scale", "SCALE", Ty::Num, "Plot scale 1:scale"), k("csv", "CSV", Ty::Path, "Also write the quantities to this CSV file")],
     },
     Cmd {
         name: "GIS_THINGS_VIEW",
@@ -524,7 +523,7 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("things", "THINGS", Ty::Text, "Object ids from GIS_THINGS_INSPECT, several with ;; empty: the selection"),
             k("property", "PROPERTY", Ty::Text, "Property to set"),
-            k("value", "VALUE", Ty::Text, "Its value"),
+            k("value", "VALUE", Ty::Text, "Its value: a length or level in metres and an area in m², whatever the unit of the drawing; an angle in degrees, counter-clockwise from east; a flow in m³/h"),
             k("status", "STATUS", Ty::Text, "Status to set, from GIS_FORM_KINDS"),
             k("source", "SOURCE", Ty::Text, "Property to give back to the supplier's value"),
             k("back", "BACK", Ty::Int, "Number of an earlier change to return to"),
@@ -592,7 +591,7 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Download a legacy IMRO/TAM plan (id from GIS_PLAN_SEARCH) as editable styled geometry. Needs OPENINFRA_RP_API_KEY and a project location.",
         args: &[req(k("plan", "PLAN", Ty::Text, "Plan id"))],
     },
-    Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file"))] },
+    Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file")), FILE_CRS] },
     Cmd { name: "GIS_NLCS_REPORT", doc: "NLCS 5.0.2 check of the drawing, with a report beside the drawing.", args: &[] },
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
     Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
@@ -653,7 +652,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_LANDXML",
         doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
-        args: &[req(w("path", Ty::Path, "LandXML file")), REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
+        args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
     Cmd {
@@ -772,7 +771,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_KLIC3D",
-        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (depth from the delivery, else the usual cover depth per network type), in IMKL colours. Without path the delivery imported last (not in managed mode).",
+        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the delivery imported last (not in managed mode).",
         args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {
@@ -783,7 +782,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_CITYGML",
         doc: "Import a CityGML (2.0/3.0, also IMGeo/BGT GML) or CityJSON (1.x/2.0, also .jsonl) file as 3D meshes in the project area, transformed to the project CRS.",
-        args: &[req(w("path", Ty::Path, "CityGML or CityJSON file")), k("style", "STIJL", STYLE, "Look")],
+        args: &[req(w("path", Ty::Path, "CityGML or CityJSON file")), FILE_CRS, k("style", "STIJL", STYLE, "Look")],
     },
     Cmd { name: "CIV_SOIL_UNITS", doc: "The soil units of NEN 9997-1 table 2.b with their codes and parameters (γ, γsat, c', φ', Koppejan C'p/C's, Cc/(1+e0), Csw/(1+e0), Cα; cv is an estimate). Use the codes in layers and overrides.", args: &[] },
     Cmd { name: "CIV_SOIL_PROFILE", doc: "Soil profile along a line or axis from the BRO CPTs and boreholes within radius m: NEN 9997-1 soil units, layer boundaries interpolated between columns, drawn as a profile view and kept as a soil model for CIV_SLOPE_STABILITY and CIV_SETTLEMENT. Netherlands only.", args: SOIL_PROFILE_ARGS },

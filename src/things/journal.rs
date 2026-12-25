@@ -7,6 +7,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::record::{Layer, Value};
+use crate::datum::Datum;
 
 pub const PATH: &[&str] = &["OPENINFRA", "JOURNAL"];
 const ROW: usize = 21;
@@ -190,7 +191,6 @@ fn value_bytes(v: &Option<Value>, out: &mut Vec<u8>) -> Result<(), String> {
             out.extend_from_slice(&n.to_le_bytes());
         }
         Some(Value::Text(t)) => text(out, 2, t),
-        Some(Value::Term(t)) => text(out, 3, t),
         Some(Value::Table(rows)) => {
             let b = super::record::table_bytes(rows)?;
             out.push(4);
@@ -202,9 +202,18 @@ fn value_bytes(v: &Option<Value>, out: &mut Vec<u8>) -> Result<(), String> {
             out.push(r.code());
         }
         Some(Value::Elevation(e)) => {
-            out.push(6);
-            out.extend_from_slice(&e.metres().to_le_bytes());
-            out.extend_from_slice(&e.datum().unwrap_or(0).to_le_bytes());
+            let metres = e.metres().to_le_bytes();
+            match e.datum() {
+                Some(Datum::Named(name)) => {
+                    text(out, 7, name);
+                    out.extend_from_slice(&metres);
+                }
+                known => {
+                    out.push(6);
+                    out.extend_from_slice(&metres);
+                    out.extend_from_slice(&known.and_then(Datum::code).unwrap_or(0).to_le_bytes());
+                }
+            }
         }
     }
     Ok(())
@@ -238,8 +247,7 @@ impl<'a> Cursor<'a> {
         Ok(match self.u8()? {
             0 => None,
             1 => Some(Value::Number(f64::from_le_bytes(self.take(8)?.try_into().unwrap()))),
-            2 => Some(Value::Text(self.text()?)),
-            3 => Some(Value::Term(self.text()?)),
+            2 | 3 => Some(Value::Text(self.text()?)),
             4 => {
                 let n = self.u32()? as usize;
                 Some(Value::Table(super::record::table_from(self.take(n)?)?))
@@ -248,7 +256,12 @@ impl<'a> Cursor<'a> {
             6 => {
                 let metres = f64::from_le_bytes(self.take(8)?.try_into().unwrap());
                 let datum = self.u32()?;
-                Some(Value::Elevation(super::record::Elevation::new(metres, (datum != 0).then_some(datum))))
+                Some(Value::Elevation(super::record::Elevation::new(metres, (datum != 0).then(|| Datum::known(datum)))))
+            }
+            7 => {
+                let name = self.text()?;
+                let datum = Datum::named(&name).ok_or_else(|| format!("datum {name:?}"))?;
+                Some(Value::Elevation(super::record::Elevation::new(f64::from_le_bytes(self.take(8)?.try_into().unwrap()), Some(datum))))
             }
             t => return Err(format!("value tag {t}")),
         })

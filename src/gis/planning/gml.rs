@@ -289,7 +289,7 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
         }
     }
     let mut crs = None;
-    for s in doc.descendants().filter_map(|n| n.attribute("srsName")) {
+    for s in doc.descendants().filter(|_| source.chosen.is_none()).filter_map(|n| n.attribute("srsName")) {
         let code = s.rsplit([':', '/']).next().unwrap_or("");
         if !code.chars().all(|c| c.is_ascii_digit()) || code.is_empty() {
             return Err(crate::lang::tr("GML: onbekend coördinatenstelsel", "GML: unknown coordinate system").into());

@@ -11,6 +11,9 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
+use crate::gis::gwsw;
+use crate::datum::Datum;
+use crate::things::datums::{self, Converted};
 use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
@@ -52,6 +55,7 @@ pub struct Report {
     pub things: BTreeMap<String, usize>,
     pub without_body: BTreeMap<String, usize>,
     pub things_skipped: BTreeMap<String, usize>,
+    pub datums: Vec<String>,
 }
 
 fn left_out(reason: &str) -> &str {
@@ -111,6 +115,9 @@ impl Report {
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
         }
+        for sentence in &self.datums {
+            s.push_str(&format!(". {sentence}"));
+        }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
         }
@@ -134,7 +141,7 @@ fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::out
 }
 
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
-    let plan = opt.things && src.doc.model_space_entities().any(|e| e.common().extended_data.get_record(crate::things::record::APP).is_some());
+    let plan = opt.things && src.doc.model_space_entities().any(|e| crate::things::record::carried_by(e));
     let mut x = Exporter::new(src, out, plan)?;
     x.run(opt, report)?;
     report.instances = x.step.count();
@@ -449,7 +456,12 @@ fn road_name(road: &str) -> String {
     ["kruispunt", "rotonde"].iter().fold(stored, |name, kind| crate::lang::shown_name(kind, kind, &name).into_owned())
 }
 
-fn sewer_props(d: &Data) -> Data {
+fn unstated(layer: &str, d: &Data) -> gwsw::Unstated {
+    gwsw::Unstated::by_source(layer, |k| get(d, k).map(str::to_string))
+}
+
+fn sewer_props(layer: &str, d: &Data) -> Data {
+    let unstated = unstated(layer, d);
     let pick = |keys: &[&str]| keys.iter().find_map(|k| get(d, k)).map(str::to_string);
     let mut out = Data::new();
     for (name, keys) in [
@@ -471,7 +483,12 @@ fn sewer_props(d: &Data) -> Data {
         ("Depth", &["diepte"]),
         ("ManholeSize", &["afmeting", "breedte_put"]),
     ] {
-        if let Some(v) = pick(keys) {
+        let unsaid = match name {
+            "System" if unstated.system => Some(gwsw::SYSTEM_NOT_GIVEN),
+            "ManholeSize" if unstated.size => Some(gwsw::SIZE_NOT_GIVEN),
+            _ => None,
+        };
+        if let Some(v) = unsaid.map(|words| gwsw::told(words).to_string()).or_else(|| pick(keys)) {
             out.push((name.to_string(), v));
         }
     }
@@ -584,6 +601,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "KL" => klic(o, ot, ln.element == "S"),
         "RI" => match o {
             _ if o.contains("STROMINGSRICHTING") => annotation("SYMBOL", ot),
+            "OVERIG" if get(data, "type").is_some_and(|kind| kind.to_ascii_lowercase().contains("kolk")) => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("PUT") => class("IfcDistributionChamberElement", Some("MANHOLE"), ot),
             _ if o.contains("KOLK") => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("GOOT") => class("IfcPipeSegment", Some("GUTTER"), ot),
@@ -1028,7 +1046,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
-                if top <= bottom {
+                if top <= bottom || unstated(&e.common().layer, data).size {
                     return Ok(None);
                 }
                 let at = self.fr.p(c.center.x, c.center.y, 0.0);
@@ -1303,7 +1321,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
                     && get(&data, "riool").is_none()
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
-                if elevations || body.is_some() || gwsw || !sewer_props(&data).is_empty() {
+                if elevations || body.is_some() || gwsw || !sewer_props(&layer, &data).is_empty() {
                     let reference = HeightReference::from_object(e);
                     heights.add(if !reference.known() && gwsw { HeightReference::nap() } else { reference });
                 }
@@ -1461,7 +1479,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             *report.classes.entry(if gr.class.role == Role::Building { "IfcBuilding".into() } else { gr.class.ifc.to_string() }).or_insert(0) += 1;
             let (layer, ln, data) = (gr.layer.clone(), gr.ln.clone(), std::mem::take(&mut gr.data));
             self.psets(object, "", id, &layer, ln.as_ref(), &data)?;
-            let sewer = sewer_props(&data);
+            let sewer = sewer_props(&layer, &data);
             if !sewer.is_empty() {
                 self.pset(object, "riool", "OpenInfra_Sewer", &sewer, id)?;
             }
@@ -1566,6 +1584,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         let deliveries = things_ifc::deliveries_in(store, &kinds).map_err(io::Error::other)?;
         let ground = crate::things::ground::Ground::read(doc, self.src.f).map_err(io::Error::other)?;
         let datum = things_ifc::datum(&found, &kinds, self.src.site.and_then(crate::things::place::project_datum), ground.as_ref());
+        let mut converted = datum.map(|to| Converted::new(to, datums::place(self.src.site.cloned(), self.src.f)));
+        let middle = found.iter().find_map(things_ifc::spot);
+        let raised = middle.zip(ground.as_ref()).and_then(|(at, g)| converted.as_mut()?.ground(g, at));
+        let ground = raised.or(ground);
         let fr = self.fr;
         let to_map = |x: f64, y: f64| {
             let p = fr.p(x, y, 0.0);
@@ -1577,13 +1599,19 @@ impl<'a, W: Write> Exporter<'a, W> {
         let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, unit_factor: self.src.f, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
         let mut out = Vec::with_capacity(found.len());
         for t in &found {
-            match things_ifc::element(t, &cx) {
+            let own = kinds.get(&t.record.kind).zip(things_ifc::spot(t)).and_then(|(kind, at)| converted.as_mut()?.record(&t.record, kind, at));
+            match things_ifc::element(t, own.as_ref(), &cx) {
                 Ok(el) => out.push(el),
                 Err(why) => *report.things_skipped.entry(why.says()).or_insert(0) += 1,
             }
         }
+        report.datums = converted.map(|c| c.says(&crate::lang::tr)).unwrap_or_default();
         if let Some(d) = datum.filter(|_| out.iter().any(|el| el.in_datum)) {
-            heights.add(if d == 5709 { HeightReference::nap() } else { HeightReference::new(&crate::things::views::datum_name(d), &format!("EPSG:{d}")).map_err(io::Error::other)? });
+            heights.add(match d {
+                Datum::NAP => HeightReference::nap(),
+                Datum::Known(_) => HeightReference::new(&d.name(), &d.to_string()).map_err(io::Error::other)?,
+                Datum::Named(name) => HeightReference::declared(name).map_err(io::Error::other)?,
+            });
         }
         Ok(out)
     }
@@ -1633,9 +1661,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
                 ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
             }
-            Solid::Surface { points, triangles } => {
+            Solid::Surface { points, triangles } | Solid::Swept { points, triangles } => {
                 let list = self.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(points)))?;
-                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,.F.,{},$", index_list(triangles)))?)
+                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,{},{},$", if matches!(s, Solid::Swept { .. }) { ".T." } else { ".F." }, index_list(triangles)))?)
             }
         })
     }
@@ -2353,6 +2381,9 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     crate::civiel::api::note("assen", report.alignments);
     crate::civiel::api::note("instanties", report.instances);
     crate::civiel::api::note("crs", report.crs.clone().unwrap_or_default());
+    if !report.datums.is_empty() {
+        crate::civiel::api::note("hoogtestelsels", report.datums.clone());
+    }
     if let Some(warning) = &report.height_warning {
         crate::civiel::api::note("waarschuwing", warning.clone());
     }

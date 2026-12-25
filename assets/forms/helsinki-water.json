@@ -2,9 +2,9 @@
   "attribution": "City of Helsinki, Helsinki riverbeds, streams and ditches",
   "axis_order": "auto",
   "check": {
-    "by": "checker-last",
-    "checked": "2026-12-22T11:07:42.740038888+01:00",
-    "digest": "6dca92847c561c1a",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:14:14.056845341+01:00",
+    "digest": "8f3188305f055b05",
     "expect": {
       "count": [
         13,
@@ -20,7 +20,7 @@
         }
       ]
     },
-    "result": "13 objects, 7 pieces of evidence found",
+    "result": "13 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         25499041.807,
@@ -31,6 +31,9 @@
       "crs": "EPSG:3879"
     }
   },
+  "countries": [
+    "FI"
+  ],
   "coverage": {
     "box": [
       24.76473294,
@@ -39,11 +42,14 @@
       60.32245989
     ]
   },
-  "countries": ["FI"],
   "delivery": "objects",
-  "filled_by": "agent-lyon",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "helsinki-water",
+  "label": {
+    "en": "Open water",
+    "nl": "Open water"
+  },
   "layers": [
     {
       "name": "avoindata:Avouomat"
@@ -76,10 +82,6 @@
       "properties.water_type": {
         "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
         "says": "Type of river bed of the target."
-      },
-      "status": {
-        "at": "page https://hri.fi/data/en/dataset/helsingin-avouomat",
-        "says": "The dataset includes the water channels of Helsinki"
       }
     },
     "identifier": [
@@ -103,20 +105,13 @@
           "puro": "stream"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
-  },
-  "label": {
-    "en": "Open water",
-    "nl": "Open water"
   },
   "name": {
     "en": "Avouomat"
   },
   "request_crs": "EPSG:3879",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "ogcapi_features",
   "terms": {

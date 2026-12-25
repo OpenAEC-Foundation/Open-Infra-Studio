@@ -2,26 +2,26 @@
   "attribution": "Bordeaux Métropole, bordure de chaussée (Licence Ouverte)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west32",
-    "checked": "2026-12-22T20:27:09.249539885+01:00",
-    "digest": "87476b691eb26833",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:02:58.595204631+01:00",
+    "digest": "b58b1e9e47408327",
     "expect": {
       "values": [
         {
           "equals": "-0.5789077 44.8384494",
           "id": "49995",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": "-0.5789077 44.8384494",
           "id": "49996",
           "property": "position",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
-    "result": "125 objects, 5 pieces of evidence found",
+    "result": "125 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         -0.579,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-bordeaux-road-edge",
   "label": {
@@ -75,10 +75,6 @@
       "properties.edge": {
         "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
         "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
-      },
-      "status": {
-        "at": "page https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/to_bord_l",
-        "says": "les limites de la chaussée sur le territoire Bordeaux Métropole"
       }
     },
     "identifier": [
@@ -91,9 +87,6 @@
       "edge": {
         "value": "carriageway"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -101,7 +94,7 @@
     "fr": "Bordures de chaussée de Bordeaux Métropole"
   },
   "provider": "Bordeaux Métropole",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "opendatasoft",
   "terms": {

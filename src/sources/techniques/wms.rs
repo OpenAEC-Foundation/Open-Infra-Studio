@@ -4,8 +4,9 @@ use crate::gis::caps::{self, WmsCaps};
 use crate::gis::{http, raster};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
+use crate::xmldoc;
 
 pub struct Reader;
 
@@ -22,7 +23,7 @@ struct Entry {
 }
 
 fn entry(xml: &str, name: &str) -> Option<Entry> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let doc = xmldoc::parse(xml, true).ok()?;
     let child = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.tag_name().name() == tag).and_then(|c| c.text()).map(|t| t.trim().to_owned()).unwrap_or_default();
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && child(*n, "Name") == name)?;
     let mut said: Vec<String> = layer.descendants()
@@ -69,6 +70,10 @@ impl Coverage for Grid {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn most(&self) -> usize {
@@ -121,7 +126,7 @@ impl Grids for Reader {
 }
 
 fn legend(xml: &str, name: &str, caps: &WmsCaps) -> Option<String> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let doc = xmldoc::parse(xml, true).ok()?;
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && n.children().any(|c| c.tag_name().name() == "Name" && c.text().map(str::trim) == Some(name)))?;
     let given = layer.children().filter(|c| c.tag_name().name() == "Style")
         .flat_map(|s| s.descendants().filter(|n| n.tag_name().name() == "LegendURL"))
@@ -150,9 +155,9 @@ impl Pictures for Reader {
         };
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| raster::default_format(&caps, &layer.name));
         let opt = raster::Options { resolution, format, confirmed_large: false };
-        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress)?;
+        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(|e| e.told(|says| format!("{}. {says}", heights::form_name(server.form))))?;
         if !result.missing.is_empty() {
-            return Err(Fault::Failed(format!("{} {}/{}", tr("WMS-delen ontbreken na opnieuw proberen:", "WMS parts are missing after retrying:"), result.missing.len(), result.parts)));
+            return Err(Fault::Failed(format!("{}. {} {} {} {}. {}", heights::form_name(server.form), tr("Niet goed binnengekomen, ook niet bij de tweede poging:", "Not arrived properly, not at the second try either:"), result.missing.len(), tr("van de", "of"), format_args!("{} {}", result.parts, tr("kaartdelen", "map parts")), raster::what_to_do())));
         }
         let notes = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial).into_iter().collect();
         Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })
@@ -196,6 +201,7 @@ impl Technique for Reader {
             description: entry.description,
             crs: layer.map(|l| l.crs.clone()).unwrap_or_default(),
             storage: server.form.crs.clone(),
+            extent: layer.and_then(|l| l.bbox),
             said: entry.said,
             ..Offered::default()
         })

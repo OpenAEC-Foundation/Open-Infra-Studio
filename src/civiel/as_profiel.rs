@@ -300,9 +300,26 @@ impl Alignment {
         if segs.is_empty() {
             return None;
         }
-        let name = super::data_value(e, "as").unwrap_or_default();
+        let name = line_name(e);
         let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
         Some(Alignment { name, start, segs })
+    }
+
+    fn runs_along(&self, other: &Alignment) -> bool {
+        let slack = 1e-5 * self.length();
+        self.seg_starts().into_iter().chain([self.length()]).all(|s| {
+            let p = self.at(s).0;
+            let foot = other.at(other.station_offset(p).0).0;
+            (foot[0] - p[0]).hypot(foot[1] - p[1]) <= slack
+        })
+    }
+
+    pub fn same_line(&self, other: &Alignment, slack: f64) -> bool {
+        const PARTS: usize = 64;
+        (0..=PARTS).map(|part| part as f64 / PARTS as f64).all(|part| {
+            let (a, b) = (self.at(part * self.length()).0, other.at(part * other.length()).0);
+            (a[0] - b[0]).hypot(a[1] - b[1]) <= slack
+        })
     }
 
     pub fn length(&self) -> f64 {
@@ -673,29 +690,147 @@ fn pieces(v: &[(XY, f64)], closed: bool) -> Vec<Seg> {
 }
 
 pub fn axis(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
-    if let Some(h) = handle {
-        let e = doc.get_entity(h).ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
-        let al = Alignment::from_entity(e).ok_or_else(|| tr_format!("{} is geen polylijn, lijn of boog", "{} is not a polyline, line or arc", super::api::handle_text(h)))?;
-        return Ok((al, h, e.common().layer.clone()));
-    }
-    let sel: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
-    let found: Vec<(&EntityType, Alignment)> = doc
-        .model_space_entities()
-        .filter(|e| sel.contains(&e.common().handle))
-        .filter_map(|e| Alignment::from_entity(e).map(|a| (e, a)))
-        .collect();
-    match found.len() {
-        0 => Err(tr("selecteer eerst één as: een polylijn, lijn of boog", "select one alignment first: a polyline, line or arc").into()),
-        1 => Ok((found[0].1.clone(), found[0].0.common().handle, found[0].0.common().layer.clone())),
-        n => Err(tr_format!("{n} lijnen geselecteerd: selecteer er één als as", "{n} lines selected: select one of them as the alignment")),
+    let Some(h) = handle else {
+        let nothing = || tr("selecteer eerst één as: een polylijn, lijn of boog", "select one alignment first: a polyline, line or arc").to_string();
+        return only_axis(doc, &crate::bridge::selection()?).ok_or_else(nothing)?;
+    };
+    let e = doc.get_entity(h).ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
+    axis_meant(doc, e)?.ok_or_else(|| tr_format!("{} is geen polylijn, lijn of boog", "{} is not a polyline, line or arc", super::api::handle_text(h)))
+}
+
+pub fn axis_or_section_line(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
+    let given = handle.map_or_else(crate::bridge::selection, |h| Ok(vec![h]))?;
+    let section_line = match given.as_slice() {
+        [h] => doc.get_entity(*h).filter(|e| super::data_value(e, "dwarsprofiel").is_some()).and_then(as_drawn),
+        _ => None,
+    };
+    section_line.map_or_else(|| axis(doc, handle), Ok)
+}
+
+type Line = (Alignment, Handle, String);
+
+pub(super) fn as_drawn(line: &EntityType) -> Option<Line> {
+    Alignment::from_entity(line).map(|al| (al, line.common().handle, line.common().layer.clone()))
+}
+
+pub fn axis_among(selection: &[Handle]) -> Option<Result<(Alignment, Handle), String>> {
+    match crate::bridge::partial_document(selection, 500) {
+        Ok(doc) => only_axis(&doc, selection).map(|found| found.map(|(al, h, _)| (al, h))),
+        Err(why) => Some(Err(why)),
     }
 }
 
-pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
-    match super::data_value(e, "as_handle") {
-        Some(h) => super::api::parse_handle(&h).ok() == Some(axis),
-        None => super::data_value(e, "as").as_deref() == Some(name),
+pub(super) fn axes(doc: &CadDocument, handles: &[Handle]) -> Result<Vec<Handle>, String> {
+    let mut found = Vec::new();
+    for h in handles {
+        let (_, h, _) = axis(doc, Some(*h))?;
+        if !found.contains(&h) {
+            found.push(h);
+        }
     }
+    Ok(found)
+}
+
+fn only_axis(doc: &CadDocument, selection: &[Handle]) -> Option<Result<(Alignment, Handle, String), String>> {
+    let mut found: Vec<(Alignment, Handle, String)> = Vec::new();
+    for e in selection.iter().filter_map(|h| doc.get_entity(*h)) {
+        match axis_meant(doc, e) {
+            Ok(Some(one)) if found.iter().all(|(_, h, _)| *h != one.1) => found.push(one),
+            Ok(_) => {}
+            Err(why) => return Some(Err(why)),
+        }
+    }
+    let n = found.len();
+    let one = found.pop()?;
+    Some(if n == 1 { Ok(one) } else { Err(tr_format!("{n} lijnen geselecteerd: selecteer er één als as", "{n} lines selected: select one of them as the alignment")) })
+}
+
+pub(super) fn axis_meant(doc: &CadDocument, line: &EntityType) -> Result<Option<(Alignment, Handle, String)>, String> {
+    let Some(itself) = as_drawn(line) else { return Ok(None) };
+    if stands_for_axis(line) {
+        return axis_behind(doc, line).as_ref().and_then(as_drawn).map(Some).ok_or_else(|| {
+            let what = ["corridor", "ontwerpprofiel"].iter().find_map(|k| super::data_value(line, k)).unwrap_or_default();
+            tr_format!(
+                "de gekozen lijn hoort bij {what}, en de as daarvan is niet te vinden in de tekening: kies de as zelf",
+                "the selected line belongs to {what}, and its alignment cannot be found in the drawing: select the alignment itself"
+            )
+        });
+    }
+    if belongs_to_a_view(line) {
+        return Err(tr(
+            "de gekozen lijn is van een lengteprofiel, dwarsprofiel, diagram of blad en is geen as: kies de as zelf",
+            "the selected line belongs to a long profile, cross section, diagram or sheet and is not an alignment: select the alignment itself",
+        )
+        .into());
+    }
+    Ok(Some(itself))
+}
+
+fn has_any(line: &EntityType, keys: &[&str]) -> bool {
+    keys.iter().any(|key| super::data_value(line, key).is_some())
+}
+
+fn stands_for_axis(line: &EntityType) -> bool {
+    has_any(line, &["ontwerpprofiel"]) || has_any(line, &["corridor"]) && has_any(line, &["as_handle", "as"])
+}
+
+const VIEWS: [&str; 7] = ["lengteprofiel", "dwarsprofiel", "grondbalans", "verkantingsdiagram", "grondprofiel", "zichtafstand", "bladen"];
+
+fn belongs_to_a_view(line: &EntityType) -> bool {
+    has_any(line, &VIEWS) || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
+}
+
+fn is_axis(e: &EntityType) -> bool {
+    let first = e.common().extended_data.get_record(crate::bridge::XDATA_APP).and_then(|r| r.values.first());
+    matches!(first, Some(ocs_plugin_api::host::XDataValue::String(s)) if s.starts_with("as=")) && super::data_value(e, "verschuiving_m").is_none()
+}
+
+fn line_name(e: &EntityType) -> String {
+    let axis = super::data_value(e, "as").unwrap_or_default();
+    match data_f64(e, "verschuiving_m") {
+        Some(shift) => super::data_value(e, "spoor").unwrap_or_else(|| format!("{axis} {shift:+}")),
+        None => axis,
+    }
+}
+
+pub(super) fn axis_behind(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    let mut passed = vec![line.common().handle];
+    let mut last = line.clone();
+    while stands_for_axis(&last) {
+        last = recorded_line(doc, &last).filter(|e| !passed.contains(&e.common().handle)).or_else(|| line_by_name(doc, &last))?;
+        passed.push(last.common().handle);
+    }
+    (passed.len() > 1).then_some(last)
+}
+
+fn recorded_line(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    let recorded = super::api::parse_handle(&super::data_value(line, "as_handle")?).ok()?;
+    let read = || doc.get_entity(recorded).cloned().or_else(|| crate::bridge::entities(&[recorded]).ok()?.into_iter().flatten().next());
+    drawn_here(line).then(read)?.filter(|e| as_drawn(e).is_some() && !belongs_to_a_view(e))
+}
+
+fn line_by_name(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+    let name = super::data_value(line, "as").filter(|name| !name.is_empty())?;
+    let named = |e: &EntityType| line_name(e) == name || super::data_value(e, "as").as_ref() == Some(&name);
+    let mut lines: Vec<EntityType> = ["AS", "STRING_HULP"].iter().flat_map(|object| lines_on(doc, object, |e| named(e) && !stands_for_axis(e) && !belongs_to_a_view(e))).collect();
+    if has_any(line, &["corridor"]) {
+        let road = as_drawn(line)?.0;
+        lines.retain(|e| as_drawn(e).is_some_and(|(al, _, _)| road.runs_along(&al)));
+    }
+    lines.pop().filter(|_| lines.is_empty())
+}
+
+pub fn made_for(e: &EntityType, axis: Handle, name: &str) -> bool {
+    let named = super::data_value(e, "as").as_deref() == Some(name);
+    match super::data_value(e, "as_handle") {
+        Some(h) => super::api::parse_handle(&h).ok() == Some(axis) && (named || drawn_here(e)),
+        None => named,
+    }
+}
+
+pub(super) fn drawn_here(e: &EntityType) -> bool {
+    let handle = e.common().handle;
+    crate::bridge::index_read().iter().any(|(_, _, drawn)| drawn.contains(&handle))
 }
 
 fn next_name(doc: &CadDocument) -> String {
@@ -742,9 +877,18 @@ fn nl() -> bool {
 }
 
 pub fn mark_label(code: &'static str) -> &'static str {
-    if nl() {
-        return code;
+    if nl() { code } else { english_mark(code) }
+}
+
+fn label_in_english(text: &str) -> String {
+    let text = text.replace(',', ".");
+    match text.split_once(' ') {
+        Some((mark, rest)) => format!("{} {rest}", english_mark(mark)),
+        None => text,
     }
+}
+
+fn english_mark(code: &str) -> &str {
     match code {
         "BA" => "BOA",
         "EA" => "EOA",
@@ -838,14 +982,9 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
 }
 
 pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>, status: Option<crate::nlcs::Status>) -> Result<String, String> {
-    use crate::lang::tr;
     let extra: Vec<Handle> = match &input {
         AxisInput::Line(Some(h)) => vec![*h],
         _ => Vec::new(),
-    };
-    let input_handle = match &input {
-        AxisInput::Line(h) => *h,
-        AxisInput::Pis(..) | AxisInput::Layout(..) => None,
     };
     let doc = super::document(&["as"], &extra)?;
     let (mut al, layer, input_axis) = match input {
@@ -875,7 +1014,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
             return Err(crate::lang::tr_format!(
                 "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
                 "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
-                super::api::handle_text(input_handle.unwrap_or_default()),
+                input_axis.as_ref().map(|(h, _)| super::api::handle_text(*h)).unwrap_or_default(),
                 own.code()
             ));
         }
@@ -898,36 +1037,8 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
-    let update = match (&old, drawn) {
-        (Some(old), true) => {
-            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == axis.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
-            Some(revise_axis(old, new))
-        }
-        _ => None,
-    };
-    let changed = match (&update, &old) {
-        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
-        _ => false,
-    };
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
-    let ((handles, axis_h), unmatched) = match &revised {
-        Some(r) => {
-            let (marks, unmatched) = revise_in_place(&ctx, &al.name, r, old.as_ref(), update, out, false)?;
-            ((marks, Some(r.0)), unmatched)
-        }
-        None => {
-            let (made, _, _) = super::rerun::replace(&al.name, None, |_| Ok(Vec::new()), || {
-                let handles = out.write_handles(&al.name)?;
-                let axis_h = if drawn { handles.first().copied() } else { input_handle };
-                if let Some(h) = axis_h {
-                    crate::bridge::index_add("as", &al.name, &[h], false);
-                    super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
-                }
-                Ok((handles, axis_h))
-            })?;
-            (made, 0)
-        }
-    };
+    let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
     if drawn {
         if let Some(h) = axis_h {
@@ -969,18 +1080,54 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     ))
 }
 
-fn axis_run(h: Handle) -> String {
+pub(super) struct Laid {
+    pub handles: Vec<Handle>,
+    pub axis: Option<Handle>,
+    pub changed: bool,
+    pub unmatched: usize,
+}
+
+pub(super) fn lay(
+    ctx: &Ctx, name: &str, on: (&LayerSpec, &LayerSpec), revised: Option<&(Handle, Alignment)>, old: Option<&EntityType>, along: Option<Handle>, mut out: Out,
+) -> Result<Laid, String> {
+    let update = match (old, along) {
+        (Some(old), None) => {
+            let new = out.layers.iter_mut().find(|(spec, _)| spec.name == on.0.name).map(|(_, v)| v.remove(0)).ok_or(tr("de as is niet getekend", "the alignment was not drawn"))?;
+            Some(revise_axis(old, new))
+        }
+        _ => None,
+    };
+    let changed = match (&update, old) {
+        (Some(new), Some(old)) => super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old),
+        _ => false,
+    };
+    if let Some(revised) = revised {
+        let (handles, unmatched) = revise_in_place(ctx, name, on, revised, old, update, out, false)?;
+        return Ok(Laid { handles, axis: Some(revised.0), changed, unmatched });
+    }
+    let ((handles, axis), _, _) = super::rerun::replace(name, None, |_| Ok(Vec::new()), || {
+        let handles = out.write_handles(name)?;
+        let axis = along.or(handles.first().copied());
+        if let Some(h) = axis {
+            crate::bridge::index_add("as", name, &[h], false);
+            super::rerun::keep(&axis_run(h), &handles.iter().copied().filter(|d| *d != h).collect::<Vec<_>>());
+        }
+        Ok((handles, axis))
+    })?;
+    Ok(Laid { handles, axis, changed, unmatched: 0 })
+}
+
+pub(super) fn axis_run(h: Handle) -> String {
     super::rerun::key("as", &super::api::handle_text(h))
 }
 
-pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
-    let axis = ctx.layer("AM", "AS", Element::G)?;
-    let axis_t = ctx.layer("AM", "AS", Element::T)?;
+#[allow(clippy::too_many_arguments)]
+pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec, &LayerSpec), (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
     let unmatched = std::cell::Cell::new(0);
     let marked = std::cell::Cell::new(!only_where_marked);
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
-            let (found, missing) = drawn_beside(ctx, *h, old_al, &axis, &axis_t)?;
+            let (found, missing) = drawn_beside(ctx, *h, old_al, axis, axis_t)?;
             earlier = found;
             unmatched.set(missing);
         }
@@ -1059,32 +1206,33 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
-    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == "AS" && l.element == "G").map(|l| l.status)
+    status_on(layer, "AS")
+}
+
+fn status_on(layer: &str, object: &str) -> Option<crate::nlcs::Status> {
+    crate::nlcs::parse_layer(layer).ok().filter(|l| l.group == "AM" && l.object == object && l.element == "G").map(|l| l.status)
 }
 
 pub(super) fn axes_named(doc: &CadDocument, name: &str) -> Vec<(Handle, String, Alignment)> {
-    let is_axis = |e: &EntityType| -> bool {
-        let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return false };
-        let first = r.values.first().and_then(|v| match v {
-            ocs_plugin_api::host::XDataValue::String(s) => Some(s.as_str()),
-            _ => None,
-        });
-        first == Some(format!("as={name}").as_str()) && super::data_value(e, "verschuiving_m").is_none() && axis_status(&e.common().layer).is_some()
-    };
+    let named = |e: &EntityType| is_axis(e) && super::data_value(e, "as").as_deref() == Some(name);
+    lines_on(doc, "AS", named).iter().filter_map(as_drawn).map(|(al, h, layer)| (h, layer, al)).collect()
+}
+
+fn lines_on(doc: &CadDocument, object: &str, wanted: impl Fn(&EntityType) -> bool) -> Vec<EntityType> {
+    let wanted = |e: &EntityType| status_on(&e.common().layer, object).is_some() && wanted(e) && as_drawn(e).is_some();
     let mut found: Vec<EntityType> = Vec::new();
-    let queried = crate::bridge::visit_query_pages(serde_json::json!({"layer": "*-AM-AS-G"}), 500, |e| {
-        if is_axis(&e) {
+    let queried = crate::bridge::visit_query_pages(serde_json::json!({ "layer": format!("*-AM-{object}-G") }), 500, |e| {
+        if wanted(&e) {
             found.push(e);
         }
         Ok(())
     });
     if queried.is_err() {
-        found = doc.model_space_entities().filter(|e| is_axis(e)).cloned().collect();
+        found = doc.model_space_entities().filter(|e| wanted(e)).cloned().collect();
     }
-    let mut axes: Vec<(Handle, String, Alignment)> = found.iter().filter_map(|e| Alignment::from_entity(e).map(|a| (e.common().handle, e.common().layer.clone(), a))).collect();
-    axes.sort_by_key(|a| u64::from(a.0));
-    axes.dedup_by_key(|a| a.0);
-    axes
+    found.sort_by_key(|e| u64::from(e.common().handle));
+    found.dedup_by_key(|e| e.common().handle);
+    found
 }
 
 fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
@@ -1101,7 +1249,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
         }
         (EntityType::Text(a), EntityType::Text(b)) => {
             let at = |t: &ocs_plugin_api::host::codec::entities::Text| t.alignment_point.map(|p| [p.x, p.y]).unwrap_or([t.insertion_point.x, t.insertion_point.y]);
-            a.value == b.value && near(at(a), at(b))
+            label_in_english(&a.value) == label_in_english(&b.value) && near(at(a), at(b))
         }
         _ => false,
     };
@@ -1142,7 +1290,7 @@ pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     e
 }
 
-fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
+pub(super) fn revised_note(h: Handle, name: &str, changed: bool, from_file: Option<&str>, unmatched: usize) -> String {
     let hex = super::api::handle_text(h);
     let stale = if changed { drawn_on(h, &hex, name) } else { Vec::new() };
     super::api::note("herzien", hex.clone());
@@ -1242,13 +1390,14 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 }
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_length_profile(opt, doc, handle, at, progress)?.write()
+    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    let line = axis(&drawing.doc, handle)?;
+    prepare_length_profile(opt, drawing, line, at, progress)?.write()
 }
 
 pub(super) struct PreparedProfile {
     out: Out,
-    doc: Arc<CadDocument>,
+    drawing: Arc<super::Drawing>,
     kind: &'static str,
     axis: Handle,
     at: XY,
@@ -1297,7 +1446,7 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 Ok(each)
             },
         )?;
-        let left: std::collections::HashSet<Handle> = left.into_iter().collect();
+        let left: std::collections::HashSet<Handle> = left.handles.into_iter().collect();
         let mut done = Vec::new();
         for ((p, handles), old) in prepared.iter().zip(each).zip(earlier.take()) {
             if p.kind == "lengteprofiel" {
@@ -1307,24 +1456,23 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
+            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
             done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
     })
 }
 
-fn read_around(doc: &CadDocument, area: [f64; 4]) -> Result<CadDocument, String> {
-    super::read_area(doc, area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
+fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, String> {
+    drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
-pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&doc, handle)?;
     let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
@@ -1339,8 +1487,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     let (zmin, zmax) = known.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
     let v = opt.exaggeration.max(1.0);
     let (layout, _) = section_layout(&opt, f);
-    let around = read_around(&doc, layout.area(&al))?;
-    let things = super::doorsnede::Things::read(&ctx, &doc, &around, layout.area(&al), &ground);
+    let around = read_around(&drawing, layout.area(&al))?;
+    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
     let station_at = {
         let mut run = vec![0.0];
         for w in pts.windows(2) {
@@ -1506,7 +1654,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), v, len / f);
+    let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     super::api::note("objecten_getekend", traces.len());
@@ -1515,21 +1663,21 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, doc: Arc<CadDoc
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, doc, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let doc = Arc::new(super::document(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
-    prepare_cross_sections(opt, doc, handle, at, progress)?.write()
+    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    let line = axis(&drawing.doc, handle)?;
+    prepare_cross_sections(opt, drawing, line, at, progress)?.write()
 }
 
-pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDocument>, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let (al, axis_h, _) = axis(&doc, handle)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);
@@ -1537,7 +1685,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
         return Err(tr_format!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger spacing", sections.len()));
     }
     let (left, right) = (layout.links, layout.rechts);
-    let around = read_around(&doc, layout.area(&al))?;
+    let around = read_around(&drawing, layout.area(&al))?;
     progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
     ground.load(sections.iter().flat_map(|(_, points, p)| points.iter().chain([p])).copied());
     let mut views = Vec::new();
@@ -1553,22 +1701,24 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
         return Err(ground.error().unwrap_or_else(|| tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
     }
-    let mut things = super::doorsnede::cuttables_in(&doc, f);
+    let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
-    let (mut outlines, mut texts, (surfaces, crossings, measured)) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
-    let placed = super::doorsnede::Things::read(&ctx, &doc, &around, layout.area(&al), &ground);
+    let (mut outlines, cut_labels, cut) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
+    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
     let mut untraced = Vec::new();
     let mut traced = 0;
-    for ((v, outlines), texts) in views.iter().zip(&mut outlines).zip(&mut texts) {
+    let mut texts = Vec::new();
+    for ((v, outlines), cut_labels) in views.iter().zip(&mut outlines).zip(cut_labels) {
         let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: f, levelled: f, alongside: false });
-        let mut labels: Vec<Label> = Vec::new();
+        let mut labels = cut_labels.crossings;
         for t in traces {
             traced += 1;
             outlines.extend(t.lines.into_iter().map(|line| (t.layer.clone(), line.into_iter().map(|p| (p[0] / f - left, p[1])).collect())));
             labels.extend(t.label.map(|(at, words)| Label { at: [at[0] / f - left, at[1]], words }));
         }
         let vertical = f * opt.section_exaggeration.max(1.0);
-        texts.extend(super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true)));
+        let above = super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
+        texts.push(above.chain(cut_labels.survey_points.into_iter().map(|l| (l.at[0], l.at[1], l.words, false))).collect());
         untraced.extend(missing);
     }
     let missing = super::doorsnede::not_drawn(&untraced);
@@ -1590,20 +1740,16 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, doc: Arc<CadDoc
     let title = tr_format!("Dwarsprofielen {}", "Cross sections {}", if al.name.is_empty() { tr("as", "alignment") } else { &al.name });
     super::api::note("dwarsprofielen", views.len());
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
-    super::api::note("gesneden_bgt", surfaces);
-    super::api::note("klic_kruisingen", crossings);
-    super::api::note("meetpunten_in_profiel", measured);
-    let cut = if surfaces + crossings + measured > 0 {
-        tr_format!(
-            " Gesneden: {surfaces} BGT-vlakdelen, {crossings} kabel- en leidingkruisingen (KLIC, op aangenomen diepte), {measured} meetpunten binnen 1 m.",
-            " Cut: {surfaces} BGT surfaces, {crossings} cable and pipe crossings (KLIC, at an assumed depth), {measured} survey points within 1 m."
-        )
-    } else {
-        String::new()
-    };
-    let cut = cut + &super::doorsnede::told(traced, &missing);
+    super::api::note("gesneden_bgt", cut.surfaces);
+    super::api::note("klic_kruisingen", cut.crossings);
+    super::api::note("klic_op_aangenomen_diepte", cut.at_an_assumed_depth);
+    super::api::note("klic_met_eigen_diepte_in_levering", cut.with_a_depth_in_the_delivery);
+    super::api::note("klic_maaiveld_uit_de_buurt", cut.on_ground_nearby);
+    super::api::note("klic_zonder_maaiveld", cut.without_ground);
+    super::api::note("meetpunten_in_profiel", cut.survey_points);
+    let cut = cut.told() + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, doc, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
@@ -1758,11 +1904,12 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
     let t = ctx.text([at[0], at[1] + 6.0 * k], &title, 3.5, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     let sub = tr_format!(
-        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {vex}×)",
-        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {vex}×)",
+        "{source} · {left} m links, {right} m rechts · om de {} m · horizontaal 1:{} · verticaal 1:{} (overhoging {}×)",
+        "{source} · {left} m left, {right} m right · every {} m · horizontal 1:{} · vertical 1:{} (exaggeration {}×)",
         opt.section_every,
         opt.nlcs.scale,
         (opt.nlcs.scale / vex).round(),
+        super::exaggeration_said(vex),
     );
     let t = ctx.text([at[0], at[1] + 2.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -1773,15 +1920,16 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&[], &handle.into_iter().collect::<Vec<_>>())?;
-    let (al, _, _) = axis(&doc, handle)?;
+    let (al, h, _) = axis(&doc, handle)?;
     if opt.offsets.is_empty() {
         return Err(tr("geen afstanden ingesteld (Instellingen → As verschuiven)", "no distances set (Settings → Offset alignment)").into());
     }
     let spec = ctx.layer("AM", "STRING_HULP", Element::G)?;
     let spec_t = ctx.layer("AM", "STRING_HULP", Element::T)?;
-    let mut out = Out::default();
+    let mut runs: Vec<(String, Out)> = Vec::new();
     let mut made = Vec::new();
     for d in &opt.offsets {
+        let mut out = Out::default();
         let Some(lw) = al.offset_polyline(d * ctx.f) else { continue };
         let side = if *d < 0.0 { tr("links", "left") } else { tr("rechts", "right") };
         let label = format!("{} m {side}", format!("{:.2}", d.abs()).with_decimal_mark());
@@ -1792,11 +1940,12 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         made.push(label);
+        runs.push((super::rerun::key("verschuiving", &format!("{} {d:.3}", super::api::handle_text(h))), out));
     }
-    if out.is_empty() {
+    if runs.is_empty() {
         return Err(tr("de verschuivingen vallen binnen de kleinste boogstraal", "the offsets fall inside the smallest curve radius").into());
     }
-    let handles = out.write_handles(tr("As verschuiven", "Offset alignment"))?;
+    let handles = super::rerun::replace_each(tr("As verschuiven", "Offset alignment"), runs)?;
     let n = handles.len();
     super::api::note("lijnen", handles.iter().take(made.len()).map(|h| super::api::handle_text(*h)).collect::<Vec<_>>());
     Ok(tr_format!("{}: {} verschoven lijn(en) ({}) — {n} elementen op {}.", "{}: {} offset line(s) ({}) — {n} elements on {}.", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, made.len(), made.join(", "), spec.name))

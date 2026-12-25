@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.52.1"
+VERSION = "2026.52.3"
 PROTOCOL = "2025-06-18"
 
 
@@ -879,7 +879,7 @@ def t_server(a):
     return OCS.run(f"GIS_Q_SERVER {_text(a['id'])} {_kv(LAAG=a.get('layer'), RES=a.get('resolution'))}", 900)
 
 
-@tool("civ_klic3d", "KLIC cables and pipes as 3D tubes under the AHN ground (depth from the delivery, else the usual cover depth per network type), "
+@tool("civ_klic3d", "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), "
       "in IMKL colours. Without path: the delivery imported last. scale thickens the tubes for overview pictures.",
       {"path": STR, "scale": NUM})
 def t_klic3d(a):

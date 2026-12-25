@@ -14,11 +14,13 @@ pub mod klic_map;
 pub mod ifc;
 pub mod identity;
 pub mod compare;
+pub mod datum;
 pub mod gis;
 pub mod import;
 pub mod basisdata;
 pub mod bestand;
 mod survey;
+mod cores;
 pub mod plannen;
 pub mod bijwerken;
 pub mod lang;
@@ -340,7 +342,7 @@ impl InteractiveCommand for AreaCmd {
             site.set_size_in_metres(w, h);
             bridge::save_site(&site)
         }) {
-            Ok(()) => {
+            Ok(site) => {
                 bridge::info(&crate::lang::tr_format!("Importgebied {} × {} m rond X {:.2} Y {:.2} ({}).", "Import area {} × {} m around X {:.2} Y {:.2} ({}).", w, h, site.origin_e, site.origin_n, site.crs));
                 ui::repaint();
             }
@@ -417,6 +419,7 @@ impl InteractiveCommand for ProfileCmd {
         }
         let (site, route, at) = (self.site.clone(), self.route.clone(), [pt[0], pt[1]]);
         bridge::spawn_command(move || {
+            bridge::push_info(lang::tr("GIS-profiel: hoogtes langs de lijn ophalen …", "GIS profile: fetching the heights along the line …"));
             let opt = hoogte::settings();
             match hoogte::profile(&site, &route, at, &opt, &|_| {}) {
                 Ok(m) => bridge::info(&m),
@@ -443,8 +446,7 @@ impl InteractiveCommand for ProfileCmd {
             return vec![PreviewWire::with_color(pts, [0.95, 0.6, 0.15, 1.0])];
         }
         let length: f64 = self.route.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
-        let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-        let foot = vec![[pt[0], pt[1], 0.0], [pt[0] + length * unit, pt[1], 0.0]];
+        let foot = vec![[pt[0], pt[1], 0.0], [pt[0] + length, pt[1], 0.0]];
         vec![PreviewWire::with_color(pts, [0.95, 0.6, 0.15, 1.0]), PreviewWire::with_color(foot, [0.4, 0.8, 1.0, 1.0])]
     }
 }
@@ -531,7 +533,7 @@ impl InteractiveCommand for TableCmd {
 fn quantities_table(at: [f64; 2]) -> Result<String, String> {
     let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
-    let sel: std::collections::HashSet<_> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: std::collections::HashSet<_> = bridge::selection()?.into_iter().collect();
     let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) });
     let rows = hoeveelheden::per_object(&q);
     if rows.is_empty() {
@@ -581,8 +583,9 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     }
                     let faults = nlcs_check::counted(r.count(nlcs_check::Severity::Fout), lang::tr("fout", "error"), lang::tr("fouten", "errors"));
                     let warnings = nlcs_check::counted(r.count(nlcs_check::Severity::Waarschuwing), lang::tr("waarschuwing", "warning"), lang::tr("waarschuwingen", "warnings"));
+                    let coverage = r.coverage().map(|said| format!("{said} ")).unwrap_or_default();
                     let notes = nlcs_check::counted(r.count(nlcs_check::Severity::Info), lang::tr("melding", "note"), lang::tr("meldingen", "notes"));
-                    Ok(lang::tr_format!("NLCS-controle: {} conform — {faults}, {warnings}, {notes}. Rapport: {path}", "NLCS check: {} compliant — {faults}, {warnings}, {notes}. Report: {path}", r.score_label()))
+                    Ok(lang::tr_format!("NLCS-controle: {} — {faults}, {warnings}, {notes}. {coverage}Rapport: {path}", "NLCS check: {} — {faults}, {warnings}, {notes}. {coverage}Report: {path}", r.outcome()))
                 }
             }
         };
@@ -643,8 +646,8 @@ fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
 
 fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let given = cmd.split_once(char::is_whitespace).map(|(_, a)| std::path::PathBuf::from(a.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty());
-    let importing = verb == "GIS_DWG_IMPORT";
-    if importing && given.is_none() {
+    let import = (verb == "GIS_DWG_IMPORT").then(|| given.clone().zip(bridge::opener(host)));
+    if matches!(import, Some(None)) {
         host.push_error("[Open Infra] GIS_DWG_IMPORT <.dwg | .dxf>");
         bridge::reply(false, "GIS_DWG_IMPORT <.dwg | .dxf>");
         return;
@@ -652,9 +655,9 @@ fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let verb = verb.to_string();
     bridge::spawn_command(move || {
         let _ = civiel::api::take();
-        let done = match given {
-            Some(path) if importing => project::import(&path),
-            path => project::export(path),
+        let done = match import.flatten() {
+            Some((path, opener)) => project::import(&path, opener),
+            None => project::export(given),
         };
         match done {
             Ok(m) => bridge::info(&m),
@@ -905,10 +908,10 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
-        Some((path, code)) if ["EPSG:", "ESRI:"].iter().any(|a| code.to_ascii_uppercase().starts_with(a)) => (path.trim().trim_matches('"'), Some(code.to_string())),
+        Some((path, code)) if gis::crs::is_code(code) => (path.trim().trim_matches('"'), Some(code.to_string())),
         _ => (rest.trim_matches('"'), None),
     }
 }
@@ -921,6 +924,16 @@ fn require_site(host: &mut dyn HostApi) -> Option<Site> {
         let _ = ui::open(ui::Tab::Location);
     }
     s
+}
+
+fn require_site_to_read_in(host: &mut dyn HostApi, given: Option<&str>) -> Option<Site> {
+    if let Err(e) = import::given_system(given, bridge::site().as_ref()) {
+        host.push_error(&format!("[Open Infra] {e}"));
+        bridge::reply(false, &e);
+        let _ = ui::open(ui::Tab::Location);
+        return None;
+    }
+    require_site(host)
 }
 
 fn open(host: &mut dyn HostApi, tab: ui::Tab) {
@@ -1042,7 +1055,7 @@ fn say_with_caution(site: &Site, stored: String) {
 
 fn save_site_reply(site: Site) {
     match bridge::save_site(&site) {
-        Ok(()) => {
+        Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
             say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
@@ -1126,7 +1139,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
 }
 
 fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
-    let Some(site) = require_site(host) else { return };
+    let Some(site) = require_site_to_read_in(host, crs.as_deref()) else { return };
     if path.is_empty() {
         host.push_error(lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
         return;
@@ -1469,16 +1482,7 @@ impl BuiltinPlugin for OpenInfra {
     }
 
     fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: HostNotification) {
-        let elsewhere = |tab: &u64| bridge::target().is_none_or(|t| t.tab_id != *tab);
-        match &notification {
-            HostNotification::TabActivated { .. } => bridge::front(host),
-            HostNotification::DocumentChangedDelta { tab_id, .. } if elsewhere(tab_id) => bridge::front(host),
-            _ => {}
-        }
-        notice(&notification);
-        if matches!(notification, HostNotification::DocumentOpened { .. }) {
-            bridge::front(host);
-        }
+        bridge::follow(host, &notification, notice);
         panel::notify(host, &notification);
         answer_held(host);
     }
@@ -1628,7 +1632,7 @@ impl OpenInfra {
             "GIS_RASTER_IMPORT" => {
                 let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
                 let arg = arg.to_string();
-                let Some(site) = require_site(host) else { return true };
+                let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                 if arg.is_empty() {
                     host.push_error(&lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
                     bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
@@ -1655,7 +1659,7 @@ impl OpenInfra {
                 let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
                 let kind = gis::files::kind(std::path::Path::new(arg));
                 if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
-                    let Some(site) = require_site(host) else { return true };
+                    let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                     let path = std::path::PathBuf::from(arg);
                     host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
                     bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {
@@ -1721,44 +1725,49 @@ impl OpenInfra {
             "GIS_SWEPT_PATH" => swept_command(host, cmd),
             "GIS_PARKING" => library::parking::command(host, cmd),
             "GIS_VEHICLE_CATALOG" => catalogue_command(host, cmd),
-            "GIS_HELP" => host.push_info(
-                lang::tr(
-                    "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
-                 snel: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
-                 GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
-                 GIS_SITE <lon> <lat> [b] [h] [EPSG:code] [RELATIEF] [naam] | GIS_SITE RD <x> <y> [b] [h] [RELATIEF] [naam]; \
-                 diensten: GIS_SERVICES (venster) of [ZOEK=<tekst>] [CATEGORIE=kadaster] [TYPE=WMS|WFS|XYZ] [HIER | LON= LAT=] [LIMIET=50], \
-                 GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]; \
-                 NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]; \
-                 IFC 4x3: GIS_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]; \
-                 AHN: GIS_AHN (venster), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
-                 NLCS: GIS_BGT (venster), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [bestand], GIS_KLIC_IMPORT <bestand>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (voorbereiden, niet indienen), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [onderwerp]; \
-                 Bibliotheek: GIS_VEHICLES (venster), GIS_VEHICLE <id> [ZIJ|SIDE], \
-                 GIS_VEHICLE_CATALOG [categorie] [ZIJ|SIDE], \
-                 GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
-                 GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
-                 bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
-                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
-                 import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
-                    "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
-                 quick: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
-                 GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
-                 GIS_SITE <lon> <lat> [w] [h] [EPSG:code] [RELATIEF] [name] | GIS_SITE RD <x> <y> [w] [h] [RELATIEF] [name]; \
-                 services: GIS_SERVICES (window) or [SEARCH=<text>] [CATEGORY=cadastre] [TYPE=WMS|WFS|XYZ] [HERE | LON= LAT=] [LIMIT=50], \
-                 GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>] [RESOLUTION=m/px] [LIMIT=5000]; \
-                 NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTION]; \
-                 IFC 4x3: GIS_IFC [BESTAND=<path>] [SELECTIE] [TEKST=nee]; \
-                 AHN: GIS_AHN (window), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
-                 NLCS: GIS_BGT (window), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [file], GIS_KLIC_IMPORT <file>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (prepares the request, does not send it), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [subject]; \
-                 Library: GIS_VEHICLES (window), GIS_VEHICLE <id> [ZIJ|SIDE], \
-                 GIS_VEHICLE_CATALOG [category] [ZIJ|SIDE], \
-                 GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
-                 GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
-                 files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
-                 GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
-                 remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
-                ),
-            ),
+            "GIS_HELP" => {
+                host.push_info(
+                    lang::tr(
+                        "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
+                     snel: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
+                     GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
+                     GIS_SITE <lon> <lat> [b] [h] [EPSG:code] [RELATIEF] [naam] | GIS_SITE RD <x> <y> [b] [h] [RELATIEF] [naam]; \
+                     diensten: GIS_SERVICES (venster) of [ZOEK=<tekst>] [CATEGORIE=kadaster] [TYPE=WMS|WFS|XYZ] [HIER | LON= LAT=] [LIMIET=50], \
+                     GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]; \
+                     NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]; \
+                     IFC 4x3: GIS_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]; \
+                     AHN: GIS_AHN (venster), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
+                     NLCS: GIS_BGT (venster), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [bestand], GIS_KLIC_IMPORT <bestand>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (voorbereiden, niet indienen), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [onderwerp]; \
+                     Bibliotheek: GIS_VEHICLES (venster), GIS_VEHICLE <id> [ZIJ|SIDE], \
+                     GIS_VEHICLE_CATALOG [categorie] [ZIJ|SIDE], \
+                     GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
+                     GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
+                     bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
+                        "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
+                     quick: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
+                     GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
+                     GIS_SITE <lon> <lat> [w] [h] [EPSG:code] [RELATIEF] [name] | GIS_SITE RD <x> <y> [w] [h] [RELATIEF] [name]; \
+                     services: GIS_SERVICES (window) or [SEARCH=<text>] [CATEGORY=cadastre] [TYPE=WMS|WFS|XYZ] [HERE | LON= LAT=] [LIMIT=50], \
+                     GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>] [RESOLUTION=m/px] [LIMIT=5000]; \
+                     NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTION]; \
+                     IFC 4x3: GIS_IFC [BESTAND=<path>] [SELECTIE] [TEKST=nee]; \
+                     AHN: GIS_AHN (window), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
+                     NLCS: GIS_BGT (window), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [file], GIS_KLIC_IMPORT <file>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (prepares the request, does not send it), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [subject]; \
+                     Library: GIS_VEHICLES (window), GIS_VEHICLE <id> [ZIJ|SIDE], \
+                     GIS_VEHICLE_CATALOG [category] [ZIJ|SIDE], \
+                     GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
+                     GIS_PARKING [HOEK=90|80|70|65|60|45|30|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=2.50] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
+                     files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
+                    ),
+                );
+                if settings::things() {
+                    host.push_info(&lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
+                }
+            }
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),
                 None => {
