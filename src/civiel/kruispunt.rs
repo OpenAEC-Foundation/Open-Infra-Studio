@@ -407,9 +407,9 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
         .collect()
 }
 
-fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, String> {
+fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>, meeting: Option<XY>, f: f64) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
-    let (asm, found) = corridor::section_of_the_road(doc, h, &al.name, asm)?;
+    let (asm, found) = corridor::section_of_the_road(doc, h, &al.name, asm, meeting.map(|p| al.station_offset(p).0 / f))?;
     let pvis = corridor::profile_of(doc, h, &al.name);
     Ok(Road { al, asm, found, pvis })
 }
@@ -553,11 +553,13 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let ctx = Ctx::new(&opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["ontwerpprofiel", "corridor"], &[req.main, req.side])?;
-    let axes = [as_profiel::axis(&doc, Some(req.main))?.1, as_profiel::axis(&doc, Some(req.side))?.1];
-    let mut roads = [road_of(&doc, axes[0], req.main_asm.as_deref())?, road_of(&doc, axes[1], req.side_asm.as_deref())?];
+    let (main, side) = (as_profiel::axis(&doc, Some(req.main))?, as_profiel::axis(&doc, Some(req.side))?);
+    let axes = [main.1, side.1];
+    let meeting = crossings(&axis_points(&main.0, 0.5 * f, 60.0 * f), &axis_points(&side.0, 0.5 * f, 60.0 * f)).first().copied();
+    let crossing = meeting.map(|x| x.2);
+    let mut roads = [road_of(&doc, axes[0], req.main_asm.as_deref(), crossing, f)?, road_of(&doc, axes[1], req.side_asm.as_deref(), crossing, f)?];
     if req.auto_order {
-        let xs = crossings(&axis_points(&roads[0].al, 0.5 * f, 60.0 * f), &axis_points(&roads[1].al, 0.5 * f, 60.0 * f));
-        if let Some(x) = xs.first() {
+        if let Some(x) = meeting {
             let end = |s: f64, l: f64| s.abs().min((l - s).abs());
             let (e0, e1) = (end(x.0, roads[0].al.length()), end(x.1, roads[1].al.length()));
             let swap = if (e0 - e1).abs() < 5.0 * f { roads[1].al.length() > roads[0].al.length() } else { e0 < e1 };
@@ -1035,17 +1037,18 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     }
     let doc = super::document(&["ontwerpprofiel", "corridor"], &req.axes)?;
     let axes = as_profiel::axes(&doc, &req.axes)?;
-    let roads: Vec<Road> = axes.iter().map(|h| road_of(&doc, *h, req.asm.as_deref())).collect::<Result<_, _>>()?;
     let c = match req.centre {
         Some(c) => c,
         None => {
-            if roads.len() < 2 {
+            let [first, second, ..] = axes.as_slice() else {
                 return Err(tr("geef MIDDEN=x,y of twee assen die elkaar kruisen", "give MIDDEN=x,y or two axes that cross").into());
-            }
-            let xs = crossings(&axis_points(&roads[0].al, 0.5 * f, 0.0), &axis_points(&roads[1].al, 0.5 * f, 0.0));
+            };
+            let line = |h: &Handle| as_profiel::axis(&doc, Some(*h)).map(|(al, _, _)| axis_points(&al, 0.5 * f, 0.0));
+            let xs = crossings(&line(first)?, &line(second)?);
             xs.first().map(|x| x.2).ok_or_else(|| tr("de eerste twee assen kruisen elkaar niet: geef MIDDEN=x,y", "the first two axes do not cross: give MIDDEN=x,y").to_string())?
         }
     };
+    let roads: Vec<Road> = axes.iter().map(|h| road_of(&doc, *h, req.asm.as_deref(), Some(c), f)).collect::<Result<_, _>>()?;
     progress(tr("Rotonde: geometrie…", "Roundabout: geometry…").into());
     let dims = req.dims.clone();
     let plan = plan_roundabout(c, &roads, &dims, f)?;

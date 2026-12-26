@@ -416,7 +416,7 @@ pub fn list() -> Vec<Entry> {
         let assembly = parse(&text).map_err(|e| format!("{}: {e}", path.display()));
         let name = match &assembly {
             Ok(a) => a.name.clone(),
-            Err(_) => path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default(),
+            Err(_) => Some(preset_name(&text)).filter(|name| !name.is_empty()).or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_lowercase())).unwrap_or_default(),
         };
         out.push(Entry { name, file: Some(path), assembly, text });
     }
@@ -438,7 +438,19 @@ pub fn look_up(name: &str) -> Result<Option<Assembly>, String> {
 }
 
 pub fn unknown(name: &str) -> String {
-    trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", name.trim(), names().join(", "), user_dir().display())
+    let told = trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", name.trim(), names().join(", "), user_dir().display());
+    match told_unreadable() {
+        mistakes if mistakes.is_empty() => told,
+        mistakes => format!("{told}.{mistakes}"),
+    }
+}
+
+pub fn told_unreadable() -> String {
+    let mistakes: Vec<String> = list().into_iter().filter_map(|entry| entry.assembly.err()).collect();
+    if mistakes.is_empty() {
+        return String::new();
+    }
+    trf!(" Niet te lezen, dus niet meegezocht: {}.", " Could not be read, so not searched: {}.", mistakes.join("; "))
 }
 
 fn look_in(name: &str, managed: bool) -> Result<Option<Assembly>, String> {

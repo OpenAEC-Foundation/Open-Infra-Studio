@@ -833,28 +833,49 @@ pub fn told_from_the_drawing<'a>(types: impl IntoIterator<Item = &'a FoundType>)
         " Dit profieltype staat niet op deze computer en komt uit de tekening: {}.",
         " This assembly is not on this computer and comes from the drawing: {}.",
         names.into_iter().collect::<Vec<_>>().join(", ")
-    )
+    ) + &super::profieltype::told_unreadable()
 }
 
 fn runs_on(axis: Handle) -> Result<Vec<RunSections>, String> {
     Ok(standing_sections()?.into_iter().filter(|run| super::api::parse_handle(&run.axis).ok() == Some(axis)).collect())
 }
 
-fn is_drawn_as(run: &RunSections, name: &str) -> bool {
-    let same = |known: &str| known.trim().to_lowercase() == name.trim().to_lowercase();
-    run.drawn_with.get("PROFIELTYPE").is_some_and(|typed| same(typed)) || run.assembly.as_ref().and_then(|written| written["naam"].as_str()).is_some_and(same)
+impl RunSections {
+    fn type_name(&self) -> Option<&str> {
+        self.drawn_with.get("PROFIELTYPE").map(String::as_str).or_else(|| self.assembly.as_ref()?["naam"].as_str())
+    }
+
+    fn is_drawn_as(&self, name: &str) -> bool {
+        let same = |known: &str| known.trim().to_lowercase() == name.trim().to_lowercase();
+        self.type_name().is_some_and(same) || self.assembly.as_ref().and_then(|written| written["naam"].as_str()).is_some_and(same)
+    }
+
+    fn shares(&self, stretch: Option<(f64, f64)>) -> f64 {
+        let (lo, hi) = stretch.unwrap_or(self.span());
+        self.shared_with(lo, hi)
+    }
 }
 
-fn type_on(axis: Handle, name: &str, stretch: Option<(f64, f64)>) -> Result<FoundType, String> {
+fn found_type(name: &str, written: Option<&serde_json::Value>) -> Result<FoundType, String> {
     if let Some(assembly) = super::profieltype::look_up(name)? {
         return Ok(FoundType::on_this_computer(assembly));
     }
-    let drawn: Vec<RunSections> = runs_on(axis)?.into_iter().filter(|run| run.assembly.is_some() && is_drawn_as(run, name)).collect();
-    let written = overlapping(&drawn, stretch).last().copied().or(drawn.last()).and_then(|run| run.assembly.as_ref()).ok_or_else(|| super::profieltype::unknown(name))?;
+    let written = written.ok_or_else(|| super::profieltype::unknown(name))?;
     Ok(FoundType { assembly: super::profieltype::parse(&written.to_string())?, from_the_drawing: true })
 }
 
-pub fn type_for(opt: &super::CivielOptions, given: &Args, name: &str) -> Result<FoundType, String> {
+fn named_type(axis: Handle, name: &str, stretch: Option<(f64, f64)>) -> Result<FoundType, String> {
+    let on_this_axis = |run: &RunSections| super::api::parse_handle(&run.axis).ok() == Some(axis);
+    let nearness = |run: &RunSections| if on_this_axis(run) { run.shares(stretch) } else { f64::NEG_INFINITY };
+    let drawn = standing_sections()?.into_iter().filter(|run| run.assembly.is_some() && run.is_drawn_as(name)).max_by(|a, b| nearness(a).total_cmp(&nearness(b)));
+    found_type(name, drawn.as_ref().and_then(|run| run.assembly.as_ref()))
+}
+
+pub fn type_for(opt: &super::CivielOptions, given: &Args, name: &str, redraw: &Redraw) -> Result<FoundType, String> {
+    if let Some(drawn) = &redraw.run {
+        let run = standing_sections()?.into_iter().find(|run| run.run == *drawn);
+        return found_type(name, run.as_ref().and_then(|run| run.assembly.as_ref()));
+    }
     if let Some(assembly) = super::profieltype::look_up(name)? {
         return Ok(FoundType::on_this_computer(assembly));
     }
@@ -863,21 +884,24 @@ pub fn type_for(opt: &super::CivielOptions, given: &Args, name: &str) -> Result<
     let (al, axis, _) = as_profiel::axis(&doc, axis)?;
     let (from, to) = (given.f64("VAN")?, given.f64("TOT")?);
     let length = al.length() / Ctx::new(opt)?.f;
-    type_on(axis, name, (from.is_some() || to.is_some()).then(|| asked_stretch(&al, length, from, to)))
+    named_type(axis, name, (from.is_some() || to.is_some()).then(|| asked_stretch(&al, length, from, to)))
 }
 
-pub fn section_of_the_road(doc: &CadDocument, axis: Handle, axis_name: &str, given: Option<&str>) -> Result<(Assembly, FoundType), String> {
+pub fn section_of_the_road(doc: &CadDocument, axis: Handle, axis_name: &str, given: Option<&str>, station: Option<f64>) -> Result<(Assembly, FoundType), String> {
+    let place = station.map(|station| (station, station));
+    let unchanged = |found: FoundType| (found.assembly.clone(), found);
     if let Some(given) = given {
-        let found = type_on(axis, given, None)?;
-        return Ok((found.assembly.clone(), found));
+        return named_type(axis, given, place).map(unchanged);
     }
-    let Some(drawn) = assembly_of(doc, axis, axis_name) else {
-        let road = super::profieltype::find("weg")?;
-        return Ok((road.clone(), FoundType::on_this_computer(road)));
-    };
-    let found = type_on(axis, &drawn, None)?;
-    let with = runs_on(axis)?.into_iter().rfind(|run| is_drawn_as(run, &drawn)).map(|run| run.drawn_with).unwrap_or_default();
-    Ok((found.assembly.clone().with_args(&Args::of(&[]).or(&with))?, found))
+    let drawn = runs_on(axis)?.into_iter().filter(|run| run.type_name().is_some()).max_by(|a, b| a.shares(place).total_cmp(&b.shares(place)));
+    if let Some((run, name)) = drawn.as_ref().and_then(|run| Some((run, run.type_name()?))) {
+        let found = found_type(name, run.assembly.as_ref())?;
+        return Ok((found.assembly.clone().with_args(&Args::of(&[]).or(&run.drawn_with))?, found));
+    }
+    match assembly_of(doc, axis, axis_name) {
+        Some(name) => named_type(axis, &name, None).map(unchanged),
+        None => super::profieltype::find("weg").map(FoundType::on_this_computer).map(unchanged),
+    }
 }
 
 pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {

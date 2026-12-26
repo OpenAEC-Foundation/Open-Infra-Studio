@@ -1313,7 +1313,7 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
 
 fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Redraw) -> Result<corridor::Request, String> {
     let assembly = args.str("PROFIELTYPE").unwrap_or(&o.assembly);
-    let found = corridor::type_for(o, args, assembly)?;
+    let found = corridor::type_for(o, args, assembly, &redraw)?;
     Ok(corridor::Request {
         axis: args.handle("AS")?,
         assembly: found.assembly.clone().with_args(args)?,
