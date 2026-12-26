@@ -145,7 +145,7 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
         let (buildings, next, objects) = answer?;
         found += buildings.len();
         pages.insert(index, buildings);
-        progress(crate::lang::tr_format!("3D BAG: {found} van ongeveer {} panden…", "3D BAG: {found} of about {} buildings…", objects / 2));
+        progress(crate::lang::tr_format!("3D BAG: {found} van ongeveer {} panden…", "3D BAG: {found} of about {} buildings…", objects));
         offered = offered.max(objects.div_ceil(OBJECTS_PER_PAGE)).max(index + 1 + usize::from(next));
         let room = match index {
             _ if found >= max => 0,

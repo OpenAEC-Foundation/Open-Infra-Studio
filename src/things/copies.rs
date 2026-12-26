@@ -6,6 +6,7 @@ use super::journal::Named;
 use super::kinds::{Kind, Kinds};
 use crate::bridge;
 use crate::sources::form::Form;
+use crate::sources::form_file::accepted_before;
 
 pub const KIND_PATH: &[&str] = &["OPENINFRA", "KIND"];
 pub const FORM_PATH: &[&str] = &["OPENINFRA", "FORM"];
@@ -64,7 +65,7 @@ pub fn kinds_or_shipped() -> Kinds {
 }
 
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
-    records.into_iter().filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok()).collect()
+    records.into_iter().filter_map(|(_, e)| accepted_before(&text(&e), kinds)).collect()
 }
 
 pub fn newer_in_program(form: &Form) -> Option<Form> {
@@ -75,7 +76,7 @@ pub fn form_here(id: &str, kinds: &Kinds) -> Result<Option<Form>, String> {
     let mut found: Vec<Form> = bridge::xrecords_list(&path(FORM_PATH))?
         .into_iter()
         .filter(|(name, _)| name == id || name.split('@').next() == Some(id))
-        .filter_map(|(_, e)| Form::parse(&text(&e), kinds).ok())
+        .filter_map(|(_, e)| accepted_before(&text(&e), kinds))
         .collect();
     found.sort_by_key(|f| f.revision);
     Ok(found.pop())

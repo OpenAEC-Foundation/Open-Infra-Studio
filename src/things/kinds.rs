@@ -198,6 +198,10 @@ pub fn with_unit(number: &str, unit: &str) -> String {
 }
 
 impl Property {
+    pub fn tells_a_date(&self) -> bool {
+        self.words.iter().flatten().any(|word| word == "date")
+    }
+
     pub fn unit_for_people(&self) -> &'static str {
         match (self.quantity, self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => "m",

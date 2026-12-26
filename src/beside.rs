@@ -1,0 +1,176 @@
+use std::collections::HashSet;
+
+use ocs_plugin_api::host::codec::types::Vector3;
+use ocs_plugin_api::host::codec::{EntityType, Handle};
+
+use crate::bridge;
+use crate::gis::crs::XY;
+use crate::lang::{tr, tr_format};
+use crate::quantity_table::Counted;
+
+type Rect = [f64; 4];
+
+const RECORD: &str = "BESIDE_THE_MAP";
+const CLEAR_OF_THE_AREA_MM: f64 = 15.0;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Shows {
+    Profile(String),
+    Quantities(Counted),
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Sheet {
+    pub(crate) shows: Shows,
+    pub(crate) handles: Vec<u64>,
+}
+
+impl Sheet {
+    pub(crate) fn new(shows: Shows, handles: &[Handle]) -> Sheet {
+        Sheet { shows, handles: handles.iter().map(|handle| handle.value()).collect() }
+    }
+
+    fn name(&self) -> String {
+        match &self.shows {
+            Shows::Profile(name) => format!("{} {name}", tr("lengteprofiel", "longitudinal profile")),
+            Shows::Quantities(_) => tr("hoeveelhedenstaat", "bill of quantities").to_owned(),
+        }
+    }
+
+    fn grows(&self) -> bool {
+        matches!(&self.shows, Shows::Quantities(counted) if counted.whole_drawing)
+    }
+
+    pub(crate) fn parts(&self) -> Result<Vec<EntityType>, String> {
+        let handles: Vec<Handle> = self.handles.iter().copied().map(Handle::from).collect();
+        Ok(bridge::entities(&handles)?.into_iter().flatten().collect())
+    }
+}
+
+pub(crate) fn sheets() -> Vec<Sheet> {
+    bridge::json_record_read(RECORD).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub(crate) fn remember(sheets: &[Sheet]) -> Result<(), String> {
+    bridge::json_record_write(RECORD, &serde_json::to_string(sheets).map_err(|e| e.to_string())?)
+}
+
+pub(crate) fn placed(sheet: Sheet) -> Result<(), String> {
+    let mut all = sheets();
+    all.push(sheet);
+    remember(&all)
+}
+
+fn covered(e: &EntityType) -> Option<Rect> {
+    if matches!(e, EntityType::Viewport(_) | EntityType::Ray(_) | EntityType::XLine(_)) {
+        return None;
+    }
+    let bounds = e.as_entity().bounding_box();
+    let rect = [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y];
+    rect.iter().all(|v| v.is_finite()).then_some(rect)
+}
+
+fn around(a: Rect, b: Rect) -> Rect {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+fn shared(a: Rect, b: Rect) -> f64 {
+    (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+fn gets_covered(sheet: Rect, before: Rect, now: Rect) -> bool {
+    let stood_on_the_map = 2.0 * shared(sheet, before) >= shared(sheet, sheet);
+    !stood_on_the_map && shared(sheet, now) > shared(sheet, before)
+}
+
+fn free_spot_under(area: Rect, size: XY, gap: f64, taken: &[Rect]) -> Rect {
+    let mut top = area[1] - gap;
+    loop {
+        let spot = [area[0], top - size[1], area[0] + size[0], top];
+        match taken.iter().filter(|there| overlaps(spot, **there)).map(|there| there[1]).reduce(f64::min) {
+            Some(lowest) => top = lowest - gap,
+            None => return spot,
+        }
+    }
+}
+
+struct Standing {
+    name: String,
+    grows: bool,
+    parts: Vec<EntityType>,
+}
+
+struct Move {
+    name: String,
+    parts: Vec<EntityType>,
+    by: XY,
+}
+
+pub(crate) struct Way(Vec<Move>);
+
+fn moves(standing: Vec<Standing>, drawn: &[EntityType], before: Rect, now: Rect, gap: f64) -> Vec<Move> {
+    let mut covered_by_the_map: Vec<(Standing, Rect)> = standing.into_iter()
+        .filter_map(|sheet| sheet.parts.iter().filter_map(covered).reduce(around).map(|covers| (sheet, covers)))
+        .filter(|(_, covers)| gets_covered(*covers, before, now))
+        .collect();
+    covered_by_the_map.sort_by(|(a, a_covers), (b, b_covers)| a.grows.cmp(&b.grows).then(b_covers[3].total_cmp(&a_covers[3])));
+    let leaving: HashSet<Handle> = covered_by_the_map.iter().flat_map(|(sheet, _)| &sheet.parts).map(|e| e.common().handle).collect();
+    let mut taken: Vec<Rect> = drawn.iter().filter(|e| !leaving.contains(&e.common().handle)).filter_map(covered).collect();
+    covered_by_the_map.into_iter().map(|(Standing { name, parts, .. }, from)| {
+        let to = free_spot_under(now, [from[2] - from[0], from[3] - from[1]], gap, &taken);
+        taken.push(to);
+        Move { name, parts, by: [to[0] - from[0], to[1] - from[1]] }
+    }).collect()
+}
+
+impl Way {
+    pub(crate) fn out_of(before: Rect, now: Rect, unit_factor: f64) -> Result<Way, String> {
+        let sheets = if around(before, now) == before { Vec::new() } else { sheets() };
+        if sheets.is_empty() {
+            return Ok(Way(Vec::new()));
+        }
+        let standing = sheets.iter().map(|sheet| Ok(Standing { name: sheet.name(), grows: sheet.grows(), parts: sheet.parts()? })).collect::<Result<Vec<_>, String>>()?;
+        let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+        let drawn: Vec<EntityType> = drawing.model_space_entities().cloned().collect();
+        let gap = CLEAR_OF_THE_AREA_MM * crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor;
+        Ok(Way(moves(standing, &drawn, before, now, gap)))
+    }
+
+    pub(crate) fn is_free(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn make(self, label: &str) -> Result<String, String> {
+        let names: Vec<String> = self.0.iter().map(|sheet| sheet.name.clone()).collect();
+        let parts = self.0.into_iter().flat_map(|Move { parts, by, .. }| parts.into_iter().map(move |mut part| {
+            part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
+            part
+        })).collect();
+        bridge::entity_batches(parts, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+        Ok(tr_format!("Verplaatst tot onder je projectgebied, zodat de kaart er niet overheen komt: {}.", "Moved to below your project area, so that the map does not cover it: {}.", names.join(", ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_beside_the_old_area_moves_below_the_new_one_and_one_on_the_map_stays() {
+        let line = |handle: u64, x: f64, y: f64| {
+            let mut e = crate::emit::polylines(&[(vec![[x, y], [x + 40.0, y - 20.0]], false)], "0", 0.0, None).remove(0);
+            e.common_mut().handle = Handle::from(handle);
+            e
+        };
+        let sheets = [("below", line(1, 0.0, -10.0)), ("a little over the edge", line(2, 95.0, 60.0)), ("on the map", line(3, 20.0, 60.0))];
+        let drawn: Vec<EntityType> = sheets.iter().map(|(_, e)| e.clone()).chain([line(4, -40.0, -90.0)]).collect();
+        let standing = sheets.into_iter().map(|(name, e)| Standing { name: name.to_owned(), grows: false, parts: vec![e] }).collect();
+        let moved = moves(standing, &drawn, [0.0, 0.0, 100.0, 100.0], [-50.0, -50.0, 150.0, 150.0], 5.0);
+        let told: Vec<_> = moved.iter().map(|sheet| (sheet.name.as_str(), sheet.by)).collect();
+        assert_eq!(told, [("a little over the edge", [-145.0, -115.0]), ("below", [-50.0, -105.0])]);
+    }
+}

@@ -27,6 +27,8 @@ pub(crate) struct Delivery {
     pub(crate) apart: fn(&EntityType) -> bool,
     pub(crate) unrecorded: Vec<Unrecorded>,
     pub(crate) on_its_earlier_layer: fn(&EntityType, &EntityType) -> bool,
+    pub(crate) left_out: HashMap<ObjectKey, LeftOut>,
+    pub(crate) lies_at_no_height: fn(&EntityType) -> bool,
 }
 
 #[derive(Clone, Debug)]
@@ -43,9 +45,17 @@ pub(crate) enum Found {
     Unclear,
 }
 
+pub(crate) type ObjectKey = (Option<String>, String);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LeftOut {
+    NoGroundKnown,
+    HeightsNotFetched,
+}
+
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false }
     }
 }
 
@@ -62,8 +72,16 @@ const TOPICS: [&str; 4] = ["objecttype", "imro_type", "thema", "bron"];
 const KINDS: [&str; 2] = ["objecttype", "imro_type"];
 const IDS: [&str; 7] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId", "bro_id"];
 
+pub(crate) fn object_key(record: &ExtendedDataRecord) -> Option<ObjectKey> {
+    Some((value_in(record, &KINDS), value_in(record, &IDS)?))
+}
+
 fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
-    let values = &entity.common().extended_data.get_record(XDATA_APP)?.values;
+    value_in(entity.common().extended_data.get_record(XDATA_APP)?, wanted)
+}
+
+fn value_in(record: &ExtendedDataRecord, wanted: &[&str]) -> Option<String> {
+    let values = &record.values;
     wanted.iter().find_map(|wanted| values.iter().find_map(|value| match value {
         XDataValue::String(pair) => pair.split_once('=').filter(|(key, value)| key == wanted && !value.is_empty()).map(|(_, value)| value.to_owned()),
         _ => None,
@@ -154,6 +172,10 @@ impl Piece {
             a.is_none() || b.is_none() || a == b
         }
         agree(&self.kind, &other.kind) && agree(&self.id, &other.id)
+    }
+
+    fn key(&self) -> Option<ObjectKey> {
+        Some((self.kind.clone(), self.id.clone()?))
     }
 
     fn same_object(&self, other: &Piece) -> bool {
@@ -523,7 +545,8 @@ fn file_relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Pie
         }
         let again = prints.contains(&old.print)
             || shapes.contains(&old.piece.shape)
-            || !among_files && old.piece.id.as_deref().is_some_and(|id| objects.contains(&(&old.piece.kind, id)));
+            || !among_files && old.piece.id.as_deref().is_some_and(|id| objects.contains(&(&old.piece.kind, id)))
+            || !among_files && old.piece.key().is_some_and(|key| delivery.left_out.contains_key(&key));
         let count = found.entry(known(&imports[old.record])).or_default();
         let whole = again && matches!(old.now, EntityType::RasterImage(_));
         count.0 += if whole { earlier.len() } else { usize::from(again) };
@@ -549,6 +572,8 @@ enum Old {
     Yours,
     Replaced,
     Gone,
+    WithoutGround,
+    WithoutNewHeight,
     Uncertain,
     Aside,
 }
@@ -562,7 +587,7 @@ enum New {
 
 impl Old {
     fn leaves(&self) -> bool {
-        matches!(self, Old::Replaced | Old::Gone)
+        matches!(self, Old::Replaced | Old::Gone | Old::WithoutGround)
     }
 }
 
@@ -607,6 +632,7 @@ impl<'a> Rule<'a> {
             earlier, source, entities, arriving, delivery, linked,
         };
         rule.identical();
+        rule.left_out();
         rule.beyond_the_area();
         rule.same_shape();
         rule.same_object();
@@ -685,6 +711,26 @@ impl<'a> Rule<'a> {
                         self.pair_identical(at, new);
                     }
                 }
+            }
+        }
+    }
+
+    fn left_out(&mut self) {
+        let delivered: HashSet<ObjectKey> = self.arriving.iter().filter_map(Piece::key).collect();
+        let mut objects: HashMap<ObjectKey, Vec<usize>> = HashMap::new();
+        for at in self.open(Relation::Same) {
+            if let Some(key) = self.earlier[at].piece.key().filter(|key| self.delivery.left_out.contains_key(key) && !delivered.contains(key)) {
+                objects.entry(key).or_default().push(at);
+            }
+        }
+        for (key, olds) in objects {
+            let at_no_height = self.delivery.left_out[&key] == LeftOut::NoGroundKnown && olds.iter().any(|&at| (self.delivery.lies_at_no_height)(&self.earlier[at].now));
+            for at in olds {
+                self.old[at] = match at_no_height {
+                    _ if self.earlier[at].mine => Old::Yours,
+                    true => Old::WithoutGround,
+                    false => Old::WithoutNewHeight,
+                };
             }
         }
     }
@@ -894,6 +940,8 @@ impl<'a> Rule<'a> {
     fn not_delivered(&mut self) -> bool {
         let kinds: HashSet<(&Option<String>, Discriminant<EntityType>)> = self.arriving.iter().map(|piece| (&piece.kind, piece.form)).collect();
         let mut kept_for_incomplete = false;
+        let reached: Vec<Reach> = self.earlier.iter().map(|old| self.delivery.area.map_or(Reach::Inside, |area| reach(&old.now, area))).collect();
+        let at_the_edge: HashSet<ObjectKey> = self.earlier.iter().zip(&reached).filter(|(old, reached)| **reached != Reach::Inside && old.piece.text.is_none() && outline(&old.now).is_some()).filter_map(|(old, _)| old.piece.key()).collect();
         for at in 0..self.old.len() {
             if self.old[at] != Old::Open {
                 continue;
@@ -903,7 +951,10 @@ impl<'a> Rule<'a> {
                 self.old[at] = if old.mine { Old::Yours } else { Old::Replaced };
                 continue;
             }
-            let reached = self.delivery.area.map_or(Reach::Inside, |area| reach(&old.now, area));
+            let reached = match reached[at] {
+                Reach::Inside if old.piece.key().is_some_and(|key| at_the_edge.contains(&key)) => Reach::Across,
+                reached => reached,
+            };
             self.old[at] = if self.relation[at] == Relation::Other || reached == Reach::Outside || !self.compares(at) {
                 Old::Aside
             } else if self.relation[at] == Relation::Unknown {
@@ -956,6 +1007,8 @@ pub(crate) struct Refreshed {
     pub(crate) updated: usize,
     pub(crate) replaced: usize,
     pub(crate) gone: usize,
+    pub(crate) without_ground: usize,
+    pub(crate) without_new_height: usize,
     pub(crate) yours: usize,
     pub(crate) uncertain: BTreeMap<String, usize>,
     pub(crate) incomplete: bool,
@@ -969,6 +1022,10 @@ impl Refreshed {
         self.drawn.len() + self.unchanged + self.updated
     }
 
+    pub(crate) fn found_any(&self) -> bool {
+        !self.tell(String::new()).is_empty()
+    }
+
     pub(crate) fn include(&mut self, other: Refreshed) {
         self.drawn.extend(other.drawn);
         self.placed.extend(other.placed);
@@ -976,6 +1033,8 @@ impl Refreshed {
         self.updated += other.updated;
         self.replaced += other.replaced;
         self.gone += other.gone;
+        self.without_ground += other.without_ground;
+        self.without_new_height += other.without_new_height;
         self.yours += other.yours;
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
@@ -995,6 +1054,8 @@ impl Refreshed {
         let counted = [
             (self.replaced, tr("vervangen", "replaced")),
             (self.gone, tr("weggehaald omdat de bron ze niet meer levert", "removed because the source no longer has them")),
+            (self.without_ground, tr("weggehaald omdat ze op 0 m stonden en er geen maaiveldhoogte voor bekend is", "removed because they stood at 0 m and no ground height is known for them")),
+            (self.without_new_height, tr("blijven staan op hun oude hoogte", "left at their old height")),
             (self.updated, tr("bijgewerkt", "brought up to date")),
             (self.unchanged, tr("ongewijzigd", "unchanged")),
             (self.yours, tr("van u behouden", "of yours kept")),
@@ -1125,6 +1186,8 @@ impl<'a> Judged<'a> {
                 Old::Yours => refreshed.yours += 1,
                 Old::Replaced => refreshed.replaced += 1,
                 Old::Gone => refreshed.gone += 1,
+                Old::WithoutGround => refreshed.without_ground += 1,
+                Old::WithoutNewHeight => refreshed.without_new_height += 1,
                 Old::Uncertain => {
                     *refreshed.uncertain.entry(old.common().layer.clone()).or_default() += 1;
                     refreshed.older_maps += usize::from(matches!(old, EntityType::RasterImage(_)));
@@ -1140,7 +1203,7 @@ impl<'a> Judged<'a> {
 }
 
 pub(crate) fn refresh_import(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
-    if entities.is_empty() {
+    if entities.is_empty() && delivery.left_out.is_empty() {
         return Ok(Judged::of(group, &entities, delivery)?.counted().0);
     }
     with_import_layers(label, Some(group), |layers| layers.refresh_entities(entities, delivery, None))
