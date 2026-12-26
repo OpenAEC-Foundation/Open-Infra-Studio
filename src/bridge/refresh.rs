@@ -417,13 +417,17 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
+pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+    inside(centre(one), other) && inside(centre(other), one)
+}
+
 fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect) -> Relations {
     let mut of_record = vec![Relation::Same; imports.len()];
     let mut whole = vec![false; imports.len()];
     for (at, import) in imports.iter().enumerate() {
         match import.service.as_deref().and_then(corners_read) {
             Some(before) => {
-                whole[at] = inside(centre(before), around) && inside(centre(around), before);
+                whole[at] = are_around_each_other(before, around);
                 of_record[at] = if whole[at] { Relation::Same } else { Relation::Other };
             }
             None => {
@@ -1063,7 +1067,9 @@ pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, d
 pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
-        image_to_back(&refreshed.drawn, layers)?;
+        let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
+        let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
+        image_to_back(&pictures, layers)?;
         Ok(refreshed)
     })
 }
@@ -1074,7 +1080,7 @@ impl ImportLayers {
     }
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
-        let area = entities.iter().filter_map(extent).reduce(union);
+        let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 

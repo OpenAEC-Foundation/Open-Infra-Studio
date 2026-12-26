@@ -105,6 +105,7 @@ pub struct WfsCaps {
     pub version: String,
     pub title: String,
     pub get_feature_url: String,
+    pub credits: super::servers::Credits,
     pub output_formats: Vec<String>,
     pub types: Vec<WfsType>,
 }
@@ -331,6 +332,7 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
         version,
         title: text_of(ident, "Title"),
         get_feature_url: same_scheme(url, operation_url(root, "GetFeature")),
+        credits: super::servers::Credits::of(url, super::servers::ServerKind::Wfs),
         output_formats,
         types,
     })
