@@ -4251,7 +4251,7 @@ pub(crate) struct Placed {
     pub originals_removed: Result<(), String>,
 }
 
-pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str) -> Result<Placed, String> {
+pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str, before_removal: impl FnOnce(&[Handle]) -> Result<(), String>) -> Result<Placed, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         let mut placed = None;
         let replaced = layers.replace_originals(originals, |layers| {
@@ -4261,6 +4261,7 @@ pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle
                 None => Ok(()),
             };
             owned.map_err(|error| take_back(label, &handles, error))?;
+            before_removal(&handles)?;
             placed = Some(handles);
             Ok(())
         });
@@ -4269,6 +4270,10 @@ pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle
             None => Err(replaced.err().unwrap_or_default()),
         }
     })
+}
+
+pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
