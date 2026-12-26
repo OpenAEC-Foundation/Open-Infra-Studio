@@ -19,6 +19,7 @@ use crate::gis::vector::{inside, Rect};
 mod asking;
 mod refresh;
 pub(crate) use refresh::{cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -470,9 +471,10 @@ pub fn take_reply_id() -> Option<Reply> {
 
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
+    let tab = target.tab_id;
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
     let selected = host.selection();
-    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::new() }));
+    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::on(tab) }));
 }
 
 struct BoundInteractive {
