@@ -392,6 +392,9 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
+    fn fields(&self, server: &Server) -> Result<Vec<Field>, Fault> {
+        self.describe(server).map(|offered| offered.fields)
+    }
     fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
         None
     }
@@ -871,6 +874,11 @@ impl<'a> Server<'a> {
 
     pub fn describe(&self) -> Result<Offered, Fault> {
         self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))
+    }
+
+    pub fn fields(&self) -> Result<BTreeSet<String>, Fault> {
+        let fields = self.technique()?.fields(self).map_err(|f| self.told(f))?;
+        Ok(fields.into_iter().map(|field| field.name).collect())
     }
 
     pub fn coverage(&self) -> Result<Box<dyn heights::Coverage>, Fault> {

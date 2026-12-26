@@ -276,9 +276,12 @@ impl Schema {
 }
 
 fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
+    Ok(parse_schema(&schema_text(server, version, name)?, name)?)
+}
+
+fn schema_text(server: &Server, version: &str, name: &str) -> Result<String, Fault> {
     let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("VERSION", version.to_owned()), ("REQUEST", "DescribeFeatureType".into()), ("TYPENAME", name.to_owned())]);
-    let fetched = server.get(&url)?;
-    Ok(parse_schema(&http::decode_text(fetched.body), name)?)
+    Ok(http::decode_text(server.get(&url)?.body))
 }
 
 pub(crate) fn geojson_format(formats: &[String]) -> Option<String> {
@@ -711,6 +714,12 @@ impl Technique for Reader {
             size: None,
             said: [caps.said.as_str(), t.said.as_str(), schema.said.as_str()].join("\n"),
         })
+    }
+
+    fn fields(&self, server: &Server) -> Result<Vec<Field>, Fault> {
+        let caps = capabilities(server)?;
+        let name = &kind_of(&caps, &server.layer.name)?.name;
+        Ok(parse_schema(&schema_text(server, &caps.version, name)?, name).unwrap_or_default().fields)
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {

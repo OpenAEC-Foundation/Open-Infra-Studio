@@ -22,7 +22,7 @@ use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area, Fault};
-use crate::sources::form::{Form, Identity};
+use crate::sources::form::{Form, Identity, Part};
 use crate::sources::{meaning, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
@@ -327,23 +327,30 @@ fn rows_by_delivery(here: &Here, members: impl IntoIterator<Item = usize>) -> Re
     Ok(by_delivery)
 }
 
-fn once_filled(here: &Here, members: impl IntoIterator<Item = usize>, fields: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
-    let mut filled = BTreeSet::new();
+fn values_lost(here: &Here, members: impl IntoIterator<Item = usize>, layer: &str, form: &Form, now: &Now) -> Result<BTreeSet<String>, String> {
+    let absent = &now.outcome.absent_fields;
+    let still_supplied = |part: Part| matches!(part, Part::Property(name) if now.news.iter().any(|new| new.properties.get(name).is_some_and(|value| !matches!(value, Value::Unknown(_)))));
+    let mut lost = BTreeSet::new();
     for (delivery, rows) in rows_by_delivery(here, members)? {
+        let made_with = here.headers.get(&delivery).and_then(|header| here.form(&header.form)).and_then(|form| form.meaning(layer));
+        let (Some(meaning), Some(made_with)) = (form.meaning(layer), made_with) else { continue };
+        let before: Vec<(&String, BTreeSet<String>)> = absent.iter().map(|field| (field, meaning.fields_before(made_with, field, still_supplied))).collect();
         for (_, feature) in originals::features(&delivery, rows)? {
             let feature: Json = serde_json::from_str(&feature).unwrap_or(Json::Null);
-            filled.extend(fields.iter().filter(|field| !meaning::blank(&feature["properties"][field.as_str()])).cloned());
+            let had_a_value = |fields: &BTreeSet<String>| fields.iter().any(|field| !meaning::blank(&feature["properties"][field.as_str()]));
+            lost.extend(before.iter().filter(|(_, fields)| had_a_value(fields)).map(|(field, _)| (*field).clone()));
         }
     }
-    Ok(filled)
+    Ok(lost)
 }
 
-fn no_longer_filled(fields: &[String], described: &[fetch::Field]) -> String {
+fn no_longer_filled(fields: &[String], described: &Result<BTreeSet<String>, Fault>) -> String {
     let named = fields.join(", ");
-    if described.is_empty() {
-        format!("{} {named}. {}", tr("objecten in de tekening hebben een waarde uit deze velden, en de bron geeft die nu bij geen enkel object meer:", "objects in the drawing have a value from these fields, and the source now gives none for any object:"), tr("De bron zegt niet of de velden nog bestaan.", "The source does not say whether the fields still exist."))
-    } else {
-        format!("{} {named}. {}", tr("de bron levert deze velden niet meer:", "the source no longer delivers these fields:"), tr("Het formulier moet worden aangepast aan de bron.", "The form must be adapted to the source."))
+    let none_given = tr("objecten in de tekening hebben een waarde uit deze velden, en de bron geeft die nu bij geen enkel object meer:", "objects in the drawing have a value from these fields, and the source now gives none for any object:");
+    match described {
+        Err(fault) => format!("{none_given} {named}. {} ({fault}). {}", tr("Of de velden nog bestaan, was nu niet te vragen", "Whether the fields still exist could not be asked now"), tr("Probeer het later opnieuw.", "Try again later.")),
+        Ok(known) if known.is_empty() => format!("{none_given} {named}. {}", tr("De bron zegt niet of de velden nog bestaan.", "The source does not say whether the fields still exist.")),
+        Ok(_) => format!("{} {named}. {}", tr("de bron levert deze velden niet meer:", "the source no longer delivers these fields:"), tr("Het formulier moet worden aangepast aan de bron.", "The form must be adapted to the source.")),
     }
 }
 
@@ -739,25 +746,6 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 Ok(Compared { now, found })
             };
             let mut looked = compared(features, &mut timings)?;
-            let absent_fields = &looked.now.outcome.absent_fields;
-            if !absent_fields.is_empty() {
-                let none_recognised = looked.found.pairs.is_empty();
-                let gone: HashSet<usize> = looked.found.missing.iter().copied().collect();
-                let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(_, old)| old.index);
-                let once_filled = once_filled(&here, still_delivered, absent_fields)?;
-                if !once_filled.is_empty() {
-                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
-                    let described = fetch::server(&request).and_then(|server| server.describe()).map(|offered| offered.fields).unwrap_or_default();
-                    let lost: Vec<String> = once_filled.into_iter().filter(|field| !described.iter().any(|known| known.name == *field)).collect();
-                    if cancelled() {
-                        return Err(place::cancelled_text());
-                    }
-                    if !lost.is_empty() {
-                        return Err(format!("{form_id} · {}", no_longer_filled(&lost, &described)));
-                    }
-                }
-                notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
-            }
             let mut sought = fetch::Sought::new();
             for &i in looked.found.missing.iter().chain(&looked.found.unmatched_old) {
                 if asked_about(i)? {
@@ -797,6 +785,25 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                     Err(why) => untraced = Some(why),
                 }
+            }
+            let absent_fields = &looked.now.outcome.absent_fields;
+            if !absent_fields.is_empty() {
+                let none_recognised = looked.found.pairs.is_empty();
+                let gone: HashSet<usize> = looked.found.missing.iter().copied().collect();
+                let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(_, old)| old.index);
+                let lost = values_lost(&here, still_delivered, layer, &form, &looked.now)?;
+                if !lost.is_empty() {
+                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                    let described = fetch::server(&request).and_then(|server| server.fields());
+                    if cancelled() {
+                        return Err(place::cancelled_text());
+                    }
+                    let undescribed: Vec<String> = lost.into_iter().filter(|field| !described.as_ref().is_ok_and(|known| known.contains(field))).collect();
+                    if !undescribed.is_empty() {
+                        return Err(format!("{form_id} · {}", no_longer_filled(&undescribed, &described)));
+                    }
+                }
+                notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
             }
             let Compared { now: Now { kept: kept_features, left, outcome, placement, transform, news }, found: mut c } = looked;
             c.added.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));

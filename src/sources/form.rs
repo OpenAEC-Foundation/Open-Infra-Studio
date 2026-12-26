@@ -761,6 +761,18 @@ impl Series {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part<'m> {
+    Identifier,
+    Kind,
+    Quality,
+    Status,
+    Start,
+    Relation(&'m str),
+    Property(&'m str),
+    Series(&'m str),
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Meaning {
@@ -1080,22 +1092,39 @@ impl Meaning {
     }
 
     pub fn fields_read(&self) -> BTreeSet<String> {
-        let mut fields: BTreeSet<String> = self.identifier.iter().chain(&self.version).chain(self.keep.iter().flatten()).chain(self.relations.values().flat_map(Relation::fields)).cloned().collect();
-        fields.extend(self.kind_from.iter().map(|k| k.field.clone()));
-        fields.extend(self.quality.iter().filter_map(|q| q.from.clone()));
-        if let Some(status) = &self.status {
-            fields.extend(status.rules().iter().map(|rule| rule.field.clone()));
-        }
-        if let Some(LineStart::Field(map)) = &self.start {
-            fields.insert(map.field.clone());
-        }
-        for source in self.properties.values() {
-            fields.extend(source.fields_asked());
-        }
-        fields.retain(|field| self.series_behind(field).is_none());
-        fields.extend(self.series.values().flat_map(Series::fields));
+        let mut fields: BTreeSet<String> = self.version.iter().chain(self.keep.iter().flatten()).cloned().collect();
+        fields.extend(self.fields_by_part().into_values().flatten());
         fields.remove(OWN_ID);
         fields
+    }
+
+    fn fields_by_part(&self) -> BTreeMap<Part<'_>, BTreeSet<String>> {
+        let start = self.start.iter().filter_map(|start| if let LineStart::Field(map) = start { Some(map.field.clone()) } else { None });
+        let mut parts = BTreeMap::from([
+            (Part::Identifier, self.identifier.iter().cloned().collect()),
+            (Part::Kind, self.kind_from.iter().map(|k| k.field.clone()).collect()),
+            (Part::Quality, self.quality.iter().filter_map(|q| q.from.clone()).collect()),
+            (Part::Status, self.status.iter().flat_map(|status| status.rules()).map(|rule| rule.field.clone()).collect()),
+            (Part::Start, start.collect()),
+        ]);
+        parts.extend(self.relations.iter().map(|(role, relation)| (Part::Relation(role), relation.fields().into_iter().cloned().collect())));
+        parts.extend(self.properties.iter().map(|(name, source)| (Part::Property(name), source.fields_asked())));
+        for fields in parts.values_mut() {
+            fields.retain(|field| self.series_behind(field).is_none());
+        }
+        parts.extend(self.series.iter().map(|(name, series)| (Part::Series(name), series.fields())));
+        parts
+    }
+
+    pub fn fields_before(&self, earlier: &Meaning, field: &str, still_supplied: impl Fn(Part) -> bool) -> BTreeSet<String> {
+        let mut before: BTreeSet<String> = earlier.fields_read().take(field).into_iter().collect();
+        let mut read_earlier = earlier.fields_by_part();
+        for (part, read) in self.fields_by_part() {
+            if read.contains(field) && !still_supplied(part) {
+                before.extend(read_earlier.remove(&part).into_iter().flatten().filter(|earlier| !read.contains(earlier)));
+            }
+        }
+        before
     }
 
     pub fn series_behind<'f>(&self, field: &'f str) -> Option<&'f str> {
