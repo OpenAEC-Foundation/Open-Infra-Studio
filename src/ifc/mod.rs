@@ -566,7 +566,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             && !is_mesh
             && matches!(geo, Geo::Curve { .. })
             && ln.element == "G"
-            && ["verschuiving_m", "corridor", "ontwerpprofiel"].iter().all(|k| get(data, k).is_none()) =>
+            && ["verschuiving_m", "corridor", "label"].iter().all(|k| get(data, k).is_none()) =>
         {
             Class { role: Role::Axis, ..class("IfcAlignment", None, ot) }
         }

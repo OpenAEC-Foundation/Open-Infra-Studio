@@ -4,13 +4,15 @@ use crate::nlcs;
 
 pub type Bounds = [f64; 4];
 
+const MARKS_OF_A_PROFILE: [(&str, &str); 3] = [("rol", "profiel"), ("label", "pvi"), ("label", "hellingen")];
+
 pub fn is_profile_data(data: &std::collections::BTreeMap<String, String>) -> bool {
-    data.get("rol").is_some_and(|v| v == "profiel") || data.contains_key("ontwerpprofiel")
+    MARKS_OF_A_PROFILE.iter().any(|(key, value)| data.get(*key).is_some_and(|v| v == value)) || data.contains_key("ontwerpprofiel")
 }
 
 pub fn is_profile_graphics(e: &EntityType) -> bool {
     e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_some_and(|r| {
-        r.values.iter().any(|v| matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s == "rol=profiel" || s.starts_with("ontwerpprofiel=")))
+        r.values.iter().any(|v| matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s.split_once('=').is_some_and(|field| field.0 == "ontwerpprofiel" || MARKS_OF_A_PROFILE.contains(&field))))
     })
 }
 
