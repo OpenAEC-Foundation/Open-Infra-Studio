@@ -359,6 +359,7 @@ pub struct Leiding {
     pub bob_geschat: [bool; 2],
     pub bob_gegeven: [Option<f64>; 2],
     pub turned: bool,
+    end_was_measured: bool,
     pub drawn: Option<Drawn>,
     ground_names: BTreeSet<String>,
 }
@@ -460,7 +461,22 @@ impl Leiding {
         std::mem::swap(&mut self.van, &mut self.naar);
         std::mem::swap(&mut self.bob_van, &mut self.bob_naar);
         self.bob_geschat.reverse();
-        self.turned = true;
+        self.turned = !self.turned;
+    }
+
+    fn as_in_the_source(mut self) -> Leiding {
+        if self.turned {
+            self.turn();
+        }
+        self
+    }
+
+    fn rises(&self) -> bool {
+        !self.stelsel.flows_under_pressure() && self.bobs().is_some_and(|(van, naar)| naar > van + 1e-3)
+    }
+
+    fn rises_above_its_own_top(&self) -> bool {
+        self.bobs().is_some_and(|(van, naar)| naar > van + self.d())
     }
 
     fn give_system(&mut self, s: Stelsel) {
@@ -469,7 +485,7 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, drawn: None, ground_names: BTreeSet::new() }
+        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, end_was_measured: false, drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -880,7 +896,11 @@ impl Net {
             let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
                 .reduce(f64::min).map(|z| z - l.dekking_min - h));
             let slope = l.verhang_min.max(0.0);
-            let [given_start, given_end] = if self.stays_as_drawn(i) { [l.bob_van, l.bob_naar] } else { l.bob_gegeven };
+            let [given_start, given_end] = match (self.stays_as_drawn(i), l.end_was_measured) {
+                (true, _) => [l.bob_van, l.bob_naar],
+                (false, true) => [self.putten[van].bob_vast, l.bob_naar],
+                (false, false) => l.bob_gegeven,
+            };
             let fixed = self.putten[van].bob_vast.filter(|v| given_start.is_none_or(|z| same(Some(z), Some(*v), SAME_LEVEL_M)));
             if let Some(v) = fixed {
                 if let Some(c) = from_in {
@@ -889,25 +909,18 @@ impl Net {
                     }
                 }
             }
-            let mut slope = slope;
-            let b = if let Some(v) = given_start {
-                v
-            } else if let Some(w) = given_end {
-                w + slope * len
-            } else if let Some(v) = fixed {
-                v
-            } else {
-                let highest = start.into_iter().chain(from_in).reduce(f64::min).ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?;
-                let (start, along) = laid_under(highest, &lim, slope);
-                slope = along;
-                start
+            let laid_freely = start.into_iter().chain(from_in).reduce(f64::min).map(|highest| laid_under(highest, &lim, slope)).map(|(start, slope)| (start, start - slope * len));
+            let (b, arrive) = match (given_start.or(fixed), given_end) {
+                (Some(start), Some(end)) => (start, end),
+                (None, Some(end)) => (end + slope * len, end),
+                (Some(start), None) => {
+                    let covered = lim.iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (start - v) / x).fold(slope, f64::max);
+                    let deep_enough = laid_freely.map_or(f64::INFINITY, |(_, end)| end).min(start - slope * len);
+                    (start, deep_enough.max(start - covered * len))
+                }
+                (None, None) => laid_freely.ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?,
             };
             let l = &mut self.leidingen[i];
-            let arrive = given_end.unwrap_or_else(|| {
-                let far_enough_to_dig_deeper = lim.iter().filter(|(x, _)| *x >= len / 2.0);
-                let s = far_enough_to_dig_deeper.map(|(x, v)| (b - v) / x).fold(slope, f64::max);
-                b - s * len
-            });
             (l.bob_van, l.bob_naar) = (Some(b), Some(arrive));
             let short_of_cover = lim.iter().map(|(x, v)| b + (arrive - b) * x / len - v).fold(0.0, f64::max);
             if let Some(v) = fixed.filter(|_| short_of_cover > 1e-3) {
@@ -989,8 +1002,10 @@ impl Net {
     }
 
     fn turn_downhill(&mut self, rising: &BTreeSet<usize>) {
+        let (drawn_the_wrong_way, rising): (BTreeSet<usize>, BTreeSet<usize>) = rising.iter().partition(|i| self.leidingen[**i].rises_above_its_own_top());
+        drawn_the_wrong_way.iter().for_each(|i| self.leidingen[*i].turn());
         let systems: BTreeSet<Stelsel> = rising.iter().map(|i| self.leidingen[*i].stelsel).collect();
-        let kept: BTreeSet<usize> = systems.into_iter().flat_map(|s| self.on_a_route(rising, s).into_iter().filter(|i| self.leidingen[*i].stelsel == s).collect::<Vec<_>>()).collect();
+        let kept: BTreeSet<usize> = systems.into_iter().flat_map(|s| self.on_a_route(&rising, s).into_iter().filter(|i| self.leidingen[*i].stelsel == s).collect::<Vec<_>>()).collect();
         rising.difference(&kept).for_each(|i| self.leidingen[*i].turn());
     }
 
@@ -1871,6 +1886,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.turned = yes(e, "omgedraaid");
+        l.end_was_measured = yes(e, "bob_naar_gemeten");
         l.bob_referentie = HeightReference::fixed(e);
         l.ground_names = recorded_ground_names(e);
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
@@ -1899,6 +1915,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             }
             up.2.bob_naar = down.2.bob_naar;
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
+            up.2.end_was_measured = down.2.end_was_measured;
             up.2.ground_names.extend(down.2.ground_names.iter().cloned());
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
@@ -2121,6 +2138,9 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     }
     if l.turned {
         data.push(("omgedraaid", "ja".into()));
+    }
+    if l.end_was_measured {
+        data.push(("bob_naar_gemeten", "ja".into()));
     }
     if l.bestaand {
         for (k, geschat) in [("bob_van_geschat", l.bob_geschat[0]), ("bob_naar_geschat", l.bob_geschat[1])] {
@@ -2760,8 +2780,10 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>) -> Result<Vec<Strin
         match level {
             Some(z) if l.bestaand && !same(l.bob_van, level, SAME_LEVEL_M) => {
                 l.bestaand = false;
-                l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)];
+                l.end_was_measured = l.bob_naar.is_some_and(|end| end < z);
             }
+            Some(z) if l.end_was_measured => l.end_was_measured = l.bob_naar.is_some_and(|end| end < z),
+            None if l.end_was_measured => l.end_was_measured = false,
             Some(z) if !l.bestaand && meets_an_existing_pipe => l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)],
             None if l.bestaand => kept.push(i),
             _ if was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
@@ -2814,10 +2836,10 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let between = l.bob_at(t * len, len);
         let part = |van, naar, bob_van, bob_naar, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bob_van, bob_naar, bestaand: false, drawn, ..l.clone() }
+            Leiding { van, naar, bob_van, bob_naar, bestaand: false, end_was_measured: false, drawn, ..l.clone() }
         };
         net.leidingen[i] = part(l.van, new, l.bob_van, between, t * len, net.supply(i));
-        net.leidingen.push(part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between));
+        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between) });
         g.leiding_handles.push(None);
         let auto = g.verhang_auto.get(i).copied().unwrap_or(true);
         g.verhang_auto.push(auto);
@@ -2884,6 +2906,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             l.bestaand = false;
         }
         let changed = laid_by(l) != before;
+        l.end_was_measured &= !changed;
         if let Some(drawn) = &mut l.drawn {
             (drawn.named, drawn.lay_again) = (w.leiding.is_some(), changed);
         }
@@ -4762,6 +4785,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         auto: Vec<bool>,
         given: Vec<usize>,
         rising: BTreeSet<usize>,
+        turned_before: BTreeSet<usize>,
         earlier: Vec<usize>,
     }
     let existing = lees(&doc, &ctx);
@@ -4886,7 +4910,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let at = match nets.iter().position(|t| t.group == together) {
             Some(i) => i,
             None => {
-                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), at: HashMap::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), rising: BTreeSet::new(), earlier: Vec::new() };
+                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), at: HashMap::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), rising: BTreeSet::new(), turned_before: BTreeSet::new(), earlier: Vec::new() };
                 let mut merged: Vec<usize> = Vec::new();
                 for (&n, &g) in &earlier_groups {
                     if root(&mut joined, g) == together {
@@ -4916,7 +4940,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                         let mut l = l.clone();
                         l.van += offset;
                         l.naar += offset;
-                        if !l.bestaand {
+                        if l.bestaand {
+                            t.turned_before.extend(l.turned.then(|| t.net.leidingen.len()));
+                            l = l.as_in_the_source();
+                            t.rising.extend(l.rises().then(|| t.net.leidingen.len()));
+                        } else {
                             t.given.push(t.net.leidingen.len());
                         }
                         t.net.leidingen.push(l);
@@ -5000,9 +5028,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let geschat = if per_end { [estimated("wijze_inwinning_bob_begin"), estimated("wijze_inwinning_bob_eind")] } else { [estimated("wijze_van_inwinning"); 2] };
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
-                if b1 > b0 + 1e-3 && !stelsel.flows_under_pressure() {
-                    taken.rising.insert(taken.net.leidingen.len());
-                }
                 l.bob_van = Some(b0);
                 l.bob_naar = Some(b1);
                 l.bob_referentie = HeightReference::nap();
@@ -5025,6 +5050,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                 l.bob_geschat = geschat;
             }
         }
+        taken.rising.extend(l.rises().then(|| taken.net.leidingen.len()));
         taken.net.leidingen.push(l);
         taken.auto.push(true);
         taken.pipes.push(Some(who(e)));
@@ -5061,7 +5087,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let mut sources = BTreeSet::<String>::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
     let mut joined_to = 0;
-    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, rising, earlier, at, .. } in nets {
+    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, rising, turned_before, earlier, at, .. } in nets {
         let name = match earlier.first() {
             Some(&n) => existing[n].net.naam.clone(),
             None => {
@@ -5119,12 +5145,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                 net.naam, unknown_system
             ));
         }
-        let (turned, kept): (Vec<usize>, Vec<usize>) = rising.iter().partition(|i| net.leidingen[**i].turned);
+        let (turned, kept): (Vec<usize>, Vec<usize>) = rising.iter().filter(|i| !(net.leidingen[**i].turned && turned_before.contains(i))).partition(|i| net.leidingen[**i].turned);
         if !kept.is_empty() {
             let names: Vec<String> = kept.iter().map(|i| net.naam_leiding(*i)).collect();
             warnings.push(t!(
-                "{}: loopt op van begin naar eind en houdt de richting van de bron, omdat het water van boven anders niet verder kan: {}",
-                "{}: rises from start to end and keeps the direction of the source, because the water from above could not go on otherwise: {}",
+                "{}: loopt op van begin naar eind en houdt de richting van de bron, omdat het water van boven anders niet verder kan: {}. Is zo'n leiding in de bron andersom getekend, dan klopt het debiet niet",
+                "{}: rises from start to end and keeps the direction of the source, because the water from above could not go on otherwise: {}. If the source drew such a pipe the wrong way round, the flow is wrong",
                 net.naam, first_few(&names)
             ));
         }
@@ -5473,22 +5499,23 @@ mod tests {
     #[test]
     fn a_pipe_that_rises_is_turned_unless_that_cuts_the_route() {
         use Stelsel::{Druk, Dwa, Gwa, Hwa};
-        type Pipe = (usize, usize, Stelsel, bool);
-        let nets: [(&str, &[Pipe], &[usize]); 8] = [
-            ("a settled pipe halfway", &[(0, 1, Gwa, false), (1, 2, Gwa, true), (2, 3, Gwa, false)], &[]),
-            ("two settled pipes in a row", &[(0, 1, Gwa, false), (1, 2, Gwa, true), (2, 3, Gwa, true), (3, 4, Gwa, false)], &[]),
-            ("a settled pipe before a pressure main", &[(0, 1, Dwa, false), (1, 2, Dwa, true), (2, 3, Druk, false)], &[]),
-            ("a settled last pipe", &[(0, 1, Gwa, false), (1, 2, Gwa, true)], &[]),
-            ("a settled foul pipe beside a storm sewer", &[(0, 1, Dwa, false), (1, 2, Dwa, true), (2, 3, Dwa, false), (1, 4, Hwa, false)], &[]),
-            ("a sewer drawn from its outlet upwards", &[(0, 1, Gwa, true), (1, 2, Gwa, true), (0, 3, Gwa, true)], &[0, 1, 2]),
-            ("one pipe drawn against the others", &[(0, 1, Gwa, false), (2, 1, Gwa, true), (2, 3, Gwa, false)], &[1]),
-            ("a pipe drawn away from a manhole with a way out", &[(0, 1, Gwa, false), (1, 2, Gwa, false), (1, 3, Gwa, true)], &[2]),
+        type Pipe = (usize, usize, Stelsel, f64);
+        let nets: [(&str, &[Pipe], &[usize]); 9] = [
+            ("a settled pipe halfway", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[]),
+            ("two settled pipes in a row", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, 0.03), (3, 4, Gwa, -0.4)], &[]),
+            ("a settled pipe before a pressure main", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Druk, -0.4)], &[]),
+            ("a settled last pipe", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03)], &[]),
+            ("a settled foul pipe beside a storm sewer", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Dwa, -0.4), (1, 4, Hwa, -0.4)], &[]),
+            ("a sewer drawn from its outlet upwards", &[(0, 1, Gwa, 0.03), (1, 2, Gwa, 0.03), (0, 3, Gwa, 0.03)], &[0, 1, 2]),
+            ("one pipe drawn against the others", &[(0, 1, Gwa, -0.4), (2, 1, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[1]),
+            ("a pipe between two sewers that rises above its own top", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 1.5), (2, 3, Gwa, -0.4)], &[1]),
+            ("a pipe drawn away from a manhole with a way out", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, -0.4), (1, 3, Gwa, 0.03)], &[2]),
         ];
         for (what, pipes, expected) in nets {
             let putten = (0..5).map(|k| Put::new(format!("K{k}"), Metric::from_metres([50.0 * k as f64, 0.0]), Gwa, None)).collect();
-            let leidingen = pipes.iter().map(|(van, naar, system, _)| Leiding::new(*van, *naar, 300.0, Materiaal::Beton, *system)).collect();
+            let leidingen = pipes.iter().map(|(van, naar, system, rise)| Leiding { bob_van: Some(0.0), bob_naar: Some(*rise), ..Leiding::new(*van, *naar, 300.0, Materiaal::Beton, *system) }).collect();
             let mut net = Net { putten, leidingen, ..Net::default() };
-            net.turn_downhill(&(0..pipes.len()).filter(|i| pipes[*i].3).collect());
+            net.turn_downhill(&(0..pipes.len()).filter(|i| net.leidingen[*i].rises()).collect());
             let turned: Vec<usize> = (0..pipes.len()).filter(|i| net.leidingen[*i].turned).collect();
             assert_eq!(turned, expected, "{what}");
         }
@@ -5507,6 +5534,19 @@ mod tests {
         let c = net.dekking(0);
         assert!((c[0].1 - 0.8).abs() < 1e-9 && c.last().unwrap().1 > 0.99);
         assert_eq!(net.bob_laagst(3), net.leidingen[2].bob_naar);
+    }
+
+    #[test]
+    fn a_fixed_invert_neither_makes_the_pipe_dive_nor_run_uphill() {
+        let ends = |fixed: Option<f64>| {
+            let mut net = run(2, 60.0, 250.0, Materiaal::Pvc, |_| 0.0);
+            net.putten[0].bob_vast = fixed;
+            net.bereken().unwrap();
+            net.leidingen[0].bobs().unwrap()
+        };
+        let (start, end) = ends(None);
+        assert!((ends(Some(start + 1.0)).1 - end).abs() < 1e-9);
+        assert!((ends(Some(start - 0.5)).1 - (end - 0.5)).abs() < 1e-9);
     }
 
     #[test]
