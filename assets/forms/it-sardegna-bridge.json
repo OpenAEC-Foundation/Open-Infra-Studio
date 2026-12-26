@@ -2,9 +2,9 @@
   "attribution": "Regione Autonoma della Sardegna, DBGT 10K 2022, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-four",
-    "checked": "2026-12-22T20:05:42.398432810+01:00",
-    "digest": "808c2aea06ad820b",
+    "by": "checker-gap-74",
+    "checked": "2026-12-24T17:46:08.659736088+01:00",
+    "digest": "ed8eb20a541a3713",
     "expect": {
       "values": [
         {
@@ -12,12 +12,6 @@
           "id": "PONTE_14003",
           "property": "position",
           "tolerance": 0.05
-        },
-        {
-          "equals": "concrete",
-          "id": "PONTE_14003",
-          "property": "material",
-          "tolerance": 0
         },
         {
           "equals": "foot",
@@ -32,12 +26,6 @@
           "tolerance": 0.05
         },
         {
-          "equals": "concrete",
-          "id": "PONTE_14255",
-          "property": "material",
-          "tolerance": 0
-        },
-        {
           "equals": "road",
           "id": "PONTE_14255",
           "property": "carries",
@@ -45,7 +33,7 @@
         }
       ]
     },
-    "result": "38 objects, 4 pieces of evidence found",
+    "result": "38 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         509000,
@@ -94,10 +82,6 @@
       "properties.carries": {
         "at": "field uso",
         "says": "uso"
-      },
-      "properties.material": {
-        "at": "field materiale",
-        "says": "materiale"
       }
     },
     "identifier": [
@@ -109,18 +93,11 @@
       "carries": {
         "from": "uso",
         "map": {
+          "ciclabile": "foot",
           "ferroviario": "rail",
           "idraulico": "water",
           "pedonale": "foot",
           "stradale": "road"
-        }
-      },
-      "material": {
-        "from": "materiale",
-        "map": {
-          "calcestruzzo": "concrete",
-          "legno": "timber",
-          "muratura": "masonry"
         }
       }
     }
@@ -129,8 +106,12 @@
     "en": "Bridges and viaducts (Sardinia, Italy)",
     "it": "Ponti, viadotti e cavalcavia (Sardegna)"
   },
+  "note": {
+    "en": "The material of a bridge is unknown in the drawing. The region writes masonry for four in five of the 20,000 bridges we looked at, also for almost every viaduct, so that is probably a value filled in by default. Look on site or ask the road or rail authority. The bridges were drawn from aerial photos of 2013: a bridge built, replaced or demolished since is missing or wrong. There are no levels, so no clearance either. The status is unknown.",
+    "nl": "Het materiaal van een brug is onbekend in de tekening. De regio schrijft bij vier van de vijf van de 20.000 bruggen die we bekeken metselwerk, ook bij bijna elk viaduct; dat is waarschijnlijk een standaardwaarde. Kijk ter plaatse of vraag het de weg- of spoorbeheerder. De bruggen zijn getekend van luchtfoto's uit 2013: een brug die daarna is gebouwd, vervangen of gesloopt, ontbreekt of klopt niet. Er zijn geen hoogten, dus ook geen doorrijhoogte. De status is onbekend."
+  },
   "provider": "Regione Autonoma della Sardegna",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "wfs",
   "terms": {
