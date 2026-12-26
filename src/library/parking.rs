@@ -450,7 +450,7 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
     bridge::ensure_layer(bay_l, Color::from_index(7));
     bridge::ensure_layer(text_l, Color::from_index(7));
     bridge::ensure_layer(aisle_l, Color::from_index(8));
-    let kind = if d.angle == 0.0 { tr("langs", "parallel").to_string() } else { format!("{:.0}°", d.angle) };
+    let kind = if d.angle == 0.0 { tr("langs", "parallel").to_string() } else { format!("{}°", number(d.angle)) };
     let mut out: Vec<EntityType> = Vec::new();
     for bay in &lay.bays {
         let mut lw = LwPolyline::new();
@@ -621,7 +621,10 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
                 Some(c) => req.class = c,
                 None => bad = Some(t!("KLASSE: openbaar, intensief, nietopenbaar of stalling", "CLASS: openbaar (public), intensief (intensive), nietopenbaar (non-public) or stalling (storage)")),
             },
-            "BREEDTE" | "WIDTH" => req.width = num(v),
+            "BREEDTE" | "WIDTH" => match num(v) {
+                Some(width) => req.width = Some(width),
+                None => bad = Some(t!("BREEDTE: een getal in meters, zoals 2.60", "WIDTH: a number in metres, such as 2.60")),
+            },
             "ZIJDE" | "SIDE" => {
                 req.sides = match v.to_ascii_lowercase().as_str() {
                     "beide" | "both" => Sides::Both,
