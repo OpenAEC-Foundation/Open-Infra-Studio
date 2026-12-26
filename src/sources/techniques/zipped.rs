@@ -8,6 +8,7 @@ use zip::result::ZipError;
 use zip::ZipArchive;
 
 use super::file::{self, Copy};
+use super::ranges::Distant;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Fault, Server};
@@ -36,10 +37,7 @@ struct Reach {
 }
 
 struct Remote<'a> {
-    server: &'a Server<'a>,
-    address: String,
-    url: String,
-    size: u64,
+    file: Distant<'a>,
     at: u64,
     from: u64,
     held: Vec<u8>,
@@ -52,16 +50,12 @@ impl Remote<'_> {
             self.reach.looks.set(Some(looks.checked_sub(1).ok_or_else(|| Fault::Failed(damaged()))?));
         }
         let goes_on = !self.held.is_empty() && self.at == self.from + self.held.len() as u64;
-        let tail = self.size.saturating_sub(DIRECTORY);
+        let tail = self.file.size.saturating_sub(DIRECTORY);
         let (from, to) = match self.at {
-            at if at >= tail => (tail, self.size),
+            at if at >= tail => (tail, self.file.size),
             at => (at, (at + if goes_on { ONE_REQUEST } else { FIRST_LOOK }).min(self.reach.end.get().max(at + 1))),
         };
-        let part = |address: &str| self.server.part_at(address, &self.url, from, to - 1);
-        self.held = match part(&self.address) {
-            Err(Fault::Locked(_) | Fault::Answered { .. }) if self.address != self.url => part(&self.url)?,
-            other => other?,
-        };
+        self.held = self.file.read(from..to)?;
         self.from = from;
         Ok(())
     }
@@ -69,7 +63,7 @@ impl Remote<'_> {
 
 impl Read for Remote<'_> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-        if self.at >= self.size || into.is_empty() {
+        if self.at >= self.file.size || into.is_empty() {
             return Ok(0);
         }
         if self.at < self.from || self.at >= self.from + self.held.len() as u64 {
@@ -91,7 +85,7 @@ impl Seek for Remote<'_> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         let at = match to {
             SeekFrom::Start(n) => Some(n),
-            SeekFrom::End(n) => self.size.checked_add_signed(n),
+            SeekFrom::End(n) => self.file.size.checked_add_signed(n),
             SeekFrom::Current(n) => self.at.checked_add_signed(n),
         };
         self.at = at.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
@@ -246,14 +240,14 @@ impl<'a> Zip<'a> {
             Ok(about) => about,
         };
         let Some(size) = about.size.filter(|size| *size > SOONER_WHOLE && !file::is_kmz(&about.address, url)) else { return Ok(None) };
-        let address = if server.caller().has_key() { url.to_owned() } else { about.address.clone() };
-        match server.part_at(&address, url, 0, 3) {
+        let file = Distant::new(server, url, about.clone())?;
+        match file.read(0..4) {
             Ok(head) if head == b"PK\x03\x04" => {}
             Err(Fault::Cancelled) => return Err(Fault::Cancelled),
             _ => return Ok(None),
         }
         let reach = Rc::new(Reach { end: Cell::new(size), looks: Cell::new(Some(LOOKS_AT_A_DIRECTORY)), fault: RefCell::default() });
-        let mut remote = Remote { server, address, url: url.to_owned(), size, at: size - 1, from: 0, held: Vec::new(), reach: reach.clone() };
+        let mut remote = Remote { file, at: size - 1, from: 0, held: Vec::new(), reach: reach.clone() };
         remote.load()?;
         if !remote.held.windows(END_OF_THE_DIRECTORY.len()).any(|bytes| bytes == END_OF_THE_DIRECTORY) {
             return Err(format!("{} · {}", file::file_name(url), damaged()).into());

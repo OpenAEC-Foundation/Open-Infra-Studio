@@ -51,11 +51,76 @@ impl Fetched {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Standing {
     pub address: String,
     pub size: Option<u64>,
     pub etag: Option<String>,
     pub modified: Option<String>,
+}
+
+impl Standing {
+    fn told_by(response: &Response) -> Standing {
+        let within = said_in(response, "content-range").and_then(|said| Some(said.rsplit_once('/')?.1.parse().ok()));
+        Standing {
+            address: String::new(),
+            size: within.unwrap_or_else(|| said_in(response, "content-length").and_then(|v| v.parse().ok())),
+            etag: said_in(response, "etag"),
+            modified: said_in(response, "last-modified"),
+        }
+    }
+
+    pub fn names_a_version(&self) -> bool {
+        self.etag.is_some() || self.modified.is_some()
+    }
+
+    fn names_the_version_of(&self, other: &Standing) -> Option<bool> {
+        let agree = |one: &Option<String>, other: &Option<String>| one.as_ref().zip(other.as_ref()).map(|(a, b)| a == b);
+        agree(&self.etag, &other.etag).or_else(|| agree(&self.modified, &other.modified))
+    }
+
+    pub fn is_same_as(&self, other: &Standing) -> bool {
+        self.size.zip(other.size).is_none_or(|(a, b)| a == b) && self.names_the_version_of(other).unwrap_or(true)
+    }
+
+    pub fn is_proven_same_as(&self, other: &Standing) -> bool {
+        self.is_same_as(other) && self.names_the_version_of(other).is_some()
+    }
+
+    fn if_range(&self) -> Option<&str> {
+        self.etag.as_deref().filter(|etag| !etag.starts_with("W/")).or(self.modified.as_deref())
+    }
+}
+
+pub enum Ranged {
+    Given(Vec<(u64, Vec<u8>)>),
+    OnlyWhole,
+    Renewed,
+}
+
+fn first_byte(content_range: &str) -> Option<(u64, u64)> {
+    let (start, end) = content_range.trim().strip_prefix("bytes")?.trim().split_once('/')?.0.split_once('-')?;
+    let (start, end): (u64, u64) = (start.trim().parse().ok()?, end.trim().parse().ok()?);
+    (start <= end).then_some((start, end - start + 1))
+}
+
+fn found(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
+    bytes.windows(wanted.len()).position(|window| window == wanted)
+}
+
+fn pieces_apart(body: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
+    const END_OF_HEAD: &[u8] = b"\r\n\r\n";
+    let mut pieces = Vec::new();
+    let mut rest = body;
+    while let Some(at) = found(rest, END_OF_HEAD) {
+        let head = String::from_utf8_lossy(&rest[..at]).to_ascii_lowercase();
+        let (start, length) = head.lines().find_map(|line| first_byte(line.strip_prefix("content-range:")?))?;
+        let from = at + END_OF_HEAD.len();
+        let to = from + usize::try_from(length).ok()?;
+        pieces.push((start, rest.get(from..to)?.to_vec()));
+        rest = &rest[to..];
+    }
+    (!pieces.is_empty()).then_some(pieces)
 }
 
 fn host_of(url: &str) -> &str {
@@ -565,36 +630,66 @@ impl Caller {
     }
 
     pub fn standing(&self, url: &str) -> Result<Standing, Error> {
-        let about = |response: &Response, size: Option<u64>| Standing {
-            address: self.reached(response),
-            size,
-            etag: said_in(response, "etag"),
-            modified: said_in(response, "last-modified"),
-        };
-        let length = |response: &Response| said_in(response, "content-length").and_then(|v| v.parse().ok());
+        let about = |response: &Response| Standing { address: self.reached(response), ..Standing::told_by(response) };
         let headers_only = self.call(url, Asking::AboutFile, |at| default_agent().head(at).header("Accept-Encoding", "identity"));
-        if let Some((response, size)) = headers_only.ok().and_then(|response| length(&response).filter(|size| *size > 0).map(|size| (response, size))) {
-            return Ok(about(&response, Some(size)));
+        if let Some(told) = headers_only.ok().map(|response| about(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
+            return Ok(told);
         }
-        let one_byte = self.call(url, Asking::File, |at| default_agent().get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity"))?;
-        let size = match said_in(&one_byte, "content-range") {
-            Some(range) => range.rsplit('/').next().and_then(|whole| whole.trim().parse().ok()),
-            None => length(&one_byte),
-        };
-        Ok(about(&one_byte, size))
+        self.call(url, Asking::File, |at| default_agent().get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
     }
 
-    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
-        let range = format!("bytes={start}-{end}");
-        let response = self.call(url, Asking::File, |at| default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity"))?;
-        if response.status().as_u16() == 200 {
-            return Err(self.cleaned(Error::from(format!("{} · {}", host_of(url), tr("deze server geeft alleen het hele bestand, geen delen", "this server gives only the whole file, not parts of it")))));
+    pub fn parts(&self, url: &str, spans: &[std::ops::Range<u64>], of: &Standing, wanted: &dyn Fn() -> bool) -> Result<Ranged, Error> {
+        use std::io::Read;
+        const HEAD_OF_A_PIECE: u64 = 1024;
+        let range = format!("bytes={}", spans.iter().map(|s| format!("{}-{}", s.start, s.end - 1)).collect::<Vec<_>>().join(","));
+        let answer = self.call(url, Asking::File, |at| {
+            let request = default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity");
+            match of.if_range() {
+                Some(version) => request.header("If-Range", version),
+                None => request,
+            }
+        });
+        let mut response = match answer {
+            Err(error) if spans.len() == 1 && error.status == Some(416) => return Ok(Ranged::Renewed),
+            Err(error) if spans.len() > 1 && !error.is_refused() && matches!(error.status, Some(400 | 413 | 414 | 416 | 431 | 501)) => return Ok(Ranged::OnlyWhole),
+            answer => answer?,
+        };
+        let whole = response.status().as_u16() == 200;
+        let told = Standing::told_by(&response);
+        let several = said_in(&response, "content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("multipart/byteranges"));
+        let same = Standing { size: told.size.filter(|_| !several), ..told }.is_same_as(of);
+        if whole && !same && said_in(&response, "content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html")) {
+            self.read(response, Some(LARGEST_FIREWALL_PAGE as u64))?;
+            return Err(self.cleaned(Error::from(format!("{} · {}", host_of(url), tr("de server stuurde een webpagina in plaats van gegevens", "the server sent a web page instead of data")))));
         }
-        let body = self.read(response, None)?.body;
-        if body.len() as u64 != end - start + 1 {
-            return Err(self.cleaned(Error::unanswered(url, tr("minder ontvangen dan gevraagd", "received less than asked"))));
+        if !same {
+            return Ok(Ranged::Renewed);
         }
-        Ok(body)
+        if whole {
+            return Ok(Ranged::OnlyWhole);
+        }
+        let one = said_in(&response, "content-range").as_deref().and_then(first_byte).filter(|_| !several);
+        let most = spans.iter().map(|s| s.end - s.start + HEAD_OF_A_PIECE).sum::<u64>();
+        if one.is_some_and(|(_, length)| length > most) {
+            return Ok(Ranged::OnlyWhole);
+        }
+        let mut listening = Listening { from: response.body_mut().with_config().limit(u64::MAX).reader().take(most), heard: Instant::now() };
+        let (mut body, mut buffer) = (Vec::new(), vec![0u8; 1 << 16]);
+        loop {
+            if !wanted() {
+                return Err("cancelled".into());
+            }
+            match listening.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => body.extend_from_slice(&buffer[..n]),
+                Err(e) => return Err(self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(url, e) })),
+            }
+        }
+        let given = match one {
+            Some((start, length)) => (body.len() as u64 == length).then(|| vec![(start, body)]),
+            None => pieces_apart(&body),
+        };
+        given.map(Ranged::Given).ok_or_else(|| self.cleaned(Error::unanswered(url, tr("minder ontvangen dan gevraagd", "received less than asked"))))
     }
 
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
@@ -616,7 +711,7 @@ impl Caller {
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
         let asked = |range: Option<String>| {
@@ -656,6 +751,9 @@ impl Caller {
                     Ok(n) => {
                         file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
                         got.size += n as u64;
+                        if most.is_some_and(|most| got.size > most) {
+                            return Err(self.cleaned(Error::from(format!("{url} · {}", tr("dit bestand is groter dan we ongevraagd binnenhalen. Download het zelf en open het als eigen bestand.", "this file is larger than we download unasked. Download it yourself and open it as a file of your own.")))));
+                        }
                     }
                     Err(e) => break Some(self.cleaned(Error::unanswered(url, e))),
                 }
