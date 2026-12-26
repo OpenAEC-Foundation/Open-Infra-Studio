@@ -961,7 +961,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("nieuw bij de bron maar zonder deel binnen het gebied, dus niet geplaatst", "new at the source but with no part inside the area, so not placed"), objects(beyond.len()), names.join("; "), if beyond.len() > names.len() { " …" } else { "" }));
                 items.retain(|it| !(it.what == What::New && it.new.is_some_and(|j| beyond.contains(&j))));
             }
-            Ok(Some(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features: kept_features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items }))
+            let features = kept_features.into_iter().map(|feature| form.only_what_is_read(layer, feature)).collect();
+            Ok(Some(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items }))
         })();
         if cancelled() {
             return Err(place::cancelled_text());
@@ -1397,13 +1398,12 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
 
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
-    let text = series::without_results(g.features[t.row].clone(), g.form.meaning(&g.layer)).to_string();
     Origin {
         form: format!("{}@{}", g.form.id, g.form.revision),
         layer: g.layer.clone(),
         delivery,
         row: row as u32,
-        content: text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)),
+        content: place::content(&g.form, &g.layer, &g.features[t.row]),
         source: t.identifier.clone().or_else(|| meaning::id(&g.features[t.row]["id"])),
         version: t.version.clone(),
         quality: t.quality.clone(),
@@ -1877,6 +1877,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             shortfalls.insert(format!("{}: {shortfall}", header.form));
             continue;
         }
+        let feature = form.only_what_is_read(&layer, feature);
         let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();

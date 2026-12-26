@@ -54,6 +54,7 @@ struct Ready {
     shapes: Vec<EntityType>,
     views: Vec<EntityType>,
     original: String,
+    whole_row: u64,
     reach: Reach,
 }
 
@@ -199,7 +200,9 @@ fn without_its_id(mut feature: Json) -> Json {
     feature
 }
 
-fn content(text: &str) -> u64 {
+pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
+    let supplied = without_results(feature.clone(), form.meaning(layer));
+    let text = if form.has_passing_ids(layer) { without_its_id(supplied) } else { supplied }.to_string();
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -217,7 +220,7 @@ impl Here {
         let numbered = o.source.as_ref().map(|source| (kind.clone(), o.layer.clone(), source.clone()));
         let found = match &numbered {
             Some(number) if t.stable => self.ids.get(number),
-            _ => self.contents.get(&(kind, o.layer.clone(), o.content)),
+            _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), o.layer.clone(), content))),
         };
         found.or_else(|| self.renumbered.get(numbered.as_ref()?)).copied()
     }
@@ -345,7 +348,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
-    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), reach })
+    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, reach })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -441,7 +444,6 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
-        let passing_ids = request.form.has_passing_ids(layer);
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
         for identifier in outcome.things.iter().filter_map(|t| t.identifier.as_deref()) {
             *seen.entry(identifier).or_default() += 1;
@@ -475,11 +477,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 return Err(cancelled_text());
             }
             let Some(kind) = request.kinds.get(&thing.kind) else { continue };
-            let feature = std::mem::take(&mut features[thing.row]);
+            let delivered = std::mem::take(&mut features[thing.row]);
+            let whole_row = content(&request.form, layer, &delivered);
+            let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
-            let original = feature.to_string();
-            let feature = without_results(feature, request.form.meaning(layer));
-            let content = content(&if passing_ids { without_its_id(feature) } else { feature }.to_string());
+            let content = content(&request.form, layer, &feature);
             let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
@@ -495,7 +497,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     if without {
                         missing += 1;
                     }
-                    r.original = original;
+                    r.original = feature.to_string();
+                    r.whole_row = whole_row;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
                     if let Some(why) = outcome.no_start.get(&thing.row) {
                         *no_start.entry(*why).or_default() += 1;
