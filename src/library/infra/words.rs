@@ -78,7 +78,14 @@ pub fn in_words(stored: &str) -> &str {
 mod tests {
     #[test]
     fn every_word_the_library_shows_has_an_english_one() {
+        const THE_SAME_IN_BOTH: [&str; 3] = ["hdpe", "water", "data"];
         for item in super::super::catalog().unwrap() {
+            let words = |name: &str| -> Vec<String> { name.to_lowercase().split(|c: char| !c.is_alphabetic()).filter(|w| w.len() > 3).map(str::to_string).collect() };
+            let english = words(&item.name_en);
+            for word in words(&item.name_nl).iter().filter(|w| !THE_SAME_IN_BOTH.contains(&w.as_str())) {
+                assert!(!english.contains(word), "{}: {word} in {}", item.id, item.name_en);
+            }
+            assert_ne!(item.name_nl, item.name_en, "{}", item.id);
             let layers = item.layers.iter().chain(&item.components).map(|l| &l.material);
             let labels = item.parameters.iter().map(|p| &p.label);
             for word in [&item.category, &item.material].into_iter().chain(layers).chain(labels).chain(&item.conflicts).filter(|w| !w.is_empty()) {

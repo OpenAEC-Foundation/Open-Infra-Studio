@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
 
 use crate::bridge;
@@ -15,12 +17,12 @@ pub struct LibraryPage {
     region: Option<String>,
     selected: Option<String>,
     view: View,
-    message: Option<(bool, String)>,
+    outcome: Outcome,
 }
 
 impl Default for LibraryPage {
     fn default() -> Self {
-        Self { show_infra: false, infra: Default::default(), search: String::new(), category: None, region: None, selected: None, view: View::Top, message: None }
+        Self { show_infra: false, infra: Default::default(), search: String::new(), category: None, region: None, selected: None, view: View::Top, outcome: Default::default() }
     }
 }
 
@@ -32,12 +34,35 @@ fn matches(v: &Vehicle, q: &str) -> bool {
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
-fn run(place: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    bridge::spawn_command(move || {
-        if let Err(e) = place() {
-            bridge::error(&e);
+#[derive(Clone, Default)]
+pub(super) struct Outcome(Arc<Mutex<Option<Result<String, String>>>>);
+
+impl Outcome {
+    fn told(&self) -> MutexGuard<'_, Option<Result<String, String>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn run(&self, ui: &egui::Ui, what_to_do: &str, place: impl FnOnce() -> Result<(), String> + Send + 'static) {
+        *self.told() = Some(Ok(what_to_do.into()));
+        let (outcome, window) = (self.clone(), ui.ctx().clone());
+        bridge::spawn_command(move || {
+            if let Err(e) = place() {
+                bridge::error(&e);
+                *outcome.told() = Some(Err(e));
+                window.request_repaint();
+            }
+        });
+    }
+
+    pub(super) fn show(&self, ui: &mut egui::Ui) {
+        if let Some(told) = self.told().as_ref() {
+            let (text, color) = match told {
+                Ok(what_to_do) => (what_to_do, Color32::from_rgb(152, 195, 121)),
+                Err(e) => (e, Color32::from_rgb(224, 108, 117)),
+            };
+            ui.label(RichText::new(text).color(color));
         }
-    });
+    }
 }
 
 fn draw_vehicle(ui: &mut egui::Ui, v: &Vehicle, view: View, size: Vec2) {
@@ -142,6 +167,7 @@ impl LibraryPage {
                             let text = RichText::new(format!("{}\n{}", v.name(), v.dimensions())).size(12.5);
                             if ui.selectable_label(sel, text).clicked() {
                                 self.selected = Some(v.id.clone());
+                                place::choose(v);
                             }
                         }
                     });
@@ -188,27 +214,29 @@ impl LibraryPage {
                     let primary = |t: &str| egui::Button::new(RichText::new(t.to_string()).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
                     if ui.add(primary(tr("Invoegen in tekening", "Insert into drawing"))).on_hover_text(tr("Wijs in Open CAD Studio de voorkant en de rijrichting aan.", "Pick the front and the driving direction in Open CAD Studio.")).clicked() {
                         let view = self.view;
-                        run(move || place::place_by_hand(v, view));
-                        self.message = Some((true, match view {
+                        let what_to_do = match view {
                             View::Top => tr("Klik in de tekening waar de voorkant komt en daarna de rijrichting. Met Enter blijft de rijrichting naar rechts.", "Click where the front goes in the drawing, then the driving direction. Enter keeps it driving to the right."),
                             View::Side => tr("Klik in de tekening waar de voorkant van het voertuig komt.", "Click where the front of the vehicle goes in the drawing."),
-                        }.into()));
+                        };
+                        self.outcome.run(ui, what_to_do, move || place::place_by_hand(v, view));
                     }
-                    let mut catalogue = |list: Vec<&'static Vehicle>| {
+                    if ui.button(tr("Veegpad", "Swept path")).on_hover_text(tr("Langs de lijn die in de tekening is gekozen, of langs een lijn die je aanklikt.", "Along the line selected in the drawing, or along a line you click.")).clicked() {
+                        let what_to_do = tr("Is er geen lijn gekozen, klik dan in de tekening op de lijn, boog of polylijn die het voertuig rijdt. Esc stopt.", "If no line is selected, click the line, arc or polyline the vehicle drives in the drawing. Esc stops.");
+                        self.outcome.run(ui, what_to_do, move || place::swept_by_hand(v));
+                    }
+                    let catalogue = |ui: &egui::Ui, list: Vec<&'static Vehicle>| {
                         let view = self.view;
-                        run(move || place::catalogue_by_hand(&list, view));
-                        self.message = Some((true, tr("Klik in de tekening waar de linkeronderhoek van het overzicht komt.", "Click where the lower-left corner of the catalogue goes in the drawing.").into()));
+                        let what_to_do = tr("Klik in de tekening waar de linkeronderhoek van het overzicht komt.", "Click where the lower-left corner of the catalogue goes in the drawing.");
+                        self.outcome.run(ui, what_to_do, move || place::catalogue_by_hand(&list, view));
                     };
                     if ui.button(tr("Overzicht van deze categorie", "Catalogue of this category")).clicked() {
-                        catalogue(library::vehicles().iter().filter(|other| other.category == v.category).collect());
+                        catalogue(ui, library::vehicles().iter().filter(|other| other.category == v.category).collect());
                     }
                     if ui.button(tr("Overzicht van alle voertuigen", "Catalogue of all vehicles")).clicked() {
-                        catalogue(library::vehicles().iter().collect());
+                        catalogue(ui, library::vehicles().iter().collect());
                     }
                 });
-                if let Some((ok, m)) = &self.message {
-                    ui.label(RichText::new(m).color(if *ok { Color32::from_rgb(152, 195, 121) } else { Color32::from_rgb(224, 108, 117) }));
-                }
+                self.outcome.show(ui);
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{} GIS_VEHICLE {}{}", tr("Commando:", "Command:"), v.id, if self.view == View::Side { " SIDE" } else { "" })).small().monospace().weak());
             });

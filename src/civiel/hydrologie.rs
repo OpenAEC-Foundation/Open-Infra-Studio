@@ -871,7 +871,7 @@ fn existing_or_design(doc: &ocs_plugin_api::host::codec::CadDocument, from: &[XY
 
 enum DropGround {
     Drawing(ocs_plugin_api::host::codec::CadDocument),
-    Fetched { flow: Flow, source: String, credit: String },
+    Fetched { flow: Flow, source: String, credit: String, gaps: String },
 }
 
 pub struct DropSession {
@@ -890,12 +890,13 @@ impl DropSession {
         } else {
             let bron = super::hoogtebron(&ctx)?;
             progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
-            let pts = bron.grid_points(&ctx, spacing, progress)?;
+            let (pts, gaps) = bron.grid_points(&ctx, spacing, progress)?;
             let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
             DropGround::Fetched {
                 flow: Flow::new(tin),
                 source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.described()),
                 credit: bron.attribution().to_owned(),
+                gaps,
             }
         };
         Ok(DropSession { ctx, ground, count: 0 })
@@ -976,13 +977,17 @@ impl DropSession {
         if runs.is_empty() {
             return Err(t!("geen waterdruppel: {}", "no water drop: {}", texts.join("; ")));
         }
-        if let DropGround::Fetched { credit, .. } = &self.ground {
-            crate::bridge::note_source(credit);
-        }
+        let gaps = match &self.ground {
+            DropGround::Fetched { credit, gaps, .. } => {
+                crate::bridge::note_source(credit);
+                gaps.as_str()
+            }
+            DropGround::Drawing(_) => "",
+        };
         super::rerun::replace_each(crate::lang::tr("Waterdruppel", "Water drop"), runs)?;
         super::api::note("druppels", rows);
         super::api::note("bron", source.clone());
-        Ok(t!("Waterdruppel over {} — {}.", "Water drop over {} — {}.", source, texts.join("; ")))
+        Ok(t!("Waterdruppel over {} — {}.{gaps}", "Water drop over {} — {}.{gaps}", source, texts.join("; ")))
     }
 }
 
@@ -1035,6 +1040,7 @@ struct Model {
     to_drawing: Box<dyn Fn(XY) -> Option<XY>>,
     to_grid: Box<dyn Fn(XY) -> Option<XY>>,
     source: String,
+    gaps: String,
     on_tin: bool,
 }
 
@@ -1046,7 +1052,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
             let label = terrain.checked(None)?;
             progress(tr("Raster van de TIN…", "Grid from the TIN…"));
             let grid = grid_from_tin(terrain.tin(), req.cell, ctx.f)?;
-            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), on_tin: true, source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
+            return Ok(Model { grid, to_drawing: Box::new(Some), to_grid: Box::new(Some), on_tin: true, gaps: String::new(), source: t!("{label}, cel {} m", "{label}, cell {} m", req.cell) });
         }
         if want.as_deref() == Some("TIN") {
             return Err(tr("geen TIN in de tekening: maak er een (CIV_TIN) of kies BRON=AHN", "no TIN in the drawing: make one (CIV_TIN) or choose BRON=AHN"));
@@ -1081,7 +1087,7 @@ fn model(ctx: &Ctx, req: &CatchmentRequest, outlets: &[XY], progress: &dyn Fn(St
         if scrs == dcrs { Some(q) } else { crate::gis::crs::transform(&scrs, &dcrs, q).ok() }
     });
     crate::bridge::note_source(src.attribution());
-    Ok(Model { grid, to_drawing, to_grid, on_tin: false, source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
+    Ok(Model { grid, to_drawing, to_grid, on_tin: false, gaps: src.gaps_said(&a), source: t!("{}, cel {} m", "{}, cell {} m", src.claim().after(src.label()), a.cell) })
 }
 
 fn outlet_points(o: &Outlets) -> Result<Vec<(String, XY)>, String> {
@@ -1289,7 +1295,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
     if !skipped.is_empty() {
         msg.push_str(&t!(" — overgeslagen: {}", " — skipped: {}", skipped.join(", ")));
     }
-    Ok(msg + ".")
+    Ok(msg + "." + &m.gaps)
 }
 
 #[cfg(test)]

@@ -106,7 +106,10 @@ macro_rules! tr_format {
 
 pub(crate) use tr_format;
 
-const PROGRAM_NAMES: [(&str, &str, &str, &str); 8] = [
+const PROGRAM_NAMES: [(&str, &str, &str, &str); 11] = [
+    ("*", "stelsel", crate::gis::gwsw::SYSTEM_NOT_GIVEN.0, crate::gis::gwsw::SYSTEM_NOT_GIVEN.1),
+    ("*", crate::gis::gwsw::SYSTEM_FIELD, crate::gis::gwsw::SYSTEM_NOT_GIVEN.0, crate::gis::gwsw::SYSTEM_NOT_GIVEN.1),
+    ("*", "afmeting", crate::gis::gwsw::SIZE_NOT_GIVEN.0, crate::gis::gwsw::SIZE_NOT_GIVEN.1),
     ("corridor", "oppervlak", "onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)"),
     ("corridor", "oppervlak", "bovenkant fundering (formatie)", "top of the foundation (formation)"),
     ("corridor", "naam", "*: sloot", "*: ditch"),
@@ -133,7 +136,7 @@ fn filled_in<'a>(pattern: &str, value: &'a str) -> Option<Vec<&'a str>> {
 fn name_in<'a>(lang: Lang, object: &str, field: &str, value: &'a str) -> Cow<'a, str> {
     PROGRAM_NAMES
         .iter()
-        .filter(|(of, key, ..)| (*of, *key) == (object, field))
+        .filter(|(of, key, ..)| matches!(*of, "*") && *key == field || (*of, *key) == (object, field))
         .map(|&(_, _, nl, en)| if lang == Lang::Nl { (en, nl) } else { (nl, en) })
         .find_map(|(other, wanted)| filled_in(other, value).map(|parts| wanted.split('*').zip(parts.into_iter().chain([""])).flat_map(|(own, part)| [own, part]).collect()))
         .map_or(Cow::Borrowed(value), Cow::Owned)

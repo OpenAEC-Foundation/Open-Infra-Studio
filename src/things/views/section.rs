@@ -675,11 +675,14 @@ impl Pen<'_> {
             t.horizontal_alignment = align.0;
             t.vertical_alignment = align.1;
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         self.put(&look.layer, e, thing, what);
     }
 }
 
+const TITLE: f64 = 3.5;
 const LEFT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Left, TextVerticalAlignment::Middle);
 const CENTRE: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Center, TextVerticalAlignment::Middle);
 const RIGHT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Right, TextVerticalAlignment::Middle);
@@ -1212,8 +1215,8 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         pen.text(&cut_text, pen.raw([*d, top_y]), letter, cut_text.paper, 0.0, CENTRE, view, "section-frame");
     }
     let mut y = base_y - looks.paper(9.0);
-    let title = format!("{} {}-{}'   {} 1:{}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("schaal", "scale"), number(spec.scale, "en"));
-    pen.text(&frame_text, pen.raw([left, y]), &title, 3.5, 0.0, LEFT, view, "section-frame");
+    let title = format!("{} {}-{}'   {}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("lengte en hoogte op dezelfde schaal", "length and height at the same scale"));
+    pen.text(&frame_text, pen.raw([left, y]), &title, TITLE, 0.0, LEFT, view, "section-frame");
     y -= looks.paper(5.0);
     let unit = looks.length_unit();
     let reference = match frame.datum {
@@ -1278,7 +1281,9 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         let arrow = crate::emit::polyline(&[end, tip, barb(1.0), barb(-1.0), tip], false, false, &cut_line.layer.name, 1.0, None);
         pen.out.push((cut_line.layer.clone(), tag(arrow, view, "section-cut", view)));
         let mut t = crate::emit::text([end[0] + out[0] * offset, end[1] + out[1] * offset], letter, looks.paper(cut_text.paper), 0.0, &cut_text.layer.name, None);
-        crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        if cut_text.paper < TITLE {
+            crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        }
         pen.out.push((cut_text.layer.clone(), tag(t, view, "section-cut", view)));
     }
     let report = json!({

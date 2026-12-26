@@ -11,6 +11,7 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
+use crate::gis::gwsw;
 use crate::datum::Datum;
 use crate::things::datums::{self, Converted};
 use crate::gis::site::Site;
@@ -455,7 +456,12 @@ fn road_name(road: &str) -> String {
     ["kruispunt", "rotonde"].iter().fold(stored, |name, kind| crate::lang::shown_name(kind, kind, &name).into_owned())
 }
 
-fn sewer_props(d: &Data) -> Data {
+fn unstated(layer: &str, d: &Data) -> gwsw::Unstated {
+    gwsw::Unstated::by_source(layer, |k| get(d, k).map(str::to_string))
+}
+
+fn sewer_props(layer: &str, d: &Data) -> Data {
+    let unstated = unstated(layer, d);
     let pick = |keys: &[&str]| keys.iter().find_map(|k| get(d, k)).map(str::to_string);
     let mut out = Data::new();
     for (name, keys) in [
@@ -477,7 +483,12 @@ fn sewer_props(d: &Data) -> Data {
         ("Depth", &["diepte"]),
         ("ManholeSize", &["afmeting", "breedte_put"]),
     ] {
-        if let Some(v) = pick(keys) {
+        let unsaid = match name {
+            "System" if unstated.system => Some(gwsw::SYSTEM_NOT_GIVEN),
+            "ManholeSize" if unstated.size => Some(gwsw::SIZE_NOT_GIVEN),
+            _ => None,
+        };
+        if let Some(v) = unsaid.map(|words| gwsw::told(words).to_string()).or_else(|| pick(keys)) {
             out.push((name.to_string(), v));
         }
     }
@@ -590,6 +601,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "KL" => klic(o, ot, ln.element == "S"),
         "RI" => match o {
             _ if o.contains("STROMINGSRICHTING") => annotation("SYMBOL", ot),
+            "OVERIG" if get(data, "type").is_some_and(|kind| kind.to_ascii_lowercase().contains("kolk")) => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("PUT") => class("IfcDistributionChamberElement", Some("MANHOLE"), ot),
             _ if o.contains("KOLK") => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("GOOT") => class("IfcPipeSegment", Some("GUTTER"), ot),
@@ -1034,7 +1046,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
-                if top <= bottom {
+                if top <= bottom || unstated(&e.common().layer, data).size {
                     return Ok(None);
                 }
                 let at = self.fr.p(c.center.x, c.center.y, 0.0);
@@ -1309,7 +1321,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
                     && get(&data, "riool").is_none()
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
-                if elevations || body.is_some() || gwsw || !sewer_props(&data).is_empty() {
+                if elevations || body.is_some() || gwsw || !sewer_props(&layer, &data).is_empty() {
                     let reference = HeightReference::from_object(e);
                     heights.add(if !reference.known() && gwsw { HeightReference::nap() } else { reference });
                 }
@@ -1467,7 +1479,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             *report.classes.entry(if gr.class.role == Role::Building { "IfcBuilding".into() } else { gr.class.ifc.to_string() }).or_insert(0) += 1;
             let (layer, ln, data) = (gr.layer.clone(), gr.ln.clone(), std::mem::take(&mut gr.data));
             self.psets(object, "", id, &layer, ln.as_ref(), &data)?;
-            let sewer = sewer_props(&data);
+            let sewer = sewer_props(&layer, &data);
             if !sewer.is_empty() {
                 self.pset(object, "riool", "OpenInfra_Sewer", &sewer, id)?;
             }

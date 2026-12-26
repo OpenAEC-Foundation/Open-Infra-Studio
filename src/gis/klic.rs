@@ -20,6 +20,10 @@ pub struct Levering {
     pub not_read: Vec<String>,
 }
 
+fn is_a_request_number(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 fn notification_number(stem: &str) -> &str {
     match stem.strip_prefix("GI_gebiedsinformatielevering_") {
         Some(rest) => rest.split('_').next().unwrap_or(""),
@@ -30,7 +34,9 @@ fn notification_number(stem: &str) -> &str {
 pub fn read(path: &Path) -> Result<Levering, String> {
     let super::klic_extra::GiFile { name: file, xml, not_read } = super::klic_extra::gi_xml(path)?;
     let doc = super::klic_extra::document(&xml)?;
-    let meldnummer = notification_number(&file).to_string();
+    let in_the_file = doc.descendants().find(|n| n.tag_name().name() == "klicMeldnummer").and_then(|n| n.text()).map(str::trim);
+    let of_the_name = notification_number(&file);
+    let meldnummer = in_the_file.into_iter().chain([of_the_name]).find(|text| is_a_request_number(text)).unwrap_or_default().to_string();
     let mut contents = imkl::read(&doc, &meldnummer);
     if contents.in_file.is_empty() {
         return Err(tr("geen KLIC-levering: er staan geen IMKL-objecten in het bestand", "not a KLIC delivery: there are no IMKL objects in the file").into());
@@ -100,8 +106,115 @@ impl Condition {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    Underground,
+    OnTheGround,
+    AboveTheGround,
+}
+
+impl Position {
+    pub fn stated(vertical_position: Option<&str>) -> Self {
+        match vertical_position {
+            Some("onGroundSurface") => Position::OnTheGround,
+            Some("suspendedOrElevated") => Position::AboveTheGround,
+            _ => Position::Underground,
+        }
+    }
+
+    pub fn of(f: &Feature) -> Self {
+        Position::stated(attr(f, "verticalPosition"))
+    }
+}
+
 pub fn depths_of_its_own(f: &Feature) -> usize {
-    f.props.get("dieptelegging").and_then(Value::as_array).map_or(0, Vec::len)
+    f.props.get(imkl::DEPTHS_OF_ITS_OWN).and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+const WIDEST_M: f64 = 3.0;
+
+const MATERIALS: [&str; 49] = [
+    "pvc", "pvc-u", "upvc", "spvc", "cpvc", "pe", "pe80", "pe100", "hdpe", "ldpe", "mdpe", "hpe", "polyetheen", "polyethylene", "pex", "pp", "polypropeen", "polypropylene", "abs", "gvk", "grp", "polyester",
+    "st", "staal", "steel", "rvs", "stainless", "gietijzer", "gietijzeren", "grijsgietijzer", "nodulairgietijzer", "grijs", "grey", "nodulair", "ductile", "cast", "iron", "castiron",
+    "beton", "concrete", "asbest", "asbestos", "asbestcement", "ac", "gres", "clay", "koper", "copper", "bitumen",
+];
+
+fn metres_in(unit: &str) -> Option<f64> {
+    match unit.to_lowercase().as_str() {
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(0.001),
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(0.01),
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(1.0),
+        _ => None,
+    }
+}
+
+fn names_only_materials(text: &str) -> bool {
+    let words = text.split(|c: char| c.is_whitespace() || matches!(c, ',' | '/' | '(' | ')')).filter(|word| !word.is_empty());
+    words.map(str::to_lowercase).all(|word| MATERIALS.contains(&word.as_str()))
+}
+
+fn number_and_unit(stated: &str) -> Option<(f64, Option<f64>)> {
+    let stated = stated.trim();
+    let (number, rest) = stated.split_at(stated.find(|c: char| !matches!(c, '0'..='9' | '.' | ',')).unwrap_or(stated.len()));
+    let rest = rest.trim_start();
+    let (word, after) = rest.split_at(rest.find(|c: char| !c.is_alphabetic()).unwrap_or(rest.len()));
+    let unit = metres_in(word);
+    let besides = if unit.is_some() { after } else { rest };
+    names_only_materials(besides).then_some((number.replace(',', ".").parse().ok()?, unit))
+}
+
+fn as_a_width(metres: f64) -> Option<f64> {
+    (metres > 0.0 && metres <= WIDEST_M).then_some(metres)
+}
+
+pub fn width_with_its_unit(stated: &str) -> Option<f64> {
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit?)
+}
+
+pub fn width_as_written_by_hand(stated: &str) -> Option<f64> {
+    const LARGEST_IN_METRES: f64 = 5.0;
+    let (number, unit) = number_and_unit(stated)?;
+    as_a_width(number * unit.unwrap_or(if number > LARGEST_IN_METRES { 0.001 } else { 1.0 }))
+}
+
+#[derive(Default)]
+pub struct Widths {
+    pub from_the_delivery: usize,
+    assumed: usize,
+    unusable: BTreeMap<String, usize>,
+}
+
+impl Widths {
+    pub fn stated(f: &Feature) -> Option<f64> {
+        attr(f, "diameter").and_then(width_with_its_unit)
+    }
+
+    pub fn add(&mut self, f: &Feature) {
+        if Self::stated(f).is_some() {
+            self.from_the_delivery += 1;
+            return;
+        }
+        self.assumed += 1;
+        if let Some(stated) = attr(f, "diameter") {
+            *self.unusable.entry(stated.to_string()).or_default() += 1;
+        }
+    }
+
+    pub fn told(&self) -> String {
+        let mut told = tr_format!(
+            " Dikte uit de levering: {}; AANGENOMEN dikte per thema, want zonder bruikbare diameter: {}.",
+            " Thickness from the delivery: {}; ASSUMED thickness per theme, for want of a usable diameter: {}.",
+            self.from_the_delivery,
+            self.assumed
+        );
+        if !self.unusable.is_empty() {
+            let values: Vec<String> = self.unusable.iter().map(|(stated, n)| format!("{n}× \"{stated}\"")).collect();
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            told.push_str(&tr_format!(" Opgegeven diameter niet bruikbaar: {}.", " Stated diameter not usable: {}.", named(&values)));
+        }
+        told
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,8 +228,9 @@ pub struct Drawn {
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
-    not_buried: usize,
     orphans: usize,
+    on_the_ground: usize,
+    above_the_ground: usize,
     without_theme: usize,
     several_themes: usize,
     without_operator: usize,
@@ -131,8 +245,9 @@ impl Drawn {
         }
         *self.conditions.entry(Condition::of(f)).or_default() += 1;
         self.with_depth += (depths_of_its_own(f) > 0) as usize;
-        self.not_buried += matches!(attr(f, "verticalPosition"), Some("onGroundSurface" | "suspendedOrElevated")) as usize;
-        self.orphans += themes(f).any(|theme| theme == "wees") as usize;
+        self.orphans += object(f).is_some_and(|on| crate::nlcs::klic_object("wees", kind(f)).is_some_and(|orphan| orphan.id == on.id)) as usize;
+        self.on_the_ground += (Position::of(f) == Position::OnTheGround) as usize;
+        self.above_the_ground += (Position::of(f) == Position::AboveTheGround) as usize;
         self.without_theme += !imkl::is_theme(thema(f)) as usize;
         self.several_themes += (themes(f).count() > 1) as usize;
         self.without_operator += attr(f, "netbeheerder").is_none() as usize;
@@ -157,7 +272,7 @@ fn told_as(kind: &str) -> &str {
     if imkl::is_line(kind) { ANY_LINE } else { kind }
 }
 
-fn kind_label(kind: &str) -> String {
+pub fn kind_label(kind: &str) -> String {
     match kind {
         "Elektriciteitskabel" | "Telecommunicatiekabel" | "OlieGasChemicalienPijpleiding" | "ThermischePijpleiding" | "Waterleiding" | "Rioolleiding" | "Overig" | ANY_LINE => tr("kabel of leiding", "cable or pipe"),
         "Mantelbuis" => tr("mantelbuis", "casing"),
@@ -223,6 +338,14 @@ impl LeftOut {
 }
 
 impl Levering {
+    pub fn import_label(&self) -> String {
+        format!("KLIC {}", self.meldnummer)
+    }
+
+    pub fn once_labelled(&self) -> Option<String> {
+        Some(format!("KLIC {}", notification_number(&self.file))).filter(|label| *label != self.import_label())
+    }
+
     pub fn with_a_place(&self) -> usize {
         let all: usize = self.contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)).map(|(_, n)| n).sum();
         all - self.contents.left_out.iter().filter(|left| left.why == Why::Administration).count()
@@ -284,7 +407,7 @@ impl Levering {
         }
         if !contents.partly_drawn.is_empty() {
             let ids: Vec<&str> = contents.partly_drawn.iter().map(String::as_str).collect();
-            told.push_str(&tr_format!(" Maar deels getekend, want een deel van het tracé ontbreekt: {} ({}).", " Drawn only in part, because part of the route is missing: {} ({}).", ids.len(), named(&ids)));
+            told.push_str(&tr_format!(" Maar deels getekend, want een deel van het tracé ontbreekt of is niet te lezen: {} ({}).", " Drawn only in part, because part of the route is missing or cannot be read: {} ({}).", ids.len(), named(&ids)));
         }
         let count = |condition| drawn.conditions.get(&condition).copied().unwrap_or(0);
         let conditions = [
@@ -301,12 +424,19 @@ impl Levering {
                 if view == View::Plan { tr(" en op het label, waar er een staat", " and on the label, where there is one") } else { "" }
             ));
         }
-        told.push_str(&self.told_of_depth(drawn, view));
-        if view == View::Model && drawn.not_buried > 0 {
-            told.push_str(&tr_format!(" LET OP: volgens de levering op of boven de grond, maar hier toch op de aangenomen diepte eronder: {}.", " NOTE: on or above the ground according to the delivery, but at the assumed depth below it here: {}.", drawn.not_buried));
+        if view == View::Model && drawn.on_the_ground > 0 {
+            told.push_str(&tr_format!(" Volgens de levering op het maaiveld en daar getekend: {}.", " On the ground according to the delivery, and drawn there: {}.", drawn.on_the_ground));
         }
+        if view == View::Model && drawn.above_the_ground > 0 {
+            told.push_str(&tr_format!(" Volgens de levering boven de grond, zonder hoogte, en daarom op het maaiveld getekend: {}.", " Above the ground according to the delivery, without a height, so drawn on the ground: {}.", drawn.above_the_ground));
+        }
+        told.push_str(&self.told_of_depth(drawn, view));
         if view == View::Plan && drawn.orphans > 0 {
             told.push_str(&tr_format!(" LET OP: weesleidingen: {} (op KL-WEESLEIDING). NLCS tekent die als losse stippen, dus ze vallen in de tekening nauwelijks op.", " NOTE: orphan lines: {} (on KL-WEESLEIDING). NLCS draws them as loose dots, so they hardly stand out in the drawing.", drawn.orphans));
+        }
+        let missing: Vec<&str> = contents.pointing_to_a_missing_depth.iter().map(String::as_str).collect();
+        if !missing.is_empty() {
+            told.push_str(&tr_format!(" Verwijst naar een diepte die niet in de levering staat: {} ({}).", " Refers to a depth that is not in the delivery: {} ({}).", missing.len(), named(&missing)));
         }
         if drawn.without_theme > 0 {
             told.push_str(&tr_format!(" Thema onbekend: {} (op KL-TRACE of KL-MANTELBUIS).", " Theme unknown: {} (on KL-TRACE or KL-MANTELBUIS).", drawn.without_theme));
@@ -340,7 +470,7 @@ impl Levering {
         let mut told = tr_format!(" Dieptes in de levering, nog niet overgenomen: {}.", " Depths in the delivery, not taken over yet: {}.", stated.join(", "));
         if drawn.with_depth > 0 {
             told.push_str(&match view {
-                View::Plan => tr_format!(" Getekend en met een eigen diepte: {}.", " Drawn and with a depth of their own: {}.", drawn.with_depth),
+                View::Plan => tr_format!(" Getekende objecten met een eigen diepte in de levering, die niet in de tekening staat: {}.", " Drawn objects with a depth of their own in the delivery, which is not in the drawing: {}.", drawn.with_depth),
                 View::Model => tr_format!(" LET OP: met een eigen diepte in de levering, maar hier toch op de aangenomen diepte: {}.", " NOTE: with a depth of their own in the delivery, but at the assumed depth here: {}.", drawn.with_depth),
             });
         }
@@ -407,8 +537,8 @@ pub fn attributes(f: &Feature) -> Vec<(String, String)> {
     out
 }
 
-pub fn label(f: &Feature) -> String {
-    let abbr = match thema(f) {
+pub fn abbreviation(thema: &str) -> &'static str {
+    match thema {
         "laagspanning" => "LS",
         "middenspanning" => "MS",
         "hoogspanning" => "HS",
@@ -424,9 +554,12 @@ pub fn label(f: &Feature) -> String {
         "wees" => "WEES",
         "overig" => "OVERIG",
         _ => "?",
-    };
+    }
+}
+
+pub fn label(f: &Feature) -> String {
     let operator = attr(f, "netbeheerder").map(short_operator).unwrap_or_default();
-    let mut parts: Vec<String> = [abbr.to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
+    let mut parts: Vec<String> = [abbreviation(thema(f)).to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
     if let Some(d) = attr(f, "diameter").filter(|d| !d.is_empty()) {
         parts.push(d.to_string());
     }

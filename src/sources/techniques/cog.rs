@@ -11,7 +11,7 @@ use crate::gis::rasterbestand;
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::{form, sheets};
 
 pub struct Reader;
@@ -413,6 +413,10 @@ impl Coverage for Files {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn missing(&self) -> usize {

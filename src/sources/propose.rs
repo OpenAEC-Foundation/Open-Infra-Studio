@@ -236,7 +236,6 @@ const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut
 const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Existing, &["actual", "existing", "exists", "current", "active", "operational", "built", "constructed", "service", "bestaand", "bestaande", "aanwezig", "existant", "existante", "vorhanden", "bestand", "betrieb", "existente", "esistente"]),
     (Status::Planned, &["planned", "proposed", "design", "future", "projected", "gepland", "ontwerp", "projet", "prevu", "geplant", "planung", "proyectado", "previsto", "progetto"]),
-    (Status::Removed, &["removed", "demolished", "demolition", "gesloopt", "verwijderd", "supprime", "demoli", "entfernt", "abgebrochen", "rueckgebaut", "eliminado", "rimosso"]),
     (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
 ];
 
@@ -247,7 +246,15 @@ const OUT_OF_USE: &[&[&str]] = &[
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
 ];
 
+fn says_gone(value: &str) -> bool {
+    let parts = tokens(value);
+    super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone))
+}
+
 pub fn status(value: &str) -> Option<Status> {
+    if says_gone(value) {
+        return None;
+    }
     let parts = tokens(value);
     if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
         return Some(Status::Disused);
@@ -265,6 +272,6 @@ pub fn status(value: &str) -> Option<Status> {
 pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {
     fields.iter()
         .filter(|f| tokens(&f.name).iter().any(|t| STATUS_FIELDS.contains(&t.as_str())))
-        .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some()))
+        .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some() || says_gone(v)))
         .map(|f| Proposal { field: f.name.clone(), why: format!("{} «{}»", tr("de veldnaam is", "the field name is"), f.name) })
 }

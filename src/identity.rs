@@ -751,6 +751,16 @@ pub fn in_command<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+pub fn taken_back(handles: &[Handle]) {
+    LINEAGE.with(|l| {
+        let mut l = l.borrow_mut();
+        let Some(l) = l.as_mut() else { return };
+        let gone: std::collections::HashSet<Handle> = handles.iter().copied().collect();
+        l.lent.values_mut().chain(l.fresh.iter_mut().map(|f| &mut f.parts)).for_each(|parts| parts.retain(|(h, _)| !gone.contains(h)));
+        l.fresh.retain(|f| !f.parts.is_empty());
+    });
+}
+
 pub struct Retiring(Vec<Leaving>);
 
 impl Retiring {

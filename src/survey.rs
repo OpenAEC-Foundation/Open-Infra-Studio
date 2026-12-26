@@ -107,9 +107,9 @@ pub(crate) fn stored_value(value: &Value) -> String {
     value.to_string()
 }
 
-fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
+fn visit_recorded(in_sight: impl Fn(&String) -> bool, mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
     bridge::visit_query_pages(serde_json::json!({"type": "POINT", "xdata_app": bridge::XDATA_APP}), 5000, |e| {
-        if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) {
+        if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) || !in_sight(&e.common().layer) {
             return Ok(());
         }
         if let (Some(id), Some(number), Some(credit)) =
@@ -121,8 +121,8 @@ fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>)
     })
 }
 
-pub(crate) fn append_credits(credits: &mut Vec<String>) -> Result<(), String> {
-    visit_recorded(|_, _, credit| {
+pub(crate) fn append_credits(credits: &mut Vec<String>, in_sight: impl Fn(&String) -> bool) -> Result<(), String> {
+    visit_recorded(in_sight, |_, _, credit| {
         if !credits.iter().any(|c| c == credit) {
             credits.push(credit.to_owned());
         }
@@ -418,7 +418,7 @@ impl Plan {
 
     fn unrecorded(&self) -> Result<(), String> {
         let names: HashSet<&str> = self.rows.iter().map(|(p, _)| p.name.as_str()).collect();
-        visit_recorded(|id, number, _| {
+        visit_recorded(|_| true, |id, number, _| {
             if id == self.id && names.contains(number) {
                 return Err(format!("{id} · {number} · {}", tr("Dit meetpunt staat al in de tekening.", "This survey point is already in the drawing.")));
             }

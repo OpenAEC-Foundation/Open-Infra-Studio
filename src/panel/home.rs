@@ -311,7 +311,8 @@ pub fn place_now(host: &mut dyn HostApi) {
         }
         let layers = layers_of(&form);
         let words = words(&form);
-        let request = place::Request { form, kinds: copies::kinds()?, layers, area, incomplete: true, again: false };
+        let kinds = copies::kinds()?;
+        let request = place::Request { other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers, area, incomplete: true, again: false };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {
@@ -466,6 +467,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
     lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::said_of_the_file(report)).map(|why| (TextStyle::Warning, why)));
+    lines.extend(crate::things::place::measured_series(report).into_iter().map(|said| (TextStyle::Normal, said)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));
     }

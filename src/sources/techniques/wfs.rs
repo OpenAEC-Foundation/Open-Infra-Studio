@@ -74,6 +74,7 @@ struct Features<'a> {
     area_north_first: bool,
     area_without_crs: bool,
     format: Option<String>,
+    by_own_id: bool,
     filter: Option<(Vec<&'a Filter>, String)>,
     sort: Option<String>,
     paging: bool,
@@ -259,7 +260,18 @@ fn parse_schema(text: &str, name: &str) -> Result<Schema, String> {
 
 impl Schema {
     fn geometry(&self, wanted: Option<Shape>) -> Option<&String> {
-        self.geometries.iter().find(|(_, shape)| wanted.is_some() && *shape == wanted).or(self.geometries.first()).map(|(name, _)| name)
+        self.geometry_shaped(wanted).or(self.geometries.first().map(|(name, _)| name))
+    }
+
+    fn geometry_shaped(&self, wanted: Option<Shape>) -> Option<&String> {
+        self.geometries.iter().find(|(_, shape)| wanted.is_some() && *shape == wanted).map(|(name, _)| name)
+    }
+
+    fn geometry_to_search(&self, wanted: Option<Shape>, filtered: bool) -> Option<&String> {
+        if filtered {
+            return self.geometry(wanted);
+        }
+        self.geometry_shaped(wanted).filter(|_| self.geometries.len() > 1)
     }
 }
 
@@ -440,6 +452,7 @@ impl Features<'_> {
             params.push(("SORTBY", format!("{sort} ASC")));
         }
         match (&self.filter, bbox) {
+            (Some((filters, _)), None) if filters.is_empty() => {}
             (Some((filters, geometry)), b) => params.push(("FILTER", self.filter_in(filters, geometry, b))),
             (_, Some(b)) => {
                 let [a, b2, c, d] = self.ordered(b);
@@ -494,6 +507,21 @@ impl Features<'_> {
     }
 
     fn first(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
+        let found = self.first_in_any_format(bbox)?;
+        let nameless = |features: &[Json]| features.iter().any(|f| f["id"].is_null());
+        if !self.by_own_id || self.format.is_none() || !nameless(&found) {
+            return Ok(found);
+        }
+        let geojson = self.format.take();
+        match self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
+            Ok((named, _, _)) if !named.is_empty() && !nameless(&named) => return Ok(named),
+            Err(End::Cancelled) => return Err(End::Cancelled),
+            _ => self.format = geojson,
+        }
+        Ok(found)
+    }
+
+    fn first_in_any_format(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
         let refused = match self.get(&self.params(bbox, Some(JUDGED), 0, false, false)) {
             Err(refused) if refused.is_refusal() => refused,
             Ok((features, _, _)) if features.is_empty() => return self.first_without_crs(bbox),
@@ -523,15 +551,19 @@ impl Features<'_> {
     }
 
     fn first_without_crs(&mut self, bbox: Option<[f64; 4]>) -> Result<Vec<Json>, End> {
-        let Some(bbox) = bbox.filter(|_| self.version.starts_with("1.1") && self.filter.is_none() && !self.area_without_crs) else {
+        let Some(bbox) = bbox.filter(|_| self.version.starts_with("1.1") && self.filtered_there().is_empty() && !self.area_without_crs) else {
             return Ok(Vec::new());
         };
         self.area_without_crs = true;
+        let named_geometry = self.filter.take();
         let found = match self.get(&self.params(Some(bbox), Some(JUDGED), 0, false, false)) {
             Err(refused) if refused.is_refusal() => Ok(Vec::new()),
             answered => answered.map(|(features, _, _)| features),
         };
         self.area_without_crs = found.as_ref().is_ok_and(|features| read_north_first(features, widened(bbox)).is_some());
+        if !self.area_without_crs {
+            self.filter = named_geometry;
+        }
         found.map(|features| if self.area_without_crs { features } else { Vec::new() })
     }
 
@@ -696,7 +728,8 @@ impl Technique for Reader {
         let schema = schema(server, &version, &t.name).ok();
         let table = !version.starts_with("1.0") && names_axis_order(&srs) && crs::northing_first(&code);
         let formats: Vec<String> = t.formats.iter().chain(&caps.formats).cloned().collect();
-        let identifier = server.form.meaning(&server.layer.name).and_then(|m| m.identifier.first().cloned()).filter(|field| field != form::OWN_ID);
+        let identifier = server.form.meaning(&server.layer.name).and_then(|m| m.identifier.first().cloned());
+        let by_own_id = identifier.as_deref() == Some(form::OWN_ID);
         let mut session = Features {
             server,
             version: version.clone(),
@@ -706,8 +739,9 @@ impl Technique for Reader {
             area_north_first: table,
             area_without_crs: false,
             format: geojson_format(&formats),
+            by_own_id,
             filter: None,
-            sort: identifier.filter(|_| caps.sorting && version.starts_with('2')),
+            sort: identifier.filter(|_| !by_own_id && caps.sorting && version.starts_with('2')),
             paging: caps.paging.unwrap_or(!version.starts_with("1.0")),
             page: 0,
             count_default: caps.count_default,
@@ -725,7 +759,7 @@ impl Technique for Reader {
         };
         session.page = server.page(Some(caps.count_default.unwrap_or(u64::MAX).min(if session.format.is_some() { 5000 } else { 1000 })));
         let filters = askable(&server.filters());
-        if let (false, Some(geometry), Some(_)) = (filters.is_empty(), schema.as_ref().and_then(|s| s.geometry(server.shape()).cloned()), Fes::of(&version)) {
+        if let (Some(geometry), Some(_)) = (schema.as_ref().and_then(|s| s.geometry_to_search(server.shape(), !filters.is_empty()).cloned()), Fes::of(&version)) {
             session.filter = Some((filters, geometry));
         }
         Ok(Box::new(session))

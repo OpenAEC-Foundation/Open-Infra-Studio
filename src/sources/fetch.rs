@@ -553,7 +553,7 @@ impl Fault {
         matches!(self, Fault::Refused(_) | Fault::Answered { status: 400 | 413 | 414 | 422 | 431, .. })
     }
 
-    fn ends_the_asking(&self) -> bool {
+    pub(crate) fn ends_the_asking(&self) -> bool {
         matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
     }
 
@@ -961,10 +961,14 @@ impl<'a> Server<'a> {
         })
     }
 
-    pub fn get_each<Job: Send>(&self, jobs: Vec<Job>, url: impl Fn(&Job) -> String + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+    pub fn get_each<Job: Send>(&self, jobs: Vec<Job>, url: impl Fn(&Job) -> String + Sync, settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+        self.each(jobs, |server, job| server.get(&url(job)), settle)
+    }
+
+    pub fn each<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
         if !self.gap.is_zero() || jobs.len() < 2 {
             return jobs.into_iter().try_for_each(|job| {
-                let answer = self.get(&url(&job));
+                let answer = get(self, &job);
                 settle(job, answer)
             });
         }
@@ -972,7 +976,7 @@ impl<'a> Server<'a> {
         let ask = |job: &Job| {
             let stopping = || stopped.load(atomic::Ordering::Relaxed);
             let server = Server { caller: caller.clone(), ..Server::new(form, layer, None, &stopping) };
-            let answer = server.get(&url(job));
+            let answer = get(&server, job);
             (answer, server.requests.get(), server.urls.take())
         };
         downloads::side_by_side(downloads::CONNECTIONS.min(jobs.len()), jobs, ask, |job, (answer, requests, urls)| {
@@ -986,6 +990,10 @@ impl<'a> Server<'a> {
 
     pub fn once(&self, url: &str) -> Result<http::Fetched, Fault> {
         self.asked(url, 1, broke_off, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
+    }
+
+    pub fn once_within(&self, url: &str, allowance: &atomic::AtomicU64) -> Result<http::Fetched, Fault> {
+        self.asked(url, 1, broke_off, || self.caller.get_within(url, &[("Accept", "text/csv, application/json, */*;q=0.1")], allowance))
     }
 
     pub fn post_once(&self, url: &str, form: &[(&str, String)]) -> Result<http::Fetched, Fault> {
@@ -1726,7 +1734,7 @@ impl Run<'_> {
     }
 }
 
-fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
+pub(crate) fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
     let form = request.form;
     let layer = form.layer(request.layer).ok_or_else(|| {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();

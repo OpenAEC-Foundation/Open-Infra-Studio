@@ -36,6 +36,7 @@ fn sewage(s: Stelsel) -> &'static str {
         Stelsel::Dwa => "DWA",
         Stelsel::Hwa | Stelsel::Itr => "HWA",
         Stelsel::Gwa => "GMD",
+        Stelsel::Drainage | Stelsel::Druk | Stelsel::Vacuum | Stelsel::NietOpgegeven => "",
     }
 }
 
@@ -83,22 +84,26 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
         let id = &manholes[k];
         for (i, p) in net.putten.iter().enumerate() {
             let q = rd(p.xy)?;
-            let rect = p.maat[1] > 0.0;
+            let (shape, breadth, length) = match p.maat {
+                Some([breadth, length]) if length > 0.0 => ("RHK", n(breadth, 0), n(length, 0)),
+                Some([breadth, _]) => ("RND", n(breadth, 0), n(breadth, 0)),
+                None => Default::default(),
+            };
             let bottom = net.bob_laagst(i);
             knp.push_str(&format!(
-                "{};{};{};{};{};;{};RES;;BET;{};{};{:.0};{:.0};INS;;{};;;{}\n",
+                "{};{};{};{};{};;{};RES;;BET;{};{};{};{};INS;;{};;;{}\n",
                 id[i],
                 field(&net.naam),
                 field(&p.naam),
                 n(q[0], 2),
                 n(q[1], 2),
                 p.direct_ground().map(|v| n(v, 2)).unwrap_or_default(),
-                if rect { "RHK" } else { "RND" },
+                shape,
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
-                p.maat[0],
-                if rect { p.maat[1] } else { p.maat[0] },
+                breadth,
+                length,
                 if p.bestaand { "ACT" } else { "ONT" },
-                field(&format!("{} {}", p.stelsel.code(), p.maat_text())),
+                field(&format!("{} {}", p.stelsel.told(), p.maat_text())),
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
@@ -119,7 +124,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 sewage(l.stelsel),
                 pro,
                 if l.bestaand { "ACT" } else { "ONT" },
-                field(&l.label()),
+                field(&if l.stelsel.is_given() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) }),
             ));
         }
     }
@@ -188,9 +193,9 @@ mod tests {
     use super::*;
 
     fn net() -> Net {
-        let mut a = Put::new("P1".into(), Metric::from_metres([100.0, 200.0]), Stelsel::Dwa, [1000.0, 0.0]);
+        let mut a = Put::new("P1".into(), Metric::from_metres([100.0, 200.0]), Stelsel::Dwa, Some([1000.0, 0.0]));
         a.maaiveld = Some(1.25);
-        let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, [800.0, 800.0]);
+        let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, Some([800.0, 800.0]));
         b.maaiveld = Some(1.10);
         let mut l = Leiding::new(0, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa);
         l.bob_van = Some(-0.40);
@@ -267,8 +272,8 @@ mod tests {
         assert_unique_ids(&t);
         let mut c = net();
         c.putten[0].naam = "P;1".into();
-        c.putten.push(Put::new("P 1".into(), Metric::from_metres([100.0, 210.0]), Stelsel::Dwa, [1000.0, 0.0]));
-        c.putten.push(Put::new("P 1-P2".into(), Metric::from_metres([100.0, 220.0]), Stelsel::Dwa, [1000.0, 0.0]));
+        c.putten.push(Put::new("P 1".into(), Metric::from_metres([100.0, 210.0]), Stelsel::Dwa, Some([1000.0, 0.0])));
+        c.putten.push(Put::new("P 1-P2".into(), Metric::from_metres([100.0, 220.0]), Stelsel::Dwa, Some([1000.0, 0.0])));
         c.leidingen.push(Leiding::new(2, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa));
         let t = tables(&[&c], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);

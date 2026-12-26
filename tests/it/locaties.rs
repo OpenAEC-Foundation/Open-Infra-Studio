@@ -210,7 +210,7 @@ fn bgt_kenmerken_naar_nlcs() {
 #[test]
 fn hoogtelijnen_en_profiel_op_een_dijk() {
     let (w, h, cel) = (120usize, 80usize, 0.5);
-    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
+    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h], beside: None };
     for r in 0..h {
         let y = g.y1 - (r as f64 + 0.5) * cel;
         let afstand = (y - 400_020.0).abs();

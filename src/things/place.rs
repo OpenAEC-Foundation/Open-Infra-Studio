@@ -23,6 +23,7 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area};
 use crate::sources::form::{Form, OWN_ID};
+use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
@@ -35,6 +36,7 @@ pub struct Request {
     pub area: Area,
     pub incomplete: bool,
     pub again: bool,
+    pub other_revisions: Vec<Form>,
 }
 
 pub struct Setting {
@@ -53,6 +55,8 @@ struct Ready {
     shapes: Vec<EntityType>,
     views: Vec<EntityType>,
     original: String,
+    whole_row: u64,
+    in_other_revisions: Vec<InRevision>,
     reach: Reach,
 }
 
@@ -198,8 +202,27 @@ fn without_its_id(mut feature: Json) -> Json {
     feature
 }
 
-fn content(text: &str) -> u64 {
+pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
+    let supplied = without_results(feature.clone(), form.meaning(layer));
+    let text = if form.has_passing_ids(layer) { without_its_id(supplied) } else { supplied }.to_string();
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+struct InRevision {
+    form: String,
+    number: Option<String>,
+    content: u64,
+}
+
+impl InRevision {
+    fn of(form: &Form, layer: &str, delivered: &Json, number_now: Option<&str>) -> InRevision {
+        let row = form.only_what_is_read(layer, delivered.clone());
+        let number = match meaning::identifier_of(form, layer, &row) {
+            Some(number) => form.meaning(layer).is_some_and(|m| m.proven_stable()).then_some(number),
+            None => number_now.map(str::to_owned),
+        };
+        InRevision { form: format!("{}@{}", form.id, form.revision), number, content: content(form, layer, &row) }
+    }
 }
 
 #[derive(Default)]
@@ -207,6 +230,7 @@ struct Here {
     ids: HashMap<(String, String, String), Uuid>,
     contents: HashMap<(String, String, u64), Uuid>,
     renumbered: HashMap<(String, String, String), Uuid>,
+    ids_in_other_revisions: HashMap<(String, String, String, String), Uuid>,
 }
 
 impl Here {
@@ -216,9 +240,13 @@ impl Here {
         let numbered = o.source.as_ref().map(|source| (kind.clone(), o.layer.clone(), source.clone()));
         let found = match &numbered {
             Some(number) if t.stable => self.ids.get(number),
-            _ => self.contents.get(&(kind, o.layer.clone(), o.content)),
+            _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), o.layer.clone(), content))),
         };
-        found.or_else(|| self.renumbered.get(numbered.as_ref()?)).copied()
+        let in_another_revision = |r: &InRevision| {
+            let by_number = r.number.clone().and_then(|number| self.ids_in_other_revisions.get(&(r.form.clone(), kind.clone(), o.layer.clone(), number)));
+            by_number.or_else(|| self.contents.get(&(kind.clone(), o.layer.clone(), r.content)))
+        };
+        found.or_else(|| self.renumbered.get(numbered.as_ref()?)).or_else(|| t.in_other_revisions.iter().find_map(in_another_revision)).copied()
     }
 }
 
@@ -344,7 +372,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
-    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), reach })
+    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, in_other_revisions: Vec::new(), reach })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -383,7 +411,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress })?;
+        let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress };
+        let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -428,16 +457,17 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
             continue;
         }
+        let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
+        report["measured_series"] = json!(measured.lines());
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
-        let passing_ids = request.form.has_passing_ids(layer);
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
         for identifier in outcome.things.iter().filter_map(|t| t.identifier.as_deref()) {
             *seen.entry(identifier).or_default() += 1;
@@ -471,10 +501,13 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 return Err(cancelled_text());
             }
             let Some(kind) = request.kinds.get(&thing.kind) else { continue };
-            let feature = std::mem::take(&mut features[thing.row]);
+            let delivered = std::mem::take(&mut features[thing.row]);
+            let whole_row = content(&request.form, layer, &delivered);
+            let number = thing.identifier.as_deref().filter(|_| stable);
+            let in_other_revisions = request.other_revisions.iter().map(|other| InRevision::of(other, layer, &delivered, number)).collect();
+            let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
-            let original = feature.to_string();
-            let content = if passing_ids { content(&without_its_id(feature).to_string()) } else { content(&original) };
+            let content = content(&request.form, layer, &feature);
             let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
@@ -490,7 +523,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     if without {
                         missing += 1;
                     }
-                    r.original = original;
+                    r.original = feature.to_string();
+                    r.whole_row = whole_row;
+                    r.in_other_revisions = in_other_revisions;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
                     if let Some(why) = outcome.no_start.get(&thing.row) {
                         *no_start.entry(*why).or_default() += 1;
@@ -575,10 +610,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "differs": differs,
             "missing": missing,
         });
+        let area = serde_json::to_string(&request.area).unwrap_or_default();
         let header = originals::Header {
             form: form_id.clone(),
             address: request.form.url.clone(),
-            area: serde_json::to_string(&request.area).unwrap_or_default(),
+            area: area.clone(),
             time: delivery.at.clone(),
             count: things.len() as u32,
             licence: request.form.licence_said(),
@@ -592,6 +628,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
@@ -658,13 +695,16 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
         if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
-                if another_revision(&o.form, form) {
+                let revised = another_revision(&o.form, form);
+                if revised {
                     by_another_revision.entry(o.delivery).or_default().insert((kind.clone(), o.layer.clone(), o.row));
                 }
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
-                if let Some(source) = o.source {
-                    found.ids.insert((kind, o.layer, source), o.delivery);
-                }
+                match o.source {
+                    Some(source) if revised => found.ids_in_other_revisions.insert((o.form, kind, o.layer, source), o.delivery),
+                    Some(source) => found.ids.insert((kind, o.layer, source), o.delivery),
+                    None => None,
+                };
             }
         }
     }
@@ -704,11 +744,13 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     drop(doc);
     let again = p.again;
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
+    let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     for d in &mut p.deliveries {
         let mut there = 0usize;
         d.things.retain(|t| match here.delivered(t) {
             Some(delivery) => {
                 *found.entry(delivery).or_default() += 1;
+                asked_for_the_project.entry(delivery).or_insert_with(|| d.header.project_area.clone());
                 there += 1;
                 again
             }
@@ -758,12 +800,20 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     if placed == 0 && p.deliveries.iter().any(|d| d.report["held_back"].is_string()) {
         return Err(says(&report));
     }
+    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
+    let mut puts: Vec<bridge::Put> = asked_for_the_project.into_iter().filter_map(|(delivery, project_area)| {
+        let header = earlier.get(&delivery).filter(|h| !project_area.is_empty() && h.project_area != project_area)?;
+        let (name, entries) = originals::header(&originals::Header { project_area, ..header.clone() });
+        Some((originals::path(&delivery), name, entries))
+    }).collect();
     if placed == 0 {
+        if !puts.is_empty() {
+            bridge::burst(bridge::Burst { updates: puts, ..burst })?;
+        }
         report["timings"] = json!(p.timings);
         return Ok((report, Vec::new()));
     }
     let built = Instant::now();
-    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
     for spec in p.layers.iter().filter(|s| !layers_here.contains(&s.name.to_ascii_uppercase())) {
         let (linetype, config) = bridge::layer_to_add(spec);
         burst.linetypes.extend(linetype);
@@ -782,7 +832,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     let count = burst.entities.len();
-    let mut puts: Vec<bridge::Put> = Vec::new();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case("LIST"))
@@ -961,6 +1010,10 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
     distinct(["earlier_companion", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
+pub fn measured_series(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["measured_series"].as_array().into_iter().flatten()).filter_map(Json::as_str))
+}
+
 const WORDS_NAMED: usize = 3;
 
 pub fn refused(report: &Json) -> Option<String> {
@@ -1034,6 +1087,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
+    parts.extend(measured_series(report));
     parts.extend(beyond_the_area(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();

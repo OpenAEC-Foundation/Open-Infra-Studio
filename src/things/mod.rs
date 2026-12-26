@@ -207,7 +207,7 @@ pub(crate) fn yes(a: &Args, key: &str) -> bool {
 }
 
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
-    let here = Area { crs: site.crs.clone(), bbox: site.bbox() };
+    let here = update::project_area(site);
     match a.str("AREA") {
         Some(text) => Area::given(text, Some(&here)),
         None => Ok(here),
@@ -252,7 +252,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {

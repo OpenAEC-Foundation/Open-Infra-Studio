@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Vector2, Vector3};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
 use ocs_plugin_api::host::XDataValue;
 
 use crate::basisdata::NlcsOptions;
@@ -26,11 +26,49 @@ impl Default for SheetInfo {
     fn default() -> Self {
         Self {
             project: String::new(),
-            subject: "Situatie bestaand".into(),
+            subject: String::new(),
             drawn_by: "Open Infra".into(),
-            number: "OI-001".into(),
+            number: String::new(),
             date: today(),
             sources: String::new(),
+        }
+    }
+}
+
+impl SheetInfo {
+    pub fn usual_subject() -> &'static str {
+        crate::lang::tr("Situatie bestaand", "Existing situation")
+    }
+
+    fn on_the_sheet(parts: &[EntityType], place: &str) -> Self {
+        let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
+        let below = |label: [&str; 2], cell: f64, between: &str| -> String {
+            let Some(([x, top], named)) = texts.iter().filter(|(_, text)| label.contains(&text.value.as_str())).min_by(|a, b| a.1.height.total_cmp(&b.1.height)) else { return String::new() };
+            let mm = named.height / SMALL_TEXT;
+            let is_in_the_cell = |at: &XY| (at[0] - x).abs() < 0.1 * mm && at[1] < *top && at[1] > top - (cell - BELOW_THE_LINE) * mm;
+            let mut lines: Vec<&(XY, &Text)> = texts.iter().filter(|(at, _)| is_in_the_cell(at)).collect();
+            lines.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
+            let said = lines.iter().map(|(_, text)| text.value.as_str()).collect::<Vec<_>>().join(between);
+            if said == "—" { String::new() } else { said }
+        };
+        let unless = |said: String, usual: &[&str]| if usual.contains(&said.as_str()) { String::new() } else { said };
+        Self {
+            project: unless(below(["project", "project"], 16.0, " "), &[place]),
+            subject: unless(below(["onderwerp", "subject"], 16.0, " "), &["Situatie bestaand", "Existing situation"]),
+            drawn_by: below(["getekend", "drawn by"], 12.0, ""),
+            number: below(["tekeningnummer", "drawing number"], 12.0, ""),
+            ..Self::default()
+        }
+    }
+
+    fn or(&self, before: Self) -> Self {
+        let first = |new: &str, usual: &str, before: String| if new == usual && !before.is_empty() { before } else { new.to_owned() };
+        Self {
+            project: first(&self.project, "", before.project),
+            subject: first(&self.subject, "", before.subject),
+            drawn_by: first(&self.drawn_by, &Self::default().drawn_by, before.drawn_by),
+            number: first(&self.number, "", before.number),
+            ..self.clone()
         }
     }
 }
@@ -120,10 +158,15 @@ impl Sheet {
     }
 
     fn text(&mut self, layer: &str, x: f64, y: f64, value: &str, mm: f64, left: bool) {
+        self.letters(layer, [x, y], value, Letters { mm, wide: 1.0 }, left);
+    }
+
+    fn letters(&mut self, layer: &str, [x, y]: XY, value: &str, Letters { mm, wide }: Letters, left: bool) {
         let spec = self.spec(layer, Element::T);
         let mut e = emit::text(self.at(x, y), value, mm * self.k, 0.0, &spec.name, None);
-        if left {
-            if let EntityType::Text(t) = &mut e {
+        if let EntityType::Text(t) = &mut e {
+            t.width_factor = wide;
+            if left {
                 t.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
                 t.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             }
@@ -151,6 +194,20 @@ fn in_legend(name: &str) -> bool {
     !name.contains("-AL-") && !name.ends_with("-T")
 }
 
+fn is_a_standard_layer(name: &str) -> bool {
+    nlcs::parse_layer(&name.to_uppercase()).is_ok() || nlcspp::layer::parse(name).is_some()
+}
+
+fn is_a_named_layer(name: &str) -> bool {
+    let name = name.to_uppercase();
+    !["0", "DEFPOINTS"].contains(&name.as_str()) && !(name.starts_with("OI-") && name.ends_with("-LEGENDA"))
+}
+
+fn explains_itself(e: &EntityType) -> bool {
+    use EntityType::{AttributeEntity, Dimension, Leader, MText, MultiLeader, RasterImage, Text, Viewport, Wipeout};
+    matches!(e, AttributeEntity(_) | Dimension(_) | Leader(_) | MText(_) | MultiLeader(_) | RasterImage(_) | Text(_) | Viewport(_) | Wipeout(_))
+}
+
 pub struct LegendSource {
     pub layers: Table<Layer>,
     blocks: Blocks,
@@ -160,11 +217,12 @@ pub struct LegendSource {
 struct Blocks {
     defs: HashMap<String, Vec<EntityType>>,
     elsewhere: HashSet<Handle>,
+    frozen: HashSet<String>,
 }
 
 impl LegendSource {
     pub fn of(doc: CadDocument) -> LegendSource {
-        let mut blocks = Blocks::default();
+        let mut blocks = Blocks { frozen: doc.layers.iter().filter(|layer| layer.flags.frozen).map(|layer| layer.name.to_uppercase()).collect(), ..Blocks::default() };
         for record in doc.block_records.iter() {
             if record.name.eq_ignore_ascii_case("*Model_Space") {
                 continue;
@@ -223,15 +281,25 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     let read = if windows.is_empty() { Ok(Vec::new()) } else { bridge::layers_touching(area, &shown) };
     match read {
         Ok(found) => {
-            let mut layers: Vec<Layer> = Vec::new();
-            for name in found.iter().filter_map(|name| legend_name(name)) {
-                if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
-                    layers.extend(legend_layer(&name, table, &session));
+            let (mut layers, mut without_pen): (Vec<Layer>, Vec<String>) = Default::default();
+            for name in found.iter().filter(|name| !is_hidden(name, table)).filter_map(|name| legend_name(name)) {
+                if layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                match legend_layer(&name, table, &session) {
+                    Some(layer) => layers.push(layer),
+                    None => without_pen.push(name),
                 }
             }
-            let note = layers.is_empty().then(|| {
-                crate::lang::tr("De legenda is leeg: geen NLCS-laag heeft elementen in het kaartvlak.", "The legend is empty: no NLCS layer has elements in the map area.").to_string()
-            });
+            without_pen.sort();
+            let note = if !without_pen.is_empty() {
+                let names = without_pen.join(", ");
+                Some(crate::lang::tr_format!("Niet in de legenda, omdat hun kleur en lijn niet te lezen zijn: {names}.", "Not in the legend, because their colour and line cannot be read: {names}."))
+            } else {
+                layers.is_empty().then(|| {
+                    crate::lang::tr("De legenda is leeg: in het kaartvlak staan geen lijnen of vlakken op een zichtbare laag met een eigen naam.", "The legend is empty: the map area holds no lines or areas on a visible layer with a name of its own.").to_string()
+                })
+            };
             Legend { layers, note }
         }
         Err(e) => {
@@ -257,10 +325,15 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
     layers
 }
 
+fn is_hidden(name: &str, table: Option<&Table<Layer>>) -> bool {
+    table.and_then(|table| table.get(name)).is_some_and(|layer| !layer.is_visible())
+}
+
 const MAX_NESTING: usize = 16;
 
 fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize, layers: &mut Vec<String>) {
     let show = match e {
+        EntityType::Insert(_) if blocks.is_some_and(|b| b.frozen.contains(&e.common().layer.to_uppercase())) => false,
         EntityType::Insert(insert) => match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
             Some(def) => {
                 if depth < MAX_NESTING {
@@ -282,7 +355,7 @@ fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, dep
         },
     };
     let layer = &e.common().layer;
-    if show && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
+    if show && (!explains_itself(e) || is_a_standard_layer(layer)) && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
         layers.push(layer.clone());
     }
 }
@@ -457,13 +530,14 @@ fn encloses(rings: &[Vec<XY>], q: XY) -> bool {
 
 fn legend_name(name: &str) -> Option<String> {
     let upper = name.to_uppercase();
-    if !in_legend(&upper) || name.contains(['*', '?']) {
+    if name.contains(['*', '?']) {
         return None;
     }
     if nlcs::parse_layer(&upper).is_ok() {
-        return Some(upper);
+        return Some(upper).filter(|upper| in_legend(upper));
     }
-    nlcspp::layer::parse(name).map(|_| name.to_string())
+    let shown = if nlcspp::layer::parse(name).is_some() { in_legend(&upper) } else { is_a_named_layer(name) };
+    shown.then(|| name.to_string())
 }
 
 fn legend_layer(name: &str, table: Option<&Table<Layer>>, session: &[LayerSpec]) -> Option<Layer> {
@@ -525,6 +599,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     coordinate_crosses(&mut s, site, opt.scale, f, &ma);
     north_arrow(&mut s, ma.x1 - 18.0, ma.y1 - 26.0);
     scale_bar(&mut s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
+    let sources = bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ");
+    let info = info.or(SheetInfo::on_the_sheet(&bridge::sheet_around(rect), &site.label));
+    let info = &if info.sources.is_empty() { SheetInfo { sources, ..info } } else { info };
     title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
     let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
     let drawn = legend_layers(&[window], source);
@@ -538,7 +615,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::refresh_own(label, "Tekenblad", entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::default() })
+        bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::default() })
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown < total {
@@ -628,49 +705,137 @@ fn scale_bar(s: &mut Sheet, x: f64, y: f64, scale: f64) {
         s.text("TEKENBLAD_SCHAALBALK", x0, y + h + 2.5, &fmt_m(v), 1.8, false);
     }
     s.text("TEKENBLAD_SCHAALBALK", x + cell_mm * cells as f64, y + h + 2.5, &format!("{} m", fmt_m(total_m)), 1.8, false);
-    s.text("TEKENBLAD_SCHAALBALK", x, y - 3.0, &format!("schaal 1:{scale}"), 1.8, true);
+    s.text("TEKENBLAD_SCHAALBALK", x, y - 3.0, &crate::lang::tr_format!("schaal 1:{scale}", "scale 1:{scale}"), 1.8, true);
 }
 
 fn fmt_m(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 { format!("{v:.0}") } else { format!("{v}") }
 }
 
+const SMALL_TEXT: f64 = 1.8;
+const BELOW_THE_LINE: f64 = 2.6;
+const NARROW: f64 = 0.7;
+const TITLE: &str = "TEKENBLAD_TITELBLOK";
+const LOWEST_SOURCE: f64 = 2.7;
+const HIGHEST_SOURCE: f64 = 8.3;
+
+#[derive(Clone, Copy)]
+struct Letters {
+    mm: f64,
+    wide: f64,
+}
+
+impl Letters {
+    fn from_large_to_small(most: f64) -> impl Iterator<Item = Letters> {
+        let of_the_standard = [5.0, 3.5, 2.5, SMALL_TEXT].into_iter().filter(move |mm| *mm <= most).map(|mm| Letters { mm, wide: 1.0 });
+        let narrow = (0..=15).map(|step| Letters { mm: SMALL_TEXT - 0.1 * f64::from(step), wide: NARROW });
+        of_the_standard.chain(narrow)
+    }
+
+    fn width_of(self, text: &str) -> f64 {
+        letter_widths(text) * self.mm * self.wide
+    }
+
+    fn source_lines(self) -> usize {
+        ((HIGHEST_SOURCE - LOWEST_SOURCE) / (self.mm * 1.5)) as usize + 1
+    }
+}
+
+fn letter_widths(text: &str) -> f64 {
+    text.chars().map(|c| match c {
+        '…' | '—' | '@' | '%' | 'W' | '\u{1100}'..='\u{115f}' | '\u{2e80}'.. => 1.4,
+        'm' | 'w' | '&' | '©' | '®' | 'M' => 1.25,
+        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '!' | '\'' | '|' | '·' => 0.45,
+        ' ' | '(' | ')' | '[' | ']' | 't' | 'f' | 'r' | 'I' => 0.5,
+        c if c.is_uppercase() || c.is_alphabetic() && c > '\u{2ff}' => 1.05,
+        _ => 0.85,
+    }).sum()
+}
+
+fn in_lines(text: &str, width: f64, letters: Letters) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = &lines[lines.len() - 1];
+        let longer = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if letters.width_of(&longer) <= width {
+            *lines.last_mut().expect("a line") = longer;
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(String::new());
+        }
+        for letter in word.chars() {
+            if letters.width_of(&format!("{}{letter}", lines[lines.len() - 1])) > width {
+                lines.push(String::new());
+            }
+            lines.last_mut().expect("a line").push(letter);
+        }
+    }
+    lines
+}
+
+fn fitting(text: &str, width: f64, most: f64, lines_of: impl Fn(Letters) -> usize) -> (Vec<String>, Letters) {
+    let ways = || Letters::from_large_to_small(most).map(|letters| (in_lines(text, width, letters), letters));
+    ways().find(|(lines, letters)| lines.len() <= lines_of(*letters)).or_else(|| ways().last()).expect("a size of letters")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOptions, paper: &str, crs: &str, place: &str) {
+    use crate::lang::{tr, tr_format};
     let y0 = 10.0;
     let rows = [0.0, 14.0, 26.0, 38.0, 54.0, 70.0, TITLE_H];
     for r in &rows[1..rows.len() - 1] {
-        s.poly("TEKENBLAD_TITELBLOK", &[(x0, y0 + r), (x1, y0 + r)], false);
+        s.poly(TITLE, &[(x0, y0 + r), (x1, y0 + r)], false);
     }
     let w = x1 - x0;
     for frac in [0.25, 0.5, 0.75] {
-        s.poly("TEKENBLAD_TITELBLOK", &[(x0 + w * frac, y0 + rows[1]), (x0 + w * frac, y0 + rows[3])], false);
+        s.poly(TITLE, &[(x0 + w * frac, y0 + rows[1]), (x0 + w * frac, y0 + rows[3])], false);
     }
-    let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text("TEKENBLAD_TITELBLOK", x + 2.0, y - 2.6, l, 1.8, true);
-    let value = |s: &mut Sheet, x: f64, y: f64, v: &str, mm: f64| s.text("TEKENBLAD_TITELBLOK", x + 2.0, y, v, mm, true);
+    let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text(TITLE, x + 2.0, y - BELOW_THE_LINE, l, SMALL_TEXT, true);
+    let put = |s: &mut Sheet, x: f64, middle: f64, apart: f64, lines: &[String], letters: Letters| {
+        let highest = middle + apart * (lines.len() - 1) as f64 / 2.0;
+        for (i, line) in lines.iter().enumerate() {
+            s.letters(TITLE, [x + 2.0, highest - apart * i as f64], line, letters, true);
+        }
+    };
+    let value = |s: &mut Sheet, x: f64, y: f64, v: &str, mm: f64, width: f64, most_lines: usize| {
+        let (lines, letters) = fitting(if v.is_empty() { "—" } else { v }, width - 3.0, mm, |letters| if letters.mm > 2.5 { 1 } else { most_lines });
+        put(s, x, y, 3.9, &lines, letters);
+    };
 
-    let sources = if info.sources.is_empty() { bridge::sources().join(" · ") } else { info.sources.clone() };
-    label(s, x0, y0 + rows[1], "bronnen");
-    value(s, x0, y0 + 4.5, if sources.is_empty() { "—" } else { &sources }, 1.8);
-    let cells = [("tekeningnummer", info.number.clone()), ("tekenstatus", opt.status.nlcs_label().to_string()), ("coördinatenstelsel", crs.to_string()), ("formaat", format!("{paper} liggend"))];
+    label(s, x0, y0 + rows[1], tr("bronnen", "sources"));
+    let (lines, letters) = fitting(if info.sources.is_empty() { "—" } else { &info.sources }, w - 4.0, SMALL_TEXT, Letters::source_lines);
+    let apart = ((HIGHEST_SOURCE - LOWEST_SOURCE) / lines.len().saturating_sub(1).max(1) as f64).min(letters.mm * 1.55);
+    put(s, x0, y0 + 5.5_f64.min(HIGHEST_SOURCE - apart * (lines.len() - 1) as f64 / 2.0), apart, &lines, letters);
+    let cells = [
+        (tr("tekeningnummer", "drawing number"), info.number.clone()),
+        (tr("tekenstatus", "drawing status"), opt.status.label().to_string()),
+        (tr("coördinatenstelsel", "coordinate system"), crs.to_string()),
+        (tr("formaat", "paper size"), tr_format!("{paper} liggend", "{paper} landscape")),
+    ];
     for (i, (l, v)) in cells.iter().enumerate() {
         let x = x0 + w * 0.25 * i as f64;
         label(s, x, y0 + rows[2], l);
-        value(s, x, y0 + rows[1] + 4.0, v, 2.5);
+        value(s, x, y0 + rows[1] + 4.0, v, 2.5, w * 0.25, 1);
     }
-    let cells = [("schaal", format!("1:{}", opt.scale)), ("datum", info.date.clone()), ("getekend", info.drawn_by.clone()), ("discipline", opt.discipline.clone())];
+    let cells = [
+        (tr("schaal", "scale"), format!("1:{}", opt.scale)),
+        (tr("datum", "date"), info.date.clone()),
+        (tr("getekend", "drawn by"), info.drawn_by.clone()),
+        (tr("discipline", "discipline"), opt.discipline.clone()),
+    ];
     for (i, (l, v)) in cells.iter().enumerate() {
         let x = x0 + w * 0.25 * i as f64;
         label(s, x, y0 + rows[3], l);
-        value(s, x, y0 + rows[2] + 4.0, v, 2.5);
+        value(s, x, y0 + rows[2] + 4.0, v, 2.5, w * 0.25, 1);
     }
-    label(s, x0, y0 + rows[4], "onderwerp");
-    value(s, x0, y0 + rows[3] + 6.0, &info.subject, 3.5);
+    label(s, x0, y0 + rows[4], tr("onderwerp", "subject"));
+    value(s, x0, y0 + rows[3] + 6.0, if info.subject.is_empty() { SheetInfo::usual_subject() } else { &info.subject }, 3.5, w, 2);
     label(s, x0, y0 + rows[5], "project");
-    value(s, x0, y0 + rows[4] + 6.0, if info.project.is_empty() { place } else { &info.project }, 3.5);
-    value(s, x0, y0 + rows[5] + 9.5, "OPEN INFRA", 5.0);
-    s.text("TEKENBLAD_TITELBLOK", x1 - 2.0 - 40.0, y0 + rows[5] + 9.5, "NLCS 5.02", 2.5, true);
-    s.text("TEKENBLAD_TITELBLOK", x0 + 2.0, y0 + rows[5] + 3.5, "OpenAEC Foundation — Open CAD Studio", 1.8, true);
+    value(s, x0, y0 + rows[4] + 6.0, if info.project.is_empty() { place } else { &info.project }, 3.5, w, 2);
+    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 9.5, "OPEN INFRA", 5.0, true);
+    s.text(TITLE, x1 - 2.0 - 40.0, y0 + rows[5] + 9.5, "NLCS 5.02", 2.5, true);
+    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 3.5, "OpenAEC Foundation — Open CAD Studio", SMALL_TEXT, true);
 }
 
 const LEGEND_ROWS: [f64; 4] = [5.0, 4.5, 4.0, 3.5];
@@ -715,8 +880,17 @@ fn clip(text: &str, chars: usize) -> String {
     out
 }
 
-fn legend_key(name: &str) -> (String, String, [String; 3]) {
-    let name = name.to_uppercase();
+const OTHER_LAYERS: &str = "~";
+
+fn legend_heading(group: &str) -> String {
+    match group {
+        OTHER_LAYERS => crate::lang::tr("Overige lagen", "Other layers").into(),
+        group => format!("{group} — {}", nlcs::group_name(group)),
+    }
+}
+
+fn legend_key(as_named: &str) -> (String, String, [String; 3]) {
+    let name = as_named.to_uppercase();
     if let Ok(p) = nlcs::parse_layer(&name) {
         return (p.group, p.object, [p.status.code().to_string(), p.discipline, p.element]);
     }
@@ -724,9 +898,7 @@ fn legend_key(name: &str) -> (String, String, [String; 3]) {
         let body = name.split_once("-OI-KL-").and_then(|(_, rest)| rest.rsplit_once('-')).map_or("", |(body, _)| body);
         return ("KL".into(), body.to_string(), [p.status, "OI".into(), p.element]);
     }
-    let parts: Vec<&str> = name.splitn(5, '-').collect();
-    let part = |i: usize| parts.get(i).copied().unwrap_or("").to_string();
-    (part(2), part(3), [part(0), part(1), part(4)])
+    (OTHER_LAYERS.into(), as_named.into(), Default::default())
 }
 
 fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)> {
@@ -735,7 +907,7 @@ fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)
             let same: Vec<&[String; 3]> = keys.iter().filter(|k| &k.0 == group && &k.1 == object).map(|k| &k.2).collect();
             let differ: Vec<&str> = (0..3).filter(|i| same.iter().any(|o| o[*i] != parts[*i])).map(|i| parts[i].as_str()).collect();
             let suffix = if differ.is_empty() { String::new() } else { format!(" ({})", differ.join(", ")) };
-            (nlcs::humanize(object), suffix)
+            (if group == OTHER_LAYERS { object.clone() } else { nlcs::humanize(object) }, suffix)
         })
         .collect()
 }
@@ -851,7 +1023,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     rows.dedup_by(|a, b| a.0.name.eq_ignore_ascii_case(&b.0.name));
     let (layers, keys): (Vec<&Layer>, Vec<(String, String, [String; 3])>) = rows.into_iter().unzip();
     let labels = legend_labels(&keys);
-    s.text("LEGENDA", x0, y1 - 3.0, "LEGENDA", 3.5, true);
+    s.text("LEGENDA", x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, true);
     let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
     let top = y1 - 12.0;
     let total = layers.len();
@@ -865,21 +1037,22 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     };
     let col_w = (x1 - x0) / 2.0;
     let (label_chars, heading_chars) = (((col_w - 18.0) / 1.25).max(4.0) as usize, ((col_w - 2.0) / 1.75).max(4.0) as usize);
-    let texts = fitted_labels(&labels, &groups, label_chars);
+    let wide = if labels.iter().all(|(object, suffix)| object.chars().count() + suffix.chars().count() <= label_chars) { 1.0 } else { NARROW };
+    let texts = fitted_labels(&labels, &groups, (label_chars as f64 / wide) as usize);
     let mut shown = 0;
     for slot in &slots {
         match slot {
-            Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&format!("{g} — {}", nlcs::group_name(g)), heading_chars), 2.5, true),
+            Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&legend_heading(g), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
                 s.sample(layers[*i], *x, *y);
-                s.text("LEGENDA", x + 16.0, *y, &texts[*i], 1.8, true);
+                s.letters("LEGENDA", [x + 16.0, *y], &texts[*i], Letters { mm: SMALL_TEXT, wide }, true);
                 shown += 1;
             }
         }
     }
     if shown < total {
         let rest = total - shown;
-        let more = format!("… en {rest} lagen meer");
+        let more = crate::lang::tr_format!("… en {rest} lagen meer", "… and {rest} more layers");
         s.text("LEGENDA", x0 + col_w, y0 + row / 2.0, &more, 1.8, true);
     }
     (shown, total)
@@ -1163,9 +1336,12 @@ mod tests {
         blue.color = Color::Index(5);
         let _ = doc.layers.remove(&asphalt.name);
         let _ = doc.layers.add(blue);
-        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0"] {
+        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0", "My-kerb"] {
             let _ = doc.layers.add(Layer::new(name));
         }
+        let mut hidden = Layer::new("My hidden kerb");
+        hidden.turn_off();
+        let _ = doc.layers.add(hidden);
         let host = drawing(&[
             (&asphalt.name, [1010.0, 2010.0, 1020.0, 2020.0]),
             (&grass.name, [1090.0, 2040.0, 1200.0, 2050.0]),
@@ -1174,9 +1350,12 @@ mod tests {
             ("B-XX-AL-LEGENDA-G", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("B-XX-VH-GESLOTENVERHARDING_ASFALT-T", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("0", [1010.0, 2010.0, 1020.0, 2020.0]),
+            ("My-kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
+            ("My hidden kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
         ]);
         let (legend, _) = in_drawing(9_101, host, || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
-        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone()]);
+        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone(), "My-kerb".to_string()]);
+        assert!(legend_texts(&legend.layers).iter().any(|text| text == "My-kerb"), "a layer of the user keeps its name");
         let shown = legend.layers.iter().find(|l| l.name == asphalt.name).unwrap();
         assert_eq!(shown.color, Color::Index(5), "the pen of the drawing");
         assert!(legend.note.is_none(), "{:?}", legend.note);
@@ -1219,6 +1398,41 @@ mod tests {
         });
         assert_eq!(names(&legend), vec![asphalt.name.clone()]);
         assert!(legend.note.is_some(), "says the drawing could not be read");
+    }
+
+    #[test]
+    fn a_sheet_made_again_keeps_what_was_filled_in() {
+        let filled = SheetInfo { project: ["Harbour"; 14].join(" "), subject: "Kerbs".into(), drawn_by: "J. Smit".into(), number: "2026-0412-REV-C-014".into(), ..SheetInfo::default() };
+        let read_back = |info: &SheetInfo| {
+            let mut parts = Parts::new([5000.0, 7000.0], 0.5, &NlcsOptions::default());
+            parts.title_block(100.0, 285.0, info, &NlcsOptions::default(), "A3", "EPSG:28992", "Quay");
+            let parts: Vec<EntityType> = parts.finish().into_iter().flat_map(|(_, parts)| parts).collect();
+            SheetInfo::default().or(SheetInfo::on_the_sheet(&parts, "Quay"))
+        };
+        let fields = |info: SheetInfo| [info.project, info.subject, info.drawn_by, info.number];
+        assert_eq!(fields(read_back(&filled)), fields(filled.clone()));
+        assert_eq!(fields(read_back(&SheetInfo::default())), fields(SheetInfo::default()));
+        let typed = SheetInfo { subject: "Trees".into(), ..SheetInfo::default() }.or(read_back(&filled));
+        assert_eq!([typed.subject.as_str(), typed.number.as_str()], ["Trees", "2026-0412-REV-C-014"]);
+    }
+
+    #[test]
+    fn long_texts_in_the_title_block_are_whole_and_stay_in_their_cell() {
+        let long = |word: &str| [word; 14].join(" ");
+        let info = SheetInfo { project: long("Harbour"), subject: long("Kerbs"), number: "2026-0412-REV-C-014".into(), sources: long("survey.csv ·"), ..SheetInfo::default() };
+        let mut parts = Parts::new([0.0, 0.0], 1.0, &NlcsOptions::default());
+        parts.title_block(100.0, 230.0, &info, &NlcsOptions::default(), "A3", "EPSG:28992", "");
+        let texts: Vec<_> = parts.finish().into_iter().flat_map(|(_, e)| e).filter_map(|e| match e {
+            EntityType::Text(text) => Some(text),
+            _ => None,
+        }).collect();
+        for text in &texts {
+            let letters = Letters { mm: text.height, wide: text.width_factor };
+            assert!(text.insertion_point.x + letters.width_of(&text.value) <= 230.0, "{} runs out of the frame", text.value);
+            assert!(text.insertion_point.y > 10.5, "{} lies below the frame", text.value);
+        }
+        let words = |word: &str| texts.iter().map(|text| text.value.matches(word).count()).sum::<usize>();
+        assert_eq!([words("Harbour"), words("Kerbs"), words("survey.csv"), words("2026-0412-REV-C-014")], [14, 14, 14, 1]);
     }
 
     #[test]

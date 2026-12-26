@@ -4,7 +4,7 @@ use super::geotiff;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw};
 
 pub struct Reader;
 
@@ -50,6 +50,10 @@ impl Coverage for Image {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn most(&self) -> usize {

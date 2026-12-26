@@ -144,7 +144,7 @@ pub fn look(host: &mut dyn HostApi) {
             }
             redraw(None);
         };
-        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone())]), cancelled, &progress));
+        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone()), (update::TO_THE_SITE, "1".into())]), cancelled, &progress));
         Box::new(move |panel: &mut Panel| match looked {
             Ok((json, _)) => {
                 let review = Review::of(&form, &name, &json);
@@ -169,8 +169,9 @@ pub fn take(host: &mut dyn HostApi) {
                 let n = |key: &str| json[key].as_u64().unwrap_or(0);
                 let failed: Vec<&str> = json["failed"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
                 let failed = if failed.is_empty() { String::new() } else { format!(" {}: {}", tr("Niet overgenomen", "Not taken over"), failed.join("; ")) };
+                let measured = if n("renewed") > 0 { format!(", {} {}", n("renewed"), tr("met nieuwe meetwaarden", "with new measured values")) } else { String::new() };
                 format!(
-                    "{}: {} {}, {} {}, {} {}. {}{failed}",
+                    "{}: {} {}, {} {}, {} {}{measured}. {}{failed}",
                     tr("Overgenomen", "Taken over"),
                     n("new"),
                     tr("nieuw", "new"),

@@ -976,7 +976,7 @@ fn csv_record(text: &str, sep: char, physical: bool) -> CsvRecord {
     out
 }
 
-fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
+pub(crate) fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
     let mut records = Vec::new();
     let (mut start, mut line) = (0usize, 1usize);
     while start < text.len() {

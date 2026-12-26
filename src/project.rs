@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
+use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter, EntityType, Handle};
 use ocs_plugin_api::host::TableOperation;
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use uuid::Uuid;
@@ -58,7 +59,7 @@ fn host(operation: TableOperation) -> Result<(), String> {
     }
 }
 
-pub fn save(path: &Path) -> Result<(), String> {
+fn save(path: &Path) -> Result<(), String> {
     if format(path) == Some(Format::Ifcx) {
         crate::things::schema::state()?;
     }
@@ -167,8 +168,34 @@ pub fn export(to: Option<PathBuf>) -> Result<String, String> {
     if same_file(&to, &project) {
         return Err(tr("De export kan niet over het project zelf heen.", "The export cannot replace the project itself.").into());
     }
-    save(&project)?;
-    convert(&project, &to)?;
+    write(&on_screen()?, &to)?;
     crate::civiel::api::note("bestand", to.to_string_lossy().into_owned());
-    Ok(format!("{} {}", tr("Project opgeslagen en geëxporteerd naar", "Project saved and exported to"), to.display()))
+    Ok(format!("{} {}", tr("Kopie van de tekening opgeslagen:", "Copy of the drawing saved:"), to.display()))
+}
+
+pub fn on_screen() -> Result<CadDocument, String> {
+    let mut doc = bridge::snapshot()?;
+    if doc.entities().any(|e| matches!(e, EntityType::Solid3D(solid) if !solid.acis_data.has_data())) {
+        return Err(tr(
+            "in de tekening staat een 3D-lichaam dat nog niet is opgeslagen. Sla de tekening eerst op en probeer het opnieuw. Er is niets geschreven.",
+            "the drawing holds a 3D solid that was not saved yet. Save the drawing first and try again. Nothing was written.",
+        )
+        .into());
+    }
+    let listed_twice: Vec<Handle> = doc.entities().filter(|e| matches!(e, EntityType::AttributeEntity(_))).map(|e| e.common().handle).collect();
+    for attribute in listed_twice {
+        doc.remove_entity_arc(attribute);
+    }
+    let references: HashMap<Handle, [Handle; 2]> = doc.block_records.iter().filter(|b| b.flags.is_xref || b.flags.is_xref_overlay).map(|b| (b.handle, [b.block_entity_handle, b.block_end_handle])).collect();
+    let of_another_drawing: Vec<Handle> = doc
+        .entities()
+        .map(|e| e.common())
+        .filter(|e| references.get(&e.owner_handle).is_some_and(|ends| !ends.contains(&e.handle)))
+        .map(|e| e.handle)
+        .collect();
+    doc.remove_entities(of_another_drawing);
+    if doc.version < DxfVersion::AC1012 {
+        doc.version = DxfVersion::AC1032;
+    }
+    Ok(doc)
 }

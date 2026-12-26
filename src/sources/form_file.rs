@@ -279,6 +279,16 @@ fn short(value: &Value) -> String {
     if text.chars().count() > 60 { format!("{}…", text.chars().take(60).collect::<String>()) } else { text }
 }
 
+fn written(value: Value, kinds: &Kinds) -> serde_json::Result<form::Form> {
+    let mut form: form::Form = serde_json::from_value(value)?;
+    form.subject = form.subject_of_its_kinds(kinds).or(form.subject);
+    Ok(form)
+}
+
+pub fn accepted_before(text: &str, kinds: &Kinds) -> Option<form::Form> {
+    written(serde_json::from_str(text).ok()?, kinds).ok()
+}
+
 pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>) {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
@@ -302,9 +312,8 @@ pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>)
         }
         return (None, found);
     }
-    match serde_json::from_value::<form::Form>(value) {
-        Ok(mut form) => {
-            form.subject = form.subject_of_its_kinds(kinds).or(form.subject);
+    match written(value, kinds) {
+        Ok(form) => {
             let problems = form.problems(kinds);
             (Some(form), problems)
         }
