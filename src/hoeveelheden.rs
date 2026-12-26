@@ -783,19 +783,27 @@ fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2], bulge: f64) -> f64 {
 
 struct Drawn<'a> {
     outline: &'a EntityType,
+    ring: Ring,
+    around: [f64; 2],
+    reach: f64,
     area: f64,
 }
 
 impl<'a> Drawn<'a> {
     fn of(e: &'a EntityType) -> Option<Self> {
-        if !matches!(e, EntityType::Circle(_) | EntityType::Ellipse(_)) {
-            closed_ring(e)?;
-        }
-        let (_, area, closed) = measure(e);
-        closed.then_some(Drawn { outline: e, area })
+        let (length, area, closed) = measure(e);
+        let (ring, around) = match e {
+            EntityType::Circle(c) => (Ring::new(), [c.center.x, c.center.y]),
+            EntityType::Ellipse(e) => (Ring::new(), [e.center.x, e.center.y]),
+            _ => closed_ring(e).and_then(|ring| ring.first().map(|(start, _)| *start).map(|start| (ring, start)))?,
+        };
+        closed.then_some(Drawn { outline: e, ring, around, reach: length / 2.0, area })
     }
 
     fn passes(&self, p: [f64; 2], slack: f64) -> bool {
+        if (p[0] - self.around[0]).hypot(p[1] - self.around[1]) > self.reach + slack {
+            return false;
+        }
         match self.outline {
             EntityType::Circle(c) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack,
             EntityType::Ellipse(e) => {
@@ -805,7 +813,7 @@ impl<'a> Drawn<'a> {
                 let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
                 (along.hypot(across / e.minor_axis_ratio) - long).abs() <= slack / e.minor_axis_ratio
             }
-            e => closed_ring(e).is_some_and(|ring| (0..ring.len()).any(|i| from_segment(p, ring[i].0, ring[(i + 1) % ring.len()].0, ring[i].1) <= slack)),
+            _ => (0..self.ring.len()).any(|i| from_segment(p, self.ring[i].0, self.ring[(i + 1) % self.ring.len()].0, self.ring[i].1) <= slack),
         }
     }
 
