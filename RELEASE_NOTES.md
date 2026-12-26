@@ -76,6 +76,7 @@
 - **Quantities count buildings too often when 3D buildings are in the drawing.** Count before you place them, or select one flat building, type `SELECTSIMILAR`, and tick **Selected entities only**.
 - **Quantities can still count a hatched area wrong in a few cases**, without a word:
   - **Two areas of the same size next to each other, where only one has a closed outline**, such as the two halves of a ring or a circle: they can count as one area. Give both a closed outline.
+  - **An outline crossed by another line, with a hatch in only a part of it**, as you get when you hatch by picking a point: the hatch counts on top of the outline, so the area is too high, as in 2026.52.3. Select only the outline and tick **Selected entities only**.
   - **A closed 3D polyline with a hatch in it** still counts twice, as before. Select only the outline and tick **Selected entities only**.
   - **An area that you hatched twice.** Hatched first round an island and then whole, the island stays out of the area: erase the hatch round the island. A circle hatched once by picking a point and once by selecting it counts double after you erase the circle: erase one of the two hatches.
   - **A hatch on the layer of its outline, but with the layer name in lower case**, counts beside the outline. Select the hatch, type `CHPROP`, then `LA` and the name of the layer as the outline has it.
