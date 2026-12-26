@@ -1949,7 +1949,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         return Err(crate::lang::tr_format!("KLIC {} in 3D: niets getekend.{told_of_the_failure}", "KLIC {} in 3D: nothing was drawn.{told_of_the_failure}", lev.meldnummer));
     }
     if per_theme.is_empty() {
-        return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
+        return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied.{}", "KLIC {}: no cables or pipes in the project area.{}", lev.meldnummer, lev.lies_elsewhere(&site)?));
     }
     progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
     let label = format!("{} in 3D", lev.import_label());

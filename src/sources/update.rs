@@ -154,13 +154,6 @@ fn tidy(ring: &[XY], closed: bool, tolerance: f64) -> Vec<XY> {
     out
 }
 
-fn segment_distance(p: XY, a: XY, b: XY) -> f64 {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx * dx + dy * dy;
-    let t = if len == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len).clamp(0.0, 1.0) };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
-}
-
 fn to_outline(p: XY, outline: &[(Vec<XY>, bool)]) -> f64 {
     let mut best = f64::INFINITY;
     for (ring, closed) in outline {
@@ -170,7 +163,7 @@ fn to_outline(p: XY, outline: &[(Vec<XY>, bool)]) -> f64 {
         }
         let n = if *closed { ring.len() } else { ring.len() - 1 };
         for i in 0..n {
-            best = best.min(segment_distance(p, ring[i], ring[(i + 1) % ring.len()]));
+            best = best.min(crate::gis::vector::segment_distance(p, ring[i], ring[(i + 1) % ring.len()]));
         }
     }
     best

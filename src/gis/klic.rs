@@ -4,6 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::imkl::{self, Contents, LeftOut, Why};
+use super::klic_extra::{Area, Attachment, THEME_DETAIL, THEME_EV};
 use super::vector::Feature;
 use crate::lang::{tr, tr_format};
 
@@ -65,7 +66,7 @@ pub fn read(path: &Path) -> Result<Levering, String> {
     }
     operators.sort();
     let extras = super::klic_extra::extras(&doc);
-    for (theme, kind) in [(super::klic_extra::THEME_EV, "eis_voorzorgsmaatregel"), (super::klic_extra::THEME_DETAIL, "extra_detailinfo")] {
+    for (theme, kind) in [(THEME_EV, "eis_voorzorgsmaatregel"), (THEME_DETAIL, "extra_detailinfo")] {
         let n = extras.count(kind);
         if n > 0 {
             themes.insert(theme.to_string(), n);
@@ -392,6 +393,18 @@ impl Levering {
         all - self.contents.left_out.iter().filter(|left| left.why == Why::Administration).count()
     }
 
+    pub fn lies_elsewhere(&self, site: &super::site::Site) -> Result<String, String> {
+        let to_site = super::vector::data_to_site(site, "EPSG:28992", &[])?;
+        let from_the_project = |feature: &Feature| feature.distance_to(site.bbox(), &*to_site);
+        let nearest = self.features.iter().map(from_the_project).chain(self.extras.areas.iter().map(|area| from_the_project(&area.shape()))).fold(f64::INFINITY, f64::min);
+        if nearest == 0.0 || nearest.is_infinite() {
+            return Ok(String::new());
+        }
+        let away = nearest * site.crs_unit_in_metres();
+        let away = if away < 1000.0 { format!("{away:.0} m") } else { format!("{:.0} km", away / 1000.0) };
+        Ok(tr_format!(" LET OP: deze levering ligt helemaal buiten het projectgebied, {away} verderop. Controleer of dit de levering van dit project is.", " NOTE: this delivery lies entirely outside the project area, {away} away. Check whether this is the delivery of this project."))
+    }
+
     pub fn told(&self, drawn: &Drawn, view: View) -> String {
         let contents = &self.contents;
         let left = |why: Why| contents.left_out.iter().filter(move |left| left.why == why);
@@ -601,7 +614,7 @@ pub fn abbreviation(thema: &str) -> &'static str {
 pub fn label(f: &Feature) -> String {
     let operator = attr(f, "netbeheerder").map(short_operator).unwrap_or_default();
     let mut parts: Vec<String> = [abbreviation(thema(f)).to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
-    if let Some(d) = attr(f, "diameter").filter(|d| !d.is_empty()) {
+    if let Some(d) = attr(f, "diameter").filter(|d| states_a_size(d)) {
         parts.push(d.to_string());
     }
     if let Some(m) = attr(f, "materiaal").filter(|m| !m.is_empty() && *m != "onbekend") {
@@ -609,6 +622,10 @@ pub fn label(f: &Feature) -> String {
     }
     parts.extend(Some(Condition::of(f).on_the_label()).filter(|s| !s.is_empty()).map(str::to_string));
     parts.join(" ")
+}
+
+fn states_a_size(diameter: &str) -> bool {
+    diameter.contains(|digit| ('1'..='9').contains(&digit))
 }
 
 fn drawn_as_other_before_records(thema: &str) -> bool {
@@ -663,6 +680,116 @@ fn material(code: &str) -> &str {
         "stoneware" => "GRES",
         other => other,
     }
+}
+
+impl Area {
+    pub fn shape(&self) -> Feature {
+        let mut shape = Feature { points: self.points.clone(), lines: self.lines.iter().map(|line| (line.clone(), false)).collect(), ..Feature::default() };
+        self.polygons.iter().for_each(|rings| shape.push_area(rings.iter().cloned()));
+        shape
+    }
+
+    pub fn before_digging(&self) -> String {
+        tr_format!("Neem contact op met {} voordat je hier graaft.", "Contact {} before you dig here.", self.owner_in_words())
+    }
+
+    pub fn owner_in_words(&self) -> String {
+        operator_in_words(&self.owner, &self.operator)
+    }
+
+    pub fn demand_in_words(&self) -> String {
+        let is_a_number = self.value.is_empty() || self.value.contains(|c: char| c.is_ascii_digit());
+        if is_a_number {
+            return self.value.clone();
+        }
+        let mut words = String::new();
+        for letter in self.value.chars() {
+            if letter.is_uppercase() && !words.is_empty() {
+                words.push(' ');
+            }
+            words.extend(letter.to_lowercase());
+        }
+        words
+    }
+
+    fn whom(&self) -> String {
+        let owner = self.owner_in_words();
+        if self.contact.is_empty() { owner } else { format!("{owner} ({})", self.contact) }
+    }
+
+    fn demanded(&self) -> String {
+        let demand = self.demand_in_words();
+        match (&self.file, self.explained.is_empty()) {
+            (_, false) => self.explained.clone(),
+            (Some(path), true) => tr_format!("wat er geëist wordt, staat in de bijlage {}", "what is demanded is in the attachment {}", file_name(path)),
+            (None, true) if demand.is_empty() => tr("wat er geëist wordt, staat niet in de levering", "the delivery does not say what is demanded").into(),
+            (None, true) if demand != self.value => tr_format!("geëist: {demand}", "demanded: {demand}"),
+            (None, true) => tr_format!("eis {demand}; wat die inhoudt, staat niet in de levering", "demand {demand}; the delivery does not say what it means"),
+        }
+    }
+}
+
+fn operator_in_words(name: &str, code: &str) -> String {
+    match (name.is_empty() || name == code, code.is_empty()) {
+        (false, _) => name.to_owned(),
+        (true, false) => tr_format!("de netbeheerder met code {code} (de naam staat niet in de levering)", "the network operator with code {code} (the delivery does not give the name)"),
+        (true, true) => tr("de netbeheerder (de naam staat niet in de levering)", "the network operator (the delivery does not give the name)").into(),
+    }
+}
+
+fn starting_a_sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+pub fn before_digging(areas: &[&Area], each_holds_its_own: bool) -> String {
+    let told_here = if each_holds_its_own { 3 } else { usize::MAX };
+    let mut demands: Vec<String> = Vec::new();
+    for area in areas {
+        let demand = starting_a_sentence(&format!("{}: {}", area.whom(), area.demanded().trim_end_matches('.')));
+        if !demands.contains(&demand) {
+            demands.push(demand);
+        }
+    }
+    if demands.is_empty() {
+        return String::new();
+    }
+    let more = demands.len().saturating_sub(told_here);
+    demands.truncate(told_here);
+    let mut told = tr_format!(
+        " LET OP: gebieden waar een eis voorzorgsmaatregel geldt (rood gearceerd): {}. Neem contact op voordat je daar graaft. {}.",
+        " NOTE: areas where a precaution is required (hatched in red): {}. Make contact before you dig there. {}.",
+        areas.len(),
+        demands.join(". ")
+    );
+    if more > 0 {
+        told.push_str(&tr_format!(" En nog {more} andere eisen: die staan bij het gebied zelf, in de objectgegevens.", " And {more} other demands: they stand with the area itself, in the object data."));
+    }
+    told
+}
+
+impl Attachment {
+    pub fn whose_and_what(&self) -> String {
+        let kind = match self.kind.as_str() {
+            THEME_EV => tr("eis voorzorgsmaatregel", "precaution required"),
+            THEME_DETAIL => tr("detailinformatie", "detail information"),
+            "algemeen" => tr("algemene bijlage", "general attachment"),
+            "nietBetrokken" => tr("niet betrokken", "not involved"),
+            other => other,
+        };
+        let theme = Some(self.thema.as_str()).filter(|thema| !thema.is_empty()).map(theme_label);
+        let owner = if self.owner.is_empty() { String::new() } else { operator_in_words(&self.owner, &self.operator) };
+        [Some(owner.as_str()), Some(kind), theme].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub fn file_name(&self) -> &str {
+        file_name(&self.path)
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.strip_prefix("nl.imkl-").and_then(|named| named.split_once('.')).map_or(file, |(_, file)| file)
 }
 
 pub fn theme_label(thema: &str) -> &str {

@@ -91,6 +91,29 @@ fn record<'a>(on: bool, pairs: impl IntoIterator<Item = (&'a str, String)>) -> O
     on.then(|| bridge::object_data(pairs))
 }
 
+fn in_parts(text: &str) -> Vec<String> {
+    const LONGEST: usize = 230;
+    let mut parts: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match parts.last_mut() {
+            Some(part) if part.len() + word.len() < LONGEST => {
+                part.push(' ');
+                part.push_str(word);
+            }
+            _ => {
+                let mut rest = word;
+                while rest.len() > LONGEST {
+                    let (piece, after) = rest.split_at(rest.floor_char_boundary(LONGEST));
+                    parts.push(piece.to_string());
+                    rest = after;
+                }
+                parts.push(rest.to_string());
+            }
+        }
+    }
+    parts
+}
+
 fn klic_detail_tag(kind: &str) -> Option<ExtendedDataRecord> {
     (kind == "extra_detailinfo").then(|| bridge::object_data([("bron", "KLIC".to_string()), ("soort", kind.to_string())]))
 }
@@ -433,7 +456,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
             batch.push(&spec, emit::markers(&points, &spec.name, o.paper(0.6, f), d.as_ref()));
         }
     }
-    let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
+    let precautions = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
     let label = lev.import_label();
     let mut standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev))?;
     if !opt.themes.is_empty() {
@@ -459,10 +482,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         ..bridge::Delivery::placed(crs::position("EPSG:28992", &site.crs))
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
-    let mut extra = lev.told(&drawn, klic::View::Plan) + &standing.told + &kept_labels;
-    if ev > 0 {
-        extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
-    }
+    let mut extra = lev.lies_elsewhere(site)? + &klic::before_digging(&precautions, o.object_data) + &lev.told(&drawn, klic::View::Plan) + &standing.told + &kept_labels;
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
@@ -470,13 +490,13 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {total} van de {in_file} objecten getekend → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {total} of the {in_file} objects drawn → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }
 
-fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch, drawn: &mut klic::Drawn) -> usize {
+fn klic_extras<'a>(site: &Site, lev: &'a klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch, drawn: &mut klic::Drawn) -> Vec<&'a crate::gis::klic_extra::Area> {
     use crate::gis::klic_extra::{THEME_DETAIL, THEME_EV};
-    let Ok(t) = target() else { return 0 };
+    let Ok(t) = target() else { return Vec::new() };
     let f = t.unit_factor;
     let o = &opt.nlcs;
     let want = |theme: &str| opt.themes.is_empty() || opt.themes.iter().any(|x| x == theme);
-    let mut ev = 0;
+    let mut precautions = Vec::new();
     for a in &lev.extras.areas {
         let is_ev = a.kind == "eis_voorzorgsmaatregel";
         let kind = if is_ev { "AanduidingEisVoorzorgsmaatregel" } else { "ExtraDetailinfo" };
@@ -487,11 +507,17 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         let Some(obj) = nlcs::object_by_name("ZZ", if is_ev { "GRENS" } else { "DETAIL1" }) else { continue };
         let file = a.file.as_deref().map(|p| p.rsplit('/').next().unwrap_or(p).to_string());
         let mut pairs: Vec<(&str, String)> = vec![("bron", "KLIC".into()), ("meldnummer", lev.meldnummer.clone()), ("soort", a.kind.into())];
-        for (k, v) in [(if is_ev { "eis" } else { "type" }, &a.value), ("thema", &a.thema), ("netbeheerder", &a.operator), ("id", &a.id)] {
+        if is_ev {
+            pairs.push(("voor_het_graven", a.before_digging()));
+        }
+        for (k, v) in [(if is_ev { "eis" } else { "type" }, &if is_ev { a.demand_in_words() } else { a.value.clone() }), ("contact", &a.contact), ("omschrijving", &a.about), ("thema", &a.thema), ("netbeheerder", &a.owner_in_words()), ("bronhoudercode", &a.operator), ("id", &a.id)] {
             if !v.is_empty() {
                 pairs.push((k, v.clone()));
             }
         }
+        let explained = in_parts(&a.explained);
+        let keys: Vec<String> = (1..=explained.len()).map(|n| if n == 1 { "toelichting".to_string() } else { format!("toelichting_{n}") }).collect();
+        pairs.extend(keys.iter().map(String::as_str).zip(explained));
         if let Some(p) = &a.file {
             pairs.push(("bijlage", p.clone()));
         }
@@ -529,7 +555,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
                 h
             });
             batch.push(&fill, hatches.collect());
-            ev += 1;
+            precautions.push(a);
         }
         drawn.add_kind(kind);
         if let (false, Some(name)) = (is_ev, &file) {
@@ -543,7 +569,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             }
         }
     }
-    ev
+    precautions
 }
 
 fn length(pts: &[XY]) -> f64 {

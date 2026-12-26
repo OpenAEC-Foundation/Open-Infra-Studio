@@ -53,7 +53,7 @@ pub use ocs_plugin_api;
 
 use std::sync::OnceLock;
 
-use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, HostNotification, InteractiveCommand, PreviewWire};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, HostNotification, InteractiveCommand, InteractiveInputKind, PreviewWire};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
@@ -925,6 +925,11 @@ fn open(host: &mut dyn HostApi, tab: ui::Tab) {
     }
 }
 
+fn open_at_klic(host: &mut dyn HostApi) {
+    open(host, ui::Tab::Nlcs);
+    ui::send(ui::UiMsg::Klic(None));
+}
+
 fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
     let Some(site) = require_site(host) else { return };
     host.push_info(&crate::lang::tr_format!("[Open Infra] {label} ophalen…", "[Open Infra] fetching {label}…"));
@@ -1281,10 +1286,16 @@ fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
 }
 
 fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
-    match cmd.split_whitespace().nth(1).map(str::to_owned) {
+    match cmd.split_whitespace().nth(1) {
         None => bridge::start_interactive(host, Box::new(ImportPickCmd)),
-        Some(word) if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
-        Some(word) if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
+        Some(word) => import_remove_word(word.to_owned()),
+    }
+}
+
+fn import_remove_word(word: String) {
+    match word {
+        word if word.eq_ignore_ascii_case("LIST") || word.eq_ignore_ascii_case("LIJST") => bridge::spawn_command(|| bridge::info(&import_list())),
+        word if word.eq_ignore_ascii_case("FOLDERS") || word.eq_ignore_ascii_case("MAPPEN") => bridge::spawn_command(|| match bridge::take_folders_out() {
             Ok(0) => bridge::info(&lang::tr_format!(
                 "Open Infra vond in deze tekening geen mapnamen van geïmporteerde bestanden. {}",
                 "Open Infra found no folder names of imported files in this drawing. {}",
@@ -1297,7 +1308,7 @@ fn import_remove_command(host: &mut dyn HostApi, cmd: &str) {
             )),
             Err(e) => bridge::error(&format!("{}: {e}", lang::tr("De mapnamen zijn niet weggehaald", "The folder names were not taken out"))),
         }),
-        Some(id) => bridge::spawn_command(move || {
+        id => bridge::spawn_command(move || {
             let named = |imports: Vec<bridge::ImportRecord>| imports.into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
             let import = named(bridge::ImportRecord::all()).map_or_else(|| bridge::ImportRecord::without_record().map(named), |import| Ok(Some(import)));
             match import {
@@ -1323,7 +1334,14 @@ struct ImportPickCmd;
 
 impl InteractiveCommand for ImportPickCmd {
     fn prompt(&self) -> String {
-        lang::tr("Import verwijderen: wijs een element van de import aan", "Remove import: pick an element of the import").into()
+        lang::tr("Import verwijderen: wijs een element van de import aan, of typ LIJST, MAPPEN of het id van een import", "Remove import: pick an element of the import, or type LIST, FOLDERS or the id of an import").into()
+    }
+    fn input_kind(&self) -> InteractiveInputKind {
+        InteractiveInputKind::SingleToken
+    }
+    fn on_text_input(&mut self, text: &str) -> CommandStep {
+        import_remove_word(text.trim().to_owned());
+        CommandStep::Done
     }
     fn needs_object_pick(&self) -> bool {
         true
@@ -1601,16 +1619,20 @@ impl OpenInfra {
             "GIS_Q_SERVER" => server_command(host, cmd),
             "GIS_Q_BGT" | "GIS_Q_BRK" | "GIS_SHEET" | "GIS_KLIC_IMPORT" => {
                 let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or("");
-                base_data(host, &verb, arg);
+                match verb.as_str() {
+                    "GIS_KLIC_IMPORT" if arg.trim().is_empty() && bridge::scripted() => bridge::reply(false, lang::tr("geef een bestand", "give a file")),
+                    "GIS_KLIC_IMPORT" if arg.trim().is_empty() => open_at_klic(host),
+                    _ => base_data(host, &verb, arg),
+                }
             }
             "GIS_KLIC" => {
                 let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"')).unwrap_or("");
                 if !arg.is_empty() && nlcspp_host::is_delivery(std::path::Path::new(arg)) {
                     nlcspp_command(host, "GIS_NLCSPP_IMPORT", &format!("GIS_NLCSPP_IMPORT {arg}"));
                 } else if arg.is_empty() {
-                    open(host, ui::Tab::Nlcs);
+                    open_at_klic(host);
                 } else if ui::open(ui::Tab::Nlcs).is_ok() {
-                    ui::send(ui::UiMsg::Klic(arg.into()));
+                    ui::send(ui::UiMsg::Klic(Some(arg.into())));
                 } else {
                     base_data(host, "GIS_KLIC_IMPORT", arg);
                 }
