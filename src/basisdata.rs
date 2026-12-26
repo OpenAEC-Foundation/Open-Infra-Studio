@@ -34,7 +34,7 @@ impl NlcsOptions {
         bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::default() }
     }
 
-    fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
+    pub(crate) fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
     }
 }
@@ -381,17 +381,8 @@ impl Default for KlicOptions {
     }
 }
 
-pub fn last_klic() -> Option<std::path::PathBuf> {
-    let p = std::fs::read_to_string(crate::gis::servers::config_dir().join("laatste-klic.txt")).ok()?;
-    let p = std::path::PathBuf::from(p.trim());
-    p.exists().then_some(p)
-}
-
 pub fn klic(site: &Site, path: &Path, opt: &KlicOptions) -> Result<String, String> {
-    let lev = klic::read(path)?;
-    let dir = crate::gis::servers::config_dir();
-    let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("laatste-klic.txt"), path.to_string_lossy().as_bytes()));
-    klic_place(site, &lev, opt)
+    klic_place(site, &klic::read(path)?, opt)
 }
 
 pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Result<String, String> {
@@ -486,6 +477,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
+    crate::klic_file::remember(lev);
     let (total, in_file) = (drawn.total(), lev.with_a_place());
     Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {total} van de {in_file} objecten getekend → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {total} of the {in_file} objects drawn → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }

@@ -3386,6 +3386,21 @@ impl ImportRecord {
         Self::each().unwrap_or_default().into_iter().flatten().collect()
     }
 
+    pub(crate) fn klic_numbers() -> Result<Vec<String>, String> {
+        let recorded: Vec<ImportRecord> = Self::all_readable()?.into_iter().filter(|import| import.source == KLIC_GROUP).collect();
+        let mut imports: Vec<ImportRecord> = Self::without_record()?.into_iter().chain(recorded).collect();
+        let number = |import: &ImportRecord| {
+            let of_the_delivery = import.label.strip_prefix("KLIC ")?;
+            Some(of_the_delivery.strip_suffix(" in 3D").unwrap_or(of_the_delivery).to_owned())
+        };
+        let numbers = |imports: &[ImportRecord]| imports.iter().filter_map(number).collect::<BTreeSet<String>>();
+        if numbers(&imports).len() > 1 {
+            let standing = imports.iter().map(|import| Ok(entities(&import.handles())?.iter().any(Option::is_some))).collect::<Result<Vec<bool>, String>>()?;
+            imports = imports.into_iter().zip(standing).filter(|(_, stands)| *stands).map(|(import, _)| import).collect();
+        }
+        Ok(numbers(&imports).into_iter().collect())
+    }
+
     fn all_readable() -> Result<Vec<ImportRecord>, String> {
         Self::each()?.into_iter().collect()
     }

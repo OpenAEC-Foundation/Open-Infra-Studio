@@ -8,6 +8,7 @@ use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, Ribb
 use open_infra::civiel::api::{self, Args};
 use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
+use open_infra::klic_file::KlicFile;
 use open_infra::lang::tr;
 use open_infra::{bridge, ui};
 use open_infra::civiel::{grading, massa};
@@ -1721,9 +1722,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Maaiveld doorzichtig", "See through ground"), id, move |_| civiel::model3d::see_through(pct, all));
         }
         "CIV_KLIC3D" => {
-            let file = path().map(std::path::PathBuf::from).or_else(open_infra::basisdata::last_klic);
-            let Some(file) = file else {
-                return Err(tr("geef een KLIC-levering: CIV_KLIC3D <zip of GI_…xml> [VERGROOT=1] (of importeer eerst de KLIC op het GIS-tabblad)", "give a KLIC delivery: CIV_KLIC3D <zip or GI_…xml> [VERGROOT=1] (or import the KLIC on the GIS tab first)").into());
+            let file = match path() {
+                Some(path) => KlicFile::from(std::path::PathBuf::from(path)),
+                None => KlicFile::of_the_drawing()?,
             };
             let o = opt(&["VERGROOT"])?;
             let scale = args.f64("VERGROOT")?.unwrap_or(1.0).clamp(0.2, 20.0);

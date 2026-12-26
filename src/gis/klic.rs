@@ -233,6 +233,9 @@ pub enum View {
 pub struct Drawn {
     kinds_without_heights: BTreeMap<String, usize>,
     ids_without_heights: Vec<String>,
+    kinds_without_ground: BTreeMap<String, usize>,
+    ids_without_ground: Vec<String>,
+    without_ground: BTreeMap<(String, String), (usize, f64)>,
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
@@ -272,6 +275,34 @@ impl Drawn {
     pub fn without_heights(&mut self, f: &Feature) {
         *self.kinds_without_heights.entry(kind(f).to_string()).or_default() += 1;
         self.ids_without_heights.extend(attr(f, "gmlId").map(str::to_owned));
+    }
+
+    pub fn without_ground(&mut self, f: &Feature, metres: f64, drawn_in_part: bool) {
+        if !drawn_in_part {
+            *self.kinds_without_ground.entry(kind(f).to_string()).or_default() += 1;
+        }
+        self.ids_without_ground.extend(attr(f, "gmlId").map(str::to_owned));
+        let operator = attr(f, "netbeheerder").unwrap_or(tr("onbekende netbeheerder", "an unknown network operator"));
+        let (objects, missing) = self.without_ground.entry((theme_label(thema(f)).to_owned(), operator.to_owned())).or_default();
+        *objects += 1;
+        *missing += metres;
+    }
+
+    pub fn told_without_ground(&self) -> String {
+        if self.without_ground.is_empty() {
+            return String::new();
+        }
+        let of_whom: Vec<String> = self.without_ground.iter().map(|((theme, operator), (objects, metres))| {
+            let missing = if *metres > 0.0 { format!(" ({metres:.0} m)") } else { String::new() };
+            tr_format!("{objects}× {theme} van {operator}{missing}", "{objects}× {theme} of {operator}{missing}")
+        }).collect();
+        let ids: Vec<&str> = self.ids_without_ground.iter().map(String::as_str).collect();
+        tr_format!(
+            " LET OP: NIET of maar deels in 3D, want binnen 80 m is geen maaiveldhoogte bekend: {} ({}). Ze staan wel in de levering: ga hier niet uit van lege grond. In de tekening staat op die plaatsen een tekst die dit zegt.",
+            " NOTE: NOT or only partly in 3D, because no ground height is known within 80 m: {} ({}). They are in the delivery: do not take this for empty ground. In the drawing a text says so at those places.",
+            of_whom.join(", "),
+            named(&ids),
+        )
     }
 
     pub fn told_without_heights(&self, why: &str) -> String {
@@ -439,7 +470,7 @@ impl Levering {
         let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
         for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
             let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
-            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + drawn.kinds_without_heights.get(kind).copied().unwrap_or(0) + explained);
+            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + drawn.kinds_without_heights.get(kind).copied().unwrap_or(0) + drawn.kinds_without_ground.get(kind).copied().unwrap_or(0) + explained);
             let marked = !imkl::is_on_the_network(kind);
             if left(Why::KindNotRead).any(|left| left.kind == *kind) || (view == View::Model && marked) {
                 if !imkl::is_depth(kind) {
