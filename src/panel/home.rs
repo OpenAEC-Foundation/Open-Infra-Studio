@@ -311,7 +311,8 @@ pub fn place_now(host: &mut dyn HostApi) {
         }
         let layers = layers_of(&form);
         let words = words(&form);
-        let request = place::Request { form, kinds: copies::kinds()?, layers, area, incomplete: true, again: false };
+        let kinds = copies::kinds()?;
+        let request = place::Request { other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers, area, incomplete: true, again: false };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {

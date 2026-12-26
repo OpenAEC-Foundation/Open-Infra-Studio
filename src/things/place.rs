@@ -36,6 +36,7 @@ pub struct Request {
     pub area: Area,
     pub incomplete: bool,
     pub again: bool,
+    pub other_revisions: Vec<Form>,
 }
 
 pub struct Setting {
@@ -55,6 +56,7 @@ struct Ready {
     views: Vec<EntityType>,
     original: String,
     whole_row: u64,
+    in_other_revisions: Vec<InRevision>,
     reach: Reach,
 }
 
@@ -206,11 +208,29 @@ pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+struct InRevision {
+    form: String,
+    number: Option<String>,
+    content: u64,
+}
+
+impl InRevision {
+    fn of(form: &Form, layer: &str, delivered: &Json, number_now: Option<&str>) -> InRevision {
+        let row = form.only_what_is_read(layer, delivered.clone());
+        let number = match meaning::identifier_of(form, layer, &row) {
+            Some(number) => form.meaning(layer).is_some_and(|m| m.proven_stable()).then_some(number),
+            None => number_now.map(str::to_owned),
+        };
+        InRevision { form: format!("{}@{}", form.id, form.revision), number, content: content(form, layer, &row) }
+    }
+}
+
 #[derive(Default)]
 struct Here {
     ids: HashMap<(String, String, String), Uuid>,
     contents: HashMap<(String, String, u64), Uuid>,
     renumbered: HashMap<(String, String, String), Uuid>,
+    ids_in_other_revisions: HashMap<(String, String, String, String), Uuid>,
 }
 
 impl Here {
@@ -222,7 +242,11 @@ impl Here {
             Some(number) if t.stable => self.ids.get(number),
             _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), o.layer.clone(), content))),
         };
-        found.or_else(|| self.renumbered.get(numbered.as_ref()?)).copied()
+        let in_another_revision = |r: &InRevision| {
+            let by_number = r.number.clone().and_then(|number| self.ids_in_other_revisions.get(&(r.form.clone(), kind.clone(), o.layer.clone(), number)));
+            by_number.or_else(|| self.contents.get(&(kind.clone(), o.layer.clone(), r.content)))
+        };
+        found.or_else(|| self.renumbered.get(numbered.as_ref()?)).or_else(|| t.in_other_revisions.iter().find_map(in_another_revision)).copied()
     }
 }
 
@@ -348,7 +372,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
-    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, reach })
+    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, in_other_revisions: Vec::new(), reach })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -479,6 +503,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let Some(kind) = request.kinds.get(&thing.kind) else { continue };
             let delivered = std::mem::take(&mut features[thing.row]);
             let whole_row = content(&request.form, layer, &delivered);
+            let number = thing.identifier.as_deref().filter(|_| stable);
+            let in_other_revisions = request.other_revisions.iter().map(|other| InRevision::of(other, layer, &delivered, number)).collect();
             let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
@@ -499,6 +525,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     }
                     r.original = feature.to_string();
                     r.whole_row = whole_row;
+                    r.in_other_revisions = in_other_revisions;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
                     if let Some(why) = outcome.no_start.get(&thing.row) {
                         *no_start.entry(*why).or_default() += 1;
@@ -668,13 +695,16 @@ fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Heade
         if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
-                if another_revision(&o.form, form) {
+                let revised = another_revision(&o.form, form);
+                if revised {
                     by_another_revision.entry(o.delivery).or_default().insert((kind.clone(), o.layer.clone(), o.row));
                 }
                 found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
-                if let Some(source) = o.source {
-                    found.ids.insert((kind, o.layer, source), o.delivery);
-                }
+                match o.source {
+                    Some(source) if revised => found.ids_in_other_revisions.insert((o.form, kind, o.layer, source), o.delivery),
+                    Some(source) => found.ids.insert((kind, o.layer, source), o.delivery),
+                    None => None,
+                };
             }
         }
     }

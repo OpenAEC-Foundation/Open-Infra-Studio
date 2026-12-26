@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,12 @@ def wanted(name, area, box):
     return kept, len(inside) - len(kept)
 
 
+def fields_read(form):
+    meaning = form["meaning"]
+    named = json.dumps({k: v for k, v in meaning.items() if k != "evidence"})
+    return set(re.findall(r'"([^"]+)"', named)) | set(re.findall(r"\{([^{}\"]+)\}", named))
+
+
 def check_values(name, thing, attributes):
     if name == "lyon-trees":
         assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"]), "unit": "m"}, thing["record"]
@@ -188,11 +195,13 @@ def sources_in_their_place(root):
                 assert [k for k in report["kinds"]] == [report["things"][0]["kind"]] and len(report["deliveries"]) == 1, report["kinds"]
                 things = originals_by_source(report)
                 assert set(things) == expected, sorted(set(things) ^ expected)[:5]
+                read = fields_read(json.loads(Path(form).read_text())) & {k for attributes, _ in served.values() for k in attributes}
+                assert 0 < len(read) < max(len(attributes) for attributes, _ in served.values()), read
                 worst = 0.0
                 for source, thing in things.items():
                     attributes, coordinates = served[source]
                     kept = thing["originals"]["properties"]
-                    assert kept == attributes, (source, {k: (kept.get(k), attributes.get(k)) for k in set(kept) | set(attributes) if kept.get(k) != attributes.get(k)})
+                    assert kept == {k: attributes[k] for k in read}, (source, sorted(set(kept) ^ read), {k: (v, attributes.get(k)) for k, v in kept.items() if v != attributes.get(k)})
                     check_values(name, thing, attributes)
                     if name == "lyon-trees":
                         got = first_vertex(drawn(send, handles(thing)[:1])[0])

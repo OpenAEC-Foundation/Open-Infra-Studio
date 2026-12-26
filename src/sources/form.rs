@@ -1616,7 +1616,7 @@ impl Form {
             parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
         }
         if let Some(properties) = feature["properties"].as_object_mut() {
-            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some());
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some() && crate::sources::series::is_result(field));
         }
         feature
     }

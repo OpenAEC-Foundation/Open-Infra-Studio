@@ -343,6 +343,10 @@ fn field(name: &str, result: &str) -> String {
     format!("@{name}.{result}")
 }
 
+pub fn is_result(field: &str) -> bool {
+    field.rsplit_once('.').is_some_and(|(_, result)| result == FAILED || RESULTS.contains(&result))
+}
+
 fn write(feature: &mut Json, name: &str, found: Map<String, Json>) {
     if let Some(properties) = feature["properties"].as_object_mut() {
         properties.extend(found.into_iter().map(|(result, value)| (field(name, &result), value)));
