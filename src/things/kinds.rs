@@ -172,6 +172,8 @@ pub struct Property {
     pub at_least: Option<AtLeast>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -845,6 +847,11 @@ impl Kind {
             let numbers = [rule.times, rule.power].iter().all(|n| n.is_finite() && *n > 0.0);
             if rule.of == name || !top || !lengths || !numbers || rule.ground.get("en").is_none_or(|g| g.trim().is_empty()) {
                 return Err(at(tr("at_least: een lengte is minstens times × (een andere lengte)^power, met de grond ervoor in ground.", "at_least: a length is at least times × (another length)^power, with its ground in ground.")));
+            }
+        }
+        if let Some(of) = &property.of {
+            if !top || self.quantity(of).is_none() {
+                return Err(at(tr("of: een datum of een status hoort bij een getal van dit objecttype.", "of: a date or a status belongs to a number of this kind.")));
             }
         }
         if let Some((of, by)) = &property.times {

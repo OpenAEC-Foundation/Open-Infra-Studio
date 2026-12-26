@@ -20,6 +20,16 @@ pub enum Layer {
     Designed,
 }
 
+impl Layer {
+    pub fn word(self) -> &'static str {
+        match self {
+            Layer::Supplied => "supplied",
+            Layer::Corrected => "corrected",
+            Layer::Designed => "designed",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -234,7 +244,16 @@ impl Record {
         }
     }
 
+    pub fn number_replaced_in(&self, kind: &crate::things::kinds::Kind, name: &str) -> Option<Layer> {
+        let number = self.layer_of(kind.property(name)?.of.as_ref()?)?;
+        (number > self.layer_of(name).unwrap_or(Layer::Supplied)).then_some(number)
+    }
+
     pub fn value(&self, kind: &crate::things::kinds::Kind, name: &str) -> Value {
+        if let Some(layer) = self.number_replaced_in(kind, name) {
+            let known = kind.property(name).is_some_and(|p| p.terms.iter().any(|term| term == layer.word()));
+            return if known { Value::Text(layer.word().into()) } else { Value::Unknown(Reason::Absent) };
+        }
         let own = self.effective(name).cloned().unwrap_or(Value::Unknown(Reason::Absent));
         if !matches!(own, Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty)) {
             return own;
