@@ -724,7 +724,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.boundary, &drawn_elsewhere, &same_roads)?;
     let told_apart = names.iter().all(|n| as_profiel::axes_named(&doc, n).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
-    let sources = afgeleid::sources(&doc, &drawn_from(&axes, &roads));
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &drawn_from(&axes, &roads));
     let (handles, replaced, beside_the_kerb) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
@@ -1189,7 +1189,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     let Earlier { drawn: earlier, origin_unknown } = earlier_at(&plan.outline, &drawn_elsewhere, &|e| super::data_value(e, "rotonde").is_some() && super::data_value(e, "assen").as_deref() == Some(arms_of.as_str()))?;
     let told_apart = roads.iter().all(|r| as_profiel::axes_named(&doc, &r.al.name).len() == 1);
     let unsure = !told_apart && earlier.iter().any(|h| !ours.contains(h));
-    let sources = afgeleid::sources(&doc, &drawn_from(&axes, &roads));
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &drawn_from(&axes, &roads));
     let (handles, replaced, beside_the_kerb) = draw_again(&name, &run, ours.iter().copied().chain(earlier.into_iter().filter(|_| told_apart)).collect(), || {
         let handles = out.write_handles(&name)?;
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);

@@ -288,14 +288,15 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         (None, VolumeSource::Csv(_)) => vec![Source::Axis(axis_h)],
         (None, _) => vec![Source::Axis(axis_h), Source::AllSurfaces('N'), Source::AllSurfaces('B')],
     };
-    let sources = afgeleid::sources(&doc, &sources);
+    let terrains = super::levering::Terrains::of(&doc);
+    let sources = afgeleid::sources(&terrains, &sources);
     let (rows, source) = match (corridor, &req.from) {
         (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
         (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
         (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
             let design = Tin::design(&doc)?.ok_or(tr("geen corridor en geen ontwerpoppervlak (N) op de as: maak eerst een corridor", "no corridor and no design surface (N) on the axis: make a corridor first"))?;
-            let mut ground = Maaiveld::find_again(&ctx, &doc, &super::graaf::laid_along(axis_h)?)?;
+            let mut ground = Maaiveld::find_again(&ctx, &terrains, &super::graaf::laid_along(axis_h)?)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
             ground.reference().check_against(&design.reference)?;
