@@ -389,8 +389,8 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
     let label = lev.import_label();
-    let standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev))?;
-    let unrecorded = klic_unrecorded::in_plan(standing, &batch.entities, site.drawing_rect(f), o.clip, f);
+    let standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev));
+    let unrecorded = klic_unrecorded::in_plan(standing.entities, &batch.entities, site.drawing_rect(f), o.clip, f);
     klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, batch.entities.iter())?;
     let delivery = bridge::Delivery {
         service: bridge::Service::Named(label.clone()),
@@ -405,7 +405,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         ..bridge::Delivery::default()
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
-    let mut extra = lev.told(&drawn, klic::View::Plan);
+    let mut extra = lev.told(&drawn, klic::View::Plan) + &standing.told;
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
     }

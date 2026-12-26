@@ -938,7 +938,7 @@ pub(crate) struct Refreshed {
     pub(crate) uncertain: BTreeMap<String, usize>,
     pub(crate) incomplete: bool,
     pub(crate) older_maps: usize,
-    pub(crate) unrecorded: usize,
+    pub(crate) unrecorded: BTreeMap<String, usize>,
     pub(crate) beside: Option<f64>,
 }
 
@@ -957,7 +957,9 @@ impl Refreshed {
         self.yours += other.yours;
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
-        self.unrecorded += other.unrecorded;
+        for (removal, count) in other.unrecorded {
+            *self.unrecorded.entry(removal).or_default() += count;
+        }
         self.beside = self.beside.or(other.beside);
         for (layer, count) in other.uncertain {
             *self.uncertain.entry(layer).or_default() += count;
@@ -994,12 +996,11 @@ impl Refreshed {
             told.push(' ');
             told.push_str(tr("Staat zo'n laag op slot, ontgrendel hem dan voordat u er iets wist.", "If such a layer is locked, unlock it before you erase anything on it."));
         }
-        if self.unrecorded > 0 {
-            let unrecorded = self.unrecorded;
+        for (removal, unrecorded) in &self.unrecorded {
             told.push(' ');
             told.push_str(&tr_format!(
-                "Van {unrecorded} van de onzekere is niet vastgelegd welke import ze tekende: ze komen uit v2026.49.0 of ouder, of u hebt ze gekopieerd of geknipt. Of ze zijn verplaatst, of toen anders zijn getekend, is niet te zien. Ga niet af op hun plaats: vergelijk ze met wat nu is getekend en wis zelf wat weg kan.",
-                "For {unrecorded} of the uncertain ones there is no record of the import that drew them: they come from v2026.49.0 or older, or you copied or cut them. Whether they were moved, or drawn differently then, cannot be seen. Do not rely on their place: compare them with what is drawn now and erase what can go."
+                "Van {unrecorded} van de onzekere is niet vastgelegd welke import ze tekende: ze komen uit v2026.49.0 of ouder, of u hebt ze gekopieerd of geknipt. Of ze zijn verplaatst, of toen anders zijn getekend, is niet te zien. Ga niet af op hun plaats: vergelijk ze met wat nu is getekend en wis zelf wat weg kan. GIS_IMPORT_REMOVE {removal} haalt alles van deze levering zonder vastgelegde import in één keer weg, ook wat u eraan hebt veranderd; wat nu is getekend blijft staan.",
+                "For {unrecorded} of the uncertain ones there is no record of the import that drew them: they come from v2026.49.0 or older, or you copied or cut them. Whether they were moved, or drawn differently then, cannot be seen. Do not rely on their place: compare them with what is drawn now and erase what can go. GIS_IMPORT_REMOVE {removal} takes out everything of this delivery without a recorded import at once, also what you changed on it; what is drawn now stays."
             ));
         }
         if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
@@ -1109,7 +1110,9 @@ impl<'a> Judged<'a> {
                 Old::Open | Old::Aside => {}
             }
         }
-        refreshed.unrecorded = self.decision.unrecorded.iter().filter(|fate| **fate == Old::Uncertain).count();
+        for (old, _) in self.unrecorded.iter().zip(&self.decision.unrecorded).filter(|(_, fate)| **fate == Old::Uncertain) {
+            *refreshed.unrecorded.entry(ImportRecord::id_without_record(&old.now)).or_default() += 1;
+        }
         (refreshed, updates)
     }
 }

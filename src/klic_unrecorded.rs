@@ -26,13 +26,29 @@ pub(crate) fn id(entity: &EntityType) -> Option<&str> {
     value(entity, "gmlId").or_else(|| value(entity, "soort").and_then(|_| value(entity, "id")))
 }
 
-pub(crate) fn standing(source: &str, lev: &Levering, arriving: &HashSet<String>) -> Result<Vec<EntityType>, String> {
+#[derive(Default)]
+pub(crate) struct Standing {
+    pub(crate) entities: Vec<EntityType>,
+    pub(crate) told: String,
+}
+
+pub(crate) fn standing(source: &str, lev: &Levering, arriving: &HashSet<String>) -> Standing {
     let of_the_file = lev.number_of_the_file();
-    bridge::without_record(|entity| {
+    let found = bridge::without_record(|entity| {
         let number = value(entity, "meldnummer").unwrap_or("");
         value(entity, "bron") == Some(source)
             && (!number.is_empty() && number == lev.meldnummer || number == of_the_file && id(entity).is_some_and(|id| arriving.contains(id)))
-    })
+    });
+    match found {
+        Ok(entities) => Standing { entities, ..Standing::default() },
+        Err(why) => Standing {
+            told: tr_format!(
+                " LET OP: Open Infra kon niet zoeken naar deze levering zoals v2026.49.0 of ouder hem tekende ({why}). Stond hij al in deze tekening, dan staat hij er nu dubbel.",
+                " NOTE: Open Infra could not look for this delivery as v2026.49.0 or older drew it ({why}). If it was already in this drawing, it is there twice now.",
+            ),
+            ..Standing::default()
+        },
+    }
 }
 
 pub(crate) fn ids(lev: &Levering) -> HashSet<String> {
@@ -299,7 +315,7 @@ pub(crate) fn refuse_to_draw_twice<'a>(label: &str, unrecorded: &[Unrecorded], a
         false => tr("Dat gebeurt bijvoorbeeld als de projectlocatie nu anders is, of als alles samen is verplaatst.", "This happens for example when the project location is different now, or when everything was moved together."),
     };
     Err(tr_format!(
-        "{label}: niets getekend. In deze tekening staan al {standing} elementen van deze levering zonder vastgelegde import. Zo tekende v2026.49.0 of ouder ze. {twice} objecten liggen anders dan ze nu getekend zouden worden, dus Open Infra kan niet zien wat u zelf hebt veranderd, en opnieuw tekenen zou ze dubbel geven. {cause} Haal de oude elementen weg met GIS_IMPORT_REMOVE {removal} en importeer daarna opnieuw. Let op: dat wist ook wat u zelf aan deze elementen hebt veranderd en wat u ervan hebt gekopieerd.",
-        "{label}: nothing was drawn. This drawing already holds {standing} elements of this delivery without a recorded import. That is how v2026.49.0 or older drew them. {twice} objects lie differently from how they would be drawn now, so Open Infra cannot see what you changed yourself, and drawing again would double them. {cause} Take the old elements out with GIS_IMPORT_REMOVE {removal} and import again. Note: that also erases what you changed on these elements yourself and what you copied from them.",
+        "{label}: niets getekend. In deze tekening staan al {standing} elementen van deze levering zonder vastgelegde import. Zo tekende v2026.49.0 of ouder ze. {twice} objecten liggen anders dan ze nu getekend zouden worden, dus Open Infra kan niet zien wat u zelf hebt veranderd, en opnieuw tekenen zou ze dubbel geven. {cause} Haal de oude elementen weg met GIS_IMPORT_REMOVE {removal} en importeer daarna opnieuw. Let op: dat wist ook wat u zelf aan deze elementen hebt veranderd en wat u ervan hebt gekopieerd. Wilt u de oude elementen houden, dan hoeft u niets te doen: er is niets gewijzigd.",
+        "{label}: nothing was drawn. This drawing already holds {standing} elements of this delivery without a recorded import. That is how v2026.49.0 or older drew them. {twice} objects lie differently from how they would be drawn now, so Open Infra cannot see what you changed yourself, and drawing again would double them. {cause} Take the old elements out with GIS_IMPORT_REMOVE {removal} and import again. Note: that also erases what you changed on these elements yourself and what you copied from them. To keep the old elements you need not do anything: nothing was changed.",
     ))
 }

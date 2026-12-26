@@ -1614,8 +1614,9 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let (mut with_ground_nearby, mut without_ground) = (0usize, 0usize);
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
+    let klic_unrecorded::Standing { entities, told: told_of_the_search } = klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev));
     let mut standing: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
-    for old in klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev))? {
+    for old in entities {
         standing.entry(klic_unrecorded::id(&old).unwrap_or_default().to_owned()).or_default().push(old);
     }
     let mut drawn_then: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
@@ -1731,7 +1732,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     super::api::note("objecten_in_levering", lev.with_a_place());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{}{}{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{}{}{} — {n} entities.",
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{}{}{} — {n} elementen.{told_of_the_search}", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{}{}{} — {n} entities.{told_of_the_search}",
         lev.meldnummer,
         drawn.total(),
         lev.with_a_place(),
