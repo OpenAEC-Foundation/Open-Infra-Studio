@@ -336,7 +336,8 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 const TEXT_MM: f64 = 2.5;
 const TITLE_MM: f64 = 3.5;
-const WIDTH_OF_A_LETTER: f64 = 0.8;
+const WIDTH_OF_A_LETTER: f64 = 0.92;
+const ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM: f64 = 5.0;
 
 fn letter(n: usize) -> String {
     let mut s = String::new();
@@ -376,7 +377,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         rows.push(format!("{} (m {})", tr("Oppervlak", "Surface"), top.datum()));
     }
     let longest = rows.iter().map(|title| title.chars().count()).max().unwrap_or(0) as f64;
-    let head = (longest * TEXT_MM * WIDTH_OF_A_LETTER + 4.0).max(42.0) * k;
+    let head = (2.0 + longest * TEXT_MM * WIDTH_OF_A_LETTER + ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM).max(42.0) * k;
     let at = [at[0] + head, at[1]];
     let gx = |ch: f64| at[0] + ch * f;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;
