@@ -807,11 +807,25 @@ impl<'a> Rule<'a> {
                 Reach::Across => match self.stands_for_its_cut(at, area) {
                     Some(_) if mine => Old::Yours,
                     Some(new) => self.left_or_updated(at, new),
+                    None if self.reaches_as_far_as_delivered(at, area) => continue,
                     None if self.compares(at) => Old::Uncertain,
                     None => Old::Aside,
                 },
             };
         }
+    }
+
+    fn reaches_as_far_as_delivered(&self, at: usize, area: Rect) -> bool {
+        const ROUNDING: f64 = 1e-4;
+        let old = &self.earlier[at];
+        let Some([west, south, east, north]) = extent(&old.now) else { return false };
+        self.arriving.iter().zip(self.entities)
+            .filter(|(piece, _)| piece.form == old.piece.form && old.piece.same_object(piece))
+            .filter_map(|(_, new)| extent(new))
+            .any(|new| {
+                let around = grown(union(area, new), ROUNDING * span(area));
+                inside([west, south], around) && inside([east, north], around)
+            })
     }
 
     fn stands_for_its_cut(&mut self, at: usize, area: Rect) -> Option<usize> {
