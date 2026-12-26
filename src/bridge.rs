@@ -2338,7 +2338,7 @@ pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Tab
         add_credits(&mut credits, open.flat_map(|write| write.credits.iter().cloned()));
     });
     CREDITS_DUE.with(|due| add_credits(&mut credits, due.borrow().iter().cloned()));
-    if let Err(e) = crate::survey::append_credits(&mut credits) {
+    if let Err(e) = crate::survey::append_credits(&mut credits, |layer| !hidden(layer)) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
     by_file(&credits)
@@ -3823,7 +3823,7 @@ impl StepImports {
             }
         }
         if new_sheet {
-            shared().lock().unwrap().told_that_the_sheet_stays.remove(&this_drawing());
+            sheets_were_made_again();
         } else if new_data {
             tell_once_that_the_sheets_stay();
         }
@@ -3834,6 +3834,17 @@ pub(crate) const SHEET_GROUP: &str = "Tekenblad";
 
 fn this_drawing() -> usize {
     target().as_ref().map_or(0, drawing_key)
+}
+
+pub(crate) fn sheets_were_made_again() {
+    shared().lock().unwrap().told_that_the_sheet_stays.remove(&this_drawing());
+}
+
+pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
+    let all = sheets();
+    let boxed = |part: &EntityType| part.as_entity().bounding_box();
+    let frames: Vec<_> = all.iter().filter(|part| part.common().layer.contains("TEKENBLAD_KADER")).map(boxed).filter(|frame| frame.min.x <= area[0] && frame.min.y <= area[1] && frame.max.x >= area[2] && frame.max.y >= area[3]).collect();
+    all.into_iter().filter(|part| Some(boxed(part)).is_some_and(|part| frames.iter().any(|frame| part.min.x >= frame.min.x && part.max.x <= frame.max.x && part.min.y >= frame.min.y && part.max.y <= frame.max.y))).collect()
 }
 
 fn sheets() -> Vec<EntityType> {

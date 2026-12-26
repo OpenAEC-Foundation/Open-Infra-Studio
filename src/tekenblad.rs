@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Vector2, Vector3};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
 use ocs_plugin_api::host::XDataValue;
 
 use crate::basisdata::NlcsOptions;
@@ -38,6 +38,38 @@ impl Default for SheetInfo {
 impl SheetInfo {
     pub fn usual_subject() -> &'static str {
         crate::lang::tr("Situatie bestaand", "Existing situation")
+    }
+
+    fn on_the_sheet(parts: &[EntityType], place: &str) -> Self {
+        let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
+        let below = |label: [&str; 2], cell: f64, between: &str| -> String {
+            let Some(([x, top], named)) = texts.iter().filter(|(_, text)| label.contains(&text.value.as_str())).min_by(|a, b| a.1.height.total_cmp(&b.1.height)) else { return String::new() };
+            let mm = named.height / SMALL_TEXT;
+            let is_in_the_cell = |at: &XY| (at[0] - x).abs() < 0.1 * mm && at[1] < *top && at[1] > top - (cell - BELOW_THE_LINE) * mm;
+            let mut lines: Vec<&(XY, &Text)> = texts.iter().filter(|(at, _)| is_in_the_cell(at)).collect();
+            lines.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
+            let said = lines.iter().map(|(_, text)| text.value.as_str()).collect::<Vec<_>>().join(between);
+            if said == "—" { String::new() } else { said }
+        };
+        let unless = |said: String, usual: &[&str]| if usual.contains(&said.as_str()) { String::new() } else { said };
+        Self {
+            project: unless(below(["project", "project"], 16.0, " "), &[place]),
+            subject: unless(below(["onderwerp", "subject"], 16.0, " "), &["Situatie bestaand", "Existing situation"]),
+            drawn_by: below(["getekend", "drawn by"], 12.0, ""),
+            number: below(["tekeningnummer", "drawing number"], 12.0, ""),
+            ..Self::default()
+        }
+    }
+
+    fn or(&self, before: Self) -> Self {
+        let first = |new: &str, usual: &str, before: String| if new == usual && !before.is_empty() { before } else { new.to_owned() };
+        Self {
+            project: first(&self.project, "", before.project),
+            subject: first(&self.subject, "", before.subject),
+            drawn_by: first(&self.drawn_by, &Self::default().drawn_by, before.drawn_by),
+            number: first(&self.number, "", before.number),
+            ..self.clone()
+        }
     }
 }
 
@@ -185,11 +217,12 @@ pub struct LegendSource {
 struct Blocks {
     defs: HashMap<String, Vec<EntityType>>,
     elsewhere: HashSet<Handle>,
+    frozen: HashSet<String>,
 }
 
 impl LegendSource {
     pub fn of(doc: CadDocument) -> LegendSource {
-        let mut blocks = Blocks::default();
+        let mut blocks = Blocks { frozen: doc.layers.iter().filter(|layer| layer.flags.frozen).map(|layer| layer.name.to_uppercase()).collect(), ..Blocks::default() };
         for record in doc.block_records.iter() {
             if record.name.eq_ignore_ascii_case("*Model_Space") {
                 continue;
@@ -300,6 +333,7 @@ const MAX_NESTING: usize = 16;
 
 fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize, layers: &mut Vec<String>) {
     let show = match e {
+        EntityType::Insert(_) if blocks.is_some_and(|b| b.frozen.contains(&e.common().layer.to_uppercase())) => false,
         EntityType::Insert(insert) => match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
             Some(def) => {
                 if depth < MAX_NESTING {
@@ -566,7 +600,8 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     north_arrow(&mut s, ma.x1 - 18.0, ma.y1 - 26.0);
     scale_bar(&mut s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
     let sources = bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ");
-    let info = if info.sources.is_empty() { &SheetInfo { sources, ..info.clone() } } else { info };
+    let info = info.or(SheetInfo::on_the_sheet(&bridge::sheet_around(rect), &site.label));
+    let info = &if info.sources.is_empty() { SheetInfo { sources, ..info } } else { info };
     title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
     let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
     let drawn = legend_layers(&[window], source);
@@ -678,6 +713,7 @@ fn fmt_m(v: f64) -> String {
 }
 
 const SMALL_TEXT: f64 = 1.8;
+const BELOW_THE_LINE: f64 = 2.6;
 const NARROW: f64 = 0.7;
 const TITLE: &str = "TEKENBLAD_TITELBLOK";
 const LOWEST_SOURCE: f64 = 2.7;
@@ -755,7 +791,7 @@ fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOpti
     for frac in [0.25, 0.5, 0.75] {
         s.poly(TITLE, &[(x0 + w * frac, y0 + rows[1]), (x0 + w * frac, y0 + rows[3])], false);
     }
-    let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text(TITLE, x + 2.0, y - 2.6, l, SMALL_TEXT, true);
+    let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text(TITLE, x + 2.0, y - BELOW_THE_LINE, l, SMALL_TEXT, true);
     let put = |s: &mut Sheet, x: f64, middle: f64, apart: f64, lines: &[String], letters: Letters| {
         let highest = middle + apart * (lines.len() - 1) as f64 / 2.0;
         for (i, line) in lines.iter().enumerate() {
@@ -1362,6 +1398,22 @@ mod tests {
         });
         assert_eq!(names(&legend), vec![asphalt.name.clone()]);
         assert!(legend.note.is_some(), "says the drawing could not be read");
+    }
+
+    #[test]
+    fn a_sheet_made_again_keeps_what_was_filled_in() {
+        let filled = SheetInfo { project: ["Harbour"; 14].join(" "), subject: "Kerbs".into(), drawn_by: "J. Smit".into(), number: "2026-0412-REV-C-014".into(), ..SheetInfo::default() };
+        let read_back = |info: &SheetInfo| {
+            let mut parts = Parts::new([5000.0, 7000.0], 0.5, &NlcsOptions::default());
+            parts.title_block(100.0, 285.0, info, &NlcsOptions::default(), "A3", "EPSG:28992", "Quay");
+            let parts: Vec<EntityType> = parts.finish().into_iter().flat_map(|(_, parts)| parts).collect();
+            SheetInfo::default().or(SheetInfo::on_the_sheet(&parts, "Quay"))
+        };
+        let fields = |info: SheetInfo| [info.project, info.subject, info.drawn_by, info.number];
+        assert_eq!(fields(read_back(&filled)), fields(filled.clone()));
+        assert_eq!(fields(read_back(&SheetInfo::default())), fields(SheetInfo::default()));
+        let typed = SheetInfo { subject: "Trees".into(), ..SheetInfo::default() }.or(read_back(&filled));
+        assert_eq!([typed.subject.as_str(), typed.number.as_str()], ["Trees", "2026-0412-REV-C-014"]);
     }
 
     #[test]

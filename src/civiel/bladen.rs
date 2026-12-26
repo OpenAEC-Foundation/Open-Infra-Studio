@@ -804,6 +804,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
+    bridge::sheets_were_made_again();
     let was = if replaced.is_unknown() { &along } else { &replaced };
     msg.push_str(&was.other_ground(&ctx, &ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {

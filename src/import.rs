@@ -152,7 +152,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
-    let (layer, refreshed) = bridge::with_import_undo(&label, || {
+    let (layer, refreshed) = bridge::credited(&label, [form.credit()], || {
         destination.reserve()?;
         let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
@@ -333,7 +333,7 @@ pub fn service_layer(site: &Site, server: &MapServer, wms_caps: Option<&WmsCaps>
                 }
             };
             let t = c.resolve_type(layer, server)?;
-            let res = wfs_fetch(site, c, t, limit, progress)?;
+            let res = wfs::WfsResult { credit: Some(server.credit()), ..wfs_fetch(site, c, t, limit, progress)? };
             let names = vector::property_names(&res.features);
             const HINTS: &[&str] = &["perceelnummer", "flurstueckskennzeichen", "flurstuecksnummer", "nationalCadastralReference", "label", "huisnummer", "naam", "name"];
             let label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).unwrap_or(&HINTS[0]);

@@ -242,9 +242,18 @@ pub fn all() -> Vec<MapServer> {
     v
 }
 
-pub fn credit_of(url: &str) -> Option<String> {
-    let (service, _) = super::http::service_identity(url);
-    all().iter().find(|server| super::http::service_identity(&server.url).0 == service).map(MapServer::credit)
+#[derive(Clone, Debug, Default)]
+pub struct Credits(Vec<(String, String)>);
+
+impl Credits {
+    pub fn of(url: &str, kind: ServerKind) -> Credits {
+        let (service, _) = super::http::service_identity(url);
+        Credits(all().iter().filter(|server| server.kind == kind && super::http::service_identity(&server.url).0 == service).map(|server| (server.default_layer.clone(), server.credit())).collect())
+    }
+
+    pub fn for_layer(&self, layer: &str) -> Option<String> {
+        self.0.iter().find(|(own, _)| own.eq_ignore_ascii_case(layer)).or(self.0.first()).map(|(_, credit)| credit.clone())
+    }
 }
 
 pub fn find(id: &str) -> Option<MapServer> {
@@ -267,4 +276,19 @@ pub fn tijdreis(year: u32) -> MapServer {
     );
     s.max_zoom = None;
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_at_one_address_keep_their_own_credit() {
+        let of = |id: &str| find(id).unwrap();
+        let (parcels, railways) = (of("w-ca-bc-databc-parcelmapbc-3005"), of("w-ca-bc-databc-railwaytracks-3005"));
+        let credits = Credits::of(&parcels.url, ServerKind::Wfs);
+        assert_ne!(parcels.credit(), railways.credit());
+        assert_eq!([&parcels, &railways].map(|server| credits.for_layer(&server.default_layer)), [&parcels, &railways].map(|server| Some(server.credit())));
+        assert_eq!(Credits::of(&parcels.url, ServerKind::Wms).for_layer(&parcels.default_layer), None);
+    }
 }
