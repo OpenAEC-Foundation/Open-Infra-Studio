@@ -30,7 +30,7 @@ const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
-const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
+pub(super) const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
 const SMALL: u64 = 20 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
@@ -238,7 +238,7 @@ fn since<'a>(etag: &'a Option<String>, modified: &'a Option<String>) -> Vec<(&'s
 
 fn fetch_companion(server: &Server, address: &str, known: Option<(&Option<String>, &Option<String>)>, same_shapes: bool, arriving: &Path) -> Result<Companion, Fault> {
     let headers = known.map(|(etag, modified)| since(etag, modified)).unwrap_or_default();
-    match server.download(address, &headers, arriving) {
+    match server.download(address, &headers, arriving, None) {
         Ok(got) if got.unchanged => Ok(known.map_or(Companion::Absent, |(etag, modified)| Companion::Here { etag: etag.clone(), modified: modified.clone() })),
         Ok(got) => Ok(Companion::Here { etag: got.etag, modified: got.modified }),
         Err(Fault::Cancelled) => Err(Fault::Cancelled),
@@ -313,7 +313,7 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     }
     let headers = known.as_ref().map(|about| since(&about.etag, &about.modified)).unwrap_or_default();
     let partial = folder.join("download.part");
-    let got = server.download(&url, &headers, &partial)?;
+    let got = server.download(&url, &headers, &partial, is_package(&url).then_some(FETCHED_UNASKED))?;
     let beside_it = |kind: &str, known: Option<&About>| match kind {
         "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default(), got.unchanged),
         _ => Ok(BTreeMap::new()),
@@ -769,21 +769,6 @@ pub(super) fn index_of(db: &rusqlite::Connection, table: &str, geometry: &str) -
     Ok((known > 0).then_some(index))
 }
 
-fn nowhere_in_index(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, going: &mut dyn FnMut() -> bool) -> Result<u64, String> {
-    let mut count = || -> rusqlite::Result<u64> {
-        let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let Some(index) = index_of(&db, table, geometry)?.filter(|_| area.is_some()) else { return Ok(0) };
-        let mut statement = db.prepare(&format!("SELECT rowid NOT IN (SELECT id FROM {}) FROM {}", files::sql_name(&index), files::sql_name(table)))?;
-        let mut rows = statement.query([])?;
-        let mut nowhere = 0;
-        while let Some(row) = rows.next()?.filter(|_| going()) {
-            nowhere += u64::from(row.get::<_, bool>(0)?);
-        }
-        Ok(nowhere)
-    };
-    count().map_err(|e| format!("GeoPackage: {e}"))
-}
-
 pub(super) fn package_feature(names: &[String], geometry: &str, row: &rusqlite::Row) -> rusqlite::Result<Json> {
     let mut properties = Map::new();
     let mut shape = Json::Null;
@@ -809,7 +794,8 @@ fn package(path: &Path, table: &str, geometry: &str, area: Option<[f64; 4]>, eac
     let index = index_of(&db, table, geometry).map_err(err)?;
     let mut sql = format!("SELECT * FROM {}", files::sql_name(table));
     if let (Some(_), Some(index)) = (area, &index) {
-        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4)", files::sql_name(index)));
+        let index = files::sql_name(index);
+        sql.push_str(&format!(" WHERE rowid IN (SELECT id FROM {index} WHERE maxx >= ?1 AND minx <= ?3 AND maxy >= ?2 AND miny <= ?4) OR rowid NOT IN (SELECT id FROM {index})"));
     }
     let mut statement = db.prepare(&sql).map_err(err)?;
     let names: Vec<String> = statement.column_names().into_iter().map(str::to_owned).collect();
@@ -889,10 +875,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
     let read = match source {
-        Source::Package { path, table, geometry } => nowhere_in_index(path, table, geometry, area, &mut { going }).and_then(|unread| {
-            package(path, table, geometry, area, &mut within)?;
-            Ok(unread)
-        }),
+        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within).map(|()| 0),
         Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
         Source::Stream { path } => stream(path, &mut within).map(|()| 0),
         Source::Whole { features, unread } => {
@@ -950,21 +933,27 @@ fn is_package(url: &str) -> bool {
 fn has_this_copy(url: &str, standing: &Standing) -> bool {
     let folder = folder_for(url);
     let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    about.is_some_and(|about| folder.join(&about.file).exists() && standing.names_a_version() && standing.is_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
+    about.is_some_and(|about| folder.join(&about.file).exists() && standing.is_proven_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
 }
 
 fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
     if !is_package(url) || server.has_file(url) {
         return Ok(None);
     }
-    let standing = server.standing(url)?;
-    if standing.size.is_some_and(|size| size <= SMALL) || has_this_copy(url, &standing) {
+    let standing = match server.standing(url) {
+        Err(Fault::Answered { status: 400 | 405 | 406 | 411 | 416 | 501, .. }) => Standing::default(),
+        standing => standing?,
+    };
+    let room = FETCHED_UNASKED.saturating_sub(others);
+    let fits = standing.size.map_or(room > 0, |size| size <= room);
+    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(url, &standing) {
         return Ok(None);
     }
-    match Package::open(server, url, &standing).and_then(read) {
+    let size = standing.size.unwrap_or(0);
+    match Package::read(server, url, standing, read) {
         Ok(read) => Ok(Some(read)),
-        Err(Stop::Unfit(_)) if standing.size.is_some_and(|size| size.saturating_add(others) <= FETCHED_UNASKED) => Ok(None),
-        Err(Stop::Unfit(why)) => Err(Fault::Failed(format!("{why} · {}{}: {}", megabytes(standing.size.unwrap_or(0)),
+        Err(Stop::Unfit(_)) if fits => Ok(None),
+        Err(Stop::Unfit(why)) => Err(Fault::Failed(format!("{why} · {}{}: {}", megabytes(size),
             if others == 0 { String::new() } else { format!(" {} {}", tr("naast andere bestanden van samen", "besides other files of together"), megabytes(others)) },
             tr("zoveel wordt niet ongevraagd binnengehaald. Download het bestand zelf en open het als eigen bestand.", "that much is not downloaded unasked. Download the file yourself and open it as a file of your own.")))),
         Err(Stop::Fault(fault)) => Err(fault),
@@ -1363,6 +1352,7 @@ impl Session for Several<'_> {
 
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
+        let mut told_by: Vec<usize> = Vec::new();
         let mut answered = 0;
         for i in 0..self.parts.len() {
             let mut got = self.parts[i].session_mut().fetch_where(bbox, room.saturating_sub(whole.features.len() as u64), filters);
@@ -1378,12 +1368,18 @@ impl Session for Several<'_> {
             }
             answered += 1;
             whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
+            told_by.extend(got.features.iter().map(|_| i));
             whole.features.extend(got.features);
             if got.end != End::All {
                 whole.end = got.end;
                 if matches!(whole.end, End::Failed(_) | End::Cancelled) {
                     break;
                 }
+            }
+        }
+        for (feature, file) in whole.features.iter_mut().zip(told_by).filter(|_| !self.two_shapes.is_empty()) {
+            if self.server.number_of(feature).is_some_and(|number| self.two_shapes.contains(&number)) {
+                feature["id"] = json!(self.parts[file].called());
             }
         }
         whole

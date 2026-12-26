@@ -1425,9 +1425,14 @@ pub fn subjects() -> Vec<Subject> {
 
 pub const WORLD: &str = "world";
 
+pub fn folder_and_file(url: &str) -> (&str, &str) {
+    let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
 impl Form {
     pub fn names_come_from_a_list(&self) -> bool {
-        self.technique == "file" && (self.url.contains('*') || self.url.contains(NEWEST))
+        self.technique == "file" && ["*", NEWEST].iter().any(|mark| folder_and_file(&self.url).1.contains(mark))
     }
 
     pub fn named_origins(&self) -> Vec<String> {
@@ -1746,8 +1751,8 @@ impl Form {
                 p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
             }
         }
-        let in_the_folder = |mark: &str| self.url.rsplit_once('/').is_some_and(|(folder, _)| folder.contains(mark));
-        if self.url.contains(NEWEST) && (self.technique != "file" || in_the_folder(NEWEST)) || self.technique == "file" && self.url.contains('*') && in_the_folder("*") {
+        let (folder, file) = folder_and_file(&self.url);
+        if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {
             p.add("url", format!("«{}»", self.url), tr("{newest} alleen bij techniek file; {newest} en * staan in de bestandsnaam, achter de laatste /", "{newest} only with technique file; {newest} and * stand in the file name, after the last /"));
         }
         if self.names_come_from_a_list() && self.tiles.is_none() {

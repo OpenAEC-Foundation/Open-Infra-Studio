@@ -6,6 +6,7 @@ use serde_json::Value as Json;
 
 use super::file::{self, bounds, meets};
 use super::pages::Pages;
+use super::zipped;
 use super::ranges::{joined_up, total, Remote, Span};
 use crate::gis::files;
 use crate::gis::http::Standing;
@@ -41,6 +42,11 @@ pub struct Table {
     updated: Option<String>,
     pub extent: Option<[f64; 4]>,
     pub said: String,
+}
+
+struct Indexed {
+    none: bool,
+    missing: u64,
 }
 
 struct Book<'a> {
@@ -258,8 +264,20 @@ impl<'a> Book<'a> {
             tr("de ruimtelijke index noemt objecten die niet in de tabel staan; het bestand is beschadigd", "the spatial index names objects that are not in the table; the file is damaged"))))
     }
 
-    fn is_still_the_same(&self) -> Result<bool, Fault> {
-        Ok(self.remote.names_a_version() || self.remote.is_still_the_same(0..START.min(self.remote.pieces.size))?)
+    fn indexed_rows(&self, table: &Table) -> Result<Indexed, Fault> {
+        let node = files::sql_name(&format!("rtree_{}_{}_node", table.name, table.geometry));
+        let number = |questions: &[String]| self.ask(questions, |db, sql| Ok(db.query_row(sql, [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().and_then(|n| u64::try_from(n).ok())));
+        let told = number(&[
+            format!("SELECT (length(data) - 4) / {CELL} * (substr(data, 3, 2) <> x'0000') FROM {node} WHERE nodeno = {ROOT}"),
+            format!("SELECT max(nodeno) FROM {node}"),
+            format!("SELECT feature_count FROM gpkg_ogr_contents WHERE table_name = '{}'", table.name.replace('\'', "''")),
+        ])?;
+        let at_most = told[0].zip(told[1]).map_or(u64::MAX, |(cells, nodes)| cells.saturating_mul(nodes));
+        let rows = match told[2] {
+            None if at_most == 0 => number(&[format!("SELECT EXISTS (SELECT 1 FROM {})", files::sql_name(&table.name))])?[0],
+            counted => counted,
+        };
+        Ok(Indexed { none: at_most == 0, missing: rows.unwrap_or(0).saturating_sub(at_most) })
     }
 }
 
@@ -270,12 +288,18 @@ pub struct Package<'a> {
 }
 
 impl<'a> Package<'a> {
-    pub fn open(server: &'a Server<'a>, url: &str, standing: &Standing) -> Result<Package<'a>, Stop> {
-        let book = match Book::open(server, url, standing.clone()) {
-            Err(Stop::Fault(Fault::Renewed(_))) => Book::open(server, url, server.standing(url)?),
-            opened => opened,
-        }?;
-        Ok(Package { server, url: url.to_owned(), book: Rc::new(book) })
+    pub fn read<T>(server: &'a Server<'a>, url: &str, standing: Standing, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<T, Stop> {
+        match Package::open(server, url, standing).and_then(&read) {
+            Err(Stop::Fault(Fault::Renewed(_))) => Package::open(server, url, server.standing(url)?).and_then(read),
+            read => read,
+        }
+    }
+
+    fn open(server: &'a Server<'a>, url: &str, standing: Standing) -> Result<Package<'a>, Stop> {
+        if !standing.names_a_version() {
+            return Err(Stop::Unfit(format!("{} · {}", file::file_name(url), tr("deze server zegt niet welke versie van het bestand hij geeft; in delen gelezen kunnen twee versies door elkaar raken", "this server does not say which version of the file it gives; read in parts, two versions could be mixed"))));
+        }
+        Ok(Package { server, url: url.to_owned(), book: Rc::new(Book::open(server, url, standing)?) })
     }
 
     pub fn size(&self) -> u64 {
@@ -288,27 +312,29 @@ impl<'a> Package<'a> {
 
     pub fn layers(&self, name: &str) -> Result<Vec<RemoteLayer<'a>>, Stop> {
         let tables = self.tables()?;
-        let names: Vec<String> = tables.iter().map(|t| t.name.clone()).collect();
-        let mut called: Vec<Table> = tables.into_iter().filter(|t| (name.is_empty() && names.len() == 1) || t.name == name || file::pattern(&t.name) == name).collect();
-        if !name.contains('#') {
-            called.truncate(1);
-        }
+        let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
         if names.is_empty() {
             return Err(Stop::Fault(Fault::Failed(format!("{} · {}", file::file_name(&self.url), tr("dit GeoPackage bevat geen laag met objecten op de kaart", "this GeoPackage holds no layer with objects on the map")))));
         }
-        if called.is_empty() {
-            return Err(Stop::Fault(Fault::Failed(format!("{name} · {} {}", tr("niet in dit bestand; het bevat", "not in this file; it holds"), names.join(", ")))));
-        }
-        called.into_iter().map(|table| self.layer(table)).collect()
+        let chosen = match (name, names.len()) {
+            ("", 1) => vec![0],
+            _ => zipped::choose(name, &names).map_err(Fault::Failed)?,
+        };
+        chosen.into_iter().map(|i| self.layer(tables[i].clone())).collect()
     }
 
     fn layer(&self, table: Table) -> Result<RemoteLayer<'a>, Stop> {
+        let unfit = |why: &str| Err(Stop::Unfit(format!("{} · {} · {why}", file::file_name(&self.url), table.name)));
         if !self.book.has_index(&table)? {
-            return Err(Stop::Unfit(format!("{} · {} · {}", file::file_name(&self.url), table.name, tr("deze laag heeft geen ruimtelijke index; zonder index moet het hele bestand gelezen worden", "this layer has no spatial index; without one the whole file has to be read"))));
+            return unfit(tr("deze laag heeft geen ruimtelijke index; zonder index moet het hele bestand gelezen worden", "this layer has no spatial index; without one the whole file has to be read"));
+        }
+        let indexed = self.book.indexed_rows(&table)?;
+        if indexed.missing > 0 && (indexed.none || self.size() <= file::FETCHED_UNASKED) {
+            return unfit(tr("de ruimtelijke index noemt niet alle objecten van deze laag; daarom moet het hele bestand gelezen worden", "the spatial index does not name all objects of this layer; so the whole file has to be read"));
         }
         let crs = self.server.form.crs.clone().or_else(|| table.crs.clone()).ok_or_else(|| Fault::Failed(file::names_no_crs(&table.name)))?;
         crate::gis::crs::ensure(&crs).map_err(Fault::Failed)?;
-        Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, delivered: false, nowhere: 0 })
+        Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, delivered: false, not_indexed: indexed.missing, nowhere: 0 })
     }
 }
 
@@ -319,6 +345,7 @@ pub struct RemoteLayer<'a> {
     pub table: Table,
     crs: String,
     delivered: bool,
+    not_indexed: u64,
     nowhere: u64,
 }
 
@@ -364,9 +391,6 @@ impl RemoteLayer<'_> {
             }
             read += next.len();
         }
-        if !self.book.is_still_the_same()? {
-            return Err(self.book.remote.file.renewed());
-        }
         self.nowhere = nowhere;
         let all = read == ids.len();
         Ok(Part { matched: Some(if all { features.len() } else { ids.len() } as u64), end: if all { End::All } else { End::Capped }, features })
@@ -389,12 +413,13 @@ impl Session for RemoteLayer<'_> {
     fn fetch(&mut self, area: [f64; 4], room: u64) -> Part {
         let mut got = self.features(area, room);
         if matches!(got, Err(Fault::Renewed(_))) && !self.delivered {
-            let again = self.server.standing(&self.url).map_err(Stop::Fault).and_then(|standing| Book::open(self.server, &self.url, standing));
-            got = match again {
-                Ok(book) => {
-                    self.book = Rc::new(book);
+            let again = self.server.standing(&self.url).map_err(Stop::Fault).and_then(|standing| Package::read(self.server, &self.url, standing, |package| package.layers(&self.table.name)));
+            got = match again.map(|mut layers| layers.swap_remove(0)) {
+                Ok(layer) if layer.crs == self.crs => {
+                    *self = layer;
                     self.features(area, room)
                 }
+                Ok(layer) => Err(layer.book.remote.file.renewed()),
                 Err(Stop::Unfit(says)) => Err(Fault::Failed(says)),
                 Err(Stop::Fault(fault)) => Err(fault),
             };
@@ -404,7 +429,8 @@ impl Session for RemoteLayer<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
+        let nowhere = self.nowhere + self.not_indexed;
+        let nowhere = (nowhere > 0).then_some(Note::WithoutPosition { rows: nowhere });
         [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(nowhere).collect()
     }
 

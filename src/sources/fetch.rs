@@ -1094,8 +1094,8 @@ impl<'a> Server<'a> {
         self.asked(&http::with_params(url, form), 1, broke_off, || self.caller.post_form(url, form))
     }
 
-    pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, self.cancelled))
+    pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
+        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled))
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {

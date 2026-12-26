@@ -253,18 +253,14 @@ impl<'a> Remote<'a> {
     pub fn open_as(server: &'a Server<'a>, url: &str, kept: &Path, standing: Standing) -> Result<Remote<'a>, Fault> {
         let file = Distant::new(server, url, standing)?;
         let (size, standing) = (file.size, &file.standing);
-        let folder = kept.join(file::short(url));
-        let stamp = format!("{size} {}", standing.etag.as_ref().or(standing.modified.as_ref()).map_or("", String::as_str));
-        let kept_stamp = folder.join("stamp");
-        if !standing.names_a_version() || std::fs::read_to_string(&kept_stamp).ok().as_ref() != Some(&stamp) {
-            let _ = std::fs::remove_dir_all(&folder);
-            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&kept_stamp, &stamp)).map_err(|e| e.to_string())?;
+        let version = standing.etag.as_ref().or(standing.modified.as_ref());
+        let versions = kept.join(file::short(url));
+        let folder = versions.join(version.map_or_else(|| uuid::Uuid::new_v4().to_string(), |version| file::short(&format!("{size} {version}"))));
+        for other in std::fs::read_dir(&versions).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(|path| *path != folder) {
+            let _ = std::fs::remove_dir_all(&other).or_else(|_| std::fs::remove_file(&other));
         }
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         Ok(Remote { file, pieces: Arc::new(Pieces::new(folder, size)) })
-    }
-
-    pub fn names_a_version(&self) -> bool {
-        self.file.standing.names_a_version()
     }
 
     pub fn missing(&self, spans: &[Span]) -> Vec<Span> {
@@ -282,12 +278,5 @@ impl<'a> Remote<'a> {
             self.pieces.keep(arriving.into_iter().filter(|a| a.left == 0).map(|a| (a.span, a.bytes.into())).collect());
         }
         answered
-    }
-
-    pub fn is_still_the_same(&self, start: Span) -> Result<bool, Fault> {
-        let held = self.pieces.cut(start.clone());
-        let (arrived, answered) = self.file.fetched(vec![start]);
-        answered?;
-        Ok(arrived.first().map(|a| a.bytes.as_slice()) == held.as_deref())
     }
 }

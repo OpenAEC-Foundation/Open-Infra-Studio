@@ -4,7 +4,7 @@ use super::file;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{meets, Fault, Server};
-use crate::sources::form::NEWEST;
+use crate::sources::form::{folder_and_file, NEWEST};
 
 const SHOWN: usize = 5;
 const TAKEN: &str = "taken.json";
@@ -83,16 +83,28 @@ fn age(version: &str) -> Vec<u64> {
 struct Sheet {
     called: String,
     url: String,
-    age: Vec<u64>,
+    rank: (bool, Vec<u64>),
 }
 
-fn newest(pattern: &str, listed: &str) -> Result<Vec<Sheet>, Vec<String>> {
-    let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+fn without_scheme(url: &str) -> &str {
+    url.split_once("://").map_or(url, |(_, rest)| rest)
+}
+
+fn newest(pattern: &str, index: &str, listed: &str) -> Result<Vec<Sheet>, Vec<String>> {
+    let (folder, name) = folder_and_file(pattern);
+    let asked_with = &pattern[(folder.len() + 1 + name.len()).min(pattern.len())..];
+    let own_folder = http::joined(folder, "").unwrap_or_else(|| folder.to_owned());
+    let lies_there = |link: &str| !link.contains('/') || http::joined(index, link).is_some_and(|to| without_scheme(folder_and_file(&to).0) == without_scheme(&own_folder));
     let pieces = pieces(name);
     let ending = file::suffix(name);
     let mut found: BTreeMap<String, Sheet> = BTreeMap::new();
     let mut beside: Vec<String> = Vec::new();
-    for named in listed.split(|c: char| c.is_whitespace() || "\"'<>/=,;&?#\\".contains(c)).filter(|n| !n.is_empty()) {
+    for named in listed.split(|c: char| c.is_whitespace() || "\"'<>=,;&?#\\()".contains(c)) {
+        let link = named;
+        let named = link.rsplit('/').next().unwrap_or(link);
+        if named.is_empty() {
+            continue;
+        }
         let Some(reading) = read(&pieces, named) else {
             if ending.is_some() && file::suffix(named) == ending && !beside.iter().any(|b| b == named) {
                 beside.push(named.to_owned());
@@ -100,9 +112,9 @@ fn newest(pattern: &str, listed: &str) -> Result<Vec<Sheet>, Vec<String>> {
             continue;
         };
         let called = reading.any.join("/");
-        let sheet = Sheet { called: called.clone(), url: format!("{folder}/{named}"), age: age(reading.version) };
+        let sheet = Sheet { called: called.clone(), url: format!("{folder}/{named}{asked_with}"), rank: (lies_there(link), age(reading.version)) };
         match found.get(&called) {
-            Some(known) if known.age >= sheet.age => {}
+            Some(known) if known.rank >= sheet.rank => {}
             _ => drop(found.insert(called, sheet)),
         }
     }
@@ -120,7 +132,7 @@ fn index(server: &Server) -> String {
 }
 
 pub fn folder(pattern: &str) -> String {
-    format!("{}/", pattern.rsplit_once('/').map_or(pattern, |(folder, _)| folder))
+    format!("{}/", folder_and_file(pattern).0)
 }
 
 pub fn forget(server: &Server) {
@@ -143,7 +155,7 @@ fn keep_only(pattern: &str, sheets: &[Sheet]) {
 pub fn here(server: &Server, area: Option<[f64; 4]>) -> Result<Here, Fault> {
     let (form, index) = (server.form, index(server));
     let listed = http::decode_text(server.get(&index)?.body);
-    let sheets = newest(&form.url, &listed).map_err(|beside| {
+    let sheets = newest(&form.url, &index, &listed).map_err(|beside| {
         let wanted = file::file_name(&form.url);
         let more = beside.len().saturating_sub(SHOWN);
         let shown = beside.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");

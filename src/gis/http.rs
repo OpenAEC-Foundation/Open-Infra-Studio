@@ -74,11 +74,17 @@ impl Standing {
         self.etag.is_some() || self.modified.is_some()
     }
 
+    fn names_the_version_of(&self, other: &Standing) -> Option<bool> {
+        let agree = |one: &Option<String>, other: &Option<String>| one.as_ref().zip(other.as_ref()).map(|(a, b)| a == b);
+        agree(&self.etag, &other.etag).or_else(|| agree(&self.modified, &other.modified))
+    }
+
     pub fn is_same_as(&self, other: &Standing) -> bool {
-        fn agree<T: PartialEq>(one: &Option<T>, other: &Option<T>) -> Option<bool> {
-            one.as_ref().zip(other.as_ref()).map(|(a, b)| a == b)
-        }
-        agree(&self.size, &other.size).unwrap_or(true) && agree(&self.etag, &other.etag).or_else(|| agree(&self.modified, &other.modified)).unwrap_or(true)
+        self.size.zip(other.size).is_none_or(|(a, b)| a == b) && self.names_the_version_of(other).unwrap_or(true)
+    }
+
+    pub fn is_proven_same_as(&self, other: &Standing) -> bool {
+        self.is_same_as(other) && self.names_the_version_of(other).is_some()
     }
 
     fn if_range(&self) -> Option<&str> {
@@ -705,7 +711,7 @@ impl Caller {
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
         let asked = |range: Option<String>| {
@@ -745,6 +751,9 @@ impl Caller {
                     Ok(n) => {
                         file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
                         got.size += n as u64;
+                        if most.is_some_and(|most| got.size > most) {
+                            return Err(self.cleaned(Error::from(format!("{url} · {}", tr("dit bestand is groter dan we ongevraagd binnenhalen. Download het zelf en open het als eigen bestand.", "this file is larger than we download unasked. Download it yourself and open it as a file of your own.")))));
+                        }
                     }
                     Err(e) => break Some(self.cleaned(Error::unanswered(url, e))),
                 }
