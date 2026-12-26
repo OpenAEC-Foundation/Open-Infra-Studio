@@ -527,7 +527,7 @@ pub struct DeclaredEmpty {
 impl DeclaredEmpty {
     pub fn holds(&self, flag: &Value) -> bool {
         match &self.values {
-            Some(values) => values.iter().any(|v| crate::sources::meaning::same(v, flag)),
+            Some(values) => values.iter().any(|v| crate::sources::meaning::same_or_both_empty(v, flag)),
             None => !crate::sources::meaning::blank(flag),
         }
     }
@@ -559,15 +559,12 @@ pub enum Where {
 pub type Wheres = BTreeMap<String, Where>;
 
 pub fn all_hold(wheres: &Wheres, mut field: impl FnMut(&str) -> Value) -> bool {
-    use crate::sources::meaning::{blank, same, written};
+    use crate::sources::meaning::{same_or_both_empty, written};
     wheres.iter().all(|(name, holds)| {
         let found = field(name);
         match holds {
             Where::Between([from, to]) => written(&found, None).is_some_and(|(v, _)| (*from..=*to).contains(&v)),
-            Where::OneOf(words) => words.iter().any(|w| match w {
-                Some(word) => same(&Value::String(word.clone()), &found),
-                None => blank(&found),
-            }),
+            Where::OneOf(words) => words.iter().any(|w| same_or_both_empty(&Value::from(w.clone()), &found)),
         }
     })
 }
@@ -1611,6 +1608,19 @@ impl Form {
         if self.layers[index].meaning.is_some() { format!("layers[{index}].meaning") } else { "meaning".into() }
     }
 
+    pub fn only_what_is_read(&self, layer: &str, mut feature: Value) -> Value {
+        let Some(meaning) = self.meaning(layer) else { return feature };
+        let mut read = meaning.fields_read();
+        read.insert(OWN_ID.into());
+        if let Some(parts) = feature.as_object_mut() {
+            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
+        }
+        if let Some(properties) = feature["properties"].as_object_mut() {
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some() && crate::sources::series::is_result(field));
+        }
+        feature
+    }
+
     pub fn has_passing_ids(&self, layer: &str) -> bool {
         self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
     }
@@ -1903,7 +1913,19 @@ pub fn possible_kinds<'a>(meaning: &Meaning, kinds: &'a Kinds) -> Result<Vec<&'a
     references.into_iter().map(|r| kinds.get(r).ok_or_else(|| format!("{r} · {}", tr("onbekende soort", "unknown kind")))).collect()
 }
 
-const GONE: [&str; 15] = ["removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+const GONE: [&str; 30] = ["enlevé", "abattu", "disparu", "détruit", "détruite", "cancelado", "cancelada", "eliminado", "eliminada", "suprimido", "felled", "gekapt", "gerooid", "gefällt", "abgebrochen", "removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+
+const YES: [&str; 11] = ["true", "1", "yes", "y", "t", "oui", "vrai", "ja", "si", "sí", "sim"];
+
+pub(crate) fn gone_words() -> impl Iterator<Item = &'static str> {
+    GONE.into_iter()
+}
+
+fn tells_gone(field: &str, term: &str) -> bool {
+    let [field, term] = [field, term].map(|word| word.trim().to_lowercase());
+    let gone = |word: &String| GONE.contains(&word.as_str());
+    gone(&term) || gone(&field) && YES.contains(&term.as_str())
+}
 
 fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {
@@ -1919,7 +1941,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
             if priority && rule.map.is_empty() {
                 p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde met een status", "at least one field value with a status"));
             }
-            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && GONE.contains(&term.trim().to_lowercase().as_str())) {
+            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && tells_gone(&rule.field, term)) {
                 p.add(
                     format!("{path}.map.{term}"),
                     format!("«{term}» → removed"),

@@ -2,9 +2,9 @@
   "attribution": "source : Arbres dans Rennes Métropole - Rennes Métropole (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "check-forms",
-    "checked": "2026-12-22T23:10:29.563233887+01:00",
-    "digest": "359dace8fa1e8689",
+    "by": "checker-chain-6",
+    "checked": "2026-12-24T16:19:47.807088015+01:00",
+    "digest": "fd7db232f6526cbf",
     "expect": {
       "count": [
         189,
@@ -81,6 +81,13 @@
   },
   "layers": [
     {
+      "filter": [
+        {
+          "field": "abattu",
+          "op": "!=",
+          "value": true
+        }
+      ],
       "name": "espub_esv:arbre"
     }
   ],
@@ -191,8 +198,7 @@
     "status": {
       "field": "abattu",
       "map": {
-        "false": "existing",
-        "true": "removed"
+        "false": "existing"
       }
     }
   },
@@ -202,7 +208,7 @@
   },
   "provider": "Rennes Métropole",
   "request_crs": "EPSG:3948",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

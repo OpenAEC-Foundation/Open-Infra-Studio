@@ -772,22 +772,20 @@ fn replace_and_publish(model: Sheets, set: &str, label: &str, axis: Handle, publ
                 "OCS zette de bladen niet in de modelruimte, waar de as staat (wordt er een blok bewerkt?). Sluit de blokbewerker en probeer het opnieuw.",
                 "OCS did not put the sheets in model space, where the alignment is (is a block being edited?). Close the block editor and try again.",
             );
-            let handles = bridge::append_in(label, model.out.into_entities(), space, elsewhere)?;
-            match publish() {
-                Ok(()) => {}
+            let placed = bridge::replace_in(label, model.out.into_entities(), &originals, space, elsewhere, |handles| match publish() {
+                Ok(()) => Ok(()),
                 Err(PublicationError::Refused(e)) => {
-                    bridge::take_back_drawn(label, &handles)?;
-                    return Err(e);
+                    bridge::take_back_drawn(label, handles)?;
+                    Err(e)
                 }
-                Err(PublicationError::Uncertain(e)) => return Err(e),
-            }
-            let removed = bridge::remove_replaced(label, &originals);
-            let mut index = handles.clone();
-            if removed.is_err() {
+                Err(PublicationError::Uncertain(e)) => Err(e),
+            })?;
+            let mut index = placed.handles.clone();
+            if placed.originals_removed.is_err() {
                 index.extend(originals.iter().map(|(h, _)| *h));
             }
             bridge::index_add("bladen", set, &index, true);
-            removed.map(|()| handles)
+            placed.originals_removed.map(|()| placed.handles)
         })
     })
 }
@@ -1639,8 +1637,8 @@ mod tests {
     #[test]
     fn an_original_gone_already_counts_as_removed() {
         crate::settings::with_test_file(|| {
-            sheet_drawing(0, |_| {}, |_, _, _| {
-                bridge::remove_replaced("Bladen As 1", &[(Handle::new(0x4242), frame_layer().name)]).unwrap();
+            sheet_drawing(0, |_| {}, |_, _, axis| {
+                bridge::replace_in("Bladen As 1", Vec::new(), &[(Handle::new(0x4242), frame_layer().name)], axis, "", |_| Ok(())).unwrap().originals_removed.unwrap();
             });
         });
     }

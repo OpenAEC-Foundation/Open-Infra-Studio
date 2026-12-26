@@ -110,7 +110,7 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
         label,
         icon,
         event: ModuleEvent::PluginFileDialog {
-            command: open_infra::commands::canonical(id).into(),
+            command: format!("{} {}", open_infra::commands::canonical(id), api::CHOSEN_FILE),
             title: title.into(),
             filter_name: filter.into(),
             extensions: ext.iter().map(|e| e.to_string()).collect(),
@@ -122,7 +122,7 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
 fn asking(mut item: RibbonItem) -> RibbonItem {
     if let RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) = &mut item {
         if let ModuleEvent::PluginFileDialog { command, .. } = &mut t.event {
-            command.push_str(" VRAAG=JA");
+            *command = command.replace(api::CHOSEN_FILE, &format!("VRAAG=JA {}", api::CHOSEN_FILE));
         }
     }
     item

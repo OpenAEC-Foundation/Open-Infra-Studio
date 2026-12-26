@@ -11,13 +11,15 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
+use crate::beside::Way;
 use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{extent, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{extent, object_key, LeftOut, ObjectKey, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -174,6 +176,7 @@ struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Optio
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static SELECTED_AT_THE_START: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static IMPORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! {
     static STEP_IMPORTS: std::cell::RefCell<Option<StepImports>> = const { std::cell::RefCell::new(None) };
@@ -468,9 +471,10 @@ pub fn take_reply_id() -> Option<Reply> {
 
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
+    let tab = target.tab_id;
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
     let selected = host.selection();
-    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::new() }));
+    host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::on(tab) }));
 }
 
 struct BoundInteractive {
@@ -604,10 +608,11 @@ pub fn attach(host: &mut dyn HostApi) {
             None => handle_document_notification(&notification),
         }
     }
+    let told = units_told(host, tab_id);
     let scale_notice = {
         let mut s = shared().lock().unwrap();
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
-        let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
+        let unit_factor = told.or_else(|| s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor)).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
@@ -620,8 +625,8 @@ pub fn attach(host: &mut dyn HostApi) {
         host.push_info(&format!("[Open Infra] {notice}"));
     }
     crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
-    if require_work_folder().is_err() { return; }
-    let f = units(host, tab_id);
+    if told.is_some() || require_work_folder().is_err() { return; }
+    let f = units_from_drawing(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
     }
@@ -669,9 +674,10 @@ fn front(host: &mut dyn HostApi) {
         return;
     }
     let doc_path = host.document_path(tab_id);
+    let unit_factor = units_told(host, tab_id).unwrap_or(1.0);
     let mut s = shared().lock().unwrap();
     let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
-    s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
+    s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
 }
@@ -696,17 +702,18 @@ fn settle_tab(tab: u64) {
 fn read_in_front(t: Target) -> Option<Option<Site>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let tab = t.tab_id;
-    let (site, unit_factor) = with_command_context(t, None, None, || {
+    let (tab, sender) = (t.tab_id, t.sender.clone());
+    let (site, style, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
         let site = records.remove(SITE_RECORD).and_then(stored_site);
-        crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
-        Some((site, variable("INSUNITS").and_then(unit_factor_from_variable)))
+        let style = records.remove(crate::civiel::STYLE_RECORD).map(record_text);
+        Some((site, style, variable("INSUNITS").and_then(unit_factor_from_variable)))
     })?;
     let mut s = shared().lock().unwrap();
-    let front = s.target.as_mut().filter(|t| t.tab_id == tab)?;
+    let front = s.target.as_mut().filter(|t| Arc::ptr_eq(&t.sender, &sender))?;
     front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
+    crate::civiel::style_was_read(tab, style);
     if site.is_some() {
         s.site.clone_from(&site);
     }
@@ -735,6 +742,7 @@ pub fn handle_document_notification(notification: &HostNotification) {
 }
 
 pub fn drawing_closed(tab_id: u64) {
+    UNITS.lock().unwrap().remove(&tab_id);
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
@@ -774,16 +782,18 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
-pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, f64>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(f) = host.system_variable("INSUNITS").and_then(unit_factor_from_variable) {
-        cache.lock().unwrap().insert(tab_id, f);
-        return f;
+static UNITS: Mutex<BTreeMap<u64, f64>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn units_told(host: &mut dyn HostApi, tab_id: u64) -> Option<f64> {
+    let told = host.system_variable("INSUNITS").and_then(unit_factor_from_variable);
+    let mut known = UNITS.lock().unwrap();
+    if let Some(f) = told {
+        known.insert(tab_id, f);
     }
-    if let Some(f) = cache.lock().unwrap().get(&tab_id) {
-        return *f;
-    }
+    known.get(&tab_id).copied()
+}
+
+fn units_from_drawing(host: &mut dyn HostApi, tab_id: u64) -> f64 {
     let recorded = || -> Option<f64> {
         host.read_xrecord(SITE_DICT, UNITS_RECORD).ok()?.into_iter().find_map(|e| match e.value {
             XRecordValue::String(s) => s.trim().parse::<f64>().ok().filter(|f| *f > 0.0),
@@ -794,7 +804,7 @@ pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
         _ => recorded().unwrap_or(1.0),
     };
-    cache.lock().unwrap().insert(tab_id, f);
+    UNITS.lock().unwrap().insert(tab_id, f);
     f
 }
 
@@ -902,15 +912,40 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
+    let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let before = self::site();
+    let site = keep_placed_objects_in_place(site)?;
+    let way = match before.filter(|before| before.crs == site.crs) {
+        Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
+        None => return write_site(&site),
+    };
+    if way.as_ref().is_ok_and(Way::is_free) {
+        return write_site(&site);
+    }
+    let label = crate::lang::tr("Projectlocatie", "Project location");
+    with_import_undo(label, || {
+        let site = write_site(&site)?;
+        match way.and_then(|way| way.make(label)) {
+            Ok(moved) => push_info(&moved),
+            Err(why) => push_error(&crate::lang::tr_format!(
+                "Een profiel of hoeveelhedenstaat naast je oude gebied is blijven staan en kan onder de kaart komen: {}.",
+                "A profile or bill of quantities beside your old area stayed where it was and can end up under the map: {}.",
+                why.trim_end_matches('.')
+            )),
+        }
+        Ok(site)
+    })
+}
+
+fn write_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    let site = &keep_placed_objects_in_place(site)?;
     let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
     let label = crate::lang::tr("Projectlocatie", "Project location").to_string();
-    let grouped = matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
+    let grouped = !IMPORT_UNDO_OPEN.get() && matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
@@ -2022,7 +2057,7 @@ pub fn selection() -> Result<Vec<Handle>, String> {
     Err(crate::lang::tr("wat je geselecteerd had, staat niet meer in de tekening: selecteer het opnieuw", "what you had selected is no longer in the drawing: select it again").into())
 }
 
-fn selection_now() -> Result<Vec<Handle>, String> {
+pub fn selection_now() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),
@@ -2197,6 +2232,7 @@ fn took_back(handles: &[Handle]) {
         drawn.remove(handle);
     }));
     step_imports(|imports| imports.take_back(handles));
+    crate::identity::taken_back(handles);
 }
 
 const CREDITS_RECORD: &str = "CREDITS";
@@ -2471,6 +2507,9 @@ fn redraw_when(due: &AtomicBool) {
 fn finish_step() -> Result<(), String> {
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
+    }
+    if IMPORTED.take() {
+        crate::quantity_table::follow();
     }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {
@@ -2992,7 +3031,10 @@ pub(crate) fn with_import_layers<R>(
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
-    with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
+    with_import_undo(label, || {
+        IMPORTED.set(true);
+        with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
+    })
 }
 
 fn with_layer_writes<R>(
@@ -3387,6 +3429,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
+        IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
             removed: erased.removed.len(),
@@ -4203,16 +4246,34 @@ pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<En
     })
 }
 
-pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewhere: &str) -> Result<Vec<Handle>, String> {
+pub(crate) struct Placed {
+    pub handles: Vec<Handle>,
+    pub originals_removed: Result<(), String>,
+}
+
+pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str, before_removal: impl FnOnce(&[Handle]) -> Result<(), String>) -> Result<Placed, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
-        let handles = layers.write_entities_inner(new, Some(label))?;
-        let Some(&first) = handles.first() else { return Ok(handles) };
-        match owner(first) {
-            Ok(owner) if owner == space => Ok(handles),
-            Ok(_) => Err(take_back(label, &handles, elsewhere.into())),
-            Err(error) => Err(take_back(label, &handles, error)),
+        let mut placed = None;
+        let replaced = layers.replace_originals(originals, |layers| {
+            let handles = layers.write_entities_inner(new, Some(label))?;
+            let owned = match handles.first() {
+                Some(&first) => owner(first).and_then(|owner| if owner == space { Ok(()) } else { Err(elsewhere.into()) }),
+                None => Ok(()),
+            };
+            owned.map_err(|error| take_back(label, &handles, error))?;
+            before_removal(&handles)?;
+            placed = Some(handles);
+            Ok(())
+        });
+        match placed {
+            Some(handles) => Ok(Placed { handles, originals_removed: replaced }),
+            None => Err(replaced.err().unwrap_or_default()),
         }
     })
+}
+
+pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
@@ -4229,10 +4290,6 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
             "OCS could not clean up all newly added copies. Use Undo.",
         )),
     }
-}
-
-pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
-    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {

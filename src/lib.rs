@@ -18,6 +18,7 @@ pub mod datum;
 pub mod gis;
 pub mod import;
 pub mod basisdata;
+mod beside;
 pub mod bestand;
 mod survey;
 mod cores;
@@ -32,6 +33,7 @@ pub mod bgt_mutatie;
 pub mod planning_commands;
 mod pointing;
 mod project;
+mod quantity_table;
 pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
@@ -522,32 +524,12 @@ impl InteractiveCommand for TableCmd {
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let at = [pt[0], pt[1]];
-        bridge::spawn_command(move || match quantities_table(at) {
+        bridge::spawn_command(move || match quantity_table::place(at) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{}: {e}", lang::tr("Hoeveelhedenstaat", "Bill of quantities"))),
         });
         CommandStep::Done
     }
-}
-
-fn quantities_table(at: [f64; 2]) -> Result<String, String> {
-    let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
-    let doc = bridge::snapshot()?;
-    let sel: std::collections::HashSet<_> = bridge::selection()?.into_iter().collect();
-    let q = hoeveelheden::compute(&doc, t.unit_factor, if sel.is_empty() { None } else { Some(&sel) });
-    let rows = hoeveelheden::per_object(&q);
-    if rows.is_empty() {
-        return Err(lang::tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers").into());
-    }
-    let scale = basisdata::NlcsOptions::default().scale;
-    let k = scale / 1000.0 * t.unit_factor;
-    let mut ents = Vec::new();
-    for (spec, e) in hoeveelheden::table(&rows, &q.looks(), at, k, "XX") {
-        bridge::ensure_nlcs_layer(&spec);
-        ents.extend(e);
-    }
-    let n = bridge::add_entities(lang::tr("Hoeveelhedenstaat", "Bill of quantities"), ents)?;
-    Ok(lang::tr_format!("Hoeveelhedenstaat: {} regels ({} elementen{}).", "Bill of quantities: {} rows ({} elements{}).", rows.len(), n, if sel.is_empty() { "" } else { lang::tr(", van de selectie", ", from the selection") }))
 }
 
 fn nlcs_command(host: &mut dyn HostApi, verb: &str) {

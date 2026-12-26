@@ -1496,12 +1496,14 @@ pub fn csv(q: &Quantities) -> String {
 
 pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
     use ocs_plugin_api::host::codec::{Line, Text, Vector3};
+    const TEXT_MM: f64 = 2.5;
+    const TITLE_MM: f64 = 3.5;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 102.0, 128.0, 150.0, 172.0];
-    let width = 190.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
+    let width = 214.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -1513,11 +1515,13 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
             tx.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             tx.alignment_point = Some(p(x, y));
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE_MM {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         e.common_mut().layer = texts.name.clone();
         t.push(e);
     };
-    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), 3.5, false);
+    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), TITLE_MM, false);
     let header = [
         "code".to_string(),
         "object".into(),
@@ -1528,21 +1532,21 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     ];
     for (i, h) in header.iter().enumerate() {
         let right = i >= 3;
-        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, 1.8, right);
+        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, TEXT_MM, right);
     }
     let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
-        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, 1.8, false);
+        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
         let mut label = row.object_label();
         if label.chars().count() > 42 {
             label = label.chars().take(41).collect::<String>() + "…";
         }
-        text(cols[1] + 2.0, y, &label, 1.8, false);
-        text(cols[2] + 2.0, y, status_label(&row.status), 1.8, false);
-        text(cols[4] - 2.0, y, &row.count.to_string(), 1.8, true);
-        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), 1.8, true);
-        text(width - 2.0, y, &n(Rule::Area, row.area), 1.8, true);
+        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
+        text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
+        text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
+        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
+        text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
     let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
