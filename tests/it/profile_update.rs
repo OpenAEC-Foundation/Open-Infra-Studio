@@ -8,7 +8,7 @@ use ocs_plugin_api::host::{
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use open_infra::{
     bridge,
-    civiel::{graaf, CivielOptions},
+    civiel::{graaf, levering::Terrains, CivielOptions},
 };
 
 #[derive(Clone)]
@@ -157,7 +157,7 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
                 soort: (*kind).into(),
                 as_handle: format!("{:X}", u64::from(axis)),
                 plaats: Some([200.0, -200.0 - i as f64 * 100.0]),
-                bronnen: graaf::fingerprints(&doc, axis, kind, &CivielOptions::default(), &mut graaf::Ground::read(&doc)).unwrap(),
+                bronnen: graaf::fingerprints(&doc, axis, kind, &CivielOptions::default(), &mut graaf::Ground::of(&Terrains::of(&doc))).unwrap(),
                 gemaakt: vec![format!("{:X}", u64::from(old))],
                 snijlijnen: None,
                 tekenwijze: None,

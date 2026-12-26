@@ -1,8 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -129,9 +132,17 @@ pub enum Short {
     Cancelled,
     Limit { most: u64 },
     Conflict { id: String },
+    Without { file: String, error: Fault },
 }
 
 impl Short {
+    fn told(self, server: &Server) -> Short {
+        match self {
+            Short::Without { file, error } => Short::Without { file: server.clean(&file), error: server.told(error) },
+            other => other,
+        }
+    }
+
     pub fn says(&self) -> String {
         let fill = |text: &str, values: &[(&str, String)]| values.iter().fold(text.to_owned(), |t, (k, v)| t.replace(k, v));
         match self {
@@ -145,6 +156,7 @@ impl Short {
             Short::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Short::Limit { most } => fill(tr("Gestopt bij de grens van {m} objecten.", "Stopped at the limit of {m} objects."), &[("{m}", most.to_string())]),
             Short::Conflict { id } => fill(tr("Object {i} kwam twee keer met verschillende inhoud; het eerste is gehouden.", "Object {i} came twice with different content; the first is kept."), &[("{i}", id.clone())]),
+            Short::Without { file, error } => format!("{file} {} {error}", tr("is niet gelezen; wat daarin staat ontbreekt.", "was not read; what it holds is missing.")),
         }
     }
 }
@@ -171,6 +183,7 @@ pub enum Note {
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
     WithoutPosition { rows: u64 },
+    TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
 }
@@ -259,6 +272,17 @@ impl Delivery {
             1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
             rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
         }
+    }
+
+    pub fn two_shapes(&self) -> Option<String> {
+        const NAMED: usize = 3;
+        self.notes.iter().find_map(|note| match note {
+            Note::TwoShapes { objects } => Some(format!("{} {}{}",
+                tr("Hetzelfde nummer met een andere vorm in twee bestanden, beide vormen getekend:", "The same number with a different shape in two files, both shapes drawn:"),
+                objects.iter().take(NAMED).map(|number| number.replace('\u{1f}', "/")).collect::<Vec<_>>().join(", "),
+                objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
+            _ => None,
+        })
     }
 
     pub fn earlier_companion(&self) -> Option<String> {
@@ -464,6 +488,9 @@ pub trait Session {
     fn notes(&self) -> Vec<Note> {
         Vec::new()
     }
+    fn left_out(&self) -> Vec<Short> {
+        Vec::new()
+    }
     fn updated(&self) -> Option<String> {
         None
     }
@@ -533,6 +560,8 @@ pub enum Fault {
     Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
     Axes(String),
+    Renewed(String),
+    OnlyWhole(String),
     Failed(String),
 }
 
@@ -541,7 +570,7 @@ impl Fault {
         match self {
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
         }
     }
 
@@ -567,6 +596,8 @@ impl Fault {
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
             Fault::Axes(says) => Fault::Axes(change(&says)),
+            Fault::Renewed(says) => Fault::Renewed(change(&says)),
+            Fault::OnlyWhole(says) => Fault::OnlyWhole(change(&says)),
             Fault::Failed(says) => Fault::Failed(change(&says)),
         }
     }
@@ -624,6 +655,41 @@ impl From<Fault> for End {
     }
 }
 
+const MISSES_THAT_ARE_SILENCE: usize = 2;
+
+#[derive(Clone, Default)]
+pub(crate) struct Heard(Arc<Mutex<Answers>>);
+
+#[derive(Default)]
+struct Answers {
+    any: bool,
+    misses: usize,
+    first_miss: Option<Fault>,
+}
+
+impl Heard {
+    fn answers(&self) -> MutexGuard<'_, Answers> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn silence(&self) -> Option<Fault> {
+        let answers = self.answers();
+        answers.first_miss.clone().filter(|_| !answers.any && answers.misses >= MISSES_THAT_ARE_SILENCE)
+    }
+
+    fn note<T>(&self, answer: &Result<T, Fault>) {
+        let mut answers = self.answers();
+        match answer {
+            Err(Fault::Cancelled | Fault::Failed(_)) => {}
+            Err(miss @ Fault::Unreachable(_)) => {
+                answers.misses += 1;
+                answers.first_miss.get_or_insert_with(|| miss.clone());
+            }
+            Ok(_) | Err(_) => answers.any = true,
+        }
+    }
+}
+
 pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
@@ -638,6 +704,7 @@ pub struct Server<'a> {
     last: Cell<Option<Instant>>,
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
+    heard: RefCell<Option<Heard>>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -672,7 +739,22 @@ impl<'a> Server<'a> {
             last: Cell::new(None),
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
+            heard: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn ending_at_silence(self, heard: Option<Heard>) -> Self {
+        Server { heard: RefCell::new(heard), ..self }
+    }
+
+    pub(crate) fn unless_silent<T>(&self, ask: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        let Some(heard) = self.heard.borrow().clone() else { return ask() };
+        if let Some(silence) = heard.silence() {
+            return Err(silence);
+        }
+        let answer = ask();
+        heard.note(&answer);
+        answer
     }
 
     pub fn shape(&self) -> Option<Shape> {
@@ -706,12 +788,63 @@ impl<'a> Server<'a> {
         self.asked(url, ATTEMPTS, broke_off, || self.caller.standing(url))
     }
 
-    pub fn part(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
-        self.part_at(url, url, start, end)
-    }
-
-    pub fn part_at(&self, address: &str, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Fault> {
-        self.asked(&format!("{url}#bytes={start}-{end}"), ATTEMPTS, broke_off, || self.caller.part(address, start, end))
+    pub fn parts(&self, url: &str, of: &http::Standing, asked: Vec<Vec<Range<u64>>>, mut settle: impl FnMut(Vec<Range<u64>>, http::Ranged) -> Result<Vec<Vec<Range<u64>>>, Fault>) -> Result<(), Fault> {
+        const LOOK_UP: Duration = Duration::from_millis(50);
+        struct Abandoned(Arc<AtomicBool>);
+        impl Drop for Abandoned {
+            fn drop(&mut self) {
+                self.0.store(true, atomic::Ordering::Relaxed);
+            }
+        }
+        let abandoned = Abandoned(Arc::default());
+        let straight = if self.caller.has_key() || of.address.is_empty() { url } else { &of.address };
+        let connections = if self.gap.is_zero() { downloads::CONNECTIONS } else { 1 };
+        let (answers, answered) = mpsc::channel();
+        let stop = crate::things::stop_button();
+        let mut waiting: VecDeque<(Vec<Range<u64>>, u32)> = asked.into_iter().map(|spans| (spans, 1)).collect();
+        let mut open = 0;
+        loop {
+            while open < connections {
+                let Some((spans, attempt)) = waiting.pop_front() else { break };
+                self.pace()?;
+                self.requests.set(self.requests.get() + 1);
+                if let ([first, ..], [.., last]) = (&spans[..], &spans[..]) {
+                    self.urls.borrow_mut().push(self.clean(&format!("{url}#bytes={}-{}{}", first.start, last.end - 1, if spans.len() > 1 { format!("&pieces={}", spans.len()) } else { String::new() })));
+                }
+                let (answers, abandoned, caller, straight, url, of, stop) = (answers.clone(), abandoned.0.clone(), self.caller.clone(), straight.to_owned(), url.to_owned(), of.clone(), stop.clone());
+                std::thread::spawn(move || {
+                    crate::things::this_thread_heeds(stop);
+                    let parts = |address: &str| caller.parts(address, &spans, &of, &|| !abandoned.load(atomic::Ordering::Relaxed));
+                    let answer = catch_unwind(AssertUnwindSafe(|| match parts(&straight) {
+                        Err(error) if straight != url && (error.is_locked() || matches!(error.status, Some(400 | 404 | 410))) => parts(&url),
+                        answer => answer,
+                    }));
+                    let _ = answers.send((spans, attempt, answer));
+                });
+                open += 1;
+            }
+            if open == 0 {
+                return Ok(());
+            }
+            let (spans, attempt, answer) = loop {
+                if self.cancelled() {
+                    return Err(Fault::Cancelled);
+                }
+                if let Ok(answer) = answered.recv_timeout(LOOK_UP) {
+                    break answer;
+                }
+            };
+            open -= 1;
+            match answer.unwrap_or_else(|panic| resume_unwind(panic)) {
+                Ok(given) => waiting.extend(settle(spans, given)?.into_iter().map(|spans| (spans, 1))),
+                Err(error) if attempt < ATTEMPTS && broke_off(&error) && error.retry_after.is_none() => {
+                    self.wait(Duration::from_millis(250 << attempt))?;
+                    waiting.push_front((spans, attempt + 1));
+                }
+                Err(_) if self.cancelled() => return Err(Fault::Cancelled),
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
@@ -797,14 +930,20 @@ impl<'a> Server<'a> {
         told.finish()
     }
 
+    fn numbered_by(&self) -> &[String] {
+        self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default()
+    }
+
+    pub fn number_of(&self, feature: &Json) -> Option<String> {
+        let parts: Option<Vec<String>> = self.numbered_by().iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        parts.filter(|parts| !parts.is_empty()).map(|parts| parts.join("\u{1f}"))
+    }
+
     fn known_as(&self, feature: &Json) -> String {
-        let fields = self.form.meaning(&self.layer.name).map(|m| m.identifier.as_slice()).unwrap_or_default();
-        let parts: Option<Vec<String>> = fields.iter().map(|f| meaning::text(&feature["properties"][f])).collect();
-        match parts {
-            Some(parts) if !parts.is_empty() => parts.join("\u{1f}"),
-            _ if fields.is_empty() => self.identity(feature),
+        self.number_of(feature).unwrap_or_else(|| match self.numbered_by() {
+            [] => self.identity(feature),
             _ => format!("{WITHOUT_ITS_NUMBER}{}", self.identity(feature)),
-        }
+        })
     }
 
     fn reads_the_same_in(&self, one: &Json, other: &Json) -> bool {
@@ -819,7 +958,7 @@ impl<'a> Server<'a> {
         let unused = [
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
-            ("tiles", form.tiles.is_some()),
+            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
@@ -920,6 +1059,10 @@ impl<'a> Server<'a> {
     }
 
     fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+        self.unless_silent(|| self.tried(url, attempts, worth_repeating, ask))
+    }
+
+    fn tried<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
         let mut attempt = 0;
         loop {
@@ -938,6 +1081,12 @@ impl<'a> Server<'a> {
                 return Err(error.into());
             }
             self.wait(Duration::from_millis(250 << attempt))?;
+        }
+    }
+
+    pub fn forget(&self, url: &str) {
+        if let Some(kept) = self.kept {
+            kept.answers.borrow_mut().remove(url);
         }
     }
 
@@ -965,17 +1114,30 @@ impl<'a> Server<'a> {
         self.each(jobs, |server, job| server.get(&url(job)), settle)
     }
 
-    pub fn each<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+    pub fn each<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+        let Some(heard) = self.heard.borrow().clone().filter(|heard| heard.silence().is_none()) else { return self.each_asked(jobs, get, settle) };
+        self.heard.replace(None);
+        let noted = |server: &Server, job: &Job| {
+            let answer = get(server, job);
+            heard.note(&answer);
+            answer
+        };
+        let settled = self.each_asked(jobs, noted, settle);
+        self.heard.replace(Some(heard.clone()));
+        settled
+    }
+
+    fn each_asked<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
         if !self.gap.is_zero() || jobs.len() < 2 {
             return jobs.into_iter().try_for_each(|job| {
                 let answer = get(self, &job);
                 settle(job, answer)
             });
         }
-        let (form, layer, caller, stopped) = (self.form, self.layer, &self.caller, AtomicBool::new(false));
+        let (form, layer, caller, heard, stopped) = (self.form, self.layer, &self.caller, self.heard.borrow().clone(), AtomicBool::new(false));
         let ask = |job: &Job| {
             let stopping = || stopped.load(atomic::Ordering::Relaxed);
-            let server = Server { caller: caller.clone(), ..Server::new(form, layer, None, &stopping) };
+            let server = Server { caller: caller.clone(), heard: RefCell::new(heard.clone()), ..Server::new(form, layer, None, &stopping) };
             let answer = get(&server, job);
             (answer, server.requests.get(), server.urls.take())
         };
@@ -1000,8 +1162,8 @@ impl<'a> Server<'a> {
         self.asked(&http::with_params(url, form), 1, broke_off, || self.caller.post_form(url, form))
     }
 
-    pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<http::Downloaded, Fault> {
-        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, self.cancelled))
+    pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
+        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled))
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
@@ -1188,7 +1350,7 @@ pub fn rounding(features: &[Json], crs: &str) -> f64 {
     crs::rounding(&found, crs)
 }
 
-fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
+pub fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
     e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1]
 }
 
@@ -1955,6 +2117,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     run.join_what_was_renumbered();
+    run.short.extend(session.left_out().into_iter().map(|short| short.told(&server)));
     let mut notes = Vec::new();
     let there = session.filtered_there();
     if !there.is_empty() {

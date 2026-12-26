@@ -999,8 +999,12 @@ fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(U
     (own, copies.into_iter().collect())
 }
 
-fn copied_from(index: &Index, id: &Uuid) -> Option<Uuid> {
-    index.by.iter().find_map(|(from, hs)| hs.iter().any(|h| index.of.get(h).is_some_and(|(_, view)| !view) && crate::identity::derive(*from, &format!("{:X}", h.value())) == *id).then_some(*from))
+fn originals_of(index: &Index, copies: &HashSet<Uuid>) -> Vec<Uuid> {
+    if copies.is_empty() {
+        return Vec::new();
+    }
+    let lends = |thing: &Uuid| index.shapes(thing).any(|h| copies.contains(&crate::identity::derive(*thing, &format!("{:X}", h.value()))));
+    index.by.keys().filter(|thing| lends(thing)).copied().collect()
 }
 
 pub fn drawn_of(ids: &HashSet<Uuid>) -> Result<CadDocument, String> {
@@ -1013,12 +1017,8 @@ pub fn drawn_of(ids: &HashSet<Uuid>) -> Result<CadDocument, String> {
         .and_then(|t| t.index.as_ref())
         .map(|i| {
             let mut wanted: BTreeSet<Uuid> = ids.clone().into_iter().collect();
-            for id in ids {
-                let shaped = i.by.get(id).is_some_and(|hs| hs.iter().any(|h| i.of.get(h).is_some_and(|(_, view)| !view)));
-                if !shaped {
-                    wanted.extend(copied_from(i, id));
-                }
-            }
+            let shapeless = ids.iter().filter(|id| i.shapes(id).next().is_none()).copied().collect();
+            wanted.extend(originals_of(i, &shapeless));
             wanted.iter().flat_map(|id| i.by.get(id).into_iter().flatten().copied()).collect::<BTreeSet<_>>().into_iter().collect()
         })
         .unwrap_or_default();

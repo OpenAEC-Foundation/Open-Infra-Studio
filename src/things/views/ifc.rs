@@ -181,14 +181,6 @@ pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<Datum>, ground: Op
     used.or_else(|| count.into_iter().max_by_key(|(d, n)| (*n, std::cmp::Reverse(*d))).map(|(d, _)| d)).or(ground).or(project)
 }
 
-pub(crate) fn layer_word(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Supplied => "supplied",
-        Layer::Corrected => "corrected",
-        Layer::Designed => "designed",
-    }
-}
-
 fn reason_word(reason: Reason) -> String {
     serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
@@ -208,12 +200,12 @@ pub(crate) fn table_text(rows: &[Vec<Cell>]) -> String {
 }
 
 fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
-    match r.layer_of(name) {
+    match r.number_replaced_in(kind, name).or_else(|| r.layer_of(name)) {
         Some(Layer::Supplied) if r.measured(name).is_some() => match r.measured(name).flatten() {
             Some(metres) => format!("the supplier's value, what it means was measured, not stated by the supplier; agrees with the measurement within ±{metres} m"),
             None => "the supplier's value, what it means was measured, not stated by the supplier".into(),
         },
-        Some(layer) => layer_word(layer).to_string(),
+        Some(layer) => layer.word().to_string(),
         None => match kind.sums().find(|(sum, ..)| *sum == name) {
             Some((_, a, b)) => format!("computed: {a} + {b}"),
             None => match kind.sums().find(|(_, a, b)| *a == name || *b == name) {
@@ -230,6 +222,7 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Opt
     let (value, note) = match r.value(kind, name) {
         Value::Unknown(reason) => (None, match said {
             Some(said) => format!("unknown: {}; the source says {said}", reason_word(reason)),
+            None if r.number_replaced_in(kind, name).is_some() => format!("unknown: the number it belongs to is {origin}"),
             None => format!("unknown: {}", reason_word(reason)),
         }),
         Value::Elevation(e) => match (e.datum(), datum) {
@@ -709,7 +702,10 @@ pub struct SymbolLevel {
 }
 
 fn symbol_level(kind: &Kind, r: &Record, foot: Option<Foot>, shapes: &[&EntityType], cx: &Context) -> Option<SymbolLevel> {
-    let own = |name: &String| Some(SymbolLevel { level: known_level(kind, r, name, cx.datum).ok()?, of: kind.property_name(name, "en") });
+    let own = |name: &String| {
+        let replaced = r.layer_of(name).filter(|layer| *layer != Layer::Supplied).map(|layer| format!(", {}", layer.word())).unwrap_or_default();
+        Some(SymbolLevel { level: known_level(kind, r, name, cx.datum).ok()?, of: kind.property_name(name, "en") + &replaced })
+    };
     let ground = |level: f64| SymbolLevel { level, of: "existing ground".into() };
     match kind.section.as_ref()? {
         Section::Mark { level, .. } => match foot? {
@@ -744,7 +740,7 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Opt
             note: format!("{}; {}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
-    let said_by = r.status.iter().map(|(layer, _)| *layer).max().map_or("not stated", layer_word);
+    let said_by = r.status.iter().map(|(layer, _)| *layer).max().map_or("not stated", Layer::word);
     out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(status_of(r)))), note: said_by.into() });
     match &r.origin {
         Some(o) => {

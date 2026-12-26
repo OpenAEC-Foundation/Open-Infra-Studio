@@ -647,7 +647,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     ctx.opt.grond = ctx.opt.grond.or_else(|| super::graaf::ahn_asked_for_long_section(axis));
     let replaced = super::LaidOn::indexed("bladen", &set)?;
     let along = super::graaf::laid_along(axis)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &along.or(replaced.clone()))?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &along.or(replaced.clone()))?;
     let samples = sample(&al, &mut ground, opt.step.max(0.25) * f, f);
     if samples.z.iter().all(Option::is_none) {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
@@ -669,7 +670,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     if ctx.opt.grond != Some(super::GivenGround::Ahn) {
         drawn_from.push(Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 });
     }
-    let sources = afgeleid::sources(&doc, &drawn_from);
+    let sources = afgeleid::sources(&terrains, &drawn_from);
     let mut out = Sheets::on_ground(&set, &ground);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;

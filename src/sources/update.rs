@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -276,6 +276,30 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
     by
 }
 
+fn alone_together(old: &[Supplied], new: &[Supplied], old_left: &[usize], new_left: &[usize], tolerance: f64) -> Vec<(usize, usize)> {
+    let cell = tolerance.max(0.01);
+    let corner = |s: &Supplied| [0, 1].map(|axis| (extent(&s.shape)[axis] / cell).floor() as i64);
+    let mut by_corner: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for &j in new_left {
+        by_corner.entry(corner(&new[j])).or_default().push(j);
+    }
+    let same_place = |i: usize, j: usize| without_revision(&old[i].kind) == without_revision(&new[j].kind) && moved(&old[i].shape, &new[j].shape, tolerance).is_none();
+    let together: Vec<(usize, usize)> = old_left
+        .iter()
+        .flat_map(|&i| {
+            let [column, row] = corner(&old[i]);
+            let around = (column - 1..=column + 1).flat_map(move |c| (row - 1..=row + 1).map(move |r| [c, r]));
+            around.filter_map(|at| by_corner.get(&at)).flatten().copied().filter(move |&j| same_place(i, j)).map(move |j| (i, j)).collect::<Vec<_>>()
+        })
+        .collect();
+    let (mut of_old, mut of_new): (HashMap<usize, usize>, HashMap<usize, usize>) = Default::default();
+    for (i, j) in &together {
+        *of_old.entry(*i).or_default() += 1;
+        *of_new.entry(*j).or_default() += 1;
+    }
+    together.into_iter().filter(|(i, j)| of_old[i] == 1 && of_new[j] == 1).collect()
+}
+
 const NEAR: f64 = 10.0;
 
 fn near(a: &Supplied, b: &Supplied) -> bool {
@@ -322,26 +346,28 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         }
     }
     let same_place = |content: fn(&Supplied) -> String| move |s: &Supplied| format!("{}#{}", place_key(s), content(s));
-    type Joins = fn(&Supplied, &Supplied) -> bool;
-    let same_key: Joins = |_, _| true;
-    let stages: [(&dyn Fn(&Supplied) -> String, Joins); 5] =
-        [(&same_place(content_and_status_key), same_key), (&same_place(content_key), same_key), (&place_key, same_key), (&content_and_status_key, near), (&content_key, near_with_a_status_not_stated)];
-    for (key, joins) in stages {
+    type Key<'a> = &'a dyn Fn(&Supplied) -> String;
+    let alike = |key: Key, joins: fn(&Supplied, &Supplied) -> bool, old_left: &[usize], new_left: &[usize]| -> Vec<(usize, usize)> {
         let a = unique(old_left.iter().map(|&i| (i, key(&old[i]))));
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
-        let mut matched = Vec::new();
-        for (k, i) in &a {
-            if let (Some(i), Some(Some(j))) = (i, b.get(k)) {
-                if joins(&old[*i], &new[*j]) {
-                    matched.push((*i, *j));
-                }
-            }
-        }
-        for (i, j) in matched {
-            c.pairs.push((i, j, differences(&old[i], &new[j], tolerance)));
-            old_left.retain(|x| *x != i);
-            new_left.retain(|x| *x != j);
-        }
+        a.iter().filter_map(|(k, i)| Some(((*i)?, (*b.get(k)?)?))).filter(|(i, j)| joins(&old[*i], &new[*j])).collect()
+    };
+    let same_key = |_: &Supplied, _: &Supplied| true;
+    type Stage<'a> = &'a dyn Fn(&[usize], &[usize]) -> Vec<(usize, usize)>;
+    let stages: [Stage; 6] = [
+        &|a, b| alike(&same_place(content_and_status_key), same_key, a, b),
+        &|a, b| alike(&same_place(content_key), same_key, a, b),
+        &|a, b| alike(&place_key, same_key, a, b),
+        &|a, b| alone_together(old, new, a, b, tolerance),
+        &|a, b| alike(&content_and_status_key, near, a, b),
+        &|a, b| alike(&content_key, near_with_a_status_not_stated, a, b),
+    ];
+    for stage in stages {
+        let matched = stage(&old_left, &new_left);
+        let (joined_old, joined_new): (HashSet<usize>, HashSet<usize>) = matched.iter().copied().unzip();
+        c.pairs.extend(matched.into_iter().map(|(i, j)| (i, j, differences(&old[i], &new[j], tolerance))));
+        old_left.retain(|i| !joined_old.contains(i));
+        new_left.retain(|j| !joined_new.contains(j));
     }
     for &j in &new_left {
         let contested = old_left.iter().any(|&i| without_revision(&old[i].kind) == without_revision(&new[j].kind) && near(&old[i], &new[j]));

@@ -264,7 +264,11 @@ pub struct Tiles {
     pub origin: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub areas: BTreeMap<String, [f64; 4]>,
 }
+
+pub const NEWEST: &str = "{newest}";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1421,7 +1425,16 @@ pub fn subjects() -> Vec<Subject> {
 
 pub const WORLD: &str = "world";
 
+pub fn folder_and_file(url: &str) -> (&str, &str) {
+    let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
 impl Form {
+    pub fn names_come_from_a_list(&self) -> bool {
+        self.technique == "file" && ["*", NEWEST].iter().any(|mark| folder_and_file(&self.url).1.contains(mark))
+    }
+
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
     }
@@ -1616,7 +1629,7 @@ impl Form {
             parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
         }
         if let Some(properties) = feature["properties"].as_object_mut() {
-            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some() && crate::sources::series::is_result(field));
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some_and(|name| crate::sources::series::is_result(&field[name.len() + 2..])));
         }
         feature
     }
@@ -1751,9 +1764,20 @@ impl Form {
                 p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
             }
         }
+        let (folder, file) = folder_and_file(&self.url);
+        if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {
+            p.add("url", format!("«{}»", self.url), tr("{newest} alleen bij techniek file; {newest} en * staan in de bestandsnaam, achter de laatste /", "{newest} only with technique file; {newest} and * stand in the file name, after the last /"));
+        }
+        if self.names_come_from_a_list() && self.tiles.is_none() {
+            p.add("tiles.index", tr("leeg", "empty"), tr("het adres van de lijst waarin de bestandsnamen staan, zoals de map zelf", "the address of the list that names the files, such as the folder itself"));
+        }
         if let Some(tiles) = &self.tiles {
-            if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
+            if tiles.index.is_some() != (self.url.contains('*') || self.url.contains(NEWEST)) || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
                 p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en een * in url op de plek die alleen de lijst kent", "the address of a list of file names, and a * in url at the place only the list knows"));
+            }
+            let boxes = |b: &[f64; 4]| (-180.0..=180.0).contains(&b[0]) && (-180.0..=180.0).contains(&b[2]) && (-90.0..=90.0).contains(&b[1]) && (-90.0..=90.0).contains(&b[3]) && b[0] < b[2] && b[1] < b[3];
+            if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
+                p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
             }
             if tiles.origin.is_some_and(|o| self.technique != "cog" || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
                 p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog and {west} and {south} in url"));

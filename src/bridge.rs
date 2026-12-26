@@ -13,6 +13,7 @@ use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::beside::Way;
 use crate::civiel::api::Reply;
+use crate::gis::crs::Position;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
@@ -591,6 +592,10 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
         XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
         _ => None,
     })
+}
+
+pub(crate) fn site_of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) -> Option<Site> {
+    crate::things::journal::records_in(doc, SITE_DICT).into_iter().find(|(name, _)| name == SITE_RECORD).and_then(|(_, entries)| stored_site(entries))
 }
 
 pub fn attach(host: &mut dyn HostApi) {
@@ -2248,6 +2253,7 @@ thread_local! {
     static CREDITS_DUE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static CREDITED_WRITES: std::cell::RefCell<Vec<CreditedWrite>> = const { std::cell::RefCell::new(Vec::new()) };
     static STEP_DREW: std::cell::RefCell<HashSet<Handle>> = std::cell::RefCell::new(HashSet::new());
+    static STEP_REMOVED_WHAT_STOOD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct CreditedWrite {
@@ -2259,6 +2265,11 @@ struct CreditedWrite {
 fn each_drawn_set(mut change: impl FnMut(&mut HashSet<Handle>)) {
     STEP_DREW.with(|step| change(&mut step.borrow_mut()));
     CREDITED_WRITES.with(|writes| writes.borrow_mut().iter_mut().for_each(|write| change(&mut write.drawn)));
+}
+
+fn start_step_tally() {
+    STEP_DREW.take();
+    STEP_REMOVED_WHAT_STOOD.set(false);
 }
 
 fn drew(handles: &[Handle]) {
@@ -2484,7 +2495,7 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
-        STEP_DREW.take();
+        start_step_tally();
         struct CloseUndo;
         impl Drop for CloseUndo {
             fn drop(&mut self) {
@@ -2624,7 +2635,7 @@ fn open_command_step(label: &str) -> Result<(), String> {
         return Err(e);
     }
     IMPORT_UNDO_OPEN.set(true);
-    STEP_DREW.take();
+    start_step_tally();
     STEP_IMPORTS.set(Some(StepImports::default()));
     Ok(())
 }
@@ -2865,10 +2876,14 @@ fn remove_each(handles: &[Handle]) -> Vec<Handle> {
     if handles.is_empty() {
         return Vec::new();
     }
-    match request(PluginRequest::RemoveEntities { handles: handles.to_vec() }) {
+    let removed: Vec<Handle> = match request(PluginRequest::RemoveEntities { handles: handles.to_vec() }) {
         Ok(PluginResponse::Bools(done)) => handles.iter().zip(done).filter(|(_, d)| *d).map(|(h, _)| *h).collect(),
         _ => Vec::new(),
+    };
+    if STEP_DREW.with(|drawn| removed.iter().any(|handle| !drawn.borrow().contains(handle))) {
+        STEP_REMOVED_WHAT_STOOD.set(true);
     }
+    removed
 }
 
 pub(crate) fn entity_batches(
@@ -4331,8 +4346,11 @@ pub(crate) fn run_quiet(line: String) -> Result<(), String> {
     }
 }
 
-pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities)
+pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>, position: Position) -> Result<Refreshed, String> {
+    if entities.is_empty() {
+        return Ok(Refreshed::default());
+    }
+    with_import_layers(label, Some(group), |layers| layers.write_entities(entities, position))
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
@@ -4416,13 +4434,6 @@ fn confirmed_entities(handles: Vec<Handle>) -> Result<Vec<Handle>, String> {
     Ok(handles)
 }
 
-fn write_import(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    if entities.is_empty() {
-        return Ok(Vec::new());
-    }
-    with_import_layers(label, Some(group), |layers| layers.write_entities(entities))
-}
-
 impl ImportLayers {
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.replace_originals(originals, |_| Ok(()))
@@ -4459,8 +4470,8 @@ impl ImportLayers {
         Ok(added)
     }
 
-    pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-        self.write_entities_inner(entities, None)
+    pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>, position: Position) -> Result<Refreshed, String> {
+        Ok(Refreshed { drawn: self.write_entities_inner(entities, None)?, position, ..Refreshed::default() })
     }
 
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
@@ -4628,7 +4639,7 @@ impl From<ImportError> for String {
     }
 }
 
-pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>) -> Result<(), ImportError> {
+pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>, position: Position) -> Result<Refreshed, ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -4699,7 +4710,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
                 }
             }
             layers.drew(&cloud, cloud.common().handle);
-            Ok(())
+            Ok(Refreshed { drawn: vec![cloud.common().handle], position, ..Refreshed::default() })
         }))
         .map_err(|message| {
             let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
@@ -4759,28 +4770,46 @@ fn model_space_is_in_front() -> bool {
 }
 
 fn drawing_was_empty_before_this_step() -> bool {
+    if STEP_REMOVED_WHAT_STOOD.get() {
+        return false;
+    }
     let drawn = STEP_DREW.with(|drawn| drawn.borrow().len() as u64);
     query_page(&serde_json::json!({"layout": "Model", "limit": 1})).is_ok_and(|page| page.count <= drawn)
 }
 
-fn show(area: Option<Rect>) {
+pub(crate) struct Sight {
+    area: Option<Rect>,
+    in_view: bool,
+}
+
+impl Sight {
+    fn of_project_area() -> Self {
+        let area = project_area();
+        Self { area, in_view: area.zip(view_rect()).is_some_and(|(area, view)| overlap(area, view)) }
+    }
+
+    pub(crate) fn of_placed(placed: &[EntityType]) -> Self {
+        let any_reaches = |area: Rect| placed.iter().any(|entity| reaches(entity, area));
+        if project_area().is_none_or(any_reaches) {
+            return Self::of_project_area();
+        }
+        Self { area: placed.iter().filter_map(extent).reduce(union), in_view: view_rect().is_some_and(any_reaches) }
+    }
+}
+
+pub(crate) fn show(sight: &Sight) {
     if !model_space_is_in_front() {
         return;
     }
-    match area {
-        Some(area) if view_rect().is_some_and(|view| overlap(area, view)) && !drawing_was_empty_before_this_step() => {}
+    match sight.area {
+        Some(_) if sight.in_view && !drawing_was_empty_before_this_step() => {}
         Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
         None => zoom_extents(),
     }
 }
 
 pub(crate) fn show_project_area() {
-    show(project_area());
-}
-
-pub(crate) fn show_placed(placed: Option<Rect>) {
-    let elsewhere = placed.filter(|placed| project_area().is_some_and(|area| !overlap(*placed, area)));
-    show(elsewhere.or_else(project_area));
+    show(&Sight::of_project_area());
 }
 
 pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
@@ -5019,7 +5048,7 @@ mod tests {
             let host = Arc::new(Host { refuse, locked, ..Host::default() });
             host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
             let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN", None));
+            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()));
             (host, result)
         };
 
@@ -5048,7 +5077,7 @@ mod tests {
         assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
         let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN", None));
+        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN", None, Position::made_in_the_drawing()));
         let error = quoted.unwrap_err();
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
     }
@@ -5160,7 +5189,7 @@ mod tests {
                 let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
                 let path = format!("/home/x/{name}.rcs");
                 std::thread::Builder::new().name(name.into()).spawn(move || {
-                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN", None))
+                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()))
                 }).unwrap()
             };
             let a = import("a", &host);
@@ -6006,6 +6035,10 @@ mod layer_group_tests {
     use super::*;
     use ocs_plugin_api::host::codec::{CadDocument, Point};
 
+    fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+        super::add_imported_entities(label, group, entities, Position::made_in_the_drawing()).map(|written| written.drawn)
+    }
+
     fn on(layer: &str) -> EntityType {
         let mut point = Point::default();
         point.common.layer = layer.into();
@@ -6239,7 +6272,7 @@ mod layer_group_tests {
             }
             with_import_layers("PDOK", None, |layers| {
                 layers.group = Some("Luchtfoto".into());
-                layers.write_entities(vec![on("GIS-WMS-LUCHTFOTO")])?;
+                layers.write_entities(vec![on("GIS-WMS-LUCHTFOTO")], Position::made_in_the_drawing())?;
                 layers.group = None;
                 add_imported_entities("GIS OSM wegen", "OSM", vec![on("GIS-OSM_WEGEN")])
             })
@@ -6258,7 +6291,7 @@ mod layer_group_tests {
     #[test]
     fn a_point_cloud_fills_its_layer_group() {
         in_drawing(143_008, |drawing| {
-            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None).unwrap();
+            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()).unwrap();
             assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
             assert_eq!(ImportRecord::all().len(), 1);
         });
@@ -6567,7 +6600,7 @@ mod layer_group_tests {
                 ensure_layer(layer, Color::from_index(7));
             }
             let place = |xs: &[f64], area, complete| {
-                let delivery = Delivery { area: Some(area), complete, ..Delivery::default() };
+                let delivery = Delivery { area: Some(area), complete, ..Delivery::placed(Position::made_in_the_drawing()) };
                 refresh_import("Panden", "WFS-pand", xs.iter().map(|x| line(*x, "GIS-PAND")).collect(), &delivery).unwrap()
             };
             let first = place(&[10.0, 20.0, 30.0, 40.0, 50.0], site(0.0), true).drawn;
@@ -6599,7 +6632,7 @@ mod layer_group_tests {
                 let data = object_data([("identificatie", id.to_owned()), ("bouwjaar", year.to_owned())]);
                 crate::emit::polyline(&[[10.0, y], [15.0, y]], false, false, "GIS-PAND", 1.0, Some(&data))
             };
-            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, &Delivery { area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, &Delivery { area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap();
             let first = place(vec![building("a", "1976", 10.0), building("b", "1980", 20.0)]).drawn;
             {
                 let mut doc = drawing.doc.lock().unwrap();
@@ -6637,7 +6670,7 @@ mod layer_group_tests {
                 crate::emit::text([12.0, 12.0], "12", height, 0.0, "GIS-PAND", Some(&building)),
                 crate::emit::text([14.0, 12.0], "14", height, 0.0, "GIS-PAND", Some(&building)),
             ];
-            let place = |pieces| refresh_import("BGT", "BGT", pieces, &Delivery { asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let place = |pieces| refresh_import("BGT", "BGT", pieces, &Delivery { asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap();
             let first = place(pieces(1.0, 5.0)).drawn;
             {
                 let mut doc = drawing.doc.lock().unwrap();
@@ -6662,7 +6695,7 @@ mod layer_group_tests {
                 let road = data(&[("identificatie", "road")]);
                 let place = |x: f64, y: f64| {
                     let half = crate::emit::polyline(&[[x, y], [x + 100.0, y]], false, false, "GIS-WEG", 1.0, Some(&road));
-                    refresh_import("Wegen", "WFS-weg", vec![half], &Delivery { area: Some([x, 0.0, x + 100.0, 100.0]), clipped: true, ..Delivery::default() }).unwrap()
+                    refresh_import("Wegen", "WFS-weg", vec![half], &Delivery { area: Some([x, 0.0, x + 100.0, 100.0]), clipped: true, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
                 };
                 let first = place(areas[0], 50.0);
                 let second = place(areas[1], 50.0);
@@ -6682,7 +6715,7 @@ mod layer_group_tests {
             ensure_layer("GIS-PAND", Color::from_index(7));
             let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, None);
             let place = |service: &str, xs: &[f64]| {
-                let delivery = Delivery { service: Service::Named(service.into()), asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() };
+                let delivery = Delivery { service: Service::Named(service.into()), asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) };
                 refresh_import("Panden", "WFS-pand", xs.iter().map(|x| building(*x)).collect(), &delivery).unwrap()
             };
             add_imported_entities("Panden", "WFS-pand", vec![building(10.0), building(20.0)]).unwrap();
@@ -6701,7 +6734,7 @@ mod layer_group_tests {
             ensure_layer("GIS-WEGEN", Color::from_index(7));
             let place = |xs: &[f64]| {
                 let lines = xs.iter().map(|x| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-WEGEN", 1.0, None)).collect();
-                refresh_import("GIS wegen", "Bestand-wegen.geojson", lines, &Delivery { service: Service::File, ..Delivery::default() }).unwrap()
+                refresh_import("GIS wegen", "Bestand-wegen.geojson", lines, &Delivery { service: Service::File, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
             };
             place(&[10.0, 20.0, 30.0]);
             let changed = place(&[10.0, 20.0, 31.0]);
