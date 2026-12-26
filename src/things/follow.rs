@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::record::{self, Read};
 use super::shape::{self, Ring};
+use super::views::spots::{self, Standing};
 use super::views;
 use super::kinds::Kinds;
 use super::behind::{self, Behind, Dotted};
@@ -377,6 +378,7 @@ struct Index {
     drawing: HashMap<Uuid, BTreeSet<Handle>>,
     print: HashMap<Handle, u64>,
     terrain: BTreeMap<Handle, (u64, Arc<EntityType>)>,
+    labels: HashMap<Handle, Standing>,
 }
 
 impl Index {
@@ -396,6 +398,10 @@ impl Index {
             self.in_view.insert(h, v);
             self.drawing.entry(v).or_default().insert(h);
         }
+        match Standing::of(e) {
+            Some(label) => self.labels.insert(h, label),
+            None => self.labels.remove(&h),
+        };
         let (thing, view) = thing_of(e)?;
         self.of.insert(h, (thing, view));
         self.by.entry(thing).or_default().insert(h);
@@ -406,6 +412,7 @@ impl Index {
     }
 
     fn forget(&mut self, h: Handle) {
+        self.labels.remove(&h);
         self.print.remove(&h);
         self.terrain.remove(&h);
         if let Some((thing, _)) = self.of.remove(&h) {
@@ -941,6 +948,17 @@ fn absorb(tab: u64) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn labels_apart(tab: u64, looks: &views::Looks, drawn: &HashMap<Handle, EntityType>, update: &mut [EntityType], add: &mut [EntityType], remove: &[Handle]) {
+    let mut anew: Vec<spots::Anew> = update.iter_mut().filter_map(|e| {
+        let before = drawn.get(&e.common().handle);
+        spots::anew(e, before)
+    }).collect();
+    anew.extend(add.iter_mut().filter_map(|e| spots::anew(e, None)));
+    let tabs = TABS.lock().unwrap();
+    let standing = tabs.get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.labels);
+    spots::apart(looks, anew, remove, standing.map(|(h, label)| (*h, *label)));
 }
 
 fn correct(tab: u64, drawn: &HashMap<Handle, EntityType>, due: &mut BTreeSet<Uuid>) -> Vec<Handle> {
@@ -1635,6 +1653,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             if index.of.get(h).is_some_and(|(_, view)| !view) {
                 index.print.insert(*h, bridge::print_of(e));
             }
+            index.labels.extend(Standing::of(e).map(|label| (*h, label)));
         }
     }
     let views_changed: HashSet<Handle> = changed.iter().filter(|h| drawn.get(h).is_some_and(|e| crate::identity::view_of(e).is_some())).copied().collect();
@@ -1746,6 +1765,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         add.extend(f.add);
         layers.extend(f.layers);
     }
+    labels_apart(tab, &looks, &drawn, &mut update, &mut add, &remove);
     let handed_over = handed.len();
     update.extend(handed);
     if !setup.frozen {

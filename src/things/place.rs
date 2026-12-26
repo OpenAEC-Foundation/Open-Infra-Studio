@@ -12,6 +12,7 @@ use super::kinds::{without_revision, Kind, Kinds, Shape};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
+use super::views::spots::{Spots, Standing};
 use super::views::{Look, Looks, View};
 use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
@@ -888,6 +889,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
+    let labels: Vec<Standing> = doc.entities().filter_map(Standing::of).collect();
     drop(doc);
     let again = p.again;
     let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
@@ -971,11 +973,13 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     burst.linetypes.extend(linetypes.iter().filter_map(|l| bridge::linetype_create(l)));
     let mut ids = Vec::with_capacity(placed);
     let mut extent = None;
+    let mut spots = Spots::new(&p.looks, labels);
     for d in &mut p.deliveries {
         for t in &mut d.things {
             ids.push(t.id);
             t.shapes.iter().for_each(|e| super::present::grow(&mut extent, e));
             burst.entities.append(&mut t.shapes);
+            t.views.iter_mut().for_each(|view| spots.settle(view));
             burst.entities.append(&mut t.views);
         }
     }

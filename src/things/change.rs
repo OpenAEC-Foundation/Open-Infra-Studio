@@ -400,7 +400,11 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
                 Some(placed) => {
                     let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
                     removes.extend(went_with_copy(d, from, &placed));
-                    let fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    let replaced = removes.iter().filter_map(|h| d.doc.get_entity(*h)).find(|e| views::spots::put_anew(e, None));
+                    let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    for (label, before) in fresh.iter_mut().map(|v| &mut v.entity).filter(|e| views::spots::put_anew(e, None)).zip(replaced) {
+                        *label = views::spots::lowered(label, views::spots::lines_below(before, label));
+                    }
                     layers.extend(fresh.iter().map(|v| v.layer.clone()));
                     (Vec::new(), fresh.into_iter().map(|v| v.entity).collect(), removes)
                 }
@@ -537,6 +541,8 @@ struct Said {
     when: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    belongs_to: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -599,6 +605,16 @@ fn question_of(f: &Finding) -> Option<&'static str> {
     }
 }
 
+fn of_a_replaced_number(r: &Record, kind: &Kind, property: &str, layer: Layer) -> Option<String> {
+    r.number_replaced_in(kind, property)?;
+    let number = property_word(Some(kind), kind.property(property)?.of.as_ref()?);
+    Some(if layer == Layer::Supplied {
+        format!("{} «{number}» {}", tr("hoort bij", "belongs to"), tr("van de leverancier, niet bij de waarde die nu geldt", "of the supplier, not to the value that counts now"))
+    } else {
+        format!("{} «{number}» {}", tr("telt niet, want", "does not count, because"), tr("is ontworpen, niet gemeten", "is designed, not measured"))
+    })
+}
+
 pub fn show(id: Uuid) -> Result<(Json, String), String> {
     let only: HashSet<Uuid> = [id].into();
     show_in(&Drawing::read(Some(&only))?, id)
@@ -613,7 +629,8 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     let said = |property: &str, layer: Layer, value: String| {
         let (who, when) = by.get(&(property.to_string(), layer)).cloned().or_else(|| (layer == Layer::Supplied).then(|| supplier.clone()).flatten()).unzip();
         let origin = t.record.as_ref().filter(|r| layer == Layer::Supplied && r.measured(property).is_some()).and_then(|r| r.origin_of(property));
-        Said { layer, value, who, when, origin }
+        let belongs_to = t.record.as_ref().zip(kind.as_ref()).and_then(|(r, kind)| of_a_replaced_number(r, kind, property, layer));
+        Said { layer, value, who, when, origin, belongs_to }
     };
     let mut properties = BTreeMap::new();
     let mut status = Vec::new();
@@ -637,7 +654,7 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
             lines.push(format!("{} {from}", property_word(None, role)));
         }
     }
-    let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.as_ref().map(|o| format!(" ({o})")).unwrap_or_default(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
+    let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.iter().chain(&s.belongs_to).map(|said| format!(" ({said})")).collect::<String>(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
     if let Some(r) = &t.record {
         let told = if status.is_empty() { status_word(place::status_of(r)).to_string() } else { each(&status) };
         lines.push(format!("{}: {told}", property_word(None, STATUS)));
@@ -678,6 +695,9 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
             Ok(match &what {
                 Set::Property(property, raw) => {
                     let value = typed(kind, property, raw, r.datum())?;
+                    if r.never_measured(kind, property) {
+                        return Err(format!("{property} = {raw} · {}", tr("deze waarde is ontworpen, niet gemeten; een status van een meting hoort er niet bij", "this value is designed, not measured; the status of a measurement does not belong to it")));
+                    }
                     let old = r.set(property, layer, value.clone());
                     vec![Patch { property: property.clone(), layer, old, new: Some(value) }]
                 }

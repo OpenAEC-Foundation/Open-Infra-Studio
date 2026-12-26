@@ -2,6 +2,7 @@ pub mod ifc;
 pub mod plan;
 pub mod quantity;
 pub mod section;
+pub mod spots;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 

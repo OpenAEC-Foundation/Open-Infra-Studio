@@ -14,6 +14,7 @@ use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
+use super::views::spots::{self, Standing};
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
@@ -1435,6 +1436,19 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
     (followed.update, adds, followed.remove, layers)
 }
 
+fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) {
+    let (mut anew, mut removed) = (Vec::new(), Vec::new());
+    for w in writes {
+        removed.extend(&w.removes);
+        anew.extend(w.updates.iter_mut().filter_map(|e| {
+            let before = here.doc.get_entity(e.common().handle);
+            spots::anew(e, before)
+        }));
+        anew.extend(w.adds.iter_mut().filter_map(|e| spots::anew(e, None)));
+    }
+    spots::apart(looks, anew, &removed, here.doc.entities().filter_map(|e| Some((e.common().handle, Standing::of(e)?))));
+}
+
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
     Origin {
@@ -1729,6 +1743,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         LOOKED.lock().unwrap().insert(tab, look);
         return Ok((json!({"taken": 0, "asked": asked, "failed": failed, "says": says}), says));
     }
+    labels_apart(&here, &looks, writes.iter_mut());
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
     let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
@@ -1989,6 +2004,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         };
         return Ok(nothing_to_draw_again(without, unclear, beside_neighbours, says));
     }
+    labels_apart(&here, &looks, writes.iter_mut().map(|(w, _)| w));
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
     let n = writes.len();
