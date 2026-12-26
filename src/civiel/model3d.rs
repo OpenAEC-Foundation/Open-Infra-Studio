@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
-use crate::bridge::{Delivery, Service, EVERYTHING};
+use crate::bridge::{Delivery, LeftOut, ObjectKey, Service, EVERYTHING};
 use crate::gis::bag3d::{self, Kind, Lod};
 use crate::gis::crs::XY;
 use crate::gis::downloads::{ahead, Ahead};
@@ -995,9 +995,9 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, bron: super::Hoogteb
             let id = feat.props.get("lokaal_id").or_else(|| feat.props.get("identificatie_lokaal_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let d = record(&[("bron", "BGT 3D".into()), ("objecttype", collection.clone()), ("lokaal_id", id), ("nlcs", obj.id.to_string())]);
             let colour = wanted.realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
-            let made = object_3d(&mut ground, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, &mut out, &mut faces);
-            match ground.made(collection, made) {
-                Made::NoGround => {}
+            let before = faces;
+            match ground.draw(collection, &d, &mut out, |ground, out| object_3d(ground, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, out, &mut faces)) {
+                Made::NoGround => faces = before,
                 Made::Mesh => meshes += 1,
                 Made::Lines(n) => lines += n,
                 Made::Symbols(n) => symbols += n,
@@ -1013,6 +1013,8 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, bron: super::Hoogteb
         only_labelled: Some("BGT 3D".into()),
         area: Some(area),
         clipped: true,
+        left_out: std::mem::take(&mut ground.left_out),
+        lies_at_no_height,
         ..Delivery::default()
     };
     let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), ground.bron.attribution().to_owned()], &delivery)?;
@@ -1036,64 +1038,127 @@ enum Made {
     NoGround,
 }
 
+#[derive(Default)]
+struct Seen {
+    nearby: bool,
+    unknown: bool,
+    not_fetched: bool,
+    known_along_a_part: bool,
+}
+
 struct GroundOfObjects {
     bron: super::Hoogtebron,
     area: [f64; 4],
     f: f64,
-    nearby: bool,
-    unknown: bool,
+    nearest: NearestGround,
+    seen: Seen,
+    left_out: HashMap<ObjectKey, LeftOut>,
     with_ground_nearby: usize,
     not_drawn: BTreeMap<String, usize>,
+    not_fetched: BTreeMap<String, usize>,
     partly_drawn: BTreeMap<String, usize>,
+    known_along_a_part: BTreeMap<String, usize>,
 }
 
 impl GroundOfObjects {
     fn new(bron: super::Hoogtebron, area: [f64; 4], f: f64) -> Self {
-        Self { bron, area, f, nearby: false, unknown: false, with_ground_nearby: 0, not_drawn: BTreeMap::new(), partly_drawn: BTreeMap::new() }
+        Self {
+            bron, area, f,
+            nearest: NearestGround::default(), seen: Seen::default(), left_out: HashMap::new(), with_ground_nearby: 0,
+            not_drawn: BTreeMap::new(), not_fetched: BTreeMap::new(), partly_drawn: BTreeMap::new(), known_along_a_part: BTreeMap::new(),
+        }
+    }
+
+    fn measured(&mut self, p: XY) -> Option<f64> {
+        let measured = smooth_ground(&mut self.bron, p, self.f);
+        self.seen.not_fetched |= measured.is_none() && self.bron.could_not_read_ground(p);
+        measured
+    }
+
+    fn beside(&mut self, p: XY) -> Option<f64> {
+        match self.nearest.to(&mut self.bron, p, self.area, self.f) {
+            Nearest::Ground(z) => Some(z),
+            Nearest::NoneKnown => None,
+            Nearest::NotFetched => {
+                self.seen.not_fetched = true;
+                None
+            }
+        }
     }
 
     fn at(&mut self, p: XY) -> Option<f64> {
-        let measured = smooth_ground(&mut self.bron, p, self.f);
-        if measured.is_some() {
+        let measured = self.measured(p);
+        if measured.is_some() || self.seen.not_fetched {
             return measured;
         }
-        let ground = ground_nearby(&mut self.bron, p, self.area, self.f);
-        self.nearby |= ground.is_some();
-        self.unknown |= ground.is_none();
+        let ground = self.beside(p);
+        self.seen.nearby |= ground.is_some();
+        self.seen.unknown |= ground.is_none();
         ground
     }
 
     fn along(&mut self, edge: &[XY]) -> Vec<f64> {
-        let measured: Vec<f64> = edge.iter().filter_map(|p| smooth_ground(&mut self.bron, *p, self.f)).collect();
+        const BETWEEN_LOOKS_M: f64 = 20.0;
+        let measured: Vec<f64> = edge.iter().filter_map(|p| self.measured(*p)).collect();
+        if self.seen.not_fetched {
+            return Vec::new();
+        }
         if !measured.is_empty() {
+            let ground_is_near = densify(edge, BETWEEN_LOOKS_M * self.f, true).into_iter().all(|p| self.measured(p).is_some() || self.beside(p).is_some());
+            self.seen.known_along_a_part |= !ground_is_near;
             return measured;
         }
-        let ground: Vec<f64> = edge.iter().filter_map(|p| ground_nearby(&mut self.bron, *p, self.area, self.f)).collect();
-        self.nearby |= !ground.is_empty();
-        self.unknown |= ground.is_empty();
+        let ground: Vec<f64> = edge.iter().filter_map(|p| self.beside(*p)).collect();
+        self.seen.nearby |= !ground.is_empty();
+        self.seen.unknown |= ground.is_empty();
         ground
     }
 
-    fn made(&mut self, kind: &str, made: Made) -> Made {
-        let (nearby, unknown) = (std::mem::take(&mut self.nearby), std::mem::take(&mut self.unknown));
-        match made {
-            Made::Nothing if unknown => {
-                *self.not_drawn.entry(kind.to_owned()).or_default() += 1;
-                return Made::NoGround;
+    fn surfaces(&mut self, triangles: &[[XY; 3]]) -> Vec<f64> {
+        let mut surfaces = Vec::new();
+        for t in triangles {
+            let middle = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0];
+            let surface = self.bron.surface(middle);
+            self.seen.not_fetched |= surface.is_none() && self.bron.could_not_read_surface(middle);
+            surfaces.extend(surface);
+        }
+        surfaces.sort_by(f64::total_cmp);
+        surfaces
+    }
+
+    fn draw(&mut self, kind: &str, record: &ocs_plugin_api::host::ExtendedDataRecord, out: &mut Out, make: impl FnOnce(&mut Self, &mut Out) -> Made) -> Made {
+        let mut own = Out::default();
+        let made = make(self, &mut own);
+        let seen = std::mem::take(&mut self.seen);
+        let left_out = match made {
+            _ if seen.not_fetched => Some((LeftOut::HeightsNotFetched, &mut self.not_fetched)),
+            Made::Nothing if seen.unknown => Some((LeftOut::NoGroundKnown, &mut self.not_drawn)),
+            _ => None,
+        };
+        if let Some((why, counted)) = left_out {
+            *counted.entry(kind.to_owned()).or_default() += 1;
+            self.left_out.extend(crate::bridge::object_key(record).map(|key| (key, why)));
+            return Made::NoGround;
+        }
+        if !matches!(made, Made::Nothing) {
+            self.with_ground_nearby += usize::from(seen.nearby);
+            for (so, counted) in [(seen.unknown, &mut self.partly_drawn), (seen.known_along_a_part, &mut self.known_along_a_part)] {
+                if so {
+                    *counted.entry(kind.to_owned()).or_default() += 1;
+                }
             }
-            Made::Nothing => return made,
-            _ => {}
         }
-        self.with_ground_nearby += usize::from(nearby);
-        if unknown {
-            *self.partly_drawn.entry(kind.to_owned()).or_default() += 1;
-        }
+        out.take(own);
         made
     }
 
     fn told(&self) -> String {
-        let mut told = told_of_the_ground(self.with_ground_nearby, 0);
         let by_kind = |kinds: &BTreeMap<String, usize>| kinds.iter().map(|(kind, n)| format!("{n}× {kind}")).collect::<Vec<_>>().join(", ");
+        let mut told = told_of_the_ground(self.with_ground_nearby, 0);
+        if !self.not_fetched.is_empty() {
+            let (kinds, why) = (by_kind(&self.not_fetched), self.bron.error().unwrap_or_default());
+            told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want de hoogten zijn niet opgehaald: {kinds}. Wat er al stond, is niet gewijzigd. Probeer het later opnieuw ({why}).", " NOTE: not drawn, because the heights were not fetched: {kinds}. What was already there was not changed. Try again later ({why})."));
+        }
         if !self.not_drawn.is_empty() {
             let kinds = by_kind(&self.not_drawn);
             told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want binnen 80 m is geen maaiveldhoogte bekend: {kinds}.", " NOTE: not drawn, because no ground height is known within 80 m: {kinds}."));
@@ -1102,7 +1167,19 @@ impl GroundOfObjects {
             let kinds = by_kind(&self.partly_drawn);
             told.push_str(&crate::lang::tr_format!(" LET OP: deels getekend, want voor de rest is binnen 80 m geen maaiveldhoogte bekend: {kinds}.", " NOTE: partly drawn, because for the rest no ground height is known within 80 m: {kinds}."));
         }
+        if !self.known_along_a_part.is_empty() {
+            let kinds = by_kind(&self.known_along_a_part);
+            told.push_str(&crate::lang::tr_format!(" LET OP: de hoogte komt van een deel van de rand, want verderop is binnen 80 m geen maaiveldhoogte bekend: {kinds}.", " NOTE: the height comes from a part of the edge, because further on no ground height is known within 80 m: {kinds}."));
+        }
         told
+    }
+}
+
+fn lies_at_no_height(entity: &EntityType) -> bool {
+    match entity {
+        EntityType::Mesh(mesh) => mesh.vertices.iter().any(|v| v.z == 0.0),
+        EntityType::Polyline3D(line) => line.vertices.iter().any(|v| v.position.z == 0.0),
+        _ => false,
     }
 }
 
@@ -1153,8 +1230,7 @@ fn object_3d(
                     let z = if shape == Shape::Level {
                         ground.along(&outer).into_iter().reduce(f64::min).map(|lowest| lowest + 0.05)
                     } else {
-                        let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| ground.bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
-                        s.sort_by(f64::total_cmp);
+                        let s = ground.surfaces(&draped_triangles(&outer, &holes, step * 2.0));
                         s.get(s.len() / 2).copied().or_else(|| {
                             let edge = ground.along(&outer);
                             (!edge.is_empty()).then(|| edge.iter().sum::<f64>() / edge.len() as f64)
@@ -1167,8 +1243,7 @@ fn object_3d(
                 }
                 Shape::Extruded => {
                     let Some(base) = ground.along(&outer).into_iter().reduce(f64::min) else { continue };
-                    let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| ground.bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
-                    s.sort_by(f64::total_cmp);
+                    let s = ground.surfaces(&draped_triangles(&outer, &holes, step.min(2.0 * f)));
                     let default_h = if collection == "pand" { 6.0 } else { 1.0 };
                     let top = s.get(s.len() * 7 / 10).copied().filter(|t| *t > base + 0.2).unwrap_or(base + default_h);
                     let (zb, zt) = (base * f, top * f);
@@ -1371,9 +1446,9 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             let ident = |p: XY| Some(p);
             let rings: Vec<(Vec<XY>, bool)> = feat.lines.iter().map(|(r, c)| (r.iter().filter_map(|p| to(*p)).collect(), *c)).collect();
             let feat = Feature { lines: rings, ..feat };
-            let made = object_3d(ground, &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, &mut out, &mut faces);
-            match ground.made(collection, made) {
-                Made::NoGround => {}
+            let before = faces;
+            match ground.draw(collection, &d, &mut out, |ground, out| object_3d(ground, &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, out, &mut faces)) {
+                Made::NoGround => faces = before,
                 Made::Nothing => skipped += 1,
                 _ => *per_theme.entry(o.theme.label()).or_default() += 1,
             }
@@ -1468,10 +1543,9 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     }
     let done: usize = per_theme.values().sum();
     let told_of_the_ground = ground.as_ref().map(GroundOfObjects::told).unwrap_or_default();
-    if done == 0 && ground.as_ref().is_some_and(|ground| !ground.not_drawn.is_empty()) {
-        return Err(crate::lang::tr_format!("CityGML: niets getekend.{told_of_the_ground}", "CityGML: nothing was drawn.{told_of_the_ground}"));
-    }
-    if done == 0 {
+    let left_out = ground.as_mut().map(|ground| std::mem::take(&mut ground.left_out)).unwrap_or_default();
+    let nothing_drawn = crate::lang::tr_format!("CityGML: niets getekend.{told_of_the_ground}", "CityGML: nothing was drawn.{told_of_the_ground}");
+    if done == 0 && left_out.is_empty() {
         return Err(crate::import::followed_by(crate::lang::tr_format!(
             "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
             if skipped > 0 { crate::lang::tr_format!(" ({skipped} zonder bruikbare geometrie)", " ({skipped} without usable geometry)") } else { String::new() }
@@ -1504,6 +1578,8 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         service: crate::bridge::Service::File,
         area: Some(area),
         apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
+        left_out,
+        lies_at_no_height,
         ..Default::default()
     };
     let (refreshed, placed) = crate::bridge::credited(kind, ground.as_ref().map(|ground| ground.bron.attribution().to_owned()), || {
@@ -1528,6 +1604,12 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     super::api::note("buiten_gebied", outside);
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
+    if done == 0 {
+        return match refreshed.found_any() {
+            true => Ok(refreshed.tell(nothing_drawn)),
+            false => Err(nothing_drawn),
+        };
+    }
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
     let n = refreshed.in_drawing();
     Ok(refreshed.tell(crate::import::followed_by(crate::lang::tr_format!(
@@ -1640,12 +1722,55 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     }
 }
 
-fn ground_nearby(bron: &mut super::Hoogtebron, p: XY, area: [f64; 4], f: f64) -> Option<f64> {
-    [5.0, 10.0, 20.0, 40.0, 80.0].into_iter().find_map(|away: f64| {
-        let around = (0..16).map(|k| std::f64::consts::TAU * k as f64 / 16.0).map(|turn| [p[0] + turn.cos() * away * f, p[1] + turn.sin() * away * f]);
-        let measured: Vec<f64> = around.filter(|q| crate::gis::vector::inside(*q, area)).filter_map(|q| bron.height(q)).collect();
-        (!measured.is_empty()).then(|| measured.iter().sum::<f64>() / measured.len() as f64)
-    })
+const NEARBY_M: f64 = 80.0;
+
+enum Nearest {
+    Ground(f64),
+    NoneKnown,
+    NotFetched,
+}
+
+#[derive(Default)]
+struct NearestGround {
+    none_within: std::collections::VecDeque<(XY, f64)>,
+}
+
+impl NearestGround {
+    fn to(&mut self, bron: &mut super::Hoogtebron, p: XY, area: [f64; 4], f: f64) -> Nearest {
+        const BETWEEN_RINGS_M: f64 = 1.0;
+        let searched = self.none_within.iter().map(|(q, radius)| radius - (q[0] - p[0]).hypot(q[1] - p[1]) / f).fold(0.0, f64::max);
+        let rings = (searched / BETWEEN_RINGS_M).floor().max(1.0) as usize..=(NEARBY_M / BETWEEN_RINGS_M) as usize;
+        for ring in rings {
+            let (away, spots) = (ring as f64 * BETWEEN_RINGS_M * f, (std::f64::consts::TAU * ring as f64).ceil() as usize);
+            let (mut sum, mut known, mut not_fetched) = (0.0, 0usize, false);
+            for spot in 0..spots {
+                let turn = std::f64::consts::TAU * spot as f64 / spots as f64;
+                let q = [p[0] + turn.cos() * away, p[1] + turn.sin() * away];
+                if !crate::gis::vector::inside(q, area) {
+                    continue;
+                }
+                match bron.height(q) {
+                    Some(z) => (sum, known) = (sum + z, known + 1),
+                    None => not_fetched |= bron.could_not_read_ground(q),
+                }
+            }
+            if known > 0 {
+                self.remember(p, (ring - 1) as f64 * BETWEEN_RINGS_M);
+                return Nearest::Ground(sum / known as f64);
+            }
+            if not_fetched {
+                return Nearest::NotFetched;
+            }
+        }
+        self.remember(p, NEARBY_M);
+        Nearest::NoneKnown
+    }
+
+    fn remember(&mut self, p: XY, none_within: f64) {
+        const REMEMBERED: usize = 64;
+        self.none_within.push_front((p, none_within));
+        self.none_within.truncate(REMEMBERED);
+    }
 }
 
 fn told_of_the_ground(nearby: usize, unknown: usize) -> String {
@@ -1674,6 +1799,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let mut drawn = klic::Drawn::default();
     let mut widths = klic::Widths::default();
     let (mut with_ground_nearby, mut without_ground) = (0usize, 0usize);
+    let mut nearest = NearestGround::default();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
     for (i, feat) in lev.features.iter().enumerate() {
@@ -1715,7 +1841,10 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         let (mut nearby, mut unknown) = (false, false);
         let mut ground_at = |p: XY| {
             let measured = smooth_ground(&mut bron, p, f);
-            let ground = measured.or_else(|| ground_nearby(&mut bron, p, area, f));
+            let ground = measured.or_else(|| match nearest.to(&mut bron, p, area, f) {
+                Nearest::Ground(z) => Some(z),
+                Nearest::NoneKnown | Nearest::NotFetched => None,
+            });
             nearby |= measured.is_none() && ground.is_some();
             unknown |= ground.is_none();
             ground.unwrap_or(0.0)
