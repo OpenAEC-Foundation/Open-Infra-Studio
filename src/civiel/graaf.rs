@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::Alignment;
 use super::doorsnede::{self, Cuttable};
+use super::riool_in_profiel::Sewers;
 use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn, ProjectArea};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -305,7 +306,7 @@ fn stale_reading(doc: &CadDocument, products: &[Product], options: &[CivielOptio
                     let (lines, extra) = along.as_ref().map(|(lines, _, near)| (lines.as_slice(), doorsnede::cuttables_in(near, sn.eenheid))).unwrap_or_default();
                     now.extend(doorsnede::cut_fingerprints(base.iter().chain(&extra), lines, sn.eenheid));
                 }
-                let objects = along.as_ref().and_then(|(_, area, near)| doorsnede::things_fingerprint(&doorsnede::things_along(doc, near, *area)));
+                let objects = along.as_ref().map(|(_, area, near)| Ok::<_, String>(doorsnede::objects_fingerprint(&doorsnede::things_along(doc, near, *area), &Sewers::read(doc, near, *area, sn.eenheid)?))).transpose()?.flatten();
                 if objects.is_some() || p.bronnen.iter().any(|(k, _)| k == OBJECTS) {
                     now.push((OBJECTS.into(), objects.unwrap_or_default()));
                 }

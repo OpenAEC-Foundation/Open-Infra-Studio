@@ -482,7 +482,7 @@ fn source_in(r: &ExtendedDataRecord) -> Option<String> {
     })
 }
 
-fn source_of(e: &EntityType) -> Option<String> {
+pub(crate) fn source_of(e: &EntityType) -> Option<String> {
     let data = &e.common().extended_data;
     if let Some(source) = data.get_record(APP).and_then(source_in) {
         return Some(source);

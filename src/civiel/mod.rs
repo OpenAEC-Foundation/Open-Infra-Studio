@@ -15,6 +15,7 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod rerun;
 pub mod riool;
+pub mod riool_in_profiel;
 pub mod compare;
 pub mod terrein;
 pub mod bladen;

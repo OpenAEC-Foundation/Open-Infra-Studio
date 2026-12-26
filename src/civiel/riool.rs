@@ -1503,11 +1503,11 @@ impl Grond {
     }
 }
 
-fn num(e: &EntityType, key: &str) -> Option<f64> {
+pub(super) fn num(e: &EntityType, key: &str) -> Option<f64> {
     data_value(e, key).and_then(|s| s.trim().replace(',', ".").parse().ok()).filter(|v: &f64| v.is_finite())
 }
 
-fn yes(e: &EntityType, key: &str) -> bool {
+pub(super) fn yes(e: &EntityType, key: &str) -> bool {
     matches!(data_value(e, key).as_deref(), Some("ja" | "1" | "true"))
 }
 
@@ -1522,7 +1522,7 @@ fn centre(e: &EntityType) -> Option<XY> {
     }
 }
 
-fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
+pub(super) fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
     match e {
         EntityType::Line(l) => vec![([l.start.x, l.start.y], Some(l.start.z)), ([l.end.x, l.end.y], Some(l.end.z))],
         EntityType::LwPolyline(p) => {
@@ -4316,7 +4316,7 @@ fn turn_to_pipes(states: &mut [crate::compare::State]) {
 
 type Who = (uuid::Uuid, Option<String>);
 
-fn gwsw_entity(e: &EntityType) -> bool {
+pub(super) fn gwsw_entity(e: &EntityType) -> bool {
     data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-")
 }
 

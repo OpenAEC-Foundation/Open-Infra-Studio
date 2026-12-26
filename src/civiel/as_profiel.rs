@@ -1488,7 +1488,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let v = opt.exaggeration.max(1.0);
     let (layout, _) = section_layout(&opt, f);
     let around = read_around(&drawing, layout.area(&al))?;
-    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground)?;
     let station_at = {
         let mut run = vec![0.0];
         for w in pts.windows(2) {
@@ -1503,9 +1503,13 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     };
     let strip = Nearby { any: f, levelled: layout.links.max(layout.rechts) * f, alongside: true };
     let (mut traces, untraced) = things.trace(&pts, strip);
+    let from_sources = traces.len();
+    let mut sewers = things.trace_sewers(&pts, Some(strip.levelled));
+    traces.append(&mut sewers.traces);
     let named: Vec<Label> = traces.iter_mut().filter_map(|t| t.label.take()).map(|(at, words)| Label { at: [station_at(at[0]), at[1]], words }).collect();
-    let named = super::doorsnede::stacked(named, 1.1 * k, 2.6 * k / (v * f));
+    let named = super::doorsnede::stacked(named, super::doorsnede::LABEL_LETTER_MM * k, 2.6 * k / (v * f), (0.0, len));
     let missing = super::doorsnede::not_drawn(&untraced);
+    let notes = sewers.note().into_iter().chain(missing.iter().cloned());
     let (low, high) = traces.iter().flat_map(|t| t.lines.iter().flatten()).chain(named.iter().map(|l| &l.at)).fold((zmin, zmax), |(a, b), p| (a.min(p[1]), b.max(p[1])));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
@@ -1648,8 +1652,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
         let t = ctx.text([gx(l.at[0]), gy(l.at[1]) + 0.6 * k], &l.words, 1.5, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
     }
-    for (i, words) in missing.iter().enumerate() {
-        let t = ctx.text([x0, y0 - (3.0 + 3.0 * i as f64) * k], words, 1.8, 0.0, &frame_t, None);
+    for (i, words) in notes.enumerate() {
+        let t = ctx.text([x0, y0 - (3.0 + 3.0 * i as f64) * k], &words, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
@@ -1657,13 +1661,13 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    super::api::note("objecten_getekend", traces.len());
+    super::api::note("objecten_getekend", from_sources);
     super::api::note("niet_getekend", missing.clone());
     super::api::note("maaiveld_min", zmin);
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1704,20 +1708,24 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
     let (mut outlines, cut_labels, cut) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
-    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground)?;
     let mut untraced = Vec::new();
+    let mut sewers = super::riool_in_profiel::Traced::default();
     let mut traced = 0;
     let mut texts = Vec::new();
     for ((v, outlines), cut_labels) in views.iter().zip(&mut outlines).zip(cut_labels) {
         let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: f, levelled: f, alongside: false });
+        traced += traces.len();
+        let mut crossed = placed.trace_sewers(&[v.plan.0, v.plan.1], None);
+        let crossed_sewers = std::mem::take(&mut crossed.traces);
+        sewers.add(crossed);
         let mut labels = cut_labels.crossings;
-        for t in traces {
-            traced += 1;
+        for t in traces.into_iter().chain(crossed_sewers) {
             outlines.extend(t.lines.into_iter().map(|line| (t.layer.clone(), line.into_iter().map(|p| (p[0] / f - left, p[1])).collect())));
             labels.extend(t.label.map(|(at, words)| Label { at: [at[0] / f - left, at[1]], words }));
         }
         let vertical = f * opt.section_exaggeration.max(1.0);
-        let above = super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
+        let above = super::doorsnede::stacked(labels, super::doorsnede::LABEL_LETTER_MM * ctx.k / f, 2.6 * ctx.k / vertical, (-left, right)).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
         texts.push(above.chain(cut_labels.survey_points.into_iter().map(|l| (l.at[0], l.at[1], l.words, false))).collect());
         untraced.extend(missing);
     }
@@ -1731,8 +1739,8 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     SECTION_TEXTS.with(|o| o.borrow_mut().clear());
     let (rows, at, foot) = drawn?;
     let notes = ctx.layer("AL", "PROFIELBALK", Element::T)?;
-    for (i, words) in missing.iter().enumerate() {
-        let t = ctx.text([at[0], foot - (3.0 + 3.0 * i as f64) * ctx.k], words, 1.8, 0.0, &notes, None);
+    for (i, words) in sewers.note().into_iter().chain(missing.iter().cloned()).enumerate() {
+        let t = ctx.text([at[0], foot - (3.0 + 3.0 * i as f64) * ctx.k], &words, 1.8, 0.0, &notes, None);
         out.put(&notes, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     super::api::note("objecten_getekend", traced);
@@ -1747,7 +1755,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("klic_maaiveld_uit_de_buurt", cut.on_ground_nearby);
     super::api::note("klic_zonder_maaiveld", cut.without_ground);
     super::api::note("meetpunten_in_profiel", cut.survey_points);
-    let cut = cut.told() + &super::doorsnede::told(traced, &missing);
+    let cut = cut.told() + &sewers.told() + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
     Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }

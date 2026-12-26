@@ -917,13 +917,13 @@ pub struct Nearby {
     pub alongside: bool,
 }
 
-struct Run {
-    points: Vec<(f64, f64, XY)>,
+pub(crate) struct Run {
+    pub(crate) points: Vec<(f64, f64, XY)>,
 }
 
 const ALONGSIDE: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
-fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
+pub(crate) fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     for (part, at) in parts.iter().zip(super::fractions(parts)) {
         let mut open = false;
@@ -952,7 +952,7 @@ fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
     out
 }
 
-fn straightened(points: Vec<XY>) -> Vec<XY> {
+pub(crate) fn straightened(points: Vec<XY>) -> Vec<XY> {
     let mut out: Vec<XY> = Vec::new();
     for p in points {
         if let [.., a, b] = out[..] {
