@@ -4,6 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::imkl::{self, Contents, LeftOut, Why};
+use super::klic_extra::{Area, Attachment, THEME_DETAIL, THEME_EV};
 use super::vector::Feature;
 use crate::lang::{tr, tr_format};
 
@@ -22,6 +23,11 @@ pub struct Levering {
 
 fn is_a_request_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn is_as_the_kadaster_numbers(text: &str) -> bool {
+    const LETTER_AFTER_THE_YEAR: usize = 2;
+    text.is_ascii() && text.len() >= 8 && text.bytes().enumerate().all(|(at, c)| if at == LETTER_AFTER_THE_YEAR { c.is_ascii_alphabetic() } else { c.is_ascii_digit() })
 }
 
 fn notification_number(stem: &str) -> &str {
@@ -60,7 +66,7 @@ pub fn read(path: &Path) -> Result<Levering, String> {
     }
     operators.sort();
     let extras = super::klic_extra::extras(&doc);
-    for (theme, kind) in [(super::klic_extra::THEME_EV, "eis_voorzorgsmaatregel"), (super::klic_extra::THEME_DETAIL, "extra_detailinfo")] {
+    for (theme, kind) in [(THEME_EV, "eis_voorzorgsmaatregel"), (THEME_DETAIL, "extra_detailinfo")] {
         let n = extras.count(kind);
         if n > 0 {
             themes.insert(theme.to_string(), n);
@@ -225,6 +231,8 @@ pub enum View {
 
 #[derive(Default)]
 pub struct Drawn {
+    kinds_without_heights: BTreeMap<String, usize>,
+    ids_without_heights: Vec<String>,
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
@@ -259,6 +267,28 @@ impl Drawn {
 
     pub fn not_chosen(&mut self, kind: &str) {
         *self.not_chosen.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn without_heights(&mut self, f: &Feature) {
+        *self.kinds_without_heights.entry(kind(f).to_string()).or_default() += 1;
+        self.ids_without_heights.extend(attr(f, "gmlId").map(str::to_owned));
+    }
+
+    pub fn told_without_heights(&self, why: &str) -> String {
+        if self.kinds_without_heights.is_empty() {
+            return String::new();
+        }
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for (kind, n) in &self.kinds_without_heights {
+            *kinds.entry(told_as(kind)).or_default() += n;
+        }
+        let ids: Vec<&str> = self.ids_without_heights.iter().map(String::as_str).collect();
+        tr_format!(
+            " LET OP: NIET getekend, want de hoogten zijn niet opgehaald ({why}): {} ({}). Ze staan wel in de levering: ga hier niet uit van lege grond. Wat er al van stond, is niet gewijzigd. Importeer de levering later opnieuw, dan komen ze erbij; wis tot dan niets van deze levering.",
+            " NOTE: NOT drawn, because the heights were not fetched ({why}): {} ({}). They are in the delivery: do not take this for empty ground. What was already there of them was not changed. Import the delivery again later to add them; until then, erase nothing of this delivery.",
+            listed(&kinds),
+            named(&ids),
+        )
     }
 
     pub fn total(&self) -> usize {
@@ -343,12 +373,36 @@ impl Levering {
     }
 
     pub fn once_labelled(&self) -> Option<String> {
-        Some(format!("KLIC {}", notification_number(&self.file))).filter(|label| *label != self.import_label())
+        self.number_when_drawn_by_the_file_name().map(|number| format!("KLIC {number}"))
+    }
+
+    pub fn number_when_drawn_by_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && !is_as_the_kadaster_numbers(number))
+    }
+
+    pub fn other_delivery_in_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && is_as_the_kadaster_numbers(number))
+    }
+
+    fn number_of_the_file(&self) -> &str {
+        notification_number(&self.file)
     }
 
     pub fn with_a_place(&self) -> usize {
         let all: usize = self.contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)).map(|(_, n)| n).sum();
         all - self.contents.left_out.iter().filter(|left| left.why == Why::Administration).count()
+    }
+
+    pub fn lies_elsewhere(&self, site: &super::site::Site) -> Result<String, String> {
+        let to_site = super::vector::data_to_site(site, "EPSG:28992", &[])?;
+        let from_the_project = |feature: &Feature| feature.distance_to(site.bbox(), &*to_site);
+        let nearest = self.features.iter().map(from_the_project).chain(self.extras.areas.iter().map(|area| from_the_project(&area.shape()))).fold(f64::INFINITY, f64::min);
+        if nearest == 0.0 || nearest.is_infinite() {
+            return Ok(String::new());
+        }
+        let away = nearest * site.crs_unit_in_metres();
+        let away = if away < 1000.0 { format!("{away:.0} m") } else { format!("{:.0} km", away / 1000.0) };
+        Ok(tr_format!(" LET OP: deze levering ligt helemaal buiten het projectgebied, {away} verderop. Controleer of dit de levering van dit project is.", " NOTE: this delivery lies entirely outside the project area, {away} away. Check whether this is the delivery of this project."))
     }
 
     pub fn told(&self, drawn: &Drawn, view: View) -> String {
@@ -385,7 +439,7 @@ impl Levering {
         let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
         for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
             let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
-            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + explained);
+            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + drawn.kinds_without_heights.get(kind).copied().unwrap_or(0) + explained);
             let marked = !imkl::is_on_the_network(kind);
             if left(Why::KindNotRead).any(|left| left.kind == *kind) || (view == View::Model && marked) {
                 if !imkl::is_depth(kind) {
@@ -560,7 +614,7 @@ pub fn abbreviation(thema: &str) -> &'static str {
 pub fn label(f: &Feature) -> String {
     let operator = attr(f, "netbeheerder").map(short_operator).unwrap_or_default();
     let mut parts: Vec<String> = [abbreviation(thema(f)).to_string(), operator].into_iter().filter(|s| !s.is_empty()).collect();
-    if let Some(d) = attr(f, "diameter").filter(|d| !d.is_empty()) {
+    if let Some(d) = attr(f, "diameter").filter(|d| states_a_size(d)) {
         parts.push(d.to_string());
     }
     if let Some(m) = attr(f, "materiaal").filter(|m| !m.is_empty() && *m != "onbekend") {
@@ -570,10 +624,40 @@ pub fn label(f: &Feature) -> String {
     parts.join(" ")
 }
 
+fn states_a_size(diameter: &str) -> bool {
+    diameter.contains(|digit| ('1'..='9').contains(&digit))
+}
+
+fn drawn_as_other_before_records(thema: &str) -> bool {
+    matches!(abbreviation(thema), "WEES" | "OVERIG" | "?")
+}
+
+pub(crate) fn label_before_records(data: &std::collections::BTreeMap<String, String>) -> String {
+    let read = |key: &str| data.get(key).map_or("", String::as_str);
+    let thema = read("thema");
+    let named = Some(abbreviation(thema)).filter(|_| !drawn_as_other_before_records(thema)).unwrap_or_default();
+    let operator = distinctive_words(read("netbeheerder")).next().unwrap_or(read("netbeheerder"));
+    let made_of = Some(read("materiaal")).filter(|m| *m != "onbekend").map(material).unwrap_or_default();
+    [named, operator, read("diameter"), made_of].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn object_before_records(thema: &str, kind: &str) -> Option<&'static crate::nlcs::Object> {
+    match thema {
+        imkl::REQUEST_AREA_THEME => crate::nlcs::object_by_name("ZZ", "GRENS_WERK"),
+        _ if drawn_as_other_before_records(thema) => crate::nlcs::object_by_name("KL", if kind == "Appurtenance" { "DATA_HULPSTUK" } else { "DATA_ALGEMEEN" }),
+        "rioolVrijverval" | "rioolOnderOverOfOnderdruk" if imkl::is_container(kind) => crate::nlcs::klic_object(thema, ""),
+        _ => crate::nlcs::klic_object(thema, kind),
+    }
+}
+
+fn distinctive_words(name: &str) -> impl Iterator<Item = &str> {
+    const SKIPPED: [&str; 9] = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
+    name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !SKIPPED.contains(w))
+}
+
 fn short_operator(name: &str) -> String {
-    let skip = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
     let sorts = ["Gemeente", "Waterschap", "Hoogheemraadschap", "Provincie", "Netbeheerder", "Beheerder"];
-    let mut words = name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !skip.contains(w));
+    let mut words = distinctive_words(name);
     let first = words.next().unwrap_or(name);
     match words.next().filter(|_| sorts.contains(&first)) {
         Some(_) => name.to_string(),
@@ -596,6 +680,116 @@ fn material(code: &str) -> &str {
         "stoneware" => "GRES",
         other => other,
     }
+}
+
+impl Area {
+    pub fn shape(&self) -> Feature {
+        let mut shape = Feature { points: self.points.clone(), lines: self.lines.iter().map(|line| (line.clone(), false)).collect(), ..Feature::default() };
+        self.polygons.iter().for_each(|rings| shape.push_area(rings.iter().cloned()));
+        shape
+    }
+
+    pub fn before_digging(&self) -> String {
+        tr_format!("Neem contact op met {} voordat je hier graaft.", "Contact {} before you dig here.", self.owner_in_words())
+    }
+
+    pub fn owner_in_words(&self) -> String {
+        operator_in_words(&self.owner, &self.operator)
+    }
+
+    pub fn demand_in_words(&self) -> String {
+        let is_a_number = self.value.is_empty() || self.value.contains(|c: char| c.is_ascii_digit());
+        if is_a_number {
+            return self.value.clone();
+        }
+        let mut words = String::new();
+        for letter in self.value.chars() {
+            if letter.is_uppercase() && !words.is_empty() {
+                words.push(' ');
+            }
+            words.extend(letter.to_lowercase());
+        }
+        words
+    }
+
+    fn whom(&self) -> String {
+        let owner = self.owner_in_words();
+        if self.contact.is_empty() { owner } else { format!("{owner} ({})", self.contact) }
+    }
+
+    fn demanded(&self) -> String {
+        let demand = self.demand_in_words();
+        match (&self.file, self.explained.is_empty()) {
+            (_, false) => self.explained.clone(),
+            (Some(path), true) => tr_format!("wat er geëist wordt, staat in de bijlage {}", "what is demanded is in the attachment {}", file_name(path)),
+            (None, true) if demand.is_empty() => tr("wat er geëist wordt, staat niet in de levering", "the delivery does not say what is demanded").into(),
+            (None, true) if demand != self.value => tr_format!("geëist: {demand}", "demanded: {demand}"),
+            (None, true) => tr_format!("eis {demand}; wat die inhoudt, staat niet in de levering", "demand {demand}; the delivery does not say what it means"),
+        }
+    }
+}
+
+fn operator_in_words(name: &str, code: &str) -> String {
+    match (name.is_empty() || name == code, code.is_empty()) {
+        (false, _) => name.to_owned(),
+        (true, false) => tr_format!("de netbeheerder met code {code} (de naam staat niet in de levering)", "the network operator with code {code} (the delivery does not give the name)"),
+        (true, true) => tr("de netbeheerder (de naam staat niet in de levering)", "the network operator (the delivery does not give the name)").into(),
+    }
+}
+
+fn starting_a_sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+pub fn before_digging(areas: &[&Area], each_holds_its_own: bool) -> String {
+    let told_here = if each_holds_its_own { 3 } else { usize::MAX };
+    let mut demands: Vec<String> = Vec::new();
+    for area in areas {
+        let demand = starting_a_sentence(&format!("{}: {}", area.whom(), area.demanded().trim_end_matches('.')));
+        if !demands.contains(&demand) {
+            demands.push(demand);
+        }
+    }
+    if demands.is_empty() {
+        return String::new();
+    }
+    let more = demands.len().saturating_sub(told_here);
+    demands.truncate(told_here);
+    let mut told = tr_format!(
+        " LET OP: gebieden waar een eis voorzorgsmaatregel geldt (rood gearceerd): {}. Neem contact op voordat je daar graaft. {}.",
+        " NOTE: areas where a precaution is required (hatched in red): {}. Make contact before you dig there. {}.",
+        areas.len(),
+        demands.join(". ")
+    );
+    if more > 0 {
+        told.push_str(&tr_format!(" En nog {more} andere eisen: die staan bij het gebied zelf, in de objectgegevens.", " And {more} other demands: they stand with the area itself, in the object data."));
+    }
+    told
+}
+
+impl Attachment {
+    pub fn whose_and_what(&self) -> String {
+        let kind = match self.kind.as_str() {
+            THEME_EV => tr("eis voorzorgsmaatregel", "precaution required"),
+            THEME_DETAIL => tr("detailinformatie", "detail information"),
+            "algemeen" => tr("algemene bijlage", "general attachment"),
+            "nietBetrokken" => tr("niet betrokken", "not involved"),
+            other => other,
+        };
+        let theme = Some(self.thema.as_str()).filter(|thema| !thema.is_empty()).map(theme_label);
+        let owner = if self.owner.is_empty() { String::new() } else { operator_in_words(&self.owner, &self.operator) };
+        [Some(owner.as_str()), Some(kind), theme].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    pub fn file_name(&self) -> &str {
+        file_name(&self.path)
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.strip_prefix("nl.imkl-").and_then(|named| named.split_once('.')).map_or(file, |(_, file)| file)
 }
 
 pub fn theme_label(thema: &str) -> &str {

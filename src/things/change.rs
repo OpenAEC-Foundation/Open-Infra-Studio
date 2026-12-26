@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::journal::{self, Cause, Change, Journal, Patch, ThingChange};
+use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
 use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Record, Status, Target, Value};
@@ -36,6 +36,12 @@ fn journal_of(ids: &HashSet<Uuid>, history: bool) -> Result<Journal, String> {
     }
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     journal::read(&bridge::xrecords_read(&path(journal::PATH), &names)?)
+}
+
+pub fn all_listed() -> Result<HashMap<Uuid, Listed>, String> {
+    let names: Vec<String> = journal::bucket_names().collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    Ok(journal::read(&bridge::xrecords_read(&path(journal::PATH), &names)?)?.checkpoint.things)
 }
 
 fn joined<T>(r: std::thread::Result<Result<T, String>>) -> Result<T, String> {
@@ -115,6 +121,10 @@ impl Drawing {
 
     pub fn kinds(&self) -> &Kinds {
         &self.kinds
+    }
+
+    pub fn listed(&self, id: &Uuid) -> Option<Listed> {
+        self.journal.checkpoint.things.get(id).copied()
     }
 
     pub fn things(&self) -> &[Thing] {

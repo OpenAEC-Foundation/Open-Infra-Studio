@@ -10,6 +10,7 @@ use super::kinds::Kinds;
 use super::present::{self, Each, Present};
 use super::reconcile::Finding;
 use super::follow;
+use super::journal::Listed;
 use crate::bridge;
 use crate::lang::tr;
 
@@ -17,6 +18,7 @@ struct Seen {
     kind: String,
     each: Option<Each>,
     findings: Vec<Finding>,
+    listed: Option<Listed>,
 }
 
 #[derive(Default)]
@@ -27,7 +29,18 @@ struct Book {
     kinds: Kinds,
     due: HashSet<Uuid>,
     handles: HashSet<Handle>,
+    records_changed: bool,
 }
+
+impl Book {
+    fn listed_otherwise(&self, journal: &HashMap<Uuid, Listed>) -> HashSet<Uuid> {
+        let seen = self.things.iter().filter(|(id, s)| s.listed != journal.get(id).copied()).map(|(id, _)| *id);
+        let unseen = journal.keys().filter(|id| !self.things.contains_key(id)).copied();
+        seen.chain(unseen).collect()
+    }
+}
+
+const OF_THE_DRAWING: &str = "NOD";
 
 static BOOKS: LazyLock<Mutex<HashMap<u64, Book>>> = LazyLock::new(Default::default);
 static RENEWING: Mutex<()> = Mutex::new(());
@@ -37,7 +50,7 @@ pub fn notice(notification: &HostNotification) {
         HostNotification::DocumentOpened { tab_id } | HostNotification::DocumentTabClosed { tab_id } => {
             BOOKS.lock().unwrap().remove(tab_id);
         }
-        HostNotification::DocumentChangedDelta { tab_id, added, modified, deleted, full_refresh_required, .. } => {
+        HostNotification::DocumentChangedDelta { tab_id, added, modified, deleted, records, full_refresh_required, .. } => {
             let mut books = BOOKS.lock().unwrap();
             let Some(book) = books.get_mut(tab_id) else { return };
             if *full_refresh_required {
@@ -47,6 +60,7 @@ pub fn notice(notification: &HostNotification) {
             let all: Vec<Handle> = added.iter().chain(modified).chain(deleted).copied().collect();
             book.due.extend(follow::owners_known(*tab_id, &all));
             book.handles.extend(added.iter().chain(modified));
+            book.records_changed |= records.iter().any(|(_, of)| of == OF_THE_DRAWING);
         }
         _ => {}
     }
@@ -56,19 +70,19 @@ fn seen_of(d: &Drawing, ids: Option<&HashSet<Uuid>>) -> HashMap<Uuid, Seen> {
     d.things()
         .iter()
         .filter(|t| ids.is_none_or(|ids| ids.contains(&t.id)))
-        .map(|t| (t.id, Seen { kind: t.kind.clone(), each: present::each_of(t, d.doc(), d.kinds()), findings: t.findings.clone() }))
+        .map(|t| (t.id, Seen { kind: t.kind.clone(), each: present::each_of(t, d.doc(), d.kinds()), findings: t.findings.clone(), listed: d.listed(&t.id) }))
         .collect()
 }
 
 fn renew(tab: u64) -> Result<(), String> {
-    let (whole, due, handles) = {
+    let (whole, due, handles, records_changed) = {
         let mut books = BOOKS.lock().unwrap();
         let book = books.entry(tab).or_default();
         let whole = !book.built || book.whole;
         book.whole = false;
         let mut due = std::mem::take(&mut book.due);
         due.extend(book.things.iter().filter(|(_, s)| !s.findings.is_empty()).map(|(id, _)| *id));
-        (whole, due, std::mem::take(&mut book.handles).into_iter().collect::<Vec<_>>())
+        (whole, due, std::mem::take(&mut book.handles).into_iter().collect::<Vec<_>>(), std::mem::take(&mut book.records_changed))
     };
     if whole {
         let d = Drawing::read_with(None, false)?;
@@ -81,6 +95,10 @@ fn renew(tab: u64) -> Result<(), String> {
     let mut ids = due;
     if !handles.is_empty() {
         ids.extend(follow::owners(&handles)?);
+    }
+    if records_changed {
+        let journal = change::all_listed()?;
+        ids.extend(BOOKS.lock().unwrap().entry(tab).or_default().listed_otherwise(&journal));
     }
     if ids.is_empty() {
         return Ok(());
@@ -109,6 +127,7 @@ pub fn seed(tab: u64, entities: Vec<ocs_plugin_api::host::codec::EntityType>) {
         }
         book.due.clear();
         book.handles.clear();
+        book.records_changed = false;
     }
     let Ok(d) = bridge::keeping_reads(|| Drawing::of(bridge::document_of(entities, &[]))) else { return };
     let things = seen_of(&d, None);

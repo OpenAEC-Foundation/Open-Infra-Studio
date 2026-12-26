@@ -1130,7 +1130,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let compared = volume_surfaces(&doc, against, ground)?;
-    let sources = afgeleid::sources(&doc, &compared.sources());
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &compared.sources());
     let (design_key, ground_key) = compared.keys();
     let run = super::rerun::key("grondverzet", &format!("{design_key} {ground_key}"));
     let Comparison { ground, design: picked, selected, order, said, .. } = compared;

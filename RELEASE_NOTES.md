@@ -1,3 +1,83 @@
+**New in 2026.52.5 — Open CAD Studio v2026.52**
+
+- **Cross sections and long sections draw the sewers they meet** (#393). Up to v2026.52.4 both left out every sewer, from GWSW and your own, and did not say so. Each sewer now stands at its own invert level, with its system, size, material and level beside it. A sewer whose level is not known is not drawn at a guessed depth: the message and a line under the drawing say how many are missing and why. Manholes are not drawn. A long section that is drawn again keeps every level at its height on the paper, so a design line in it still reads right. **Draw the sections again that you use to judge what lies in the ground**, as described below.
+- **The library no longer freezes Open CAD Studio** (#390). That happened when **Area** or **Point info** still waited for a click and you chose **Pick in drawing** or **Insert into drawing**. The library now says that another command is waiting: finish it, or press Esc in the main window, and click the button again.
+- **A KLIC delivery drawn by v2026.49.0 or older is replaced when you import it again** (#372). Until now everything was drawn a second time over the old one. What you changed yourself stays, and what the program cannot tell apart stays too and is called uncertain.
+- **KLIC in 3D when the height service fails** (#372). Cables were then drawn metres too low, as if the ground lay at 0 m NAP. Such a cable is now not drawn, and the answer names it and says that it is in the delivery. Do not take that for empty ground; import again later. Where the service answers but has no ground height within 80 m inside your project area, that part of the cable is still counted from 0 m NAP. The answer says how many cables: take no levels from the 3D there.
+- **A KLIC delivery says what is asked before you dig, and whom to contact** (#405). A red hatched area carried only a code. The answer now names the danger areas first, right after the number of objects drawn, with the operator, the contact details and what is asked. The object data of the area hold the same. To read them, click the red area, click in the first line under **Extended Data** in Properties, press Ctrl+A and Ctrl+C, and paste it in a text editor. You need that when a delivery has more than three different demands, because the answer then names only three. With **Feature attributes (XDATA)** off the area holds no text, and the answer names every demand of the danger areas you import. A delivery that lies wholly outside your project area says so, with the distance; one that lies partly outside does not. No real delivery was at hand for this: it follows the Kadaster's model and its public test delivery, so keep reading the delivery itself.
+- **The GIS window shows the whole answer** (#405), and scrolls when it is long. It cut the answer off at the right edge. `GIS_KLIC` opens the page at the KLIC block, and the other button there now says what it does: **Import BGT and cadastre**.
+- **BGT in 3D no longer puts objects at 0 m NAP where the ground was not measured** (#375). They stand on the nearest measured ground, up to 80 m away, and the answer says how many. What has no measured ground that near is not drawn, and is named. On a dyke or beside a cutting the nearest ground can be another level than that of the object. The flat objects of `CIV_CITYGML` do the same.
+- **Quantities: a building that is also there in 3D counts once** (#373). In a drawing of Dordrecht 2,080 buildings became 1,063. The same goes for every BGT object that is there both flat and in 3D.
+- **Quantities: a hatch over a part of an outline counts with that outline** (#373), no longer on top of it. **Areas in drawings you already have can get lower**, down to what is really there: a rectangle of 100 m² with 40 m² of it hatched was 140 and is now 100. **Calculate the quantities again** for a drawing with your own hatches, and place the table again.
+- **A swept path follows the arcs of a road, and its button works** (#385). Arcs were cut straight, so a good bend was called not drivable. The button drives the vehicle you last chose in the library along the line you selected or click. **Do not use a swept path along arcs that an earlier version made: erase it and make it again.** The new one does not replace the old one; both are on the layers with `OI-VEEGPAD` in their name.
+
+**What to do in drawings you already have.** Opening a drawing moves nothing by itself.
+
+- **Typing a command with a space in it:** start the line with `>`, for example `>GIS_IMPORT_REMOVE LIST`. The commands in these notes are written without it. The space bar works as Enter in Open CAD Studio, so without the `>` a command does not get what you type after the space. Put a name with a space in quotes, such as `RIOOL="GWSW HWA"`.
+- **Cross sections and long sections:** type `CIV_PROFILES_UPDATE`. Sections that meet a sewer are out of date once and are drawn again. What belongs on a layer you locked yourself is drawn on the layer of the frame, and the answer says so. Does the old section already have lines on a layer you locked, then nothing is drawn and the answer asks you to unlock that layer.
+  - A sewer that is cut off at the edge of the import area has no level there and is named as missing. Import a larger area to get it.
+  - A sewer you took over with **Take over GWSW** is drawn round, also when it is egg-shaped or rectangular, and straight from manhole to manhole. On the import itself shape and place are right.
+- **KLIC:** import the delivery again. The steps under 2026.52.3 below for clearing out an old import first are only needed when it was imported with **Feature attributes (XDATA)** off.
+  - **The danger areas** get their text when you import the delivery again. They are replaced, not doubled.
+  - **3D: give the file of the delivery with the command,** such as `CIV_KLIC3D "C:\KLIC\delivery.zip"`. `CIV_KLIC3D` without a file takes the file that `GIS_KLIC_IMPORT` read last, also when nothing was drawn from it. It does not know the one you placed with the button in the GIS window, so it can draw an earlier delivery. The answer starts with the number of the delivery it drew: check that.
+  - **3D, first drawn with v2026.49.0 or older:** `CIV_KLIC3D` can leave old cables beside the new ones, once. The answer then names the command that takes them out, such as `GIS_IMPORT_REMOVE 22G0027001-3D`. That also erases what you changed on those old cables.
+  - **"Nothing was drawn"?** Then most of the old elements lie elsewhere than they would now, for example because the project location is different. The answer names the command that takes them out. Import again after that.
+- **BGT in 3D:** take a model from v2026.52.3 or older out first, because most of it can stay under the new one, and the quantities then count it twice. Type `GIS_IMPORT_REMOVE LIST`, look for "BGT in 3D", and type `GIS_IMPORT_REMOVE` with the number in front of it. Then type `CIV_BGT3D`. A model made with v2026.52.4 you need not take out: `CIV_BGT3D` replaces what stood at 0 m, or removes and names it when there is no ground for it.
+- **Your own pictures and height files with the same file name:** add the first one once more. Both then show their own picture. The answer says that an older map lies under the new one and that you can take it away. That is your other picture: leave it where it is.
+- **A design line that stands at the wrong height in a long section:** the text under 2026.52.4 below says how to see it and what to do. A section you draw again with this version keeps the line at its height.
+- **A length profile or bill of quantities from an earlier version** does not move or count along by itself. Draw it again for that.
+- **The drawing sheet:** make it again with `GIS_SHEET` to get your own layers and all sources on it. Project, subject, number and drawn-by stay as you had them.
+
+**Better**
+
+- **The drawing sheet says what it shows** (#384). Your own layers are in the legend, hidden layers are not, and maps, web services and your own files are among the sources. In an English program the sheet is in English; the names of NLCS groups stay Dutch. The drawing number is open until you give one. When you import more after making the sheet, the program says so once, with the command that makes it again.
+- **`GIS_IMPORT_REMOVE` also takes a typed answer** (#405): type the command, and then `LIST`, `FOLDERS` or the number of an import. `GIS_KLIC_IMPORT` without a file name opens the KLIC block in the window.
+- **A length profile and a bill of quantities can be read on paper** (#387): black, 2.5 mm, and height labels that stand apart. When the project area grows over them they move below the area, and the command line says so. The bill of quantities counts again after every import. After you draw or erase something yourself it does not.
+- **Your own aerial photo or height file goes behind the drawing** (#377), and two files with the same name each keep their own picture.
+- **The file buttons in the Civiel tab open files from a folder with a space in its name** (#385).
+- **Parking bays may have any width from 1 to 10 m** (#386), and any angle from 30 to 90°. In the Netherlands the message says when a size is not in the table of NEN 2443. Elsewhere it says that depth and aisle come from a Dutch standard: check what applies there.
+- **The view stays where it is when you fetch something** (#394). It zoomed out to the whole drawing each time. A file of your own still does that. Is one map image the only object in the drawing, then fetching it again with other settings still goes to the project area. A zoning plan whose parts lie around your project area can stay out of view; Zoom Extents shows it.
+- **An aerial photo goes behind the lines, also when you look at another drawing while it loads** (#394).
+- **The label of a point stands beside its marker** (#394), no longer on top of it. In a drawing you already have, the labels move when you import that source again.
+- **The search field finds "RD 104885 425320"** (#394), as its own example says.
+- **The bill of quantities counts the axis of a road once** (#400), also when its road body is drawn. It stood in the bill twice. A cross section type you draw on the sheet with `CIV_ASSEMBLY … PLAATS=` no longer counts as road either.
+- **A street name in the BGT no longer stands through itself** (#388), also after **Update BGT**. Import the BGT again to clear it up in a drawing you already have.
+- **Drawing the sheets along an alignment again** (`CIV_SHEETS`) is about four times as fast (#392): 24 s became 6 s in a test.
+- **Sheets as PDF** (#396): when a file cannot be written, the program says so within seconds, and it no longer reports success while an old PDF is still there.
+- **Text in a drawing in feet** could come out about three times too small when a command started while the drawing was still opening (#389).
+
+**Known faults, not repaired yet**
+
+- **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
+- **Removing one import can take objects of another one out, and the answer does not say so.** It happens when two imports overlap: two KLIC deliveries, two BGT areas, or two files with the same name from different folders. The program draws an object that is in both once, and it goes when you remove the import that drew it. In our tests:
+  - two KLIC deliveries that held the same cables: 407 of the 423 elements of the second one were gone in the plan, and all 344 in 3D;
+  - two BGT areas that overlap: 4 of the 7 elements of the second one were gone, in the plan and in 3D. When the second import was the same area fetched again with one new road, 6 of 7 in the plan;
+  - two files with the same name: 4 of 8.
+
+  The answer of `GIS_IMPORT_REMOVE` only says that other work on the same layers stays, and `GIS_IMPORT_REMOVE LIST` does not always show the second import. **What you can do now:** did you just remove it? Press Ctrl+Z and everything is back. Otherwise, after you remove an import, import everything else that lies in that area again before you use the drawing. For what was in 3D, type `CIV_KLIC3D` or `CIV_BGT3D` again too. In every one of these tests the second import was then complete again, with nothing double.
+- **Take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
+  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
+- **`CIV_IFC` writes extra alignments when the road has a design line** (#414). Every point of the design line becomes an `IfcAlignment` of its own, 3 m long, so a road of 100 m with two points has three alignments and a total of 106 m. The alignment of the road itself keeps its length. **What you can do now:** take only the alignment with the name of your road, and leave out those with `rol` = `profiel` in `OpenInfra_ObjectData`.
+- **Pipes from `GIS_Q_GWSW` lie at height 0 in the drawing.** Properties and `LIST` give elevation 0.0000. That is not their level; the sections do use the right one.
+- **The sewer check can still pass a pipe that is too small when a pipe has settled.** `CIV_SEWER_GWSW` turns a gravity pipe round whose end lies more than 1 mm higher than its start. The text under 2026.52.3 below says how to see it and what to do.
+- **`CIV_SEWER_UPDATE` with `PUTNR=` and `BOB=` does nothing to a sewer from GWSW**, although the answer names the new invert. Pipes taken over keep their levels.
+- **A fixed level with `BOB=` can make a sewer pipe much too steep, so that it ends too deep, and the answer does not say so.** It happens when the level leaves too little cover just behind the manhole: with `CIV_SEWER_UPDATE PUTNR=… BOB=…` in a sewer you designed here, and in a sewer taken over from GWSW once the pipe itself is changed too, for example with `DIAMETER=`. The program then gives the whole pipe the slope that its first metres need. In a test a pipe of 60 m with `BOB=` 1.00 m too high at its first manhole ended at −0.56 m; without it the end lay at +0.95 m. **Look at the level at the other end of the pipe before you go on.**
+  - **What you can do now:** give `BOB=AUTO` for that manhole, or a lower level that leaves enough cover. Both worked in our tests. `BOB=` at the other manhole as well, or `VERHANG=` on the pipe, does not help. `BOB=AUTO` does not bring back the measured level of a pipe you took over.
+- **The sewer check counts every pipe from GWSW as round**, with the width as diameter. A wide, low rectangular pipe that is too small can pass, and a GWSW export says round. Look at the shape before you take the sewer over, and work out those pipes yourself.
+- **`CIV_SEWER_CHECK` can check another sewer than you asked for when its name has a space.** `RIOOL=GWSW HWA` checks the sewer "GWSW", and nothing says so. In a test that gave 0 errors, where "GWSW HWA" has 17. **Put the name in quotes:** `>CIV_SEWER_CHECK RIOOL="GWSW HWA"`. The names that the program gives to a sewer it takes over from GWSW can have a space.
+- **Quantities count egg-shaped sewers from GWSW as round pipes of the same width**, on the layer of the round pipe. Shape, width and height are right in the data of each pipe.
+- **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
+- **The bill of quantities can leave a road out when you have erased its axis and kept the road body** (#410). It happens when another axis passes through every point where the body has a cross section. In the case reported to us a road of 100 m, with cross sections only at its two ends, was left out: 101.07 m for 201.07 m. **Keep the axis in the drawing**, or make the body with cross sections closer together, such as `FREQUENTIE=10`: with either the total was right.
+- **Quantities can still count a hatched area wrong in a few cases**, without a word:
+  - **A ring cut in two, with each half hatched:** 91.11 for 65.97 m². Give both halves a closed outline and erase the two circles.
+  - **Two hatches that overlap inside one outline**, or an island hatched as well as the whole around it: the overlap can count twice. Select only the outline and tick **Selected entities only**.
+  - **An outline cut by a line, with an island in one part:** the island can stay in the area.
+  - **A circle you hatched by selecting it, without its outline:** 0.1% too low.
+- **The aerial photo does not go along when you move the drawing or its folder.** Open the drawing in its new place and add the photo again.
+- **Parking bays along a polyline with an arc** follow its corner points, not the arc.
+
+If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
+
 **New in 2026.52.4 — Open CAD Studio v2026.52**
 
 - **KLIC in cross sections: nothing is left out without a word any more** (#366). Earlier versions left out every casing, and every cable and pipe beyond the last measured ground on the right. In a built-up area whole sections could stay empty. **Do not dig or design by a cross section or a 3D model with KLIC that an earlier version made. Draw them again**, as described below.
@@ -13,11 +93,11 @@
 
 **What to do in drawings you already have.** Opening a drawing moves nothing by itself.
 
-- **Typing a command with a space in it:** the space bar works as Enter in Open CAD Studio. Before you type one of the commands below, click the button with the space sign, left of the command line (**Literal spaces**). Click it again when you are done. Did you type `CIV_TIN …` without it? Then a second terrain came over the old one: one Ctrl+Z takes it out.
+- **Typing a command with a space in it:** start the line with `>`, for example `>GIS_IMPORT_REMOVE LIST`. The commands below are written without it. The space bar works as Enter in Open CAD Studio, so without the `>` a command does not get what you type after the space. Put a name with a space in quotes, such as `RIOOL="GWSW HWA"`. Did you type `CIV_TIN …` without the `>`? Then a second terrain came over the old one: one Ctrl+Z takes it out.
 - **KLIC, in this order:**
   1. **Import the delivery again.** Nothing is drawn twice. Did you last import it with v2026.52.2 or older? Then do it as described under 2026.52.3 below. With v2026.52.3 only the cut-off precaution areas change place; the answer names more objects as updated, because their object data is renewed.
   2. **Cross sections:** type `CIV_PROFILES_UPDATE`. Sections that cross KLIC are out of date once and are drawn again. Look at every section afterwards.
-  3. **3D:** type `CIV_KLIC3D`. The new model replaces the old one. In a drawing you have just opened it needs the import of step 1 first.
+  3. **3D:** type `CIV_KLIC3D` with the file of the delivery behind it, such as `CIV_KLIC3D "C:\KLIC\delivery.zip"`. The new model replaces the old one.
 - **Terrain from AHN:** `CIV_INFO` names each terrain with its number, such as `Terrain 1 (AHN4 maaiveld (DTM) every 5 m, 8E)`. Make it again with `CIV_TIN BRON=AHN VERVANGT=8E`, and add `AFSTAND=` if you used your own point distance. Without `VERVANGT=` the new terrain lies over the old one and both count. After that, in this order:
   1. Draw each corridor on that terrain again with `CIV_CORRIDOR` and all its settings. Otherwise the volumes still use the old ground.
   2. Type `CIV_PROFILES_UPDATE`. It draws the profiles and cross sections again and names what else is out of date.
@@ -69,32 +149,38 @@
 **Known faults, not repaired yet**
 
 - **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
-- **A KLIC delivery of another place comes in without a word.** Compare the place of the delivery with your project before you place it.
+- **Repaired in 2026.52.5: after you draw a long section again on lower ground, the design line in it can stand at the wrong height.** It happens when the new ground makes the section start at a lower level. The line stays where it was on the paper while the levels beside it change, and nothing says so. In a test a design at +10.50 m then read +6.70 m. The labels of the line itself still say +10.50, and the design is still right: the road body, the volumes and the LandXML export keep +10.50. **Do not select that line to click Design profile again:** the design itself then becomes +6.70 m, and with it the next road body and its volumes.
+  - **What you can do now:** compare the design line with its own labels each time a long section was drawn again, also after `CIV_PROFILES_UPDATE`. If they differ, draw a new line at the right height in the section, select that one and click **Design profile**. The old line then goes away.
+- **Removing one import can take objects of another one out, and the answer does not say so.** It happens when two imports overlap: two KLIC deliveries, two BGT areas, or two files with the same name from different folders. The program draws an object that is in both once, and it goes when you remove the import that drew it. In our tests:
+  - two KLIC deliveries that held the same cables: 407 of the 423 elements of the second one were gone in the plan, and all 344 in 3D;
+  - two BGT areas that overlap: 4 of the 7 elements of the second one were gone, in the plan and in 3D. When the second import was the same area fetched again with one new road, 6 of 7 in the plan;
+  - two files with the same name: 4 of 8.
+
+  The answer of `GIS_IMPORT_REMOVE` only says that other work on the same layers stays, and `GIS_IMPORT_REMOVE LIST` does not always show the second import. **What you can do now:** after you remove an import, import everything else that lies in that area again before you use the drawing. For what was in 3D, type `CIV_KLIC3D` or `CIV_BGT3D` again too. In every one of these tests the second import was then complete again, with nothing double.
+- **Take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
+  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
 - **The sewer check can still pass a pipe that is too small when a pipe has settled.** `CIV_SEWER_GWSW` turns a gravity pipe round whose end lies more than 1 mm higher than its start. The text under 2026.52.3 below says how to see it and what to do.
 - **`CIV_SEWER_UPDATE` with `PUTNR=` and `BOB=` does nothing to a sewer from GWSW**, although the answer names the new invert. Pipes taken over keep their levels.
+- **A fixed level with `BOB=` can make a sewer pipe much too steep, so that it ends too deep, and the answer does not say so.** It happens when the level leaves too little cover just behind the manhole: with `CIV_SEWER_UPDATE PUTNR=… BOB=…` in a sewer you designed here, and in a sewer taken over from GWSW once the pipe itself is changed too, for example with `DIAMETER=`. The program then gives the whole pipe the slope that its first metres need. In a test a pipe of 60 m with `BOB=` 1.00 m too high at its first manhole ended at −0.56 m; without it the end lay at +0.95 m. **Look at the level at the other end of the pipe before you go on.**
+  - **What you can do now:** give `BOB=AUTO` for that manhole, or a lower level that leaves enough cover. Both worked in our tests. `BOB=` at the other manhole as well, or `VERHANG=` on the pipe, does not help. `BOB=AUTO` does not bring back the measured level of a pipe you took over.
 - **The sewer check counts every pipe from GWSW as round**, with the width as diameter. A wide, low rectangular pipe that is too small can pass, and a GWSW export says round. Look at the shape before you take the sewer over, and work out those pipes yourself.
-- **Quantities count buildings too often when 3D buildings are in the drawing.** Count before you place them, or select one flat building, type `SELECTSIMILAR`, and tick **Selected entities only**.
-- **Quantities can still count a hatched area wrong in a few cases**, without a word:
-  - **Two areas of the same size next to each other, where only one has a closed outline**, such as the two halves of a ring or a circle: they can count as one area. Give both a closed outline.
+- **`CIV_SEWER_CHECK` can check another sewer than you asked for when its name has a space.** `RIOOL=GWSW HWA` checks the sewer "GWSW", and nothing says so. In a test that gave 0 errors, where "GWSW HWA" has 17. **Put the name in quotes:** `>CIV_SEWER_CHECK RIOOL="GWSW HWA"`. The names that the program gives to a sewer it takes over from GWSW can have a space.
+- **Quantities can still count a hatched area wrong in a few cases**, without a word. Most of these are repaired in 2026.52.5:
+  - **Two areas of the same size next to each other, where only one has a closed outline**, such as the two halves of a ring or a circle: they can count as one area. Give both a closed outline and erase the lines that were there, such as the two circles of the ring.
   - **An outline crossed by another line, with a hatch in only a part of it**, as you get when you hatch by picking a point: the hatch counts on top of the outline, so the area is too high, as in 2026.52.3. Select only the outline and tick **Selected entities only**.
   - **A closed 3D polyline with a hatch in it** still counts twice, as before. Select only the outline and tick **Selected entities only**.
   - **An area that you hatched twice.** Hatched first round an island and then whole, the island stays out of the area: erase the hatch round the island. A circle hatched once by picking a point and once by selecting it counts double after you erase the circle: erase one of the two hatches.
   - **A hatch on the layer of its outline, but with the layer name in lower case**, counts beside the outline. Select the hatch, type `CHPROP`, then `LA` and the name of the layer as the outline has it.
 - **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
 - **Quantities count egg-shaped sewers from GWSW as round pipes of the same width**, on the layer of the round pipe. Shape, width and height are right in the data of each pipe.
-- **BGT in 3D puts objects at 0 m NAP where the ground was not measured**, mostly under and beside buildings. Take no heights from it there.
 - **The aerial photo does not go along when you move the drawing or its folder.** Open the drawing in its new place and add the photo again. **The drawing sheet can leave out the source of the photo:** write it in the title block yourself.
-- **Two pictures or height files of your own with the same file name get mixed up** when you add them from different folders: one place then shows the wrong picture, without a word. Give one of them another name before you add it. The text under 2026.52.3 below says what to do when it is in your drawing already.
-- **The legend on the drawing sheet leaves out layers you made yourself, and data you added after you made the sheet.** Make the sheet again when the map is ready, and write your own layers in the legend yourself.
-- **The buttons in the Civiel tab cannot open a file from a folder with a space in its name.** Put the file in a folder without spaces, and without a space in the file name.
-- **A swept path is wrong in bends that are arcs, and the button Swept path makes none.** Do not judge a bend by it. The text under 2026.52.3 below says how to make one along a line without arcs.
 
 If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
 
 **New in 2026.52.3 — Open CAD Studio v2026.52**
 
 - **KLIC deliveries: cables and pipes were missing without a word** (#349). In every earlier version `GIS_KLIC_IMPORT` left out whole kinds of cables, pipes and ducts, and did not say so. In one published test delivery 1,364 of the 2,110 cables and pipes were not drawn. Now every cable, pipe, casing and duct whose place the delivery gives is drawn, also "other" and orphan lines and every stretch of a route. What is not drawn is named in the answer, by kind, with its number and the reason.
-  - **Typing a command with a space in it:** the space bar works as Enter in Open CAD Studio. Before you type one of the commands below, click the button with the space sign, left of the command line (**Literal spaces**). Click it again when you are done.
+  - **Typing a command with a space in it:** start the line with `>`, for example `>GIS_IMPORT_REMOVE LIST`. The commands below are written without it. The space bar works as Enter in Open CAD Studio, so without the `>` a command does not get what you type after the space. Put a name with a space in quotes, such as `RIOOL="GWSW HWA"`.
   - **Drawings you made earlier have the same gaps. Do not dig or design by them.** Import the delivery again. How depends on the version that first drew it:
     - **Ever imported in this drawing with v2026.49.0 or older (before 12 December 2026)? Clear it out first**, also when you imported it again later. Those versions kept no record of what they drew, so importing again would draw every cable a second time, over the old one, and the answer does not say so.
       1. Click an old cable and look at the bottom of the Properties panel. If two cables lie on top of each other, look at both. Is there one without a block **Extended Data**? Then **Feature attributes (XDATA)** was off when you imported. Make a drawing to compare with first. Save your drawing, and save it once more under another name. In that copy, type `-LAYER U *`, press Enter and then Esc, erase everything and import the delivery (step 5). The copy keeps your project location, so every cable comes in the same place as in your own drawing. Save the copy, open your own drawing again and do the next steps there. If the block is there, go on with step 2.
@@ -123,8 +209,6 @@ If you come from an older version, read the notes below as well. In the Plugin M
   - **KLIC in 3D (`CIV_KLIC3D`) puts a cable at its assumed depth under 0 m NAP where the ground was not measured.** In a test where the ground is at about 3 m above NAP, most of the pipes hung about 3 m too deep. You can see it by a step in the pipe at the edge of a building; where the ground lies near 0 m NAP you see nothing. There is no setting that solves this. Take no heights from the 3D near buildings.
 - **Known fault, repaired in 2026.52.4: a second KLIC delivery can take the first one out of the drawing.** It happens when both are `.xml` files that you gave another name, so that the request number is no longer in the name. The answer then starts with `KLIC :` without a number, and says that the source no longer supplies the removed objects. That reason is wrong.
   - **What you can do now:** import the `.zip` as you received it, or keep the name that the Kadaster gave the `.xml` file.
-- **Known fault, not repaired yet: a KLIC delivery of another place comes in without a word.** In a test a delivery of Utrecht was placed in a project in Amsterdam, 32 km away, and nothing said so. **Clip to the import area** has no effect on a KLIC delivery, and that is not said either.
-  - **What you can do now:** compare the place of the delivery with your project before you place it.
 - **Point clouds, terrain and profiles name the right AHN edition** (#346). Where AHN5 has no tile yet the program reads AHN4, but the layer, the file name and the credit still said AHN5. They now say AHN4, or AHN4+AHN5 when both were used. Only the name was wrong here; for a separate fault in AHN heights, see the next point. An older drawing keeps its old name; to see which edition it is, remove the old point cloud first (`GIS_IMPORT_REMOVE LIST`, then `GIS_IMPORT_REMOVE` with its id; one that is not in the list you erase yourself, after unlocking its layer) and load it again; otherwise both stay in the drawing.
 - **Known fault, repaired in 2026.52.4: terrain heights from AHN stand too far to the north-west.** Where the program reads AHN in cells larger than 0.5 m, a dyke stands in your drawing north and west of its true place. **Do not take levels on slopes, dykes or banks from the parts named below.** Earlier versions have this fault too, at least from v2026.49.0. Measured in RD against PDOK's own AHN file:
 
@@ -172,12 +256,12 @@ If you come from an older version, read the notes below as well. In the Plugin M
 
   - An export of such a sewer to GWSW also says round. **Do not send it back to the municipality.**
   - **What you can do now:** look at the shape before you take the sewer over: click the pipe that `GIS_Q_GWSW` or `CIV_SEWER_IMPORT` drew and read `vorm_leiding`, `breedte_leiding` and `hoogte_leiding`. After taking over, that is gone. Work out the capacity of pipes that are not round yourself.
-- **Known fault, not repaired yet: quantities count buildings too often when 3D buildings are in the drawing.** It goes wrong with the buildings of the BGT and the 3D BAG in one drawing. The list counts every 3D roof as a building, and has an extra line "Bebouwing hoofdgebouw" that counts walls and windows. In a test drawing it gave 2,080 buildings plus a line of 1,843; without the 3D buildings it counts 1,063. **Do not order or price on the number of buildings in such a drawing.** The table in the drawing and the CSV have the same numbers. Lengths and areas are right.
-  - **What you can do now:** count before you place the 3D buildings. Did you just place them? Press Ctrl+Z, count, and press Ctrl+Y to get them back. In a finished drawing, type `SELECTSIMILAR`, click the outline of one flat building and press Enter; then open **Quantities** and tick **Selected entities only**.
 - **Known fault, repaired in 2026.52.4: quantities count an area twice when you drew a hatch in it.** A rectangle of 10 × 10 m with a hatch then gives 2 pieces and 200 m² instead of 1 piece and 100 m². No message says so. It happens on layers without an NLCS name, and with an ellipse also on NLCS layers. A circle with a hatch counts as 2 pieces, with the right area. It is in the window, the CSV file and the table in the drawing. Areas from the BGT and from the library of the Civiel tab count right.
   - **An island in the hatch is added instead of taken off**, on NLCS layers too: a hatch of 10 × 10 m with an island of 4 × 4 m gives 116 m² instead of 84 m². Work out such an area yourself.
   - **What you can do now:** select only the outlines, not the hatches, open **Quantities**, tick **Selected entities only** and click **Calculate**. The figures are then right, except for an area with an island. This does not work for the table in the drawing: `GIS_QUANTITIES_TABLE` counts everything, also with a selection.
   - **Or put the hatches on a layer of their own.** Outline and hatch then each get a row. Use the row of the outline and do not add the two up. The hatch of a circle shows 0 m² there.
+- **Known fault, not repaired yet: take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
+  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
 - **Known fault, not repaired yet: a new invert for a manhole of a sewer from GWSW is not used.** `CIV_SEWER_UPDATE PUTNR=K1 BOB=3.40` answers "manhole K1: invert +3.40", but the pipes you took over with `CIV_SEWER_GWSW` keep the levels they had. **Look at the invert in the drawing after such a change**, and do not go by the answer.
 - **Known fault, not repaired yet: in the centre of Utrecht most manholes come in twice.** The sewer data (GWSW) of "Barneveld" holds an old copy of that area, and `GIS_Q_GWSW` draws it on top of Utrecht's own. In a test area of 500 × 500 m that gave 983 points and 292 names too many, so manholes, gullies and pumps are counted far too high. The lengths of the pipes are right. We have only seen it there.
   - **How to see it:** click a manhole and look in the properties under the extended data. The first row, `OPENINFRA`, holds the name of the data set: `…dataset=Barneveld`, where Utrecht's own says `dataset=Utrecht` or `dataset=Utrecht_Aansluitingen`. Make the panel wider if the text is cut off.
@@ -191,23 +275,12 @@ If you come from an older version, read the notes below as well. In the Plugin M
   - **How to see it:** the answer names the lowest and highest height; compare those with what you expect. `tiffinfo file.tif` says `FillOrder: lsb-to-msb` for such a file.
   - **What you can do now:** let GDAL write the file again, with `gdal_translate in.tif out.tif`, and import the new file. Do not use `tiffcp`: that throws the position away.
 - **Known fault, repaired in 2026.52.4: a picture that got its colour table later, with GDAL, comes in almost black.** No message says so.
-- **Known fault, not repaired yet: two pictures of your own with the same file name get mixed up.** It happens when you add two files of the same name from different folders with **Open file** (`GIS_FILE`), such as two times `plan.png`. The program keeps one copy beside the drawing for both. At first the second place shows the first picture; after you save, close and open the drawing again, both places show the second one. No message says so. It also goes for the coloured relief of two height files with the same name; their contour lines stay right.
-  - **What you can do now:** give one of the two files another name before you add them, together with the small file beside it, such as `plan.pgw`.
-  - **Is it in your drawing already?** Rename the first file in the same way and add it once more. The right picture then lies on top of the wrong one, and stays right after you save and open the drawing again. With a height file, the contour lines of that area are then in the drawing twice, exactly on top of each other: think of that when you count or export them.
-- **Known fault, not repaired yet: BGT in 3D (`CIV_BGT3D`) puts objects at 0 m NAP where the ground was not measured**, mostly under and beside buildings. The answer does not name them. In a test area with the ground at about 2.5 m above NAP, 7 of the 151 objects touched 0, two buildings among them. Look at the model from the side to find them, and take no heights from it there.
 - **Known fault, not repaired yet: the aerial photo does not go along with the drawing.** The drawing keeps the full path of the photo. After you move the project folder, or save the drawing in another folder, you or the person you send it to can see an empty frame. **DWG with GEODATA** has the same fault. Nothing says so.
   - **What you can do now:** open the drawing in its new place and add the photo again.
-- **Known fault, not repaired yet: the drawing sheet can leave out the source of the aerial photo.** In the title block of **Drawing sheet** in the GIS tab it then says "bronnen —". Write the source there yourself before you give the drawing to somebody, also for other maps from a map service.
-- **Known fault, not repaired yet: the legend on the drawing sheet can leave things out.** The legend of **Drawing sheet** in the GIS tab stays as it was when you add data to the map afterwards. It also leaves out what lies on layers you made yourself, and no message says so.
-  - **What you can do now:** make the sheet again when all data is in the drawing, just before you hand it out. The new sheet replaces the old one, and its legend and sources are right again. Your own layers stay out: write them in the legend yourself, after the last time you make the sheet.
 - **Known fault, repaired in 2026.52.4: drawing a corridor again can take a minute or longer.** This happens when you draw a corridor (`CIV_CORRIDOR`) over a stretch that already has one. On a street of about 220 m one command took 40 to 98 seconds, and three given one after the other were all ready within 3 minutes. **On a long road it can take far longer:** on an alignment of 1.2 km that had been moved, the command was still busy after more than 20 minutes in one test, when the test was stopped. We have not seen it finish; we expect it can take most of an hour. The program stayed usable meanwhile. A stretch that has no corridor yet is drawn in about 5 seconds. Updating the profiles after you moved an alignment (`CIV_PROFILES_UPDATE`) can be slow too: 24 seconds in the same drawing.
   - **What you can do now:** save your drawing first. On a short street, wait: the corridor comes, also when nothing seems to happen for a few minutes, and you can zoom and pan meanwhile. On a long road, better wait for the next version before you draw a corridor again that is already in the file. Did you draw it just now and do you want it different? Undo it first with Ctrl+Z, and then draw it again. That takes about 5 seconds. Do you also want to move the alignment? Undo the corridor first, then move the alignment, then draw the corridor again: on the road of 1.2 km that took 16 to 17 seconds. If you did something else after the corridor, Ctrl+Z takes that back first. The next version of the plugin draws a corridor again in 5 to 11 seconds in our tests, the long road included, and updates those profiles in about 7.
 - **Known fault, repaired in 2026.52.4: Long profile and Cross sections in the Civiel tab refuse the line you selected.** You click the place, and the program asks you to select an alignment first.
-  - **What you can do now:** click the button with the space sign, left of the command line (**Literal spaces**), so that it turns blue. Click the line once, not on one of its blue squares. Click in the command line and type `CIV_LONG_PROFILE PLAATS=101300,442000` or `CIV_CROSS_SECTIONS PLAATS=101300,441800`, with your own coordinates: the bottom left corner of the profile, or the top left corner of the sections. Click the button again when you are done.
-- **Known fault, not repaired yet: a swept path is wrong in bends that are arcs.** The program drives the vehicle straight from the start of an arc to its end, so the tracks leave the line and the vehicle turns on the spot. The length and the steering angle are wrong too, and it can say "not feasible" about a bend that is fine. **Do not judge a bend by it.** Lines without arcs come out right.
-  - The button **Swept path** in the GIS tab opens the library and makes no swept path. For a line without arcs you can type it: choose the vehicle under **Vehicles** in the GIS tab and note the last word of the command under its picture, such as `aashto_su30`. Close the window, switch on **Literal spaces** as above, click the line and type `GIS_SWEPT_PATH aashto_su30`.
-- **Known fault, not repaired yet: the buttons in the Civiel tab cannot open a file from a folder with a space in its name**, such as `van collega`. This holds for points, LandXML, point clouds, meshes, CityGML, CityJSON and GWSW files. The answer is `No such file or directory`.
-  - **What you can do now:** put the file in a folder without spaces, and without a space in the file name.
+  - **What you can do now:** click the line once, not on one of its blue squares. Click in the command line and type `>CIV_LONG_PROFILE PLAATS=101300,442000` or `>CIV_CROSS_SECTIONS PLAATS=101300,441800`, with your own coordinates: the bottom left corner of the profile, or the top left corner of the sections.
 - Nothing else changed since v2026.52.2. If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
 
 **New in 2026.52.2 — Open CAD Studio v2026.52**
@@ -377,346 +450,6 @@ Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v20
 
 The libraries are signed: Authenticode with a timestamp on Windows (publisher Impertio Studio B.V.), Developer ID and notarized by Apple on macOS, and a detached OpenPGP signature of the OpenAEC Foundation (`.asc`) per Linux file. Check those with `gpg --verify <file>.asc <file>` against `openaec-signing-public-key.asc` (fingerprint `13F6D414ADEE4ED4CD09AC60601D86C93C504D29`).
 
-**New in 2026.45.4 — the rest of the roadmap: NLCS++, HydX, geodata export, trial trenches, GEODATA and KLIC requests**
-
-- **NLCS++ Netbeheer** (V11–V12.1, all three operators): read deliveries onto their layers with Z and all fields; the layer grammar both ways; the operators' own code lists; a check at the levels Fout, Waarschuwing and Informerend that finds on the official examples exactly what the operator's XSD finds; and the delivery as V12.1 XML linked to the DWG by CAD handle, valid against the operator's XSD. The full content rules of the operators run with `tools/nlcspp_schematron.py`. New host-independent crate `nlcspp`.
-- **Cross sections show what they cut**: BGT surfaces as a coloured band on the ground, KLIC cables and pipes as circles at their assumed depth with a short theme label, and survey points within 1 m at their measured height. The **trial-trench workflow** (KLIC + survey + AHN → cross sections) is an e2e test on a real cable of the Dordrecht sample delivery.
-- **Dependency graph**: length profiles and cross sections remember their axis and ground; `CIV_BIJWERKEN` (Output → Sheets → *Update profiles*) makes again only those whose source changed, at the same place; `CIV_BIJWERKEN CONTROLE` only reports.
-- **GWSW-HydX** for hydraulic sewer models (`CIV_RIOOL_EXPORT FORMAAT=HYDX`), read back without errors by `hydxlib`.
-- **Geodata export** (GIS → Output → Export): every element with its layer, NLCS meaning and object data as a GeoPackage in the project CRS or GeoJSON in WGS 84.
-- KLIC precaution and detail areas are clipped to the project area.
-- **GEODATA for AutoCAD, Civil 3D and BricsCAD** (#8): `GIS_GEODATA` (Output → Export → *DWG with GEODATA*) writes a copy of the drawing with the GEODATA object for the project location: the CRS as MapGuide XML with its EPSG code, base point, north and units, as GEOGRAPHICLOCATION writes it. ezdxf reads the copy back with the right CRS and transformation. The open drawing keeps its own location, because the plugin API cannot add GEODATA to it yet. Reading GEODATA now also understands the form AutoCAD writes.
-- **KLIC request prepared and checked** (#4): `GIS_KLIC_AANVRAAG` makes an oriëntatieverzoek, graafmelding or calamiteitenmelding for the selected polyline. The address and BAG id come from PDOK. It checks the request locally against the Kadaster's B2B rules (polygon, fields, dates, code lists, with the Kadaster's error codes) and writes the GIA-POST message beside the drawing. It is **not sent**: submitting needs your own Kadaster OAuth client, and is your decision.
-- **KLIC deliveries read in by themselves** (#4): `GIS_KLIC_VOLGEN` follows a folder (by default Downloads) and draws every new `Levering_*.zip` into the drawing; each notification is drawn once.
-- **CityJSON**: one unreadable city object or CityJSONSeq line no longer rejects the whole file. The readable objects are drawn, and each skipped one is named in the progress, as CityGML already does.
-- **OpenAEC SuperCloud** (#75): Linux arm64 builds of both plugins (`linux-aarch64`). The MCP server also runs over streamable HTTP (`--http`), with every tool under the prefix `infra_` in the SuperCloud (`OPENAEC_BEHEERD=1`), plus `infra_stand`, `infra_open` and `infra_opslaan` for files from Docs. The plugins take the language from `OPENAEC_TAAL`.
-- **Building from source**: the codec comes from `hakanaktt/acadrust`, because `HakanSeven12/acadrust` is gone from GitHub. macOS builds run on GitHub's macos-15 image.
-
-**Fixed in 2026.45.3**
-
-- **Quantities:** arcs are always counted again. In 2026.45.2 two different arcs on the same layer could be taken for one double-drawn line, so a length could drop out of the total (with a 1000 m radius, two arcs 40 mm apart counted as one).
-- **KLIC attachments:** a file now opens from its own place in the delivery. In 2026.45.2 two attachments with the same name (for example `voorwaarden.pdf` from two network operators) both opened the first one. Each delivery keeps its own folder, and attachments always stay inside it.
-- **KLIC extra detailinfo:** details drawn as a line are shown as a line on ZZ-DETAIL1, and the file of a line or point detail is listed with the attachments. In 2026.45.2 a line detail gave no outline and no attachment.
-
-**New in 2026.45.2 — terrain with its photo anywhere in the world**
-
-- **Terrain + aerial photo worldwide** (Civiel → Output and 3D → View, `CIV_FOTOTERREIN`): the ground of any project location as a 3D surface coloured by its photo. Heights from AHN in the Netherlands and from the Terrain Tiles mosaic elsewhere (NASA SRTM, USGS 3DEP, GMTED2010, NOAA ETOPO). The photo is PDOK in the Netherlands, the USGS National Map imagery in the United States and Sentinel-2 cloudless (2016, CC BY 4.0) in the rest of the world; `FOTO=` chooses another one or a later Sentinel-2 year (non-commercial licence, stated in the result).
-- The command moved from the Dutch 3D menu to the View menu, so it is there without the Dutch modules too.
-- An automated GUI scenario (`tests/e2e/ui_wereld.py`) searches a place in the location window, saves it and lays the terrain with its photo; the button test (`tests/e2e/ui_knoppen.py`) runs on Open CAD Studio v2026.44.
-- **KLIC: eis voorzorgsmaatregel, detailinfo and attachments** (roadmap #1). Areas where an operator requires a precaution before digging are drawn with a red diagonal hatch on ZZ-GRENS, extra detailinfo as an outline or marker on ZZ-DETAIL1 with the name of its sketch; both carry their requirement or type, theme and operator as object data, and both can be switched off in the theme list. The delivery's attachments (letters, conditions, sketches) are listed on the BGT · Kadaster · KLIC page and open in the system viewer, straight from the Kadaster zip.
-- **Double-drawn lines in the quantities** (roadmap #1): an element drawn twice on the same layer (same shape to the millimetre, either direction or another start vertex, same object data) counts once. The result names them, the CSV has two extra columns, and *Select copies* selects them in the drawing for checking. Cables of a KLIC delivery that share a trench keep their own identifiers and all count.
-- `GIS_HOEVEELHEDEN` and `GIS_NLCS_CONTROLE` from a script (with `ID=`) answer on the command line instead of opening the window, so the MCP server gets the result.
-- Fix: the plugin built with `--features ui-test` compiles again.
-
-**New in 2026.45.1 — Open CAD Studio v2026.44 and QGIS connections**
-
-- **Open CAD Studio v2026.44** (plugin API 14): both plugins are built for the new host. The project location and units are read on the first command, because the host answers requests only after loading.
-- **Import QGIS connections** (Server management): read a WMS, WFS or XYZ connections file exported from QGIS, or drop it on the window, check the preview and add the chosen connections in one save. They appear in the service browser under *QGIS*. Connections that need a password, own HTTP headers, a different axis order or tiles Open Infra cannot draw are shown with the reason and not added; passwords are never read. Importing the same file again adds nothing.
-- **Tile addresses** with `{-y}` (TMS row order) and `{q}` (quadkey) now work, and a tile server's minimum zoom is respected.
-- Saving your own servers is atomic: a failed save leaves the previous list intact, and an unreadable server list is never overwritten.
-
-**New in 2026.45.0 — civil design closes the gaps**
-
-- **Point clouds** (Civiel → Terrain): a TIN from a point cloud (the AHN points of the project area, or a LAS, LAZ, COPC, E57, PLY, PTS or XYZ file), ground lines along an axis from a strip of points, a ground filter for unclassified scans, and a 3D mesh of an object such as a bridge or quay wall.
-- **Sewer design** (Civiel → Sewers): manholes and pipes along a polyline with invert levels from minimum cover and slope, length profile, checks (cover, slope, velocity, KLIC crossings), update after changes, and export to GWSW-OroX and CSV. In the Netherlands also the GWSW sewer data of the municipality as a starting point.
-- **LandXML 1.2 export** of points, TINs, alignments with ground and design profiles, and corridor feature lines, checked against the schema. The **IFC 4.3 export** now also writes a corridor as road parts with pavement courses and earthwork bodies, sewers with their invert levels, point-cloud meshes and survey symbols.
-- **Plan production**: sheet sets along an alignment, each a paper-space layout with the plan strip and length profile; every sheet to PDF; labels (stationing, curve data, PVIs, grades, spot heights) that update when their source changes.
-- **Alignments**: clothoids (computed exactly), design criteria per guideline, an alignment check, sight distance, and rail tracks with cant and turnouts.
-- **Corridors**: a parts library (kerbs, footways, cycle paths, ditches, pavement layers), your own assemblies as JSON, junctions and roundabouts.
-- **Grading**: feature lines, plateaus and slopes into one design surface, exact TIN-to-TIN volumes and a mass haul diagram.
-- **Survey and site**: survey point codes become linework and symbols, plots are divided into parcels, water drops, catchments and ponds on the terrain, reverse swept paths and parking bays.
-- **Calmer ribbon**: the Civiel tab has seven groups (Points, Terrain, Alignment and profile, Corridor, Grading, Sewers, Output and 3D) plus the Netherlands group on the right; related tools share a menu.
-
-**New in 2026.45.0 — regions, plans and objects**
-
-- **Regional profiles**: the Netherlands, the United States and International, each with its own data menu; the region is stored per drawing and is independent of the interface language. Twenty more countries are researched in `docs/localisations-20-landen.md`.
-- **Spatial plans (NL)**: search the plans at a location through the Ruimtelijke Plannen API (with your own key) or read a local IMRO GML, drawn with the official map styles.
-- **Infra library**: 94 parametric NLCS objects (pavements, kerbs, sewer and pressure pipes, drainage, cables and ducts, manholes, cabinets, lighting, green, street furniture) with smart connections.
-- **Service catalogue**: 612 checked services; `docs/servers-onderzoek-2026-11.md` lists 170 more checked on 2 November 2026 (3D Tiles, I3S, COPC, EPT, WCS, STAC and download services, including France's LiDAR HD, Japan's PLATEAU and Singapore's land parcels) for readers still to come.
-
-**New — IFC 4.3 export**
-
-- **GIS → Output → IFC 4x3** and **Civiel → 3D model → IFC 4x3** (`GIS_IFC`, `CIV_IFC [BESTAND=] [SELECTIE] [TEKST=nee]`, MCP tool `ifc_export`) write the whole drawing as IFC 4.3 (IFC4X3_ADD2) beside it.
-- Every object becomes the IFC entity of what it is, from its NLCS layer and object data:
-  - terrain and photo terrain as `IfcGeographicElement`;
-  - 3D BAG and CityGML buildings as `IfcBuilding`;
-  - pavements, kerbs, markings, walls, fences, green and water;
-  - KLIC cables, pipes, casings and appurtenances, sewers and manholes;
-  - CPTs and boreholes as `IfcBorehole` with a stratum per soil layer;
-  - excavation and fill, and a corridor as `IfcRoad`.
-- **Axes become IfcAlignments** with their horizontal layout (lines and arcs) and, from the design profile, the vertical one (grades and parabolic curves), with a station referent.
-- **Georeferenced:** `IfcProjectedCRS` and `IfcMapConversion` from the project location.
-- **Data:** object data and the NLCS layer as property sets, DWG layers and colours as IFC layers and styles.
-- **Checked with IfcOpenShell:** schema and EXPRESS rules, and the alignment geometry against its layout. The example drawings export without errors.
-
-**Fixed**
-
-- **IFC export (2026.44.5):** the contents of the cross-section and length-profile views (axis, ground and design lines, texts) went into the IFC, with an extra alignment per cross section. They now stay out; a corridor's 3D axis line is part of the IfcRoad.
-- **KLIC in 3D:** appurtenances (joints) and manholes were empty meshes, without faces, so they did not show. They are now closed columns with a lid and a base, also visible from above. Run `CIV_KLIC3D` again for an existing model.
-
-**Other changes**
-
-- **Plugin Manager:** Open Infra Studio is now in the Plugin Manager's own list of plugins.
-- **Releases:** `scripts/version.sh` sets both plugins to the `JJJJ.W.N` version of this week, and the release stops when tag and version differ. Every release is signed (see above).
-
-**From 2026.44.3 — international first**
-
-- The ribbons put the worldwide tools first: location, maps & data (services worldwide, WMS/TMS, WFS, OpenStreetMap, files), elevation, output, library. Everything Dutch sits in one compact **Netherlands** group of menus on the GIS tab and one **3D Netherlands** menu on the Civiel tab.
-- **Dutch modules on/off** next to the language choice: off hides those menus for users elsewhere.
-- **Language:** Open Infra follows Open CAD Studio's interface language and falls back to English; every ribbon label is in English and Dutch.
-- The workbench windows have their own taskbar icon instead of a generic one.
-
-**From 2026.44.3 — historical and thematic maps**
-
-- **Topotijdreis:** every Dutch topographic map from 1815 to 2014 (Kadaster), read from ArcGIS tile caches in RD: `GIS_Q_TIJDREIS` or `GIS_Q_SERVER JAAR=1850`.
-- **HisGIS:** the cadastral maps (minuutplans) of 1832: `GIS_Q_HISGIS`.
-- **Natura 2000, the BRO geomorphological map and soil map** as one-click imports.
-- `GIS_Q_SERVER <id> [LAAG=] [RES=]` loads any server of the catalogue by id (MCP tool `gis_server`).
-- `CIV_BAG3D RAMEN=nee`: buildings with plain facades, without windows.
-
-**From 2026.44.3 — fixed**
-
-- `GIS_SITE` with a coordinate system that comes from epsg.io kept the previous location's coordinates.
-- Services that answer in ISO-8859-1 (e.g. the Spanish cadastre) were refused.
-- A new map image went behind the older ones; now the newest map lies on top (a cadastre over the photo), behind the vectors.
-- Transparent PNG maps showed a white background.
-- A WMS default layer given as a list (`a,b`) took only the first layer.
-- A quick import over a large area (tens of km) asked for billions of pixels and hung; the resolution now follows the area.
-
-**From 2026.44.3 — Civiel tab (after Hakan's FreeCAD Road workbench)**
-
-- **Points:**
-  - survey points from PNEZD/PENZD/CSV; the separator, decimal comma and N/E order are detected automatically;
-  - place points with their height from the TIN or AHN;
-  - export;
-  - LandXML (points, surfaces, alignments with curves and clothoids).
-- **Surface:**
-  - TIN from points, 3D lines, contour lines or AHN, with status B (existing) or N (design);
-  - contour lines on the TIN;
-  - height analysis in colour bands;
-  - earthworks: design against existing ground, or against a level.
-- **Alignment:**
-  - from a polyline, or from PI points with curve radii;
-  - stationing (0+100), tangent points BB/EB/HP and curve radii;
-  - offset lines;
-  - station and offset of points.
-- **Profiles:**
-  - length profile with an alignment band;
-  - design profile from PVIs, with parabolic crest and sag curves (L and R) and grades;
-  - cross sections in a grid.
-- **Corridor:**
-  - templates weg, fietspad, snelweg and dijk (road, cycle path, motorway, dike); lane, shoulder, cross slopes, side slopes, crest and superelevation with runoff are adjustable;
-  - daylight to the ground;
-  - design TIN and 3D feature lines;
-  - cut and fill per cross section (average-end-area method) with a mass balance (CSV);
-  - cross sections with the design drawn in.
-- **3D model:**
-  - the AHN terrain coloured with the PDOK aerial photo;
-  - 3D BAG buildings in LoD 1.2, 1.3 or 2.2;
-  - the whole BGT in 3D: areas draped, buildings and walls extruded, water at its level, bridges at deck height, posts and trees as 3D symbols, in natural colours.
-
-**From 2026.44.3 — API and MCP server**
-
-- **Arguments:** every `CIV_` command and the GIS data commands also take arguments (`KEY=value`, points `x,y`). With `ID=<name>` the result is saved as JSON in `<config>/OpenCADStudio/open-infra/api/` (handles, lengths, volumes).
-- **MCP server** (`mcp/open_infra_mcp.py`): about 30 tools that let an AI agent (Claude Code, Claude Desktop) build whole models. It finds every Open CAD Studio window by itself.
-- **Tested with a mega-model of Dordrecht city centre** (1.2 × 1 km), built through the MCP server:
-  - 299,000 photo cells;
-  - 18,560 BGT objects in 3D;
-  - 2,864 buildings in LoD 2.2;
-  - a ring road and a dike with corridor and cross sections.
-
-**From 2026.44.3 — nicer 3D and water level**
-
-- **3D BAG in the "mooi" ("nice") style** (now the default of `CIV_BAG3D`):
-  - crisp roof and wall planes;
-  - each roof in its colour from the aerial photo;
-  - walls by year of construction;
-  - monuments in natural stone;
-  - windows per storey;
-  - a plinth down into the ground.
-- `STIJL=maquette` gives a white architectural model; `STIJL=realistisch` and `STIJL=nlcs` remain.
-- Trees in BGT 3D get a round crown.
-- `CIV_WATERPEIL PEIL=<m NAP>` (Civiel → 3D-model → Waterpeil) lays a water surface over the project area and reports which share lies lower. With another level, the same surface moves along: climate adaptation in one picture. Also available as the MCP tool `civ_water_level`.
-
-**From 2026.44.3 — the subsurface from the BRO: CPTs and boreholes in 3D**
-
-- `CIV_SONDERINGEN3D` (Civiel → 3D-model → Sonderingen 3D) fetches the cone penetration tests (BRO CPT) and geotechnical boreholes (BRO BHR-GT) of the project area from the Basisregistratie Ondergrond, the successor of DINOloket.
-- Each one becomes a 3D column from its surface level (m NAP) down, one mesh per soil layer in conventional colours: sand yellow, clay green, peat brown, silt/loam grey-green, gravel orange, made ground grey.
-- CPT layers come from cone resistance and friction ratio with Robertson's (2010) soil behaviour type index. Samples of the same class merge, and layers under 0.2 m join their neighbour. Boreholes use their described NEN-EN-ISO 14688 or NEN 5104 soil names.
-- qc and Rf are drawn as 3D graphs beside each CPT, with a plan symbol and BRO id for each column. Every layer carries its BRO id, date, surface level, end depth, soil type, and top and bottom in m NAP as object data. They go on the NLCS layers `MO-ONDERZOEK_SONDERING` and `MO-ONDERZOEK_BORING`.
-- `GIS_Q_SONDERINGEN` (GIS → BGT · BRK · KLIC) draws only the plan symbols, as a quick overview. The MCP tool is `civ_subsurface`.
-
-**From 2026.44.3 — service browser: WMS, WFS and tiles worldwide**
-
-- A new workbench page, **Services wereldwijd / Services worldwide**, opens from the ribbon (*Kaarten & data*) or with `GIS_SERVICES`. It searches the 19 built-in presets, 600 checked public services from GIS2BIM's worldwide list (45 countries, Europe, Africa, worldwide) and your own servers.
-- Free-text search in Dutch and English, with theme words in several languages (*kadaster*, *parcels*, *Flurstücke*, *cadastro*; *luchtfoto*, *aerial*; *hoogte*, *DEM*; *bodem*, *geology* …). Place names work too (*Bayern*, *Vlaanderen*, *Wenen*). Filter chips cover category and type.
-- **At this location:** only the services whose coverage contains the centre of the workbench map (or the project location). Zoom the map in on a place to see what is available there; local services come first.
-- Choosing a service fetches its GetCapabilities. The page lists the layers with their extent and coordinate systems, and shows whether the location lies inside. The project CRS and the service's CRS are shown side by side, with a warning when no service CRS can be transformed.
-- **Load into the drawing** uses the existing WMS, tile and WFS imports. WFS features keep their attributes. **Add to my servers** and **Open on the WMS/WFS page** are there too, and any other service can be opened by URL.
-- For scripts and agents: `GIS_SERVICES ZOEK=… [CATEGORIE=] [TYPE=] [HIER | LON= LAT=]` returns the matches as JSON. `GIS_SERVICE_LOAD DIENST=<id> [LAAG=]` loads one layer. The MCP server gains the tools `gis_services` and `gis_service_load`.
-- `assets/servers/world.json` now carries each service's coordinate systems, provider, licence, coverage and a WGS 84 coverage box. `tools/import_gis2bim_servers.py` derives the box from the state, province or city the coverage names. Service ids are unchanged.
-- Reprojection: a WMS layer without the project CRS, Web Mercator or WGS 84 is now requested in a system that transforms, and an EPSG code that is not built in is loaded once from epsg.io. A WFS feature type that lists neither the project CRS nor WGS 84 is requested in a system it does list. Layer extents are now read from GetCapabilities, and WMS 1.1.1 capabilities with a DOCTYPE are no longer refused.
-
-**From 2026.44.3 — KLIC in 3D under a see-through ground**
-
-- `CIV_KLIC3D` (Civiel → 3D-model → KLIC in 3D) turns a KLIC delivery into 3D tubes under the AHN ground, in IMKL colours on the NLCS layers. The depth comes from the delivery where given, else the usual cover depth per network type; the object data records which. Ducts are grey sleeves, appurtenances short columns. `VERGROOT=` thickens the tubes for overview pictures.
-- `CIV_DOORZICHT` (Maaiveld doorzichtig) makes the ground surfaces transparent, so cables, pipes and CPT columns show beneath the street. `UIT` makes it opaque again.
-- MCP tools `civ_klic3d` and `civ_see_through`.
-
-**From 2026.44.3 — CityGML and CityJSON import**
-
-- `CIV_CITYGML <file>` (Civiel → 3D-model → CityGML/JSON) imports a 3D city model: CityGML 1.0, 2.0 and 3.0, IMGeo/BGT GML, CityJSON 1.x/2.0 and CityJSONSeq.
-- The file's coordinate system is transformed to the project location: EPSG codes, RD + NAP (7415) and the German AdV names (`ETRS89_UTM32*…`, `DHDN_3GK*`).
-- Large files are read object by object and filtered to the project area while reading. A 97 MB NRW LoD2 tile (4,500 buildings) loads in under 2 seconds.
-- Buildings: roof and wall meshes on the NLCS building layers, in the 3D BAG styles (`STIJL=mooi`, `maquette`, `realistisch`, `nlcs`), with the highest LoD per object and walls by year of construction. Other themes (roads, green, water, bridges, relief) go to the NLCS layers of their BGT counterpart; 2D IMGeo objects are draped on the AHN.
-- MCP tool `civ_citygml`.
-
-**From 2026.44.3 — NLCS design as BGT mutation (#10)**
-
-- `GIS_BGT_MUTATIE` (ribbon *NLCS → BGT-mutatie*, or the NLCS-controle page) exports the design back to the BGT, as IMGeo-GML 2.1.1 with a report beside the drawing. The GML is valid against the IMGeo 2.1.1 schema. The municipality's BGT package reads it and delivers it to the LV-BGT.
-- Layers N become plan topography, R (or N with *Gerealiseerd*, "as built") becomes as built, and V ends the BGT object. Existing objects keep their `lokaal_id`; new ones get `<bronhouder>.<uuid>`.
-- Type and function come from the BGT data, from the BGT object the new area covers, or from the NLCS layer if that is unambiguous. Anything ambiguous is listed in the report.
-- Checks: self-intersection, at most 5000 points, millimetres, ring orientation, overlap at ground level.
-
-**From 2026.44.3 — other changes**
-
-- **Button test:** `tests/e2e/ui_knoppen.py` clicks every button of both windows in a real Open CAD Studio. Found and fixed: *Annuleren* (Cancel) on the location page now closes the window, *Zoeken* (Search) is disabled while the search field is empty, and `GIS_SITE` rejects RD coordinates without the word `RD`.
-- **NLCS check and quantities** (also in the 2026.44.x betas):
-  - the check on its own page, with repair (can be undone) and a report;
-  - quantities per layer or object, as CSV or as a schedule in the drawing.
-- **GIS ribbon:** the Dutch PDOK items sit compactly in one group *Nederland (PDOK)*, as menus. The worldwide map and data tools get the room.
-- **Large drawings:**
-  - the plugin reads them through Open CAD Studio's shared memory view;
-  - entities are sent in batches under the 64 MB message limit;
-  - 3D objects are light meshes.
-
-**From 2026.44.2 — clearer search in Geo-locatie (geolocation)**
-
-- **Suggestions while you type:** after a short pause, a list of Dutch addresses appears (PDOK). Enter or **Zoeken** also searches worldwide (OpenStreetMap).
-- **Each hit on two lines:** the name in bold, with the place below ("3311 CJ Dordrecht"). A coloured label shows the kind of hit: address, street, place, parcel or coordinate. When hits come from both sources, they are grouped under *Nederland · PDOK* and *Wereldwijd · OpenStreetMap*.
-- **No clutter:**
-  - No more duplicate hits (the same street as a street, a postcode and an OSM hit).
-  - Without a house number, one line per street.
-  - Stray hits that do not match are dropped.
-  - An exact hit comes first.
-  - Worldwide names are short and in Dutch.
-- **Controls:** arrow keys and Enter to choose, Esc to close. "Zoeken…" (searching) and "Niets gevonden" (nothing found) appear in the list itself.
-- **RD coordinates** (`104885 425320`) are recognised, as well as latitude and longitude.
-- **The list never covers the search field:** it opens above the field when there is no room below.
-
-**From 2026.44.1 — test set and fixes**
-
-A new test set fetches data at 16 locations, from Dordrecht and the Vaalserberg to Antwerp, London, New York and the North Sea. It also edits the drawing in Open CAD Studio. This is what it found, and it is now fixed:
-
-- **Coordinate system on a map click:** Antwerp, Ghent, Bruges, Aachen, Kleve, Emmerich and Gronau got RD, Lille got Lambert 72 and the North Sea got RD. Now rough national borders of the Netherlands and Belgium are used, and 30 border towns are tested.
-- **Search:** "Grote Kerk Dordrecht" gave a street in Hoorn, and "Utrecht Centraal" a bus station in Breda. Now hits with all search words come first; otherwise the search looks in the last place named.
-- **mm and cm drawings** got everything in metres, because the plugin did not read INSUNITS. Now the unit comes from the drawing.
-- **AHN point cloud:** where AHN5 is still missing (for example in Groningen), the tile comes from AHN4.
-- **AHN outside the Netherlands** now gives a clear message instead of a server error.
-- **KLIC IMKL theme colours** now follow the PMKL-handreiking 3.0 (PMKL guideline) exactly: buisleiding gevaarlijke inhoud (pipelines with hazardous contents) #ff7f00, plus wees (orphaned) and overig (other).
-- **`GIS_SITE … RELATIEF`** sets the project location with the base point at 0,0.
-
-Test set ([tests/README.md](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/blob/8ee94676d1f291fa34236f7674f53f58d563ec04/tests/README.md)):
-- **Offline:** on every push to GitHub.
-- **Online:** weekly, with search, map image, BGT, BRK, OSM, AHN, profile and point cloud for each location.
-- **End-to-end in Open CAD Studio:** import, move, change layer, erase, undo, save and reopen, mm drawing, relative coordinates.
-
-Known issues, in Open CAD Studio v2026.42 itself:
-- A plugin import cannot be undone. What older release notes promised ("every import is one undo step") is therefore not true.
-- Importing again in the same area adds everything a second time.
-
-**From 2026.44 — AHN heights, profiles and point cloud**
-
-![AHN5 point cloud in Open CAD Studio](https://raw.githubusercontent.com/OpenAEC-Foundation/Open-Infra-Studio/v2026.44.2/docs/images/ahn-pointcloud.png)
-
-- **Spot heights:** AHN4 ground level (DTM) or surface (DSM) in a grid of 2 to 100 m.
-  - They go on `OG-HOOGTEPUNT`, with heights such as `+2,43` m NAP.
-- **Contour lines:** from the AHN4 ground level.
-  - Interval of your choice (0.1–5 m), with labelled major lines on `OG-HOOGTELIJN_MINOR/MAJOR`.
-  - Lightly smoothed, without fragments.
-  - Lines and points sit at their height (Z).
-- **Length profile** (`GIS_PROFIEL`):
-  - Select a polyline or pick points, press Enter and pick where the profile goes.
-  - The profile shows the ground line (`GW-MAAIVELD`) and optionally the surface line (DSM), with a height grid and NAP labels.
-  - A profile band gives distances and heights. The NAP line appears when it is in range.
-  - Section line A–A' is drawn in plan.
-  - The vertical exaggeration is adjustable.
-- **Point cloud** (`GIS_PUNTENWOLK`):
-  - AHN5 or AHN4 as COPC. Only the needed part of the 1 km² tiles is downloaded, at a point spacing of your choice.
-  - Colour by class, height or RGB, and a filter on classes (ground, buildings, water, structures, other).
-  - The point cloud is saved as `.rcs` next to the drawing and attached. You see it in a 3D visual style.
-- **Punt info** (point info) now also gives the AHN ground and surface height.
-- **Workbench:** page *AHN-hoogtes* (AHN heights) with **Test** (contour lines on the map). In the ribbon, the group *Hoogte (AHN)* with AHN, Hoogtepunten, Hoogtelijnen, Profiel and Puntenwolk (spot heights, contour lines, profile, point cloud).
-- **New screenshots** in the README.
-
-Data:
-- AHN4 height grids via the PDOK WCS.
-- AHN4/AHN5 point clouds from Het Waterschapshuis.
-- AHN is open data (CC0).
-
-**From 2026.43 — Dutch base data to NLCS**
-
-From this release on, version numbers follow Open CAD Studio's calendar numbering. Release 2026.43 is built for Open CAD Studio v2026.42.
-
-- **NLCS 5.02 built in:**
-  - 3,659 objects, 256 colours and 543 linetypes.
-  - All statuses and disciplines.
-  - The official NLCS-BGT 5.0 mapping with 719 rules (DigiGO / Stichting NLCS, CC BY 4.0).
-- **Layers:** every object goes on its NLCS layer `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`.
-  - The layer gets the NLCS colour, lineweight and linetype.
-  - Linetypes are defined in paper mm; the linetype scale follows the drawing scale (1:100–1:5000).
-- **BGT:** the current objects via the PDOK OGC API, in 42 collections and 11 groups. Street names and house numbers get their rotation from the BGT.
-- **Cadastral map (BRK):** parcel boundaries and parcel numbers, on `KG-GRENS_PERCEEL`.
-- **KLIC:**
-  - The delivery is read as a zip or GI xml (IMKL 2.0, with `klic2geo`).
-  - 13 themes on the NLCS objects KL and RI.
-  - Labels per cable or pipe, such as `G-LD Stedin 160 mm PVC`.
-  - Optionally the IMKL theme colours.
-- **Object data:** every object gets its source attributes as XDATA `OPENINFRA`.
-- **Drawing sheet:**
-  - Frame and title block, with the sources of the imports.
-  - A legend of the NLCS layers used.
-  - North arrow, scale bar and RD coordinate crosses.
-  - The sheet format is chosen automatically (A3–A0).
-- **Workbench:** new page *BGT · Kadaster · KLIC* with **Test** (preview on the map) and **OK en importeren** (OK and import). You can also drop a KLIC delivery on the window.
-- **Ribbon:** new group *Basisdata NL (NLCS)* with BGT · BRK · KLIC, BGT, Kadaster, KLIC (file picker) and Tekenblad (drawing sheet).
-- **New commands:** `GIS_SITE`, `GIS_BGT`, `GIS_Q_BGT`, `GIS_Q_BRK`, `GIS_KLIC`, `GIS_KLIC_IMPORT` and `GIS_TEKENBLAD`.
-- **Example drawing** in `examples/dordrecht-nlcs`: the Grote Kerk in Dordrecht with BGT, cadastre and KLIC, A1 1:500, as DWG, PDF and PNG.
-
-Limitations:
-- Linetypes with symbols or text are only included as dash patterns.
-- Point objects are circles instead of NLCS symbols.
-- Areas get no hatching yet.
-
-**From 0.2.1**
-- **Larger location window:** the workbench window opens at 1280 × 1000, and the map on the *Geografische locatie* (geographic location) page fills most of the window, like the map in the FreeCAD dialog "Set Geographic Location".
-
-**From 0.2.0**
-- **Ribbon tab *Open Infra — GIS***, organised like the toolbars of the FreeCAD GIS workbench:
-  - *Webservices*: Geo-locatie, WMS/TMS, WFS, OpenStreetMap, PDOK (NL).
-  - *Snel importeren* (quick import): map image and vector data in one click.
-  - *Hulpmiddelen* (tools): Gebied, Punt info, Coördinaten, Servers.
-- **Workbench window** modelled on the FreeCAD GIS dialogs:
-  - At the top, a **map** with the project location and the bounding box.
-  - You choose the background map at the top right, with a Leaflet layer switcher: OSM, PDOK BRT, PDOK aerial photo or Sentinel-2.
-  - Click the map to set the location; draw the area with Shift+drag.
-  - **Test** shows a preview of the import on the map; **OK en importeren** places it in the drawing.
-- **PDOK (NL)** in one go: aerial photo, cadastral map, AHN, BAG, parcels, NWB road sections and hectometre markers, ProRail track axes and kilometre markers, waterways.
-- **Coordinate systems:**
-  - Built in: RD New, ETRS89/UTM, Belgium, the UK, Switzerland and France.
-  - Automatic UTM worldwide, plus any EPSG code via epsg.io.
-  - The address search proposes the national grid.
-- **Imports:**
-  - WMS with tiling and reprojection, and XYZ tiles.
-  - WFS with paging.
-  - OpenStreetMap via Overpass.
-  - Everything can be clipped to the import area.
-- **In the drawing:**
-  - The project location is stored in the DWG; the default is the Grote Kerk in Dordrecht.
-  - Optionally a base-point marker (GeoOrigin).
-  - Map images are saved next to the drawing and sit behind the vectors.
-  - Every import is one undo step.
-
-The window works on Linux and Windows. On macOS the ribbon buttons and commands work, but the window does not yet.
+**Versions up to 2026.45.4:** their notes are on the [page of 2026.45.4](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.45.4).
 
 Data: PDOK, Kadaster, Rijkswaterstaat and ProRail (open data). © OpenStreetMap contributors (ODbL). Sentinel-2 cloudless by EOX (CC BY-NC-SA 4.0).

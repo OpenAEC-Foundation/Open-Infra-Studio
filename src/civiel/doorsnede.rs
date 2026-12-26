@@ -2,6 +2,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{Outlines, SectionView};
 use super::heights::HeightReference;
+use super::levering::Terrains;
 use super::riool_in_profiel::{Sewers, Traced};
 use super::{Ctx, Maaiveld};
 use crate::datum::Datum;
@@ -301,14 +302,15 @@ pub struct Things {
 }
 
 impl Things {
-    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld, lines: &[Vec<XY>], strip: Option<Strip>) -> Result<Things, String> {
+    pub fn read(ctx: &Ctx, terrains: &Terrains, around: &CadDocument, area: [f64; 4], surface: &Maaiveld, lines: &[Vec<XY>], strip: Option<Strip>) -> Result<Things, String> {
+        let doc = terrains.doc;
         let shown = things_along(doc, around, area);
         let sewers = Sewers::read(doc, around, area, ctx.f)?;
         let kinds = crate::things::copies::kinds_or_shipped();
         let region = ctx.site.as_ref().map_or(crate::localisation::Region::International, |s| s.region);
         let project = ctx.site.as_ref().and_then(crate::things::place::project_datum);
         let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
-        let ground = if shown.is_empty() { None } else { Ground::read(doc, ctx.f).ok().flatten() };
+        let ground = if shown.is_empty() { None } else { Ground::of(terrains, ctx.f).ok().flatten() };
         let sewers_reference = sewers.reference(&surface.reference(), lines, strip, ctx.f);
         Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, sewers, ground_reference: surface.reference(), sewers_reference, kinds, ground, datum })
     }

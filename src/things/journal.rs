@@ -15,11 +15,12 @@ const PER_CHUNK: usize = 6;
 const CHUNK: usize = 127;
 
 pub type Named = (String, Vec<XRecordEntry>);
+pub type Listed = (u32, u16);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checkpoint {
     pub kinds: Vec<String>,
-    pub things: HashMap<Uuid, (u32, u16)>,
+    pub things: HashMap<Uuid, Listed>,
 }
 
 impl Checkpoint {
@@ -92,8 +93,16 @@ fn bucket(id: &Uuid) -> u8 {
     id.as_bytes()[0] >> 4
 }
 
+fn bucket_name(bucket: u8) -> String {
+    format!("B{bucket:02X}")
+}
+
 pub fn bucket_of(id: &Uuid) -> String {
-    format!("B{:02X}", bucket(id))
+    bucket_name(bucket(id))
+}
+
+pub fn bucket_names() -> impl Iterator<Item = String> {
+    (0..16).map(bucket_name)
 }
 
 pub fn head(next: u32) -> Named {
@@ -106,7 +115,7 @@ pub fn kinds(cp: &Checkpoint) -> Named {
 
 pub fn buckets<'a>(cp: &Checkpoint, touched: impl IntoIterator<Item = &'a Uuid>) -> Vec<Named> {
     let wanted: std::collections::BTreeSet<u8> = touched.into_iter().map(bucket).collect();
-    let mut rows: BTreeMap<u8, Vec<(&Uuid, &(u32, u16))>> = wanted.iter().map(|b| (*b, Vec::new())).collect();
+    let mut rows: BTreeMap<u8, Vec<(&Uuid, &Listed)>> = wanted.iter().map(|b| (*b, Vec::new())).collect();
     for (id, v) in &cp.things {
         if let Some(r) = rows.get_mut(&bucket(id)) {
             r.push((id, v));
@@ -121,7 +130,7 @@ pub fn buckets<'a>(cp: &Checkpoint, touched: impl IntoIterator<Item = &'a Uuid>)
                 bytes.extend_from_slice(&rev.to_le_bytes());
                 bytes.push(*kind as u8);
             }
-            (format!("B{b:02X}"), bytes.chunks(ROW * PER_CHUNK).map(|c| XRecordEntry::new(310, XRecordValue::Chunk(c.to_vec()))).collect())
+            (bucket_name(b), bytes.chunks(ROW * PER_CHUNK).map(|c| XRecordEntry::new(310, XRecordValue::Chunk(c.to_vec()))).collect())
         })
         .collect()
 }

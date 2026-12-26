@@ -593,7 +593,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.52 (API 81) | [v2026.52.4](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.4) |
+| v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
 | v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |

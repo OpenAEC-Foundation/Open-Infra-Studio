@@ -1035,17 +1035,17 @@ impl Maaiveld {
     }
 
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
-        Self::find_again(ctx, doc, &LaidOn::default())
+        Self::find_again(ctx, &levering::Terrains::of(doc), &LaidOn::default())
     }
 
-    fn find_again(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument, was: &LaidOn) -> Result<Maaiveld, String> {
+    fn find_again(ctx: &Ctx, terrains: &levering::Terrains, was: &LaidOn) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
         if ctx.opt.grond == Some(GivenGround::Ahn) {
             return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
         }
-        let ground = levering::Ground::read(doc, &['B'])?;
+        let ground = terrains.ground(&['B'])?;
         match ground.is_empty() {
             false => Ok(Maaiveld::Tin(ground)),
             true if ctx.opt.grond == Some(GivenGround::Tin) => {

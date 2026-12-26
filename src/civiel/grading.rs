@@ -1023,7 +1023,8 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
                 (pts, tr("ontwerpoppervlak (N)", "design surface (N)").into())
             } else {
                 let was = super::LaidOn::indexed("kantlijn", &name)?;
-                let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+                let terrains = super::levering::Terrains::of(&doc);
+                let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
                 (laid_on, other_ground) = (ground.recorded(), was.other_ground(&ctx, &ground));
                 let label = ground.label();
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| ground.height(p, f).map(|z| z * f)).map_err(|e| ground.error().unwrap_or(e))?;
@@ -1581,7 +1582,8 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     let doc = super::document(&["tin"], &req.source.handle())?;
     let name = name_or(req.name, "grading", "Plateau");
     let was = super::LaidOn::indexed("grading", &name)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let side = if area > 0.0 { 1.0 } else { -1.0 };
     let target = Target::Ground { cut: req.cut, fill: req.fill, reach: req.reach * f };
     progress(tr("Taluds naar het maaiveld…", "Slopes to the ground…").into());
@@ -1728,7 +1730,8 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
     let doc = super::document(&["tin"], &req.source.handle())?;
     let name = name_or(req.name, "grading", "Talud");
     let was = super::LaidOn::indexed("grading", &name)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was)?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let mut edge = line.pts.clone();
     let how = if line.has_z {
         tr("hoogtes van de lijn", "heights of the line").to_string()
@@ -1840,7 +1843,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
     if graded.is_some() {
         compared.design_faces = graded;
     }
-    let sources = afgeleid::sources(&doc, &compared.sources());
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &compared.sources());
     let (mut design_key, ground_key) = compared.keys();
     let mut tag = compared.design_subject().map_or("PEIL".to_string(), |subject| subject.tag());
     if req.design == DesignPick::Bouwrijp {
