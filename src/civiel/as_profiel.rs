@@ -1390,7 +1390,7 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 }
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    let drawing = Arc::new(super::drawing(&["tin", "ontwerpprofiel"], &handle.into_iter().collect::<Vec<_>>())?);
     let line = axis(&drawing.doc, handle)?;
     prepare_length_profile(opt, drawing, line, at, progress)?.write()
 }
@@ -1414,12 +1414,15 @@ pub(super) struct PreparedProfile {
 }
 
 impl PreparedProfile {
-    fn draw_beside_locked_layers(&mut self, out: &mut Out, locked: &[String]) -> Result<(), String> {
-        let used: Vec<&String> = locked.iter().filter(|layer| out.counts().iter().any(|(name, _)| name == *layer)).collect();
+    fn layers_standing(&self) -> Result<HashSet<String>, String> {
+        Ok(crate::bridge::entities(&super::graaf::made(self.kind, self.axis))?.into_iter().flatten().map(|e| e.common().layer.clone()).collect())
+    }
+
+    fn draw_beside_locked_layers(&mut self, out: &mut Out, locked: &[String], standing: &HashSet<String>) -> Result<(), String> {
+        let used: Vec<&String> = locked.iter().filter(|layer| standing.contains(*layer) || out.counts().iter().any(|(name, _)| name == *layer)).collect();
         if used.is_empty() {
             return Ok(());
         }
-        let standing: HashSet<String> = crate::bridge::entities(&super::graaf::made(self.kind, self.axis))?.into_iter().flatten().map(|e| e.common().layer.clone()).collect();
         let (free, held): (Vec<&String>, Vec<&String>) = used.into_iter().partition(|layer| self.layers_of_things.contains(*layer) && !standing.contains(*layer));
         let named = |layers: &[&String]| layers.iter().map(|layer| layer.as_str()).collect::<Vec<_>>().join(", ");
         if !held.is_empty() {
@@ -1439,12 +1442,13 @@ impl PreparedProfile {
 }
 
 pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle]) -> Result<(Vec<String>, Vec<Handle>), String> {
-    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).collect();
+    let standing: Vec<HashSet<String>> = prepared.iter().map(PreparedProfile::layers_standing).collect::<Result<_, _>>()?;
+    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).chain(standing.iter().flatten().cloned()).collect();
     let mut outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
     crate::bridge::with_import_undo(label, || {
         let locked = crate::bridge::locked_by_hand(label, &layers)?;
-        for (p, out) in prepared.iter_mut().zip(&mut outs) {
-            p.draw_beside_locked_layers(out, &locked)?;
+        for ((p, out), standing) in prepared.iter_mut().zip(&mut outs).zip(&standing) {
+            p.draw_beside_locked_layers(out, &locked, standing)?;
         }
         let earlier: std::cell::RefCell<Vec<Vec<Handle>>> = Default::default();
         let (each, _, left) = super::rerun::replace(
@@ -1543,6 +1547,12 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let missing = super::doorsnede::not_drawn(&untraced);
     let notes = sewers.note().into_iter().chain(missing.iter().cloned());
     let (low, high) = traces.iter().flat_map(|t| t.lines.iter().flatten()).chain(named.iter().map(|l| &l.at)).fold((zmin, zmax), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let kept = match wanted {
+        Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
+        _ => None,
+    };
+    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
+    let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
     let top = (high / hstep).ceil() * hstep + hstep;
@@ -1555,7 +1565,6 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
         let spot = crate::bridge::layout_spot("onder", size, clear_area(&ctx, &al), 30.0 * k);
         [spot[0] + head, spot[1]]
     });
-    let kept = if placed == Some(place) { levels_of_the_frame(axis_h, place, v, f)? } else { None };
     let at = [place[0], kept.map_or(place[1], |zero| zero + base * v * f - band)];
     let gx = |s: f64| at[0] + s;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;

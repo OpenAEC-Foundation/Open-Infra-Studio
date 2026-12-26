@@ -82,11 +82,11 @@ impl Sewer {
     }
 
     fn is_the_import_of(&self, own: &Sewer, unit: f64) -> bool {
-        if !own.taken_over {
-            return false;
-        }
         if self.source.is_some() && own.source.is_some() {
             return self.source == own.source;
+        }
+        if !own.taken_over {
+            return false;
         }
         let (Some([a, b]), Some([c, d])) = (self.ends(), own.ends()) else { return false };
         let near = |p: XY, q: XY| (p[0] - q[0]).hypot(p[1] - q[1]) <= SAME_PLACE_M * unit;
