@@ -461,6 +461,12 @@ impl Opener {
                 context.site = None;
             }
         });
+        let site = site_in_the_drawing();
+        COMMAND_CONTEXT.with(|c| {
+            if let Some(context) = c.borrow_mut().as_mut() {
+                context.site = site;
+            }
+        });
         Ok(())
     }
 }
@@ -592,6 +598,11 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
         XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
         _ => None,
     })
+}
+
+fn site_in_the_drawing() -> Option<Site> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    xrecords_read(&path, &[SITE_RECORD]).ok()?.into_iter().find_map(|(_, entries)| stored_site(entries))
 }
 
 pub fn attach(host: &mut dyn HostApi) {

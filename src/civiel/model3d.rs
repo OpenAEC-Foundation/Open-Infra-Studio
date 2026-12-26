@@ -575,7 +575,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
         .collect::<Option<Vec<_>>>()
         .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::placed(ctx.position(&bron.src.crs)) };
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::placed(bron.position()) };
     let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
     let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));

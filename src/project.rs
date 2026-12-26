@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::bridge;
 use crate::gis::crs::{self, Position};
 use crate::gis::geodata::{self, GeoLocation};
+use crate::gis::site::Site;
 use crate::lang::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,10 +162,16 @@ pub fn import(from: &Path, opener: bridge::Opener) -> Result<String, String> {
     opener.continue_in(&project)?;
     save(&project)?;
     crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
+    let position = located()?.map_or_else(Position::not_known, |site| crs::position(&site.crs, &site.crs));
+    Ok(position.follow(format!("{} {}.", tr("Geïmporteerd als project:", "Imported as project:"), project.display())))
+}
+
+fn located() -> Result<Option<Site>, String> {
+    if let Some(site) = bridge::site() {
+        return Ok(Some(site));
+    }
     let unit = bridge::target().map_or(1.0, |t| t.unit_factor);
-    let located = GeoLocation::of_drawing(&bridge::snapshot()?).and_then(|location| geodata::site_from(&location, unit).ok());
-    let position = located.map_or_else(Position::not_known, |site| crs::position(&site.crs, &site.crs));
-    Ok(position.follow(format!("{} {}", tr("Geïmporteerd als project:", "Imported as project:"), project.display())))
+    Ok(GeoLocation::of_drawing(&bridge::snapshot()?).and_then(|location| geodata::site_from(&location, unit).ok()))
 }
 
 pub fn export(to: Option<PathBuf>) -> Result<String, String> {

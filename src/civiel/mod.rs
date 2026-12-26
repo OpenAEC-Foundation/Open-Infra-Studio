@@ -845,6 +845,10 @@ impl Hoogtebron {
         &self.src
     }
 
+    pub(crate) fn position(&self) -> crs::Position {
+        self.src.position(&self.site)
+    }
+
     fn id(&self) -> String {
         self.src.id()
     }

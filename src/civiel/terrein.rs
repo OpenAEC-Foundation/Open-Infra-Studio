@@ -551,7 +551,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
         gaps = without_height;
-        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), ctx.position(&bron.source().crs))), bron.reference())
+        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
