@@ -136,7 +136,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
     let mut times = HashMap::new();
     let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
-    let (mut skipped, mut called_combined, mut without_status, mut kept_as_drawn) = (0usize, 0usize, 0usize, 0usize);
+    let (mut skipped, mut called_combined, mut called_round, mut without_status, mut kept_as_drawn) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
         if !layers.iter().any(|layer| layer.name == s.name) {
             layers.push(s.clone());
@@ -169,6 +169,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if further && !outgrows {
                 kept_as_drawn += 1;
             }
+            called_round += usize::from(polylines_of(&drawn).is_some() && drawn.iter().any(|e| gwsw::is_wrongly_called_round(feat, &e.common().layer)));
             if !drawn.is_empty() && !outgrows {
                 skipped += 1;
                 called_combined += usize::from(!now.name.contains("-RI-GWA") && drawn.iter().any(|e| e.common().layer.contains("-RI-GWA")));
@@ -256,12 +257,23 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         String::new()
     };
     crate::civiel::api::note("ten_onrechte_op_gemengd", called_combined);
+    let round_note = if called_round > 0 {
+        t!(
+            " {} leidingen liggen op de laag van een ronde buis, terwijl de bron een andere vorm noemt; ze zijn niet verplaatst en tellen in de hoeveelheden als rond. Verwijder ze en lees opnieuw in om ze op de juiste laag te krijgen.",
+            " {} pipes lie on the layer of a round pipe, while the source gives another shape; they were not moved and count as round in the quantities. Erase them and import again to get them on the right layer.",
+            called_round
+        )
+    } else {
+        String::new()
+    };
+    crate::civiel::api::note("ten_onrechte_op_rond", called_round);
     if entities.is_empty() && skipped > 0 {
         return Err(t!(
-            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}",
-            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}",
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}{}",
             skipped,
             combined_note,
+            round_note,
             kept_note
         ));
     }
@@ -306,6 +318,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             outgrown.len() - completed
         ));
     }
+    msg.push_str(&round_note);
     msg.push_str(&kept_note);
     if skipped > 0 {
         msg.push_str(&t!(" {} objecten stonden al in de tekening en zijn overgeslagen.", " {} objects were in the drawing already and were skipped.", skipped));

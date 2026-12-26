@@ -112,9 +112,19 @@ pub fn is_round(f: &Feature) -> bool {
     }
 }
 
+pub fn is_wrongly_called_round(f: &Feature, layer: &str) -> bool {
+    !is_round(f) && millimetres(f, "breedte_leiding").is_some_and(|width| layer.contains(&format!("_{width}-")))
+}
+
 fn sections_in_layer_names(f: &Feature) -> Vec<String> {
-    let width = millimetres(f, "breedte_leiding");
-    width.filter(|_| is_round(f)).map(|diameter| diameter.to_string()).into_iter().collect()
+    let [width, height] = ["breedte_leiding", "hoogte_leiding"].map(|key| millimetres(f, key));
+    if is_round(f) {
+        return width.map(|diameter| diameter.to_string()).into_iter().collect();
+    }
+    if !term(f.props.get("vorm_leiding")).to_ascii_lowercase().starts_with("ei") {
+        return Vec::new();
+    }
+    width.zip(height).map(|(width, height)| format!("EI_{width}X{height}")).into_iter().chain(["EI".to_string()]).collect()
 }
 
 fn millimetres(f: &Feature, key: &str) -> Option<i64> {
@@ -1022,6 +1032,8 @@ mod tests {
         assert_eq!(nlcs_candidates("beheerleiding", &h)[0], "HWA_RIOOLLEIDING");
         let p = feature(&[("type", "Drukleiding".into())]);
         assert_eq!(nlcs_candidates("beheerleiding", &p)[0], "PERSLEIDING");
+        let egg = feature(&[("type", "GemengdRiool".into()), ("materiaal_leiding", "Beton".into()), ("vorm_leiding", "Eivormig".into()), ("breedte_leiding", 300.into()), ("hoogte_leiding", 450.into())]);
+        assert_eq!(nlcs_object("beheerleiding", &egg).unwrap().name, "GWA_RIOOLLEIDING_BETON_EI_300X450");
         let put = feature(&[("type", "Inspectieput".into()), ("stelseltype", "Regenwaterstelsel".into())]);
         assert_eq!(nlcs_candidates("beheerput", &put)[0], "HWA_RIOOLPUT_INSPECTIEPUT");
     }
