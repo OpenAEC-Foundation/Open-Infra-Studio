@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::record::{Record, Value};
+use super::record::{Layer, Record, Value};
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
@@ -240,7 +240,8 @@ impl Property {
     }
 
     pub fn term_name(&self, term: &str, language: &str) -> String {
-        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().unwrap_or_else(|| term.replace('_', " "))
+        let of_the_number = || Layer::told(term, language).filter(|_| self.of.is_some()).map(str::to_owned);
+        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().or_else(of_the_number).unwrap_or_else(|| term.replace('_', " "))
     }
 
     pub fn called(&self, id: &str, language: &str) -> String {
