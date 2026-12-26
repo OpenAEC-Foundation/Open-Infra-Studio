@@ -3,9 +3,9 @@
   "axis_order": "auto",
   "cell": 25.0,
   "check": {
-    "by": "checker-see-luhu",
-    "checked": "2026-12-22T18:59:30.722908644+01:00",
-    "digest": "eaec55afecae1379",
+    "by": "checker-gap-93",
+    "checked": "2026-12-24T18:16:33.516387590+01:00",
+    "digest": "35d7c7bf0a87699e",
     "expect": {
       "values": [
         {
@@ -63,6 +63,7 @@
     }
   },
   "filled_by": "agent-seeurope",
+  "finest": 25,
   "form": 1,
   "id": "hu-lechner-dem25",
   "label": {
@@ -658,8 +659,12 @@
     "en": "DEM25 terrain model 25 m (Hungary)",
     "hu": "Digitális domborzatmodell, 25 m (DDM25)"
   },
+  "note": {
+    "en": "The supplier does not say anywhere which height system these heights are in. Compare them with a measurement of your own before you use them beside other heights: they can differ by a fixed amount. Not for falls or earthworks: there is one height every 25 m. Rivers and lakes are mostly drawn at the level of the water, not of the bed. In Lake Tisza you do not get the water, but uneven ground with old river bends. This model is derived from the supplier's 5 m height model. That comes from the contours of maps surveyed between 1979 and 2000, reliable to 0.7 m on average. Only larger changes since then, such as motorways and open-cast mines, were updated from aerial photos, last in 2022 for the whole country.",
+    "nl": "De leverancier zegt nergens in welk hoogtestelsel deze hoogten staan. Vergelijk ze met een eigen meting voordat je ze naast andere hoogten gebruikt: ze kunnen een vast stuk verschillen. Niet voor afschot of grondwerk: er is één hoogte per 25 m. Rivieren en meren staan meestal op de hoogte van het water, niet van de bodem. In het Tisza-meer krijg je niet het water, maar oneffen grond met oude rivierbochten. Dit model is afgeleid van het hoogtemodel van 5 m van de leverancier. Dat komt van de hoogtelijnen van kaarten die tussen 1979 en 2000 zijn opgemeten, gemiddeld betrouwbaar tot 0,7 m. Alleen grotere veranderingen van daarna, zoals snelwegen en dagbouwmijnen, zijn met luchtfoto's bijgewerkt, voor het hele land het laatst in 2022."
+  },
   "provider": "Lechner Tudásközpont",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wcs",
   "terms": {

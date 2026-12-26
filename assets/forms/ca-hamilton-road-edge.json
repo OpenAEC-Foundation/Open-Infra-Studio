@@ -2,68 +2,74 @@
   "attribution": "Contains public sector Data made available under the City of Hamilton’s Open Data Licence",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T18:27:13.546080673+01:00",
-    "digest": "454ffa772ef93fe3",
+    "by": "checker-gap-74",
+    "checked": "2026-12-24T17:46:03.190142395+01:00",
+    "digest": "bc6f0ef4f9475868",
     "expect": {
       "values": [
         {
-          "equals": "carriageway",
-          "id": "47788",
-          "property": "edge",
+          "equals": "under_construction",
+          "id": "46233",
+          "property": "status",
           "tolerance": 0
         },
         {
-          "equals": "-79.87016434 43.25691048",
-          "id": "47788",
+          "equals": "-79.87721414 43.34706398",
+          "id": "46233",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "under_construction",
+          "id": "46235",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87716007 43.34677297",
+          "id": "46235",
           "property": "position",
           "tolerance": 0.05
         },
         {
           "equals": "carriageway",
-          "id": "47791",
+          "id": "37711",
           "property": "edge",
           "tolerance": 0
         },
         {
-          "equals": "-79.87183143 43.25600802",
-          "id": "47791",
+          "equals": "unknown",
+          "id": "37711",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "-79.87971152 43.34574908",
+          "id": "37711",
           "property": "position",
           "tolerance": 0.05
         },
         {
           "equals": "carriageway",
-          "id": "47792",
+          "id": "37715",
           "property": "edge",
           "tolerance": 0
         },
         {
-          "equals": "-79.87183143 43.25600802",
-          "id": "47792",
-          "property": "position",
-          "tolerance": 0.05
-        },
-        {
-          "equals": "carriageway",
-          "id": "47793",
-          "property": "edge",
-          "tolerance": 0
-        },
-        {
-          "equals": "-79.87225706 43.25611142",
-          "id": "47793",
+          "equals": "-79.87825015 43.34586756",
+          "id": "37715",
           "property": "position",
           "tolerance": 0.05
         }
       ]
     },
-    "result": "101 objects, 3 pieces of evidence found",
+    "result": "96 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
+        -79.88,
+        43.3455,
         -79.875,
-        43.255,
-        -79.87,
-        43.258
+        43.3485
       ],
       "crs": "EPSG:4326"
     }
@@ -107,6 +113,10 @@
       "properties.edge": {
         "at": "field TYPE",
         "says": "Road Curbed"
+      },
+      "status": {
+        "at": "page https://services.arcgis.com/rYz782eMbySr2srL/arcgis/rest/services/Road_Edge/FeatureServer/3?f=json",
+        "says": "Road Under Construction"
       }
     },
     "identifier": [
@@ -124,14 +134,24 @@
           "Road Paved": "carriageway"
         }
       }
+    },
+    "status": {
+      "field": "TYPE",
+      "map": {
+        "Road UC": "under_construction"
+      }
     }
   },
   "name": {
     "en": "Road edges from aerial photographs, Hamilton"
   },
+  "note": {
+    "en": "The road edges were drawn from an old aerial photo: roads built or changed since are missing or lie in the wrong place. The city contradicts itself about the year: it says 2017 in one place and 2019 in another. The date of the last update is that of the file, not of the photo. Edges of roads that were under construction then have that status; such a road can be finished by now. For all other edges the status is unknown. Compare with a recent aerial photo before you design on them.",
+    "nl": "De wegranden zijn overgetrokken van een oude luchtfoto: wegen die daarna zijn aangelegd of veranderd, ontbreken of liggen verkeerd. De stad spreekt zichzelf tegen over het jaar: op de ene plek staat 2017, op de andere 2019. De datum van de laatste wijziging is die van het bestand, niet van de foto. Randen van wegen die toen in aanleg waren, hebben die status; zo'n weg kan nu klaar zijn. Bij alle andere randen is de status onbekend. Vergelijk met een recente luchtfoto voordat je erop ontwerpt."
+  },
   "provider": "City of Hamilton",
   "request_crs": "EPSG:26917",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "arcgis_layer",
   "terms": {
