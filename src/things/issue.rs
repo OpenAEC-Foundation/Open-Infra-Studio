@@ -433,9 +433,10 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
 
-fn default_file(drawing: &Path, n: u32) -> PathBuf {
+fn unused_file(drawing: &Path, n: u32) -> PathBuf {
     let stem = drawing.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")))
+    let numbered = |n: u32| drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")));
+    (n..).map(numbered).find(|copy| !copy.exists()).unwrap_or_else(|| numbered(n))
 }
 
 fn chosen_file(ch: &Choices, drawing: &Path) -> Result<Option<PathBuf>, String> {
@@ -470,7 +471,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
-    let file = chosen.unwrap_or_else(|| default_file(&drawing, n));
+    let file = chosen.unwrap_or_else(|| unused_file(&drawing, n));
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -694,7 +695,7 @@ fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
 fn preview(ch: &Choices) -> Result<(Json, String), String> {
     let now = now_in_drawing(ch)?;
     let c = &now.contents;
-    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| default_file(d, c.number())));
+    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| unused_file(d, c.number())));
     let deliveries: Vec<Json> = c.deliveries.iter().map(|d| json!({"id": d.id, "name": d.name, "originals": c.sends(d, ch), "why": d.allowed.as_ref().err()})).collect();
     let in_sight = if now.shown.is_empty() { String::new() } else { format!(". {} {}", tr("Zichtbaar, en dat gaat mee:", "In plain sight, and sent along:"), now.shown.says()) };
     Ok((
@@ -772,7 +773,7 @@ pub fn command(host: &mut dyn HostApi, a: &Args, target: Target, site: Option<Si
     }
     bridge::with_command_context(target, site, None, || match now_in_drawing(&ch).and_then(|now| now.drawing.clone().map(|d| (d, now))) {
         Ok((drawing, now)) => {
-            let file = ch.file.clone().unwrap_or_else(|| default_file(&drawing, now.contents.number()));
+            let file = ch.file.clone().unwrap_or_else(|| unused_file(&drawing, now.contents.number()));
             let recipient = if ch.recipient.is_empty() { now.contents.issues.iter().max_by_key(|i| i.n).map(|i| i.recipient.clone()).unwrap_or_default() } else { ch.recipient.clone() };
             bridge::start_interactive(host, Box::new(Dialog { choices: Choices { recipient, file: Some(file), ..ch }, now }));
         }
