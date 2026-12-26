@@ -14,7 +14,7 @@ use crate::gis::pointcloud;
 use crate::gis::site::Site;
 use crate::gis::terrain::{self, Model, Source, Station};
 use crate::gis::vector;
-use crate::lang::{self, tr, DecimalMark};
+use crate::lang::{self, tr, tr_format, DecimalMark};
 use crate::nlcs::{self, Element, LayerSpec};
 
 #[derive(Clone, Debug)]
@@ -138,6 +138,10 @@ impl Out {
             bridge::refresh_import(label, group, all, &bridge::Delivery { asked: vec![asked], only_labelled, labels: o.labels, area: Some(area), clipped: o.clip, ..bridge::Delivery::default() })
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
+    }
+    fn as_a_profile(&mut self) {
+        let of_the_profile = record(&[("rol", "profiel".into())]);
+        self.layers.iter_mut().flat_map(|(_, drawn)| drawn).for_each(|e| e.common_mut().extended_data.upsert_record(of_the_profile.clone()));
     }
     fn write(self, label: &str, credit: &str) -> Result<usize, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
@@ -326,6 +330,9 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
 }
 
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
+const TEXT_MM: f64 = 2.5;
+const TITLE_MM: f64 = 3.5;
+const WIDTH_OF_A_LETTER: f64 = 0.8;
 
 fn letter(n: usize) -> String {
     let mut s = String::new();
@@ -352,14 +359,21 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let name = letter(PROFILES.fetch_add(1, Ordering::Relaxed));
     let zs: Vec<f64> = stations.iter().flat_map(|s| [s.ground, s.surface]).flatten().collect();
     let (zmin, zmax) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
-    let hstep = nice_step((zmax - zmin) / 6.0);
+    let text_row = 4.0 * k / f;
+    let hstep = nice_step(((zmax - zmin) / 6.0).max(text_row / v));
     let base = (zmin / hstep).floor() * hstep - hstep;
     let top = (zmax / hstep).ceil() * hstep + hstep;
     let length = stations.last().map(|s| s.chainage).unwrap_or(0.0);
     let band_rows = if with_surface { 3 } else { 2 };
     let row = 14.0 * k;
     let band = band_rows as f64 * row;
-    let head = 42.0 * k;
+    let mut rows = vec![tr("Afstand (m)", "Distance (m)").to_string(), format!("{} (m {})", tr("Maaiveld", "Ground level"), src.datum())];
+    if let Some(top) = &top_source {
+        rows.push(format!("{} (m {})", tr("Oppervlak", "Surface"), top.datum()));
+    }
+    let longest = rows.iter().map(|title| title.chars().count()).max().unwrap_or(0) as f64;
+    let head = (longest * TEXT_MM * WIDTH_OF_A_LETTER + 4.0).max(42.0) * k;
+    let at = [at[0] + head, at[1]];
     let gx = |ch: f64| at[0] + ch * f;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;
 
@@ -379,7 +393,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
                 tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
             }
         }
-        crate::tekenblad::text_pen(&mut t, mm);
+        if mm < TITLE_MM {
+            crate::tekenblad::text_pen(&mut t, mm);
+        }
         t
     };
 
@@ -390,14 +406,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         out.put(&frame, pl(vec![[x0, y], [x1, y]], false, &frame));
     }
     out.put(&frame, pl(vec![[at[0], y0], [at[0], y1]], false, &frame));
-    let ground_row = format!("{} {} (m {})", tr("Maaiveld", "Ground level"), src.short(), src.datum());
-    let mut rows = vec![tr("Afstand (m)", "Distance (m)").to_string(), ground_row];
-    if let Some(top) = &top_source {
-        rows.push(format!("{} {} (m {})", tr("Oppervlak", "Surface"), top.short(), top.datum()));
-    }
     for (r, title) in rows.iter().enumerate() {
         let y = y0 + band - (r as f64 + 0.5) * row;
-        let t = txt([x0 + 2.0 * k, y], title, 1.8, 0.0, &frame_t, true);
+        let t = txt([x0 + 2.0 * k, y], title, TEXT_MM, 0.0, &frame_t, true);
         out.put(&frame_t, vec![t]);
     }
     let mut z = base;
@@ -407,7 +418,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
             out.put(&frame, pl(vec![[at[0], y], [x1, y]], false, &frame));
         }
         if z < top - 1e-9 {
-            let t = txt([at[0] - 2.0 * k, y + 1.4 * k], &height_text(z, 2, &src), 1.8, 0.0, &frame_t, false);
+            let t = txt([at[0] - 2.0 * k, y + 1.4 * k], &height_text(z, 2, &src), TEXT_MM, 0.0, &frame_t, false);
             let t = if let EntityType::Text(mut tx) = t {
                 tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Right;
                 EntityType::Text(tx)
@@ -420,7 +431,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     }
     if base < 0.0 && top > 0.0 {
         out.put(&nap_l, pl(vec![[at[0], gy(0.0)], [x1, gy(0.0)]], false, &nap_l));
-        let t = txt([x1 - 2.0 * k, gy(0.0) + 1.5 * k], &src.datum(), 1.8, 0.0, &frame_t, false);
+        let t = txt([x1 - 2.0 * k, gy(0.0) + 1.5 * k], &src.datum(), TEXT_MM, 0.0, &frame_t, false);
         out.put(&frame_t, vec![t]);
     }
     let label_step = nice_step(20.0 * o.scale / 1000.0).max(opt.step);
@@ -429,7 +440,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     };
     let mut ch = 0.0;
     let mut chainages = Vec::new();
-    while ch < length - 1e-6 {
+    while ch < length - text_row {
         chainages.push(ch);
         ch += label_step;
     }
@@ -442,8 +453,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         }
         let rot = std::f64::consts::FRAC_PI_2;
         let whole = (ch - ch.round()).abs() < 1e-6;
-        let comma = src.in_nap() || lang::current() == lang::Lang::Nl;
-        let distance = if whole { format!("{ch:.0}") } else if comma { format!("{ch:.1}").replace('.', ",") } else { format!("{ch:.1}") };
+        let distance = if whole { format!("{ch:.0}") } else { format!("{ch:.1}").with_decimal_mark() };
         let mut values = vec![(distance, 0)];
         if let Some(z) = height_at(*ch, |s| s.ground) {
             values.push((height_text(z, 2, &src), 1));
@@ -455,7 +465,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         }
         for (s, r) in values {
             let y = y0 + band - (r as f64 + 0.5) * row;
-            out.put(&frame_t, vec![txt([x - 1.0 * k, y], &s, 1.8, rot, &frame_t, false)]);
+            out.put(&frame_t, vec![txt([x - 1.0 * k, y], &s, TEXT_MM, rot, &frame_t, false)]);
         }
     }
     let mut add_line = |pick: fn(&Station) -> Option<f64>, spec: &LayerSpec| {
@@ -479,25 +489,24 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         add_line(|s| s.surface, &surface);
     }
     let title = format!("{} {name} – {name}'", tr("Lengteprofiel", "Longitudinal profile"));
-    out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, true)]);
+    out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, TITLE_MM, 0.0, &frame_t, true)]);
     let sub = format!(
-        "{} ({} {} m){} · {} 1:{} · {} 1:{} ({} {}×) · {} {:.1} m",
+        "{} ({} {} m){} · {} · {} {:.1} m",
         src.model_label(),
         tr("cel", "cell"),
         src.native_cell(),
         top_source.as_ref().map(|t| format!(" {} {}", tr("en", "and"), t.model_label())).unwrap_or_default(),
-        tr("horizontaal", "horizontal"),
-        o.scale,
-        tr("verticaal", "vertical"),
-        (o.scale / v).round(),
-        tr("overhoging", "exaggeration"),
-        crate::civiel::exaggeration_said(v),
+        if v > 1.0 {
+            tr_format!("hoogte {}× zo groot getekend als lengte", "height drawn {}× as large as length", crate::civiel::exaggeration_said(v))
+        } else {
+            tr("lengte en hoogte op dezelfde schaal", "length and height at the same scale").to_string()
+        },
         tr("lengte", "length"),
         length
     );
-    let sub = if src.in_nap() || lang::current() == lang::Lang::Nl { sub.replace('.', ",") } else { sub };
-    out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, true)]);
+    out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), TEXT_MM, 0.0, &frame_t, true)]);
 
+    out.as_a_profile();
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
     out.put(&section, emit::polylines(&[(route.to_vec(), false)], &section.name, k, Some(&d)));
     let ends = [(route[0], route[1], name.clone()), (route[route.len() - 1], route[route.len() - 2], format!("{name}'"))];
@@ -505,7 +514,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let dir = [p[0] - q[0], p[1] - q[1]];
         let len = dir[0].hypot(dir[1]).max(1e-9);
         let at = [p[0] + dir[0] / len * 4.0 * k, p[1] + dir[1] / len * 4.0 * k];
-        let t = txt(at, &label, 3.5, 0.0, &section_t, false);
+        let t = txt(at, &label, TITLE_MM, 0.0, &section_t, false);
         out.put(&section_t, vec![t]);
     }
     let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), src.attribution())?;

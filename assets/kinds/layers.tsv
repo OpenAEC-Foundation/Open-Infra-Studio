@@ -378,13 +378,13 @@ neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
 neutral	map_text	text_type=street_name	label	MAP-TEXT	2.5	8	0.13	CONTINUOUS
 neutral	map_text		label	MAP-TEXT	1.8	8	0.13	CONTINUOUS
 neutral	map_text		shape	MAP-TEXT		8	0.13	CONTINUOUS
-nlcs	*		frame	AL/PROFIELBALK	2.0
+nlcs	*		frame	AL/PROFIELBALK	2.5
 nlcs	*		cut	AL/VERWIJZING_DOORSNEDE	3.5
-nlcs	*		ground	GW/MAAIVELD	2.0
+nlcs	*		ground	GW/MAAIVELD	2.5
 nlcs	*		table	AL/TEKENBLAD_VERKLARING	2.0
-neutral	*		frame	SECTION	2.0	7	0.18	CONTINUOUS
+neutral	*		frame	SECTION	2.5	7	0.18	CONTINUOUS
 neutral	*		cut	SECTION-CUT	3.5	1	0.35	CONTINUOUS
-neutral	*		ground	SECTION-GROUND	2.0	32	0.35	CONTINUOUS
+neutral	*		ground	SECTION-GROUND	2.5	32	0.35	CONTINUOUS
 neutral	*		table	QUANTITIES	2.0	7	0.18	CONTINUOUS
 nlcs	survey_mark		shape	OG/HOOGTEPUNT	
 nlcs	survey_mark		label	OG/HOOGTEPUNT	1.8
