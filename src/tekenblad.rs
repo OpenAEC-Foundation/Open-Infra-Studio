@@ -554,6 +554,8 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     coordinate_crosses(&mut s, site, opt.scale, f, &ma);
     north_arrow(&mut s, ma.x1 - 18.0, ma.y1 - 26.0);
     scale_bar(&mut s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
+    let sources = bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ");
+    let info = if info.sources.is_empty() { &SheetInfo { sources, ..info.clone() } } else { info };
     title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
     let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
     let drawn = legend_layers(&[window], source);
@@ -678,7 +680,7 @@ fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOpti
     let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text("TEKENBLAD_TITELBLOK", x + 2.0, y - 2.6, l, 1.8, true);
     let value = |s: &mut Sheet, x: f64, y: f64, v: &str, mm: f64| s.text("TEKENBLAD_TITELBLOK", x + 2.0, y, v, mm, true);
 
-    let sources = if info.sources.is_empty() { bridge::sources().join(" · ") } else { info.sources.clone() };
+    let sources = info.sources.clone();
     label(s, x0, y0 + rows[1], "bronnen");
     value(s, x0, y0 + 4.5, if sources.is_empty() { "—" } else { &sources }, 1.8);
     let cells = [("tekeningnummer", info.number.clone()), ("tekenstatus", opt.status.nlcs_label().to_string()), ("coördinatenstelsel", crs.to_string()), ("formaat", format!("{paper} liggend"))];

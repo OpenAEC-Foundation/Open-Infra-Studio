@@ -739,10 +739,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    let sources = match bridge::sources() {
-        none if none.is_empty() => "—".to_string(),
-        some => some.join(" · "),
-    };
+    let sources = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;

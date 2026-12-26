@@ -15,6 +15,7 @@ pub struct WfsResult {
     pub truncated: bool,
     pub gaps: Vec<String>,
     pub address: String,
+    pub credit: Option<String>,
     pub placement: Placement,
 }
 
@@ -187,7 +188,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         gaps.push(crate::lang::tr_format!("Weggelaten: {} ({why}).", "Left out: {} ({why}).", unread.len()));
     }
     super::vector::keep_reaching_the_area(&placement, site, &data_crs, &mut features)?;
-    Ok(WfsResult { features, data_crs, truncated, gaps, address: caps.get_feature_url.clone(), placement })
+    Ok(WfsResult { features, data_crs, truncated, gaps, address: caps.get_feature_url.clone(), credit: caps.credit.clone(), placement })
 }
 
 #[cfg(test)]

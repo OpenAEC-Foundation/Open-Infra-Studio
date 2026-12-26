@@ -2284,7 +2284,8 @@ fn crediting<R>(credits: impl IntoIterator<Item = String>, write: impl FnOnce() 
     let result = write();
     CREDITED_WRITES.with(|writes| {
         if let Some(write) = writes.borrow().last().filter(|write| !write.held_by_import && (result.is_ok() || !write.drawn.is_empty())) {
-            CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().cloned()));
+            let of_an_import: Vec<String> = if write.drawn.is_empty() { ImportRecord::all().into_iter().flat_map(|import| import.credits).collect() } else { Vec::new() };
+            CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().filter(|credit| !of_an_import.contains(credit)).cloned()));
         }
     });
     result
@@ -2314,9 +2315,11 @@ fn record_credits_without_a_step() {
     }
 }
 
-pub fn sources() -> Vec<String> {
+pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>>) -> Vec<String> {
     let mut credits = Vec::new();
-    add_credits(&mut credits, ImportRecord::all().into_iter().flat_map(|import| import.credits));
+    let hidden = |name: &String| layers.and_then(|layers| layers.get(name)).is_some_and(|layer| !layer.is_visible());
+    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(hidden);
+    add_credits(&mut credits, ImportRecord::all().into_iter().filter(in_sight).flat_map(ImportRecord::sources));
     add_credits(&mut credits, OtherCredits::read().still_due());
     STEP_IMPORTS.with(|step| {
         let step = step.borrow();
@@ -3154,6 +3157,15 @@ fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
 }
 
 impl ImportRecord {
+    fn sources(self) -> Vec<String> {
+        if !self.credits.is_empty() {
+            return self.credits;
+        }
+        let service = self.source.split_once('-').filter(|(kind, _)| ["WMS", "XYZ", "WFS"].contains(kind));
+        let named = self.source.strip_prefix(FILE_SOURCE).map(str::to_owned).or_else(|| service.map(|(kind, name)| format!("{name} ({kind})")));
+        named.into_iter().collect()
+    }
+
     pub(crate) fn name(&self) -> String {
         match self.label.strip_prefix("GIS ") {
             Some(source) => format!("GIS {}", without_folder(source)),
@@ -3941,8 +3953,10 @@ pub(crate) fn file_name(path: &std::path::Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+const FILE_SOURCE: &str = "Bestand-";
+
 pub(crate) fn file_source(path: &std::path::Path) -> String {
-    format!("Bestand-{}", file_name(path))
+    format!("{FILE_SOURCE}{}", file_name(path))
 }
 
 fn names_a_folder(source: &str) -> bool {
