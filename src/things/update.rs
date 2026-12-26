@@ -23,7 +23,7 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, Identity};
-use crate::sources::meaning;
+use crate::sources::{meaning, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -66,6 +66,7 @@ struct Item {
     designed: Vec<(String, Value)>,
     shape_stays: bool,
     relabelled: Option<(String, String)>,
+    renewed: bool,
 }
 
 struct Group {
@@ -645,6 +646,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                 }
             }
+            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+            let measured = series::gather(&of_series(), &mut features, None).map_err(|e| unreachable(&form, &e))?;
+            notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
             let clock = Instant::now();
             let mut old_list = olds(&here, &form, list, layer, &site, &crs_new)?;
             numbers_under_another_name(&mut old_list, &features.iter().filter_map(|f| meaning::identifier_of(&form, layer, f)).collect());
@@ -702,7 +706,9 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     return Err(place::cancelled_text());
                 }
                 let readable = traced.map_err(|fault| fault.says()).and_then(|traced| {
-                    let beyond: Vec<Json> = traced.features.into_iter().filter(|f| seen_text.insert(f.to_string())).collect();
+                    let mut beyond: Vec<Json> = traced.features.into_iter().filter(|f| seen_text.insert(f.to_string())).collect();
+                    let measured = series::gather(&of_series(), &mut beyond, None).map_err(|fault| fault.says())?;
+                    notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
                     compared(beyond.clone(), &mut timings)?;
                     Ok((beyond, traced.anywhere, traced.unasked))
                 });
@@ -733,6 +739,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
             let left_ids: HashSet<String> = left_ids.into_iter().flatten().collect();
+            for (_, j, d) in &mut c.pairs {
+                let feature = &kept_features[outcome.things[*j].row];
+                d.properties.retain(|(property, _, _)| !series::not_read_now(&meaning_of, feature, property));
+            }
             let shapes: Vec<Shape> = news.iter().map(|n| n.shape.clone()).collect();
             for (_, _, d) in &mut c.pairs {
                 d.moved = d.moved.take().map(|m| match m {
@@ -797,10 +807,11 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 if d.none() {
                     continue;
                 }
+                let renewed = only_new_readings(here.kinds.get(&r.kind), &d);
                 let after = with_taken(r, &d);
                 let kind = here.revision_for(&after, &news[*j].kind);
                 let relabelled = (kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&kind, &after))).filter(|(old, new)| old != new);
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, &d), own: own_work(r) || edited_unanswered(t), designed: designed(r, &d), difference: d, shape_stays: false });
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, &d), own: own_work(r) || edited_unanswered(t), designed: designed(r, &d), difference: d, shape_stays: false, renewed });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -832,13 +843,13 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     continue;
                 }
                 if source.as_ref().is_some_and(|s| left_ids.contains(s)) {
-                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None });
+                    items.push(Item { what: What::LeftOut, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None, renewed: false });
                 } else if let Some((s, reason)) = source.as_deref().and_then(|s| unreadable.get(s).map(|reason| (s, reason))) {
                     unread.push(format!("{s} ({reason})"));
                 } else if let Some(s) = source.as_ref().filter(|s| why_not.is_empty() && unasked.contains(*s)) {
                     not_asked.push(s.clone());
                 } else if why_not.is_empty() {
-                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None });
+                    items.push(Item { what: What::Gone, thing: Some(t.id), new: None, kind: r.kind.clone(), source, difference: Difference::default(), own: own_work(r) || edited_unanswered(t), conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None, renewed: false });
                 } else {
                     absent += 1;
                 }
@@ -860,8 +871,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for &j in &c.added {
                 let source = news[j].identifier.clone();
                 match source.as_ref().and_then(|s| erased_sources.get(s)) {
-                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None }),
-                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None }),
+                    Some(id) => items.push(Item { what: What::Erased, thing: Some(*id), new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None, renewed: false }),
+                    None => items.push(Item { what: What::New, thing: None, new: Some(j), kind: news[j].kind.clone(), source, difference: Difference::default(), own: false, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None, renewed: false }),
                 }
             }
             if !unread.is_empty() {
@@ -982,6 +993,11 @@ pub fn placed_in(journal: &Journal, id: &Uuid) -> Option<Uuid> {
     })
 }
 
+fn only_new_readings(kind: Option<&Kind>, d: &Difference) -> bool {
+    let beside_them = Difference { properties: Vec::new(), ..d.clone() };
+    beside_them.none() && !d.properties.is_empty() && d.properties.iter().all(|(name, _, _)| kind.and_then(|k| k.property(name)).is_some_and(|p| p.reading))
+}
+
 fn with_taken(r: &Record, d: &Difference) -> Record {
     let mut after = r.clone();
     for (p, _, new) in &d.properties {
@@ -1059,6 +1075,7 @@ fn item_json(here: &Here, g: &Group, it: &Item) -> Json {
         "quality": it.difference.quality,
         "moved": it.difference.moved,
         "own": it.own,
+        "renewed": it.renewed,
         "conflicts": it.conflicts.iter().map(|c| {
             let (mine, now) = sides(kind, it, c);
             json!({"property": c.property, "now": c.now, "mine": c.mine, "needed": c.needed, "says": conflict_says(kind, c), "name": property_word(kind, &c.property), "now_says": now, "mine_says": mine})
@@ -1170,16 +1187,20 @@ fn item_says(here: &Here, it: &Item) -> String {
 
 fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, String) {
     let count = |w: What| groups.iter().flat_map(|g| &g.items).filter(|i| i.what == w).count();
-    let (new, changed, gone) = (count(What::New), count(What::Changed), count(What::Gone));
+    let renewed = groups.iter().flat_map(|g| &g.items).filter(|i| i.renewed).count();
+    let (new, changed, gone) = (count(What::New), count(What::Changed) - renewed, count(What::Gone));
     let own = groups.iter().flat_map(|g| &g.items).filter(|i| matches!(i.what, What::Changed | What::Gone) && i.own).count();
     let mut head = format!("{new} {}, {changed} {}, {gone} {}", tr("nieuw", "new"), tr("veranderd", "changed"), tr("weg", "gone"));
     if own > 0 {
         head.push_str(&format!("; {own} {}", tr("daarvan heb je zelf ook veranderd", "of them you changed yourself as well")));
     }
+    if renewed > 0 {
+        head.push_str(&format!("; {} {}", tr("nieuwe meetwaarden bij", "new measured values at"), objects(renewed)));
+    }
     let mut lines = vec![head];
     let mut shown = 0;
-    for g in groups {
-        for it in &g.items {
+    for only_readings in [false, true] {
+        for it in groups.iter().flat_map(|g| &g.items).filter(|it| it.renewed == only_readings) {
             if shown < 60 {
                 lines.push(item_says(here, it));
             }
@@ -1204,12 +1225,13 @@ fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, St
         if conflicts().any(|c| !c.needed) {
             lines.push(tr("LOSLATEN=ja laat correcties los die de bron nu zelf ook zegt.", "LET_GO=yes lets go of corrections the source now says itself.").into());
         }
-        lines.push(tr("Er is nog niets veranderd in de tekening. Overnemen: GIS_UPDATE OVERNEMEN=alle, of nieuw, veranderd, weg, soort:…, eigenschap:…, vorm, of de sleutel van één object.", "Nothing in the drawing has changed yet. Take over: GIS_UPDATE TAKE=all, or new, changed, gone, kind:…, property:…, shape, or the key of one object.").into());
+        lines.push(tr("Er is nog niets veranderd in de tekening. Overnemen: GIS_UPDATE OVERNEMEN=alle, of nieuw, veranderd, weg, gemeten, soort:…, eigenschap:…, vorm, of de sleutel van één object.", "Nothing in the drawing has changed yet. Take over: GIS_UPDATE TAKE=all, or new, changed, gone, measured, kind:…, property:…, shape, or the key of one object.").into());
     }
     let json = json!({
         "new": new,
         "changed": changed,
         "gone": gone,
+        "renewed": renewed,
         "own": own,
         "forms": groups.iter().map(|g| json!({
             "form": format!("{}@{}", g.form.id, g.form.revision),
@@ -1267,6 +1289,9 @@ impl Choice {
                 "gone" | "weg" => {
                     c.whats.insert("gone");
                 }
+                "measured" | "gemeten" => {
+                    c.whats.insert("measured");
+                }
                 "shape" | "vorm" => c.shape = true,
                 _ => match lower.split_once(':') {
                     Some(("kind" | "soort", k)) => {
@@ -1291,6 +1316,7 @@ impl Choice {
     fn takes(&self, kinds: &Kinds, g: &Group, it: &Item) -> bool {
         let what = match it.what {
             What::New => "new",
+            What::Changed if it.renewed => "measured",
             What::Changed => "changed",
             What::Gone => "gone",
             _ => return false,
@@ -1371,7 +1397,7 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
 
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
-    let text = g.features[t.row].to_string();
+    let text = series::without_results(g.features[t.row].clone(), g.form.meaning(&g.layer)).to_string();
     Origin {
         form: format!("{}@{}", g.form.id, g.form.revision),
         layer: g.layer.clone(),
@@ -1621,6 +1647,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let mut rows = Rows::default();
     let mut writes = Vec::new();
     let mut asked = 0usize;
+    let mut renewed_n = 0usize;
     let mut failed: Vec<String> = Vec::new();
     for (gi, g) in look.groups.iter().enumerate() {
         for it in g.items.iter().filter(|it| choice.takes(&here.kinds, g, it)) {
@@ -1641,7 +1668,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
                 _ => Ok(None),
             };
             match written {
-                Ok(w) => writes.extend(w),
+                Ok(w) => {
+                    renewed_n += usize::from(it.renewed && w.is_some());
+                    writes.extend(w);
+                }
                 Err(e) => {
                     rows = before;
                     failed.push(format!("{}: {e}", item_name(&here, it)));
@@ -1742,7 +1772,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let n = writes.len();
     let counts = |p: &dyn Fn(&Write) -> bool| writes.iter().filter(|w| p(w)).count();
     let (new_n, gone_n) = (counts(&|w| w.base_rev == 0), counts(&|w| w.record.is_none()));
-    let changed_n = n - new_n - gone_n;
+    let changed_n = n - new_n - gone_n - renewed_n;
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
@@ -1760,6 +1790,9 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         Ok(())
     })?;
     let mut says = format!("{}: {new_n} {}, {changed_n} {}, {gone_n} {} ({} {seq}).", tr("Bijgewerkt uit de bron", "Updated from the source"), tr("nieuw", "new"), tr("veranderd", "changed"), tr("weg", "gone"), tr("wijziging", "change"));
+    if renewed_n > 0 {
+        says.push_str(&format!(" {} {}.", tr("Nieuwe meetwaarden bij", "New measured values at"), objects(renewed_n)));
+    }
     if asked > 0 {
         says.push_str(&format!(" {}: {} ({}).", tr("Weg bij de bron maar door jou veranderd, en dus blijven staan", "Gone at the source but changed by you, and so kept"), objects(asked), tr("WEG=verwijderen haalt ze toch weg", "GONE=remove removes them anyway")));
     }
@@ -1770,7 +1803,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         says.push('.');
     }
     says.push_str(failed_says.as_deref().unwrap_or_default());
-    Ok(followed.tell(json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
+    Ok(followed.tell(json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "renewed": renewed_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))
 }
 
 pub fn redraw(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
