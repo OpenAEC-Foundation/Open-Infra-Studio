@@ -69,9 +69,9 @@ fn live_units_take_precedence_over_the_tab_cache() {
     let target = bridge::Target { sender: Arc::new(NoWrites), tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         let mut host = IdleHost { insunits: Some(4), ..Default::default() };
-        assert_eq!(bridge::units(&mut host, 120025), 1000.0);
+        assert_eq!(bridge::units_told(&mut host, 120025), Some(1000.0));
         host.insunits = Some(6);
-        assert_eq!(bridge::units(&mut host, 120025), 1.0, "attach mag de oude factor niet terugzetten");
+        assert_eq!(bridge::units_told(&mut host, 120025), Some(1.0), "attach mag de oude factor niet terugzetten");
     });
 }
 

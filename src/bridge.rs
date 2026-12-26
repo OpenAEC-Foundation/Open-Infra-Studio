@@ -622,7 +622,7 @@ pub fn attach(host: &mut dyn HostApi) {
     }
     crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
     if told.is_some() || require_work_folder().is_err() { return; }
-    let f = units(host, tab_id);
+    let f = units_from_drawing(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
     }
@@ -698,7 +698,7 @@ fn settle_tab(tab: u64) {
 fn read_in_front(t: Target) -> Option<Option<Site>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let tab = t.tab_id;
+    let (tab, sender) = (t.tab_id, t.sender.clone());
     let (site, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
@@ -707,7 +707,7 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
         Some((site, variable("INSUNITS").and_then(unit_factor_from_variable)))
     })?;
     let mut s = shared().lock().unwrap();
-    let front = s.target.as_mut().filter(|t| t.tab_id == tab)?;
+    let front = s.target.as_mut().filter(|t| Arc::ptr_eq(&t.sender, &sender))?;
     front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
     if site.is_some() {
         s.site.clone_from(&site);
@@ -737,6 +737,7 @@ pub fn handle_document_notification(notification: &HostNotification) {
 }
 
 pub fn drawing_closed(tab_id: u64) {
+    UNITS.lock().unwrap().remove(&tab_id);
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
@@ -778,7 +779,7 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
 
 static UNITS: Mutex<BTreeMap<u64, f64>> = Mutex::new(BTreeMap::new());
 
-fn units_told(host: &mut dyn HostApi, tab_id: u64) -> Option<f64> {
+pub(crate) fn units_told(host: &mut dyn HostApi, tab_id: u64) -> Option<f64> {
     let told = host.system_variable("INSUNITS").and_then(unit_factor_from_variable);
     let mut known = UNITS.lock().unwrap();
     if let Some(f) = told {
@@ -787,10 +788,7 @@ fn units_told(host: &mut dyn HostApi, tab_id: u64) -> Option<f64> {
     known.get(&tab_id).copied()
 }
 
-pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
-    if let Some(f) = units_told(host, tab_id) {
-        return f;
-    }
+fn units_from_drawing(host: &mut dyn HostApi, tab_id: u64) -> f64 {
     let recorded = || -> Option<f64> {
         host.read_xrecord(SITE_DICT, UNITS_RECORD).ok()?.into_iter().find_map(|e| match e.value {
             XRecordValue::String(s) => s.trim().parse::<f64>().ok().filter(|f| *f > 0.0),
