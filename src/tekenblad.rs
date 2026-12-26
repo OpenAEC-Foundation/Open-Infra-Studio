@@ -151,6 +151,20 @@ fn in_legend(name: &str) -> bool {
     !name.contains("-AL-") && !name.ends_with("-T")
 }
 
+fn is_a_standard_layer(name: &str) -> bool {
+    nlcs::parse_layer(&name.to_uppercase()).is_ok() || nlcspp::layer::parse(name).is_some()
+}
+
+fn is_a_named_layer(name: &str) -> bool {
+    let name = name.to_uppercase();
+    !["0", "DEFPOINTS"].contains(&name.as_str()) && !(name.starts_with("OI-") && name.ends_with("-LEGENDA"))
+}
+
+fn explains_itself(e: &EntityType) -> bool {
+    use EntityType::{AttributeEntity, Dimension, Leader, MText, MultiLeader, RasterImage, Text, Viewport, Wipeout};
+    matches!(e, AttributeEntity(_) | Dimension(_) | Leader(_) | MText(_) | MultiLeader(_) | RasterImage(_) | Text(_) | Viewport(_) | Wipeout(_))
+}
+
 pub struct LegendSource {
     pub layers: Table<Layer>,
     blocks: Blocks,
@@ -223,15 +237,25 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     let read = if windows.is_empty() { Ok(Vec::new()) } else { bridge::layers_touching(area, &shown) };
     match read {
         Ok(found) => {
-            let mut layers: Vec<Layer> = Vec::new();
-            for name in found.iter().filter_map(|name| legend_name(name)) {
-                if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
-                    layers.extend(legend_layer(&name, table, &session));
+            let (mut layers, mut without_pen): (Vec<Layer>, Vec<String>) = Default::default();
+            for name in found.iter().filter(|name| !is_hidden(name, table)).filter_map(|name| legend_name(name)) {
+                if layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                match legend_layer(&name, table, &session) {
+                    Some(layer) => layers.push(layer),
+                    None => without_pen.push(name),
                 }
             }
-            let note = layers.is_empty().then(|| {
-                crate::lang::tr("De legenda is leeg: geen NLCS-laag heeft elementen in het kaartvlak.", "The legend is empty: no NLCS layer has elements in the map area.").to_string()
-            });
+            without_pen.sort();
+            let note = if !without_pen.is_empty() {
+                let names = without_pen.join(", ");
+                Some(crate::lang::tr_format!("Niet in de legenda, omdat hun kleur en lijn niet te lezen zijn: {names}.", "Not in the legend, because their colour and line cannot be read: {names}."))
+            } else {
+                layers.is_empty().then(|| {
+                    crate::lang::tr("De legenda is leeg: in het kaartvlak staan geen lijnen of vlakken op een zichtbare laag met een eigen naam.", "The legend is empty: the map area holds no lines or areas on a visible layer with a name of its own.").to_string()
+                })
+            };
             Legend { layers, note }
         }
         Err(e) => {
@@ -255,6 +279,10 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
         shown_layers(e, windows, blocks, 0, &mut layers);
     }
     layers
+}
+
+fn is_hidden(name: &str, table: Option<&Table<Layer>>) -> bool {
+    table.and_then(|table| table.get(name)).is_some_and(|layer| !layer.is_visible())
 }
 
 const MAX_NESTING: usize = 16;
@@ -282,7 +310,7 @@ fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, dep
         },
     };
     let layer = &e.common().layer;
-    if show && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
+    if show && (!explains_itself(e) || is_a_standard_layer(layer)) && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
         layers.push(layer.clone());
     }
 }
@@ -457,13 +485,14 @@ fn encloses(rings: &[Vec<XY>], q: XY) -> bool {
 
 fn legend_name(name: &str) -> Option<String> {
     let upper = name.to_uppercase();
-    if !in_legend(&upper) || name.contains(['*', '?']) {
+    if name.contains(['*', '?']) {
         return None;
     }
     if nlcs::parse_layer(&upper).is_ok() {
-        return Some(upper);
+        return Some(upper).filter(|upper| in_legend(upper));
     }
-    nlcspp::layer::parse(name).map(|_| name.to_string())
+    let shown = if nlcspp::layer::parse(name).is_some() { in_legend(&upper) } else { is_a_named_layer(name) };
+    shown.then(|| name.to_string())
 }
 
 fn legend_layer(name: &str, table: Option<&Table<Layer>>, session: &[LayerSpec]) -> Option<Layer> {
@@ -715,8 +744,17 @@ fn clip(text: &str, chars: usize) -> String {
     out
 }
 
-fn legend_key(name: &str) -> (String, String, [String; 3]) {
-    let name = name.to_uppercase();
+const OTHER_LAYERS: &str = "~";
+
+fn legend_heading(group: &str) -> String {
+    match group {
+        OTHER_LAYERS => crate::lang::tr("Overige lagen", "Other layers").into(),
+        group => format!("{group} — {}", nlcs::group_name(group)),
+    }
+}
+
+fn legend_key(as_named: &str) -> (String, String, [String; 3]) {
+    let name = as_named.to_uppercase();
     if let Ok(p) = nlcs::parse_layer(&name) {
         return (p.group, p.object, [p.status.code().to_string(), p.discipline, p.element]);
     }
@@ -724,9 +762,7 @@ fn legend_key(name: &str) -> (String, String, [String; 3]) {
         let body = name.split_once("-OI-KL-").and_then(|(_, rest)| rest.rsplit_once('-')).map_or("", |(body, _)| body);
         return ("KL".into(), body.to_string(), [p.status, "OI".into(), p.element]);
     }
-    let parts: Vec<&str> = name.splitn(5, '-').collect();
-    let part = |i: usize| parts.get(i).copied().unwrap_or("").to_string();
-    (part(2), part(3), [part(0), part(1), part(4)])
+    (OTHER_LAYERS.into(), as_named.into(), Default::default())
 }
 
 fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)> {
@@ -735,7 +771,7 @@ fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)
             let same: Vec<&[String; 3]> = keys.iter().filter(|k| &k.0 == group && &k.1 == object).map(|k| &k.2).collect();
             let differ: Vec<&str> = (0..3).filter(|i| same.iter().any(|o| o[*i] != parts[*i])).map(|i| parts[i].as_str()).collect();
             let suffix = if differ.is_empty() { String::new() } else { format!(" ({})", differ.join(", ")) };
-            (nlcs::humanize(object), suffix)
+            (if group == OTHER_LAYERS { object.clone() } else { nlcs::humanize(object) }, suffix)
         })
         .collect()
 }
@@ -869,7 +905,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     let mut shown = 0;
     for slot in &slots {
         match slot {
-            Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&format!("{g} — {}", nlcs::group_name(g)), heading_chars), 2.5, true),
+            Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&legend_heading(g), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
                 s.sample(layers[*i], *x, *y);
                 s.text("LEGENDA", x + 16.0, *y, &texts[*i], 1.8, true);
@@ -1163,9 +1199,12 @@ mod tests {
         blue.color = Color::Index(5);
         let _ = doc.layers.remove(&asphalt.name);
         let _ = doc.layers.add(blue);
-        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0"] {
+        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0", "My-kerb"] {
             let _ = doc.layers.add(Layer::new(name));
         }
+        let mut hidden = Layer::new("My hidden kerb");
+        hidden.turn_off();
+        let _ = doc.layers.add(hidden);
         let host = drawing(&[
             (&asphalt.name, [1010.0, 2010.0, 1020.0, 2020.0]),
             (&grass.name, [1090.0, 2040.0, 1200.0, 2050.0]),
@@ -1174,9 +1213,12 @@ mod tests {
             ("B-XX-AL-LEGENDA-G", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("B-XX-VH-GESLOTENVERHARDING_ASFALT-T", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("0", [1010.0, 2010.0, 1020.0, 2020.0]),
+            ("My-kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
+            ("My hidden kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
         ]);
         let (legend, _) = in_drawing(9_101, host, || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
-        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone()]);
+        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone(), "My-kerb".to_string()]);
+        assert!(legend_texts(&legend.layers).iter().any(|text| text == "My-kerb"), "a layer of the user keeps its name");
         let shown = legend.layers.iter().find(|l| l.name == asphalt.name).unwrap();
         assert_eq!(shown.color, Color::Index(5), "the pen of the drawing");
         assert!(legend.note.is_none(), "{:?}", legend.note);
