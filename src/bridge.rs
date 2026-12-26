@@ -699,16 +699,17 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (tab, sender) = (t.tab_id, t.sender.clone());
-    let (site, unit_factor) = with_command_context(t, None, None, || {
+    let (site, style, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
         let site = records.remove(SITE_RECORD).and_then(stored_site);
-        crate::civiel::style_was_read(tab, records.remove(crate::civiel::STYLE_RECORD).map(record_text));
-        Some((site, variable("INSUNITS").and_then(unit_factor_from_variable)))
+        let style = records.remove(crate::civiel::STYLE_RECORD).map(record_text);
+        Some((site, style, variable("INSUNITS").and_then(unit_factor_from_variable)))
     })?;
     let mut s = shared().lock().unwrap();
     let front = s.target.as_mut().filter(|t| Arc::ptr_eq(&t.sender, &sender))?;
     front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
+    crate::civiel::style_was_read(tab, style);
     if site.is_some() {
         s.site.clone_from(&site);
     }
