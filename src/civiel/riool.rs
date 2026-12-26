@@ -811,7 +811,12 @@ impl Net {
 
     fn lacks_ground(&self) -> bool {
         self.putten.iter().any(|p| p.direct_ground().is_none())
-            || self.leidingen.iter().any(|l| !l.keeps_its_inverts() && l.grond_onvolledig && l.bob_gegeven.iter().any(Option::is_none))
+            || self.leidingen.iter().enumerate().any(|(i, l)| !l.keeps_its_inverts() && l.grond_onvolledig && self.given_levels(i).iter().any(Option::is_none))
+    }
+
+    fn given_levels(&self, i: usize) -> [Option<f64>; 2] {
+        let l = &self.leidingen[i];
+        if l.end_was_measured { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
     }
 
     fn supply(&self, i: usize) -> Option<f64> {
@@ -896,11 +901,8 @@ impl Net {
             let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
                 .reduce(f64::min).map(|z| z - l.dekking_min - h));
             let slope = l.verhang_min.max(0.0);
-            let [given_start, given_end] = match (self.stays_as_drawn(i), l.end_was_measured) {
-                (true, _) => [l.bob_van, l.bob_naar],
-                (false, true) => [self.putten[van].bob_vast, l.bob_naar],
-                (false, false) => l.bob_gegeven,
-            };
+            let stays = self.stays_as_drawn(i);
+            let [given_start, mut given_end] = if stays { [l.bob_van, l.bob_naar] } else { self.given_levels(i) };
             let fixed = self.putten[van].bob_vast.filter(|v| given_start.is_none_or(|z| same(Some(z), Some(*v), SAME_LEVEL_M)));
             if let Some(v) = fixed {
                 if let Some(c) = from_in {
@@ -909,10 +911,21 @@ impl Net {
                     }
                 }
             }
+            let led_to_measured_end = from_in.filter(|_| l.end_was_measured && given_start.or(fixed).is_none());
+            if let Some((c, end)) = led_to_measured_end.zip(given_end).filter(|(c, end)| c <= end) {
+                warn.push(t!(
+                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar gemeten eind ({}): dat eind is opnieuw bepaald",
+                    "pipe {} cannot fall from the incoming pipe ({}) to its measured end ({}): that end was laid again",
+                    name,
+                    nap(c, 2),
+                    nap(end, 2)
+                ));
+                given_end = None;
+            }
             let laid_freely = start.into_iter().chain(from_in).reduce(f64::min).map(|highest| laid_under(highest, &lim, slope)).map(|(start, slope)| (start, start - slope * len));
             let (b, arrive) = match (given_start.or(fixed), given_end) {
                 (Some(start), Some(end)) => (start, end),
-                (None, Some(end)) => (end + slope * len, end),
+                (None, Some(end)) => (led_to_measured_end.into_iter().fold(end + slope * len, f64::min), end),
                 (Some(start), None) => {
                     let covered = lim.iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (start - v) / x).fold(slope, f64::max);
                     let deep_enough = laid_freely.map_or(f64::INFINITY, |(_, end)| end).min(start - slope * len);
@@ -922,8 +935,9 @@ impl Net {
             };
             let l = &mut self.leidingen[i];
             (l.bob_van, l.bob_naar) = (Some(b), Some(arrive));
+            l.end_was_measured &= given_end.is_some();
             let short_of_cover = lim.iter().map(|(x, v)| b + (arrive - b) * x / len - v).fold(0.0, f64::max);
-            if let Some(v) = fixed.filter(|_| short_of_cover > 1e-3) {
+            if let Some(v) = fixed.or(given_start.filter(|_| !stays)).filter(|_| short_of_cover > 1e-3) {
                 warn.push(t!(
                     "met BOB {} in put {} krijgt leiding {} tot {} m te weinig dekking",
                     "with invert {} in manhole {}, pipe {} gets up to {} m too little cover",
@@ -1002,11 +1016,17 @@ impl Net {
     }
 
     fn turn_downhill(&mut self, rising: &BTreeSet<usize>) {
-        let (drawn_the_wrong_way, rising): (BTreeSet<usize>, BTreeSet<usize>) = rising.iter().partition(|i| self.leidingen[**i].rises_above_its_own_top());
-        drawn_the_wrong_way.iter().for_each(|i| self.leidingen[*i].turn());
-        let systems: BTreeSet<Stelsel> = rising.iter().map(|i| self.leidingen[*i].stelsel).collect();
-        let kept: BTreeSet<usize> = systems.into_iter().flat_map(|s| self.on_a_route(&rising, s).into_iter().filter(|i| self.leidingen[*i].stelsel == s).collect::<Vec<_>>()).collect();
-        rising.difference(&kept).for_each(|i| self.leidingen[*i].turn());
+        let mut undecided = rising.clone();
+        loop {
+            let systems: BTreeSet<Stelsel> = undecided.iter().map(|i| self.leidingen[*i].stelsel).collect();
+            let needed: BTreeSet<usize> = systems.into_iter().flat_map(|s| self.on_a_route(&undecided, s).into_iter().filter(|i| self.leidingen[*i].stelsel == s).collect::<Vec<_>>()).collect();
+            let (kept, turned): (BTreeSet<usize>, BTreeSet<usize>) = undecided.iter().partition(|i| needed.contains(i) && !self.leidingen[**i].rises_above_its_own_top());
+            if turned.is_empty() {
+                break;
+            }
+            turned.iter().for_each(|i| self.leidingen[*i].turn());
+            undecided = kept;
+        }
     }
 
     fn inflow_length(&self, i: usize) -> f64 {
@@ -5500,13 +5520,15 @@ mod tests {
     fn a_pipe_that_rises_is_turned_unless_that_cuts_the_route() {
         use Stelsel::{Druk, Dwa, Gwa, Hwa};
         type Pipe = (usize, usize, Stelsel, f64);
-        let nets: [(&str, &[Pipe], &[usize]); 9] = [
+        let nets: [(&str, &[Pipe], &[usize]); 11] = [
             ("a settled pipe halfway", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[]),
             ("two settled pipes in a row", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, 0.03), (3, 4, Gwa, -0.4)], &[]),
             ("a settled pipe before a pressure main", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Druk, -0.4)], &[]),
             ("a settled last pipe", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03)], &[]),
             ("a settled foul pipe beside a storm sewer", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Dwa, -0.4), (1, 4, Hwa, -0.4)], &[]),
             ("a sewer drawn from its outlet upwards", &[(0, 1, Gwa, 0.03), (1, 2, Gwa, 0.03), (0, 3, Gwa, 0.03)], &[0, 1, 2]),
+            ("a branched sewer drawn from its outlet upwards, one branch rising above its own top", &[(0, 1, Gwa, 0.2), (1, 2, Gwa, 0.2), (1, 3, Gwa, 0.35)], &[0, 1, 2]),
+            ("a sewer drawn from its outlet upwards that a sewer from elsewhere flows into", &[(0, 1, Gwa, 0.03), (1, 2, Gwa, 0.03), (3, 1, Gwa, -0.4)], &[0, 1]),
             ("one pipe drawn against the others", &[(0, 1, Gwa, -0.4), (2, 1, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[1]),
             ("a pipe between two sewers that rises above its own top", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 1.5), (2, 3, Gwa, -0.4)], &[1]),
             ("a pipe drawn away from a manhole with a way out", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, -0.4), (1, 3, Gwa, 0.03)], &[2]),
