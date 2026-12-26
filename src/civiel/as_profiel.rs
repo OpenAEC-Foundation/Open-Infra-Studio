@@ -2037,7 +2037,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             let (frame, _) = frames
                 .iter()
                 .find(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
-                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line does not lie in a long section of Open Infra (Profiles → Long section)"))?;
+                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line is outside an Open Infra long section (Alignment and profile → Long section)"))?;
             (*frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };

@@ -3755,7 +3755,7 @@ impl App {
             });
             group(&mut cols[1], tr("Profielen", "Profiles"), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Lengteprofiel: stap", "Longitudinal profile: step"));
+                    ui.label(tr("Lengteprofiel: stap", "Long section: step"));
                     num(ui, &mut o.step, 0.1, 50.0, 0.1, " m");
                     ui.label(tr("overhoging", "vertical exaggeration"));
                     num(ui, &mut o.exaggeration, 1.0, 50.0, 0.5, "×");
@@ -3778,7 +3778,7 @@ impl App {
                     ui.label(tr("per rij", "per row"));
                     ui.add(egui::DragValue::new(&mut o.per_row).range(1..=20));
                 });
-                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Longitudinal profile or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the longitudinal profile and select it.")).small().weak());
+                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Long section or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the long section and select it.")).small().weak());
             });
         });
         civiel::change_settings(&before, o);
