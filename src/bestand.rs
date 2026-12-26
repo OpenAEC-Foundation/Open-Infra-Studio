@@ -748,7 +748,7 @@ mod tests {
         let line = doc.add_entity(by_hand("Ontwerp wegen")).unwrap();
         let drawing = Arc::new(Drawing::new(doc, false));
         let message = import(&drawing, 143_206, "metingen.csv", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen ".into());
-        assert!(message.ends_with("Ontwerp wegen."), "{message}");
+        assert!(message.contains(" Ontwerp wegen. "), "{message}");
         assert!(groups(&drawing).is_empty());
         let doc = drawing.doc.lock().unwrap();
         assert!(!doc.layers.contains("Ontwerp_wegen"));
@@ -835,7 +835,7 @@ mod tests {
         let line = doc.add_entity(by_hand("Ontwerp_wegen")).unwrap();
         let drawing = Arc::new(Drawing::new(doc, false));
         let message = import(&drawing, 143_203, "metingen.csv", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen".into());
-        assert!(message.ends_with("Ontwerp wegen."), "{message}");
+        assert!(message.contains(" Ontwerp wegen. "), "{message}");
         assert!(groups(&drawing).is_empty(), "{:?}", groups(&drawing));
         let doc = drawing.doc.lock().unwrap();
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp wegen").count(), 1);
@@ -906,7 +906,7 @@ mod tests {
     fn a_typed_layer_name_without_spaces_fills_the_group() {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
         let message = import(&drawing, 143_209, "wegen.gpkg", &one_feature(&[]), |opt| opt.layer = "Ontwerp_wegen".into());
-        assert!(message.ends_with("Ontwerp_wegen."), "{message}");
+        assert!(message.contains(" Ontwerp_wegen. "), "{message}");
         assert_eq!(groups(&drawing), [group("Bestand-wegen.gpkg", &["Ontwerp_wegen"])]);
     }
 
