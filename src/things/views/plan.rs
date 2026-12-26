@@ -6,7 +6,8 @@ use uuid::Uuid;
 use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
-use crate::things::kinds::{Footprint, Kind, Plan, Shape, Unit};
+use crate::sources::form::pieces;
+use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -25,6 +26,9 @@ pub struct Drawn {
 }
 
 pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language: &str) -> String {
+    let unknown = |piece: &str| placeholders(piece).is_ok_and(|fields| fields.iter().any(|(name, _)| matches!(value(name), Value::Unknown(_))));
+    let shown: Option<String> = pieces(template).map(|pieces| pieces.into_iter().filter(|(piece, optional)| !(*optional && unknown(piece))).map(|(piece, _)| piece).collect());
+    let template = shown.as_deref().unwrap_or(template);
     let mut out = String::new();
     let mut rest = template;
     let (mut asked, mut known) = (0, 0);
