@@ -23,6 +23,7 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area};
 use crate::sources::form::{Form, OWN_ID};
+use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
@@ -383,7 +384,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress })?;
+        let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress };
+        let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -428,9 +430,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
             continue;
         }
+        let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
+        report["measured_series"] = json!(measured.lines());
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
@@ -474,7 +478,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = std::mem::take(&mut features[thing.row]);
             let source = source_of(thing, &feature);
             let original = feature.to_string();
-            let content = if passing_ids { content(&without_its_id(feature).to_string()) } else { content(&original) };
+            let feature = without_results(feature, request.form.meaning(layer));
+            let content = content(&if passing_ids { without_its_id(feature) } else { feature }.to_string());
             let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
@@ -575,10 +580,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "differs": differs,
             "missing": missing,
         });
+        let area = serde_json::to_string(&request.area).unwrap_or_default();
         let header = originals::Header {
             form: form_id.clone(),
             address: request.form.url.clone(),
-            area: serde_json::to_string(&request.area).unwrap_or_default(),
+            area: area.clone(),
             time: delivery.at.clone(),
             count: things.len() as u32,
             licence: request.form.licence_said(),
@@ -592,6 +598,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
@@ -704,11 +711,13 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     drop(doc);
     let again = p.again;
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
+    let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     for d in &mut p.deliveries {
         let mut there = 0usize;
         d.things.retain(|t| match here.delivered(t) {
             Some(delivery) => {
                 *found.entry(delivery).or_default() += 1;
+                asked_for_the_project.entry(delivery).or_insert_with(|| d.header.project_area.clone());
                 there += 1;
                 again
             }
@@ -758,12 +767,20 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     if placed == 0 && p.deliveries.iter().any(|d| d.report["held_back"].is_string()) {
         return Err(says(&report));
     }
+    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
+    let mut puts: Vec<bridge::Put> = asked_for_the_project.into_iter().filter_map(|(delivery, project_area)| {
+        let header = earlier.get(&delivery).filter(|h| !project_area.is_empty() && h.project_area != project_area)?;
+        let (name, entries) = originals::header(&originals::Header { project_area, ..header.clone() });
+        Some((originals::path(&delivery), name, entries))
+    }).collect();
     if placed == 0 {
+        if !puts.is_empty() {
+            bridge::burst(bridge::Burst { updates: puts, ..burst })?;
+        }
         report["timings"] = json!(p.timings);
         return Ok((report, Vec::new()));
     }
     let built = Instant::now();
-    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
     for spec in p.layers.iter().filter(|s| !layers_here.contains(&s.name.to_ascii_uppercase())) {
         let (linetype, config) = bridge::layer_to_add(spec);
         burst.linetypes.extend(linetype);
@@ -782,7 +799,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     let count = burst.entities.len();
-    let mut puts: Vec<bridge::Put> = Vec::new();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case("LIST"))
@@ -961,6 +977,10 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
     distinct(["earlier_companion", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
 }
 
+pub fn measured_series(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["measured_series"].as_array().into_iter().flatten()).filter_map(Json::as_str))
+}
+
 const WORDS_NAMED: usize = 3;
 
 pub fn refused(report: &Json) -> Option<String> {
@@ -1034,6 +1054,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
+    parts.extend(measured_series(report));
     parts.extend(beyond_the_area(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
