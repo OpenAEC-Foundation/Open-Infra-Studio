@@ -3259,6 +3259,7 @@ pub(crate) struct ImportRecord {
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
+const LOOKED_UP_TOGETHER: usize = 1000;
 pub(crate) const KLIC_GROUP: &str = "KLIC";
 
 fn handles_of(listed: &str) -> Vec<Handle> {
@@ -3399,6 +3400,33 @@ impl ImportRecord {
 
     pub(crate) fn all() -> Vec<ImportRecord> {
         Self::each().unwrap_or_default().into_iter().flatten().collect()
+    }
+
+    pub(crate) fn standing_klic() -> Result<BTreeMap<String, Vec<Handle>>, String> {
+        let recorded = Self::all_readable()?.into_iter().filter(|import| import.source == KLIC_GROUP);
+        let mut standing: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+        for import in Self::without_record()?.into_iter().chain(recorded) {
+            let Some(number) = import.klic_number() else { continue };
+            if import.stands()? {
+                standing.entry(number.to_owned()).or_default().extend(import.handles());
+            }
+        }
+        Ok(standing)
+    }
+
+    fn klic_number(&self) -> Option<&str> {
+        let of_the_delivery = self.label.strip_prefix("KLIC ")?;
+        let number = of_the_delivery.strip_suffix(" in 3D").unwrap_or(of_the_delivery);
+        Some(if self.unrecorded && number == KLIC_GROUP { "" } else { number })
+    }
+
+    fn stands(&self) -> Result<bool, String> {
+        for some in self.handles().chunks(LOOKED_UP_TOGETHER) {
+            if entities(some)?.iter().any(Option::is_some) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn all_readable() -> Result<Vec<ImportRecord>, String> {

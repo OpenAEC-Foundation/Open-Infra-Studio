@@ -10,6 +10,7 @@ mod georest;
 pub mod nlcspp_host;
 pub mod hoeveelheden;
 pub mod hoogte;
+pub mod klic_file;
 pub mod klic_map;
 mod klic_unrecorded;
 pub mod ifc;
