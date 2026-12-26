@@ -1093,7 +1093,7 @@ impl Meaning {
 
     pub fn fields_read(&self) -> BTreeSet<String> {
         let mut fields: BTreeSet<String> = self.version.iter().chain(self.keep.iter().flatten()).cloned().collect();
-        fields.extend(self.fields_by_part().into_values().flatten());
+        fields.extend(self.fields_by_part().into_values().flatten().filter(|field| self.series_behind(field).is_none()));
         fields.remove(OWN_ID);
         fields
     }
@@ -1108,23 +1108,25 @@ impl Meaning {
             (Part::Start, start.collect()),
         ]);
         parts.extend(self.relations.iter().map(|(role, relation)| (Part::Relation(role), relation.fields().into_iter().cloned().collect())));
-        parts.extend(self.properties.iter().map(|(name, source)| (Part::Property(name), source.fields_asked())));
-        for fields in parts.values_mut() {
-            fields.retain(|field| self.series_behind(field).is_none());
-        }
+        parts.extend(self.properties.iter().map(|(name, source)| (Part::Property(name), self.with_what_its_series_asks(source.fields_asked()))));
         parts.extend(self.series.iter().map(|(name, series)| (Part::Series(name), series.fields())));
         parts
     }
 
-    pub fn fields_before(&self, earlier: &Meaning, field: &str, still_supplied: impl Fn(Part) -> bool) -> BTreeSet<String> {
-        let mut before: BTreeSet<String> = earlier.fields_read().take(field).into_iter().collect();
+    fn with_what_its_series_asks(&self, mut fields: BTreeSet<String>) -> BTreeSet<String> {
+        let asked: BTreeSet<String> = fields.iter().filter_map(|field| self.series.get(self.series_behind(field)?)).flat_map(Series::fields).collect();
+        fields.extend(asked);
+        fields
+    }
+
+    pub fn fields_before(&self, earlier: &Meaning, field: &str) -> Vec<(Option<Part<'_>>, BTreeSet<String>)> {
+        let same_field = earlier.fields_read().take(field).map(|field| (None, BTreeSet::from([field])));
         let mut read_earlier = earlier.fields_by_part();
-        for (part, read) in self.fields_by_part() {
-            if read.contains(field) && !still_supplied(part) {
-                before.extend(read_earlier.remove(&part).into_iter().flatten().filter(|earlier| !read.contains(earlier)));
-            }
-        }
-        before
+        let other_fields = self.fields_by_part().into_iter().filter(|(_, read)| read.contains(field)).filter_map(|(part, read)| {
+            let before = read_earlier.remove(&part)?.into_iter().filter(|earlier| !read.contains(earlier)).collect();
+            Some((Some(part), before))
+        });
+        same_field.into_iter().chain(other_fields).collect()
     }
 
     pub fn series_behind<'f>(&self, field: &'f str) -> Option<&'f str> {

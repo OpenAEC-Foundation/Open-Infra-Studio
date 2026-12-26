@@ -327,18 +327,36 @@ fn rows_by_delivery(here: &Here, members: impl IntoIterator<Item = usize>) -> Re
     Ok(by_delivery)
 }
 
-fn values_lost(here: &Here, members: impl IntoIterator<Item = usize>, layer: &str, form: &Form, now: &Now) -> Result<BTreeSet<String>, String> {
+fn as_complete(before: Option<&Value>, after: Option<&Value>) -> bool {
+    match (before, after) {
+        (None | Some(Value::Unknown(_)), _) => true,
+        (_, None | Some(Value::Unknown(_))) => false,
+        (Some(Value::Elevation(before)), Some(Value::Elevation(after))) => before.datum().is_none() || after.datum().is_some(),
+        _ => true,
+    }
+}
+
+fn values_lost<'a>(here: &Here, still_delivered: impl Iterator<Item = (&'a Old, Option<&'a Supplied>)>, layer: &str, form: &Form, now: &Now) -> Result<BTreeSet<String>, String> {
     let absent = &now.outcome.absent_fields;
-    let still_supplied = |part: Part| matches!(part, Part::Property(name) if now.news.iter().any(|new| new.properties.get(name).is_some_and(|value| !matches!(value, Value::Unknown(_)))));
+    let by_index: HashMap<usize, (&Old, Option<&Supplied>)> = still_delivered.map(|(old, new)| (old.index, (old, new))).collect();
+    let still_supplied = |part: &Part, index: usize| {
+        let (Part::Property(name), Some((old, new))) = (part, by_index.get(&index)) else { return false };
+        let kept_by = |new: &Supplied| as_complete(old.supplied.properties.get(*name), new.properties.get(*name));
+        new.map_or_else(|| now.news.iter().any(kept_by), kept_by)
+    };
     let mut lost = BTreeSet::new();
-    for (delivery, rows) in rows_by_delivery(here, members)? {
+    for (delivery, rows) in rows_by_delivery(here, by_index.keys().copied())? {
         let made_with = here.headers.get(&delivery).and_then(|header| here.form(&header.form)).and_then(|form| form.meaning(layer));
         let (Some(meaning), Some(made_with)) = (form.meaning(layer), made_with) else { continue };
-        let before: Vec<(&String, BTreeSet<String>)> = absent.iter().map(|field| (field, meaning.fields_before(made_with, field, still_supplied))).collect();
-        for (_, feature) in originals::features(&delivery, rows)? {
+        let before: Vec<(&String, Vec<(Option<Part>, BTreeSet<String>)>)> = absent.iter().map(|field| (field, meaning.fields_before(made_with, field))).collect();
+        for (index, feature) in originals::features(&delivery, rows)? {
             let feature: Json = serde_json::from_str(&feature).unwrap_or(Json::Null);
             let had_a_value = |fields: &BTreeSet<String>| fields.iter().any(|field| !meaning::blank(&feature["properties"][field.as_str()]));
-            lost.extend(before.iter().filter(|(_, fields)| had_a_value(fields)).map(|(field, _)| (*field).clone()));
+            for (field, read) in &before {
+                if !lost.contains(*field) && read.iter().any(|(part, fields)| had_a_value(fields) && !part.as_ref().is_some_and(|part| still_supplied(part, index))) {
+                    lost.insert((*field).clone());
+                }
+            }
         }
     }
     Ok(lost)
@@ -790,7 +808,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             if !absent_fields.is_empty() {
                 let none_recognised = looked.found.pairs.is_empty();
                 let gone: HashSet<usize> = looked.found.missing.iter().copied().collect();
-                let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(_, old)| old.index);
+                let recognised: HashMap<usize, &Supplied> = looked.found.pairs.iter().map(|(old, new, _)| (*old, &looked.now.news[*new])).collect();
+                let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(i, old)| (old, recognised.get(&i).copied()));
                 let lost = values_lost(&here, still_delivered, layer, &form, &looked.now)?;
                 if !lost.is_empty() {
                     let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };

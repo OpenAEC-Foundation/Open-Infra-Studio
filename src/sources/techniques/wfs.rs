@@ -281,7 +281,12 @@ fn schema(server: &Server, version: &str, name: &str) -> Result<Schema, Fault> {
 
 fn schema_text(server: &Server, version: &str, name: &str) -> Result<String, Fault> {
     let url = http::with_params(&server.form.url, &[("SERVICE", "WFS".into()), ("VERSION", version.to_owned()), ("REQUEST", "DescribeFeatureType".into()), ("TYPENAME", name.to_owned())]);
-    Ok(http::decode_text(server.get(&url)?.body))
+    let text = http::decode_text(server.data(server.get(&url)?)?.body);
+    let is_a_schema = crate::xmldoc::parse(&text, false).is_ok_and(|doc| doc.root_element().tag_name().name() == "schema");
+    if is_a_schema {
+        return Ok(text);
+    }
+    Err(Fault::Failed(http::service_error(&text).unwrap_or_else(|| tr("de server gaf geen leesbare beschrijving van de velden", "the server gave no readable description of the fields").to_owned())))
 }
 
 pub(crate) fn geojson_format(formats: &[String]) -> Option<String> {
