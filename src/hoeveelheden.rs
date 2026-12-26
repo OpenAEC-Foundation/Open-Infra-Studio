@@ -234,6 +234,12 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         }
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
+        EntityType::Ellipse(e) => {
+            let mut key = vec![8];
+            key.extend([e.center.x, e.center.y, e.center.z, e.major_axis.x, e.major_axis.y, e.major_axis.z].map(mm));
+            key.extend([e.minor_axis_ratio, e.start_parameter, e.end_parameter, e.normal.z].map(b));
+            Some(key)
+        }
         EntityType::Hatch(h) => {
             let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|pts| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
             rings.sort();
@@ -879,10 +885,10 @@ impl Fills {
 }
 
 fn object_drawn_by(e: &EntityType) -> [String; 4] {
-    let layer = &e.common().layer;
-    match nlcs::parse_layer(layer) {
+    let layer = e.common().layer.to_uppercase();
+    match nlcs::parse_layer(&layer) {
         Ok(p) => [p.status.code().to_string(), p.discipline, p.group, p.object],
-        Err(_) => [layer.to_uppercase(), String::new(), String::new(), String::new()],
+        Err(_) => [layer, String::new(), String::new(), String::new()],
     }
 }
 
