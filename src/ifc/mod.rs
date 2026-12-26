@@ -1183,11 +1183,11 @@ impl<'a, W: Write> Exporter<'a, W> {
                 },
                 None => (nlcs::parse_layer(&layer).ok(), None),
             };
-            let data = attributes(fields);
-            if get(&data, "ontwerpprofiel").is_some() {
+            if crate::profielkader::is_profile_data(&fields) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
+            let data = attributes(fields);
             if get(&data, "bladen").is_some() {
                 skip("tekenblad en profielkader");
                 continue;
