@@ -272,6 +272,8 @@ nlcs	borehole		shape	MO/ONDERZOEK_BORING
 nlcs	borehole		label	MO/ONDERZOEK_BORING	1.8
 nlcs	groundwater_tube		shape	MO/ONDERZOEK_PEILBUIS	
 nlcs	groundwater_tube		label	MO/ONDERZOEK_PEILBUIS	1.8
+nlcs	water_level_station		shape	IE/MEUBILAIR_WATERWEGMEUBILAIR_WATERSTANDMETER	
+nlcs	water_level_station		label	IE/MEUBILAIR_WATERWEGMEUBILAIR_WATERSTANDMETER	1.8
 nlcs	map_text	text_type=street_name	label	OG/BEBOUWING_STRAATNAAM	2.5
 nlcs	map_text	text_type=house_number	label	OG/BEBOUWING_HUISNUMMER	1.8
 nlcs	map_text		label	OG/BEBOUWING	1.8
@@ -411,6 +413,8 @@ neutral	borehole		shape	BOREHOLE		1	0.25	CONTINUOUS
 neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
 neutral	groundwater_tube		shape	GROUNDWATER-TUBE		150	0.25	CONTINUOUS
 neutral	groundwater_tube		label	GROUNDWATER-TUBE	1.8	150	0.13	CONTINUOUS
+neutral	water_level_station		shape	WATER-LEVEL-STATION		152	0.25	CONTINUOUS
+neutral	water_level_station		label	WATER-LEVEL-STATION	1.8	152	0.13	CONTINUOUS
 neutral	map_text	text_type=street_name	label	MAP-TEXT	2.5	8	0.13	CONTINUOUS
 neutral	map_text		label	MAP-TEXT	1.8	8	0.13	CONTINUOUS
 neutral	map_text		shape	MAP-TEXT		8	0.13	CONTINUOUS
