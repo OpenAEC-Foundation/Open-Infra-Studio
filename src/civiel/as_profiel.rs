@@ -305,7 +305,7 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
-    pub(crate) fn runs_along(&self, other: &Alignment) -> bool {
+    fn runs_along(&self, other: &Alignment) -> bool {
         let slack = 1e-5 * self.length();
         self.seg_starts().into_iter().chain([self.length()]).all(|s| {
             let p = self.at(s).0;

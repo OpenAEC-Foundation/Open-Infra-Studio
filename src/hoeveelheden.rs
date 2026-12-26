@@ -378,8 +378,75 @@ pub(crate) struct RoadLines {
     corridor: HashSet<Handle>,
     junction_edges: Vec<Corner>,
     returns: HashSet<Handle>,
-    axes: Vec<(Handle, Alignment)>,
+    along_a_counted_axis: HashSet<Handle>,
     unit: f64,
+}
+
+struct Course {
+    sections: Vec<([f64; 2], Option<f64>)>,
+    slack: f64,
+}
+
+impl Course {
+    fn of(line: &EntityType, lines_in_3d: &[Vec<[f64; 2]>]) -> Option<Course> {
+        let drawn = Alignment::from_entity(line)?;
+        let slack = 1e-5 * drawn.length();
+        let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
+        let apart = |edge: &[[f64; 2]]| points.iter().zip(edge).map(|(p, q)| distance(*p, *q)).collect::<Vec<f64>>();
+        let edge = lines_in_3d
+            .iter()
+            .filter(|edge| edge.len() == points.len())
+            .map(|edge| (edge, apart(edge)))
+            .filter(|(_, widths)| widths.iter().all(|width| *width > slack))
+            .min_by(|(_, a), (_, b)| a.iter().sum::<f64>().total_cmp(&b.iter().sum()))
+            .map(|(edge, _)| edge);
+        let across = |i: usize| edge.map(|edge| (edge[i][1] - points[i][1]).atan2(edge[i][0] - points[i][0]));
+        Some(Course { sections: points.iter().enumerate().map(|(i, point)| (*point, across(i))).collect(), slack })
+    }
+
+    fn follows(&self, axis: &Alignment, unit: f64) -> bool {
+        self.crosses_at_every_section(axis) && self.has_a_section_at_every_change(axis, unit)
+    }
+
+    fn crosses_at_every_section(&self, axis: &Alignment) -> bool {
+        const SQUARE_WITHIN_RAD: f64 = 1e-3;
+        self.sections.iter().all(|(point, across)| {
+            axis.segs.iter().any(|seg| {
+                let (s, _, away) = seg.project(*point);
+                away <= self.slack && across.is_none_or(|across| (seg.at(s).1 - across).cos().abs() <= SQUARE_WITHIN_RAD)
+            })
+        })
+    }
+
+    fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
+        const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
+        const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        let interval = self.sections.windows(2).map(|pair| distance(pair[0].0, pair[1].0)).fold(0.0, f64::max);
+        let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
+        let stations: Vec<f64> = self.sections.iter().map(|(point, _)| axis.station_offset(*point).0).collect();
+        let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+        let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+            let change = axis.at(mark.s).0;
+            self.sections.iter().any(|(point, _)| distance(*point, change) <= near)
+        })
+    }
+}
+
+fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
+    let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
+    let lines_in_3d: Vec<Vec<[f64; 2]>> = if others.is_empty() || axes.is_empty() {
+        Vec::new()
+    } else {
+        let beside = doc.model_space_entities().filter(|e| !on_the_axis_layer(e) && crate::object_data::data(e).is_empty());
+        beside.filter_map(|e| if let EntityType::Polyline3D(line) = e { Some(line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()) } else { None }).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &lines_in_3d).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn is_on_object(e: &EntityType, group: &str, object: &str) -> bool {
@@ -398,13 +465,19 @@ fn captioned_section_types(doc: &CadDocument) -> HashSet<&str> {
 impl RoadLines {
     pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
         let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
-        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), axes: Vec::new(), unit };
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), along_a_counted_axis: HashSet::new(), unit };
         let mut arcs = Vec::new();
         let mut loose = Vec::new();
+        let mut axes = Vec::new();
+        let mut drawn_again = Vec::new();
         for e in doc.model_space_entities().filter(|e| counted(e)) {
             let fields = crate::object_data::data(e);
-            if on_the_axis_layer(e) && !stands_for_axis(e) {
-                lines.axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+            if on_the_axis_layer(e) {
+                if stands_for_axis(e) {
+                    drawn_again.push((e, fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok())));
+                } else {
+                    axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+                }
             }
             match road(e, &fields) {
                 Some(Road::Layer(_)) => {
@@ -427,6 +500,7 @@ impl RoadLines {
                 loose.push(e);
             }
         }
+        lines.along_a_counted_axis = along_a_counted_axis(doc, &axes, &drawn_again, unit);
         lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
         lines
     }
@@ -439,17 +513,8 @@ impl RoadLines {
         self.corridor.contains(&e.common().handle) || self.returns.contains(&e.common().handle)
     }
 
-    fn follows_a_counted_axis(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if !stands_for_axis(e) || !on_the_axis_layer(e) {
-            return false;
-        }
-        let made_for = fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok());
-        self.axes.iter().any(|(axis, _)| Some(*axis) == made_for)
-            || Alignment::from_entity(e).is_some_and(|line| self.axes.iter().any(|(_, axis)| line.runs_along(axis)))
-    }
-
     fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if self.follows_a_counted_axis(e, fields) {
+        if self.along_a_counted_axis.contains(&e.common().handle) {
             return true;
         }
         let layer = &e.common().layer;
