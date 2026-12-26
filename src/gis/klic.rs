@@ -25,7 +25,7 @@ fn is_a_request_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-fn is_as_the_kadaster_numbers(text: &str) -> bool {
+pub(crate) fn is_as_the_kadaster_numbers(text: &str) -> bool {
     const LETTER_AFTER_THE_YEAR: usize = 2;
     text.is_ascii() && text.len() >= 8 && text.bytes().enumerate().all(|(at, c)| if at == LETTER_AFTER_THE_YEAR { c.is_ascii_alphabetic() } else { c.is_ascii_digit() })
 }
