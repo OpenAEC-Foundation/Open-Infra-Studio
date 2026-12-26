@@ -1608,6 +1608,19 @@ impl Form {
         if self.layers[index].meaning.is_some() { format!("layers[{index}].meaning") } else { "meaning".into() }
     }
 
+    pub fn only_what_is_read(&self, layer: &str, mut feature: Value) -> Value {
+        let Some(meaning) = self.meaning(layer) else { return feature };
+        let mut read = meaning.fields_read();
+        read.insert(OWN_ID.into());
+        if let Some(parts) = feature.as_object_mut() {
+            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
+        }
+        if let Some(properties) = feature["properties"].as_object_mut() {
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some() && crate::sources::series::is_result(field));
+        }
+        feature
+    }
+
     pub fn has_passing_ids(&self, layer: &str) -> bool {
         self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
     }

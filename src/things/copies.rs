@@ -68,6 +68,11 @@ pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(_, e)| accepted_before(&text(&e), kinds)).collect()
 }
 
+pub fn other_revisions(form: &Form, kinds: &Kinds) -> Result<Vec<Form>, String> {
+    let all = forms_of(bridge::xrecords_list(&path(FORM_PATH))?, kinds);
+    Ok(all.into_iter().filter(|other| other.id == form.id && other.revision != form.revision).collect())
+}
+
 pub fn newer_in_program(form: &Form) -> Option<Form> {
     crate::sources::store::open(&form.id).ok().filter(|(own, finished)| *finished && own.revision > form.revision).map(|(own, _)| own)
 }
