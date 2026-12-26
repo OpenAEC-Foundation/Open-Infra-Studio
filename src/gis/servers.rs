@@ -47,7 +47,8 @@ pub struct MapServer {
 
 impl MapServer {
     pub fn credit(&self) -> String {
-        if self.attribution.is_empty() { self.name.clone() } else { self.attribution.clone() }
+        let credit = if self.attribution.is_empty() { &self.name } else { &self.attribution };
+        crate::lang::tr(credit, &credit.replace("OpenStreetMap-bijdragers", "OpenStreetMap contributors")).to_string()
     }
 }
 
@@ -156,8 +157,8 @@ pub(crate) fn builtin() -> Vec<MapServer> {
         tijdreis(2000),
         preset("vl-ortho-wms", Wms, vl, "Digitaal Vlaanderen — Orthofoto", "https://geo.api.vlaanderen.be/OMWRGBMRVL/wms", "", "Digitaal Vlaanderen"),
         preset("vl-grb-wfs", Wfs, vl, "Digitaal Vlaanderen — GRB", "https://geo.api.vlaanderen.be/GRB/wfs", "", "Digitaal Vlaanderen"),
-        preset("osm-tiles", Xyz, world, "OpenStreetMap (tegels)", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "", crate::lang::tr("© OpenStreetMap-bijdragers (ODbL)", "© OpenStreetMap contributors (ODbL)")),
-        preset("terrestris-osm-wms", Wms, world, "terrestris OSM WMS", "https://ows.terrestris.de/osm/service", "OSM-WMS", crate::lang::tr("© terrestris, © OpenStreetMap-bijdragers", "© terrestris, © OpenStreetMap contributors")),
+        preset("osm-tiles", Xyz, world, "OpenStreetMap (tegels)", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "", "© OpenStreetMap-bijdragers (ODbL)"),
+        preset("terrestris-osm-wms", Wms, world, "terrestris OSM WMS", "https://ows.terrestris.de/osm/service", "OSM-WMS", "© terrestris, © OpenStreetMap-bijdragers"),
         preset("eox-s2-wms", Wms, world, "EOX Sentinel-2 cloudless (satelliet)", "https://tiles.maps.eox.at/wms", "s2cloudless-2023", "Sentinel-2 cloudless by EOX (CC BY-NC-SA 4.0)"),
         preset("nasa-gibs-wms", Wms, world, "NASA GIBS (aardobservatie)", "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi", "BlueMarble_ShadedRelief_Bathymetry", "NASA EOSDIS GIBS"),
         preset("gebco-wms", Wms, world, "GEBCO bathymetrie", "https://wms.gebco.net/mapserv", "GEBCO_LATEST_SUB_ICE_TOPO", "GEBCO Compilation Group"),

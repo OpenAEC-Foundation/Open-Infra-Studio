@@ -107,7 +107,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
     let received = result.parts as usize - result.missing.len();
     let mut message = format!(
         "{received}/{} {} {} {} {layer} ({}).",
-        result.parts, tr("kaartdelen van", "map parts from"), server.name, tr("op laag", "on layer"), server.attribution
+        result.parts, tr("kaartdelen van", "map parts from"), server.name, tr("op laag", "on layer"), server.credit()
     );
     if !result.missing.is_empty() {
         let missing = result.missing.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
@@ -204,7 +204,7 @@ pub(crate) fn followed_by(said: String, way_out: &str) -> String {
 }
 
 fn xyz_summary(site: &Site, server: &MapServer, layer: &str, images: &[raster::PlacedImage]) -> String {
-    let mut rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.attribution);
+    let mut rest = format!("{} {} {layer} ({}).", server.name, crate::lang::tr("op laag", "on layer"), server.credit());
     if raster::all_blank(images) {
         rest.push_str(&format!(" {}", raster::blank_says()));
     }
