@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType};
 
-use crate::basisdata::{self, BgtKey, NlcsOptions};
+use crate::basisdata::{self, BgtKey, NlcsOptions, StreetNames, STREET_NAMES};
 use crate::bridge::{self, Imported};
 use crate::emit;
 use crate::gis::bgt;
@@ -200,6 +200,26 @@ fn update_drawing(
     let (kept, vanished): (Vec<&Drawn>, Vec<&Drawn>) = absent.map(|(_, d)| d).partition(|d| d.by_hand);
     yours += kept.len();
     outdated += kept.len();
+    let mut names = StreetNames::none_yet(opt, f);
+    let staying = drawn.iter().filter(|((collection, _), d)| collection == STREET_NAMES && !d.retired() && !vanished.iter().any(|gone| std::ptr::eq(*gone, *d)));
+    for text in staying.flat_map(|(_, d)| &d.pieces).filter_map(|e| match e { EntityType::Text(t) => Some(t), _ => None }) {
+        let at = emit::text_anchor(text);
+        names.stands(&text.value, [at.x, at.y]);
+    }
+    for (collection, todo) in redraw.iter_mut().filter(|(collection, _)| collection == STREET_NAMES) {
+        todo.retain(|feat| {
+            let Some((name, _)) = bgt::label(collection, feat) else { return true };
+            let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
+            let around = key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(area);
+            let (_, places) = vector::feature_within(site, feat, &*to_site, f, opt.clip.then_some(around));
+            let room = places.into_iter().any(|at| names.finds_room(&name, at));
+            if !room && key.and_then(|key| replacements.remove(&key)).is_none() {
+                added -= 1;
+            }
+            room
+        });
+    }
+    redraw.retain(|(_, todo)| !todo.is_empty());
     let (changed, placed) = bridge::with_import_undo(tr("BGT bijwerken", "Update BGT"), || {
         let mut changed = 0;
         let placed = if redraw.is_empty() {
