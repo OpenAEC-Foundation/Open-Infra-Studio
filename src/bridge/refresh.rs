@@ -23,12 +23,13 @@ pub(crate) struct Delivery {
     pub(crate) area: Option<Rect>,
     pub(crate) clipped: bool,
     pub(crate) one_object_around: Option<Rect>,
+    pub(crate) drawn_as_a_whole: Option<Rect>,
     pub(crate) apart: fn(&EntityType) -> bool,
 }
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false }
     }
 }
 
@@ -172,6 +173,7 @@ fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
     let points = match entity {
         EntityType::Line(line) => vec![[line.start.x, line.start.y], [line.end.x, line.end.y]],
         EntityType::LwPolyline(line) => line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        EntityType::Polyline3D(line) => line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect(),
         EntityType::Circle(circle) => vec![[circle.center.x, circle.center.y]],
         EntityType::Text(text) => {
             let at = crate::emit::text_anchor(text);
@@ -206,7 +208,7 @@ pub(crate) fn extent(entity: &EntityType) -> Option<Rect> {
     outline(entity)?.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
 }
 
-pub(super) fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -436,11 +438,27 @@ fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect)
     Relations { of_record, whole, service: Some(corners(around)) }
 }
 
+fn one_cell(entity: &EntityType) -> Option<f64> {
+    let EntityType::Mesh(mesh) = entity else { return None };
+    let corners = mesh.faces.first()?.vertices.iter().filter_map(|&at| mesh.vertices.get(at));
+    corners.map(|p| [p.x, p.y, p.x, p.y]).reduce(union).map(span)
+}
+
+fn lies_under<'a>(run: impl Iterator<Item = &'a Earlier>, drawn: Rect) -> bool {
+    let left_alone: Vec<&EntityType> = run.filter(|old| !old.mine).map(|old| &old.now).collect();
+    let cell = left_alone.iter().filter_map(|mesh| one_cell(mesh)).fold(0.0, f64::max);
+    let around = grown(drawn, cell);
+    left_alone.into_iter().filter_map(extent).reduce(union).is_some_and(|old| inside([old[0], old[1]], around) && inside([old[2], old[3]], around))
+}
+
 fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
     if let Some(around) = delivery.one_object_around {
         return object_relations(imports, earlier, around);
     }
-    let whole = vec![false; imports.len()];
+    let whole = match delivery.drawn_as_a_whole {
+        Some(drawn) => (0..imports.len()).map(|record| lies_under(earlier.iter().filter(|old| old.record == record), drawn)).collect(),
+        None => vec![false; imports.len()],
+    };
     let service = match &delivery.service {
         Service::Only => return Relations {
             of_record: imports.iter().map(|import| if import.service().is_none() { Relation::Same } else { Relation::Other }).collect(),
