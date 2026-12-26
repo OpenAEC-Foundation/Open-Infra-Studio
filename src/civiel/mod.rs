@@ -15,6 +15,7 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod rerun;
 pub mod riool;
+pub mod riool_in_profiel;
 pub mod compare;
 pub mod terrein;
 pub mod bladen;
@@ -400,6 +401,18 @@ impl Out {
 
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|(_, e)| e.is_empty())
+    }
+
+    pub(crate) fn draw_instead_on(&mut self, other: &LayerSpec, layer: &str) {
+        let (moved, kept) = std::mem::take(&mut self.layers).into_iter().partition(|(spec, _)| spec.name == layer);
+        self.layers = kept;
+        for (spec, mut entities) in moved {
+            for common in entities.iter_mut().map(EntityType::common_mut) {
+                common.layer = other.name.clone();
+                common.color = bridge::nlcs_color(&spec);
+            }
+            self.put(other, entities);
+        }
     }
 
     pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {

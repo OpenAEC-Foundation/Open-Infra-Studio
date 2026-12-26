@@ -2766,14 +2766,19 @@ pub(crate) fn unlock_and_repeat(names: &str) -> String {
 }
 
 pub(crate) fn refuse_locked(label: &str, layers: &[String]) -> Result<(), String> {
+    let locked = locked_by_hand(label, layers)?;
+    if locked.is_empty() { Ok(()) } else { Err(unlock_and_repeat(&locked.join(", "))) }
+}
+
+pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<String>, String> {
     let mut seen = HashSet::new();
     let existing: Vec<String> = layers.iter().filter(|l| seen.insert(normalize_name(l))).filter(|l| layer_exists(l)).cloned().collect();
     if existing.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
         layers.unlock(existing)?;
-        if layers.kept_locked.is_empty() { Ok(()) } else { Err(layers.locked_by_hand()) }
+        Ok(layers.kept_locked.values().cloned().collect())
     })
 }
 

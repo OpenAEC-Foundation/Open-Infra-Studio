@@ -1,6 +1,6 @@
 use super::doorsnede::Label;
 use crate::lang::{tr, tr_format, DecimalMark};
-use crate::things::views::section::Nearby;
+use crate::things::views::section::{Nearby, Strip};
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -1390,7 +1390,7 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 }
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    let drawing = Arc::new(super::drawing(&["tin", "ontwerpprofiel"], &handle.into_iter().collect::<Vec<_>>())?);
     let line = axis(&drawing.doc, handle)?;
     prepare_length_profile(opt, drawing, line, at, progress)?.write()
 }
@@ -1400,7 +1400,9 @@ pub(super) struct PreparedProfile {
     drawing: Arc<super::Drawing>,
     kind: &'static str,
     axis: Handle,
-    at: XY,
+    place: XY,
+    frame: LayerSpec,
+    layers_of_things: HashSet<String>,
     name: String,
     title: String,
     summary: String,
@@ -1412,6 +1414,27 @@ pub(super) struct PreparedProfile {
 }
 
 impl PreparedProfile {
+    fn layers_standing(&self) -> Result<HashSet<String>, String> {
+        Ok(crate::bridge::entities(&super::graaf::made(self.kind, self.axis))?.into_iter().flatten().map(|e| e.common().layer.clone()).collect())
+    }
+
+    fn draw_beside_locked_layers(&mut self, out: &mut Out, locked: &[String], standing: &HashSet<String>) -> Result<(), String> {
+        let used: Vec<&String> = locked.iter().filter(|layer| standing.contains(*layer) || out.counts().iter().any(|(name, _)| name == *layer)).collect();
+        if used.is_empty() {
+            return Ok(());
+        }
+        let (free, held): (Vec<&String>, Vec<&String>) = used.into_iter().partition(|layer| self.layers_of_things.contains(*layer) && !standing.contains(*layer));
+        let named = |layers: &[&String]| layers.iter().map(|layer| layer.as_str()).collect::<Vec<_>>().join(", ");
+        if !held.is_empty() {
+            return Err(crate::bridge::unlock_and_repeat(&named(&held)));
+        }
+        for layer in &free {
+            out.draw_instead_on(&self.frame, layer);
+        }
+        self.suffix.push_str(&tr_format!(" Laag {} is vergrendeld: wat daarop hoort staat in dit profiel op laag {}.", " Layer {} is locked: what belongs on it is on layer {} in this profile.", named(&free), self.frame.name));
+        Ok(())
+    }
+
     pub(super) fn write(self) -> Result<String, String> {
         let label = self.title.clone();
         Ok(write_profiles(&label, vec![self], &[])?.0.remove(0))
@@ -1419,10 +1442,14 @@ impl PreparedProfile {
 }
 
 pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle]) -> Result<(Vec<String>, Vec<Handle>), String> {
-    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).collect();
-    let outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
+    let standing: Vec<HashSet<String>> = prepared.iter().map(PreparedProfile::layers_standing).collect::<Result<_, _>>()?;
+    let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).chain(standing.iter().flatten().cloned()).collect();
+    let mut outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
     crate::bridge::with_import_undo(label, || {
-        crate::bridge::refuse_locked(label, &layers)?;
+        let locked = crate::bridge::locked_by_hand(label, &layers)?;
+        for ((p, out), standing) in prepared.iter_mut().zip(&mut outs).zip(&standing) {
+            p.draw_beside_locked_layers(out, &locked, standing)?;
+        }
         let earlier: std::cell::RefCell<Vec<Vec<Handle>>> = Default::default();
         let (each, _, left) = super::rerun::replace(
             label,
@@ -1456,7 +1483,7 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.at, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
+            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.place, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
             done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
@@ -1467,10 +1494,19 @@ fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, 
     drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
+fn levels_of_the_frame(axis: Handle, place: XY, v: f64, f: f64) -> Result<Option<f64>, String> {
+    let made = crate::bridge::entities(&super::graaf::made("lengteprofiel", axis))?;
+    let Some(frame) = made.iter().flatten().find(|e| super::data_value(e, "lengteprofiel").is_some()) else { return Ok(None) };
+    let same = |key: &str, now: f64| data_f64(frame, key).is_some_and(|then| (then - now).abs() < 1e-6);
+    let level_zero = data_f64(frame, "y_basis").zip(data_f64(frame, "basis")).map(|(y, basis)| y - basis * v * f);
+    Ok(level_zero.filter(|_| same("x_nul", place[0]) && same("overhoging", v) && same("eenheid", f)))
+}
+
 pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
-    let wanted = at.or_else(|| super::graaf::placed("lengteprofiel", axis_h));
+    let placed = super::graaf::placed("lengteprofiel", axis_h);
+    let wanted = at.or(placed);
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
     let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
@@ -1488,7 +1524,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let v = opt.exaggeration.max(1.0);
     let (layout, _) = section_layout(&opt, f);
     let around = read_around(&drawing, layout.area(&al))?;
-    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let strip = Strip { left: layout.links * f, right: layout.rechts * f };
+    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground, std::slice::from_ref(&pts), Some(strip))?;
     let station_at = {
         let mut run = vec![0.0];
         for w in pts.windows(2) {
@@ -1501,12 +1538,21 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
             ss[i - 1] + if part > 0.0 { (d - run[i - 1]) / part * (ss[i] - ss[i - 1]) } else { 0.0 }
         }
     };
-    let strip = Nearby { any: f, levelled: layout.links.max(layout.rechts) * f, alongside: true };
-    let (mut traces, untraced) = things.trace(&pts, strip);
+    let (mut traces, untraced) = things.trace(&pts, Nearby { any: Strip::both(f), levelled: strip, alongside: true });
+    let from_sources = traces.len();
+    let mut sewers = things.trace_sewers(&pts, Some(strip));
+    traces.append(&mut sewers.traces);
     let named: Vec<Label> = traces.iter_mut().filter_map(|t| t.label.take()).map(|(at, words)| Label { at: [station_at(at[0]), at[1]], words }).collect();
-    let named = super::doorsnede::stacked(named, 1.1 * k, 2.6 * k / (v * f));
+    let named = super::doorsnede::stacked(named, super::doorsnede::LABEL_LETTER_MM * k, 2.6 * k / (v * f), (0.0, len));
     let missing = super::doorsnede::not_drawn(&untraced);
+    let notes = sewers.note().into_iter().chain(missing.iter().cloned());
     let (low, high) = traces.iter().flat_map(|t| t.lines.iter().flatten()).chain(named.iter().map(|l| &l.at)).fold((zmin, zmax), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    let kept = match wanted {
+        Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
+        _ => None,
+    };
+    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
+    let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
     let top = (high / hstep).ceil() * hstep + hstep;
@@ -1514,11 +1560,12 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let bands = 3.0;
     let band = bands * row;
     let head = 42.0 * k;
-    let at = wanted.unwrap_or_else(|| {
+    let place = wanted.unwrap_or_else(|| {
         let size = [head + len + 10.0 * k, band + (top - base) * v * f + 20.0 * k];
         let spot = crate::bridge::layout_spot("onder", size, clear_area(&ctx, &al), 30.0 * k);
         [spot[0] + head, spot[1]]
     });
+    let at = [place[0], kept.map_or(place[1], |zero| zero + base * v * f - band)];
     let gx = |s: f64| at[0] + s;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
@@ -1648,8 +1695,8 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
         let t = ctx.text([gx(l.at[0]), gy(l.at[1]) + 0.6 * k], &l.words, 1.5, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
     }
-    for (i, words) in missing.iter().enumerate() {
-        let t = ctx.text([x0, y0 - (3.0 + 3.0 * i as f64) * k], words, 1.8, 0.0, &frame_t, None);
+    for (i, words) in notes.enumerate() {
+        let t = ctx.text([x0, y0 - (3.0 + 3.0 * i as f64) * k], &words, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
@@ -1657,13 +1704,13 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let sub = tr_format!("{} · horizontaal 1:{} · verticaal 1:{} (overhoging {}×) · lengte {:.1} m", "{} · horizontal 1:{} · vertical 1:{} (exaggeration {}×) · length {:.1} m", format!("{} · {}", ground.label(), things.heights_said(&ground)), opt.nlcs.scale, (opt.nlcs.scale / v).round(), super::exaggeration_said(v), len / f);
     let t = ctx.text([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), 1.8, 0.0, &frame_t, None);
     out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
-    super::api::note("objecten_getekend", traces.len());
+    super::api::note("objecten_getekend", from_sources);
     super::api::note("niet_getekend", missing.clone());
     super::api::note("maaiveld_min", zmin);
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, at, name: al.name, title, summary, suffix: super::doorsnede::told(traces.len(), &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, place, frame, layers_of_things: traces.into_iter().map(|t| t.layer.name).collect(), name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1704,24 +1751,29 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
     let (mut outlines, cut_labels, cut) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
-    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground);
+    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground, &views.iter().map(|v| vec![v.plan.0, v.plan.1]).collect::<Vec<_>>(), None)?;
     let mut untraced = Vec::new();
+    let mut sewers = super::riool_in_profiel::Traced::default();
     let mut traced = 0;
     let mut texts = Vec::new();
     for ((v, outlines), cut_labels) in views.iter().zip(&mut outlines).zip(cut_labels) {
-        let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: f, levelled: f, alongside: false });
+        let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: Strip::both(f), levelled: Strip::both(f), alongside: false });
+        traced += traces.len();
+        let mut crossed = placed.trace_sewers(&[v.plan.0, v.plan.1], None);
+        let crossed_sewers = std::mem::take(&mut crossed.traces);
+        sewers.add(crossed);
         let mut labels = cut_labels.crossings;
-        for t in traces {
-            traced += 1;
+        for t in traces.into_iter().chain(crossed_sewers) {
             outlines.extend(t.lines.into_iter().map(|line| (t.layer.clone(), line.into_iter().map(|p| (p[0] / f - left, p[1])).collect())));
             labels.extend(t.label.map(|(at, words)| Label { at: [at[0] / f - left, at[1]], words }));
         }
         let vertical = f * opt.section_exaggeration.max(1.0);
-        let above = super::doorsnede::stacked(labels, 1.1 * ctx.k / f, 2.6 * ctx.k / vertical).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
+        let above = super::doorsnede::stacked(labels, super::doorsnede::LABEL_LETTER_MM * ctx.k / f, 2.6 * ctx.k / vertical, (-left, right)).into_iter().map(|l| (l.at[0], l.at[1] + 0.6 * ctx.k / vertical, l.words, true));
         texts.push(above.chain(cut_labels.survey_points.into_iter().map(|l| (l.at[0], l.at[1], l.words, false))).collect());
         untraced.extend(missing);
     }
     let missing = super::doorsnede::not_drawn(&untraced);
+    let layers_of_things = outlines.iter().flatten().map(|(layer, _)| layer.name.clone()).collect();
     SECTION_OUTLINES.with(|o| *o.borrow_mut() = outlines);
     SECTION_TEXTS.with(|o| *o.borrow_mut() = texts);
     let mut out = Out::default();
@@ -1731,8 +1783,8 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     SECTION_TEXTS.with(|o| o.borrow_mut().clear());
     let (rows, at, foot) = drawn?;
     let notes = ctx.layer("AL", "PROFIELBALK", Element::T)?;
-    for (i, words) in missing.iter().enumerate() {
-        let t = ctx.text([at[0], foot - (3.0 + 3.0 * i as f64) * ctx.k], words, 1.8, 0.0, &notes, None);
+    for (i, words) in sewers.note().into_iter().chain(missing.iter().cloned()).enumerate() {
+        let t = ctx.text([at[0], foot - (3.0 + 3.0 * i as f64) * ctx.k], &words, 1.8, 0.0, &notes, None);
         out.put(&notes, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     super::api::note("objecten_getekend", traced);
@@ -1747,9 +1799,9 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("klic_maaiveld_uit_de_buurt", cut.on_ground_nearby);
     super::api::note("klic_zonder_maaiveld", cut.without_ground);
     super::api::note("meetpunten_in_profiel", cut.survey_points);
-    let cut = cut.told() + &super::doorsnede::told(traced, &missing);
+    let cut = cut.told() + &sewers.told() + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, at, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, place: at, frame: ctx.layer("AL", "PROFIELBALK", Element::G)?, layers_of_things, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {

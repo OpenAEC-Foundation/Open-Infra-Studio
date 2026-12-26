@@ -392,8 +392,12 @@ pub struct Bore {
 impl Bore {
     const SHAPES: [&'static str; 5] = [ROUND, "egg", "box", "arch", "ellipse"];
 
+    pub fn new(shape: &str, width: f64, height: f64) -> Bore {
+        Bore { shape: shape.into(), width, height }
+    }
+
     fn round(diameter: f64) -> Bore {
-        Bore { shape: ROUND.into(), width: diameter, height: diameter }
+        Bore::new(ROUND, diameter, diameter)
     }
 
     pub fn is_round(&self) -> bool {
