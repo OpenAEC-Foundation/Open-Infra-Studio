@@ -1200,9 +1200,13 @@ fn object_ids(e: &EntityType) -> impl Iterator<Item = &str> {
         .filter(|id| !id.is_empty())
 }
 
+fn is_in_the_bill(e: &EntityType) -> bool {
+    nlcs::parse_layer(&e.common().layer).is_ok()
+}
+
 #[derive(Default)]
 struct Bodies<'a> {
-    drawn_flat: HashSet<&'a str>,
+    drawn_flat: HashSet<(&'a str, bool)>,
     also_flat: HashSet<&'a str>,
     counts: HashMap<&'a str, (usize, &'a str, Handle)>,
 }
@@ -1219,7 +1223,7 @@ impl<'a> Bodies<'a> {
                     let on_the_most_general_layer = (c.layer.len(), c.layer.as_str(), c.handle);
                     bodies.counts.entry(id).and_modify(|counts| *counts = (*counts).min(on_the_most_general_layer)).or_insert(on_the_most_general_layer);
                 }
-                _ => bodies.drawn_flat.extend(object_ids(e)),
+                _ => bodies.drawn_flat.extend(object_ids(e).map(|id| (id, is_in_the_bill(e)))),
             }
         }
         bodies
@@ -1228,7 +1232,7 @@ impl<'a> Bodies<'a> {
     fn already_counts(&mut self, e: &'a EntityType) -> bool {
         let EntityType::Mesh(_) = e else { return false };
         let Some(id) = object_ids(e).next() else { return false };
-        if self.drawn_flat.contains(id) {
+        if self.drawn_flat.contains(&(id, true)) || !is_in_the_bill(e) && self.drawn_flat.contains(&(id, false)) {
             self.also_flat.insert(id);
             return true;
         }
@@ -1645,6 +1649,8 @@ mod tests {
         assert!((compute(&doc, 1.0, None).rows[0].area - 100.0).abs() < 1e-9);
         let _ = doc.add_entity(building(square(0.0), "GIS-PAND", "identificatie", "0505100000000001"));
         assert_eq!(counted(&doc), [(roofs.to_string(), 2), ("GIS-PAND".to_string(), 1)]);
+        let _ = doc.add_entity(building(square(20.0), "GIS-PAND", "identificatie", "0505100000000002"));
+        assert_eq!(per_object(&compute(&doc, 1.0, None)).iter().map(|r| r.count).sum::<usize>(), 2, "a building outlined outside the NLCS layers stays in the bill of quantities");
     }
 
     #[test]
