@@ -808,10 +808,11 @@ impl<'a> Drawn<'a> {
         closed.then_some(Drawn { outline: e, ring, around, reach: length / 2.0, area })
     }
 
-    fn passes(&self, p: [f64; 2], slack: f64) -> bool {
-        if (p[0] - self.around[0]).hypot(p[1] - self.around[1]) > self.reach + slack {
-            return false;
-        }
+    fn within_reach(&self, p: [f64; 2], slack: f64) -> bool {
+        (p[0] - self.around[0]).hypot(p[1] - self.around[1]) <= self.reach + slack
+    }
+
+    fn passes(&self, p: [f64; 2], slack: f64, side: &mut usize) -> bool {
         match self.outline {
             EntityType::Circle(c) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack,
             EntityType::Ellipse(e) => {
@@ -821,12 +822,23 @@ impl<'a> Drawn<'a> {
                 let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
                 (along.hypot(across / e.minor_axis_ratio) - long).abs() <= slack / e.minor_axis_ratio
             }
-            _ => (0..self.ring.len()).any(|i| from_segment(p, self.ring[i].0, self.ring[(i + 1) % self.ring.len()].0, self.ring[i].1) <= slack),
+            _ => {
+                let sides = self.ring.len();
+                let mut nearest_first = (0..=sides / 2).flat_map(|step| [*side + step, *side + sides - step]).map(|i| i % sides);
+                let on_it = |i: &usize| from_segment(p, self.ring[*i].0, self.ring[(*i + 1) % sides].0, self.ring[*i].1) <= slack;
+                let found = nearest_first.find(on_it);
+                *side = found.unwrap_or(*side);
+                found.is_some()
+            }
         }
     }
 
     fn is_followed_by(&self, hatch: &Edge, f: f64) -> bool {
-        (hatch.area - self.area).abs() <= LOST_BETWEEN_CORNERS * self.area && hatch.ring.iter().all(|(p, _)| self.passes(*p, ON_THE_OUTLINE_M * f))
+        let slack = ON_THE_OUTLINE_M * f;
+        let mut side = 0;
+        (hatch.area - self.area).abs() <= LOST_BETWEEN_CORNERS * self.area
+            && hatch.ring.iter().all(|(p, _)| self.within_reach(*p, slack))
+            && hatch.ring.iter().all(|(p, _)| self.passes(*p, slack, &mut side))
     }
 }
 
