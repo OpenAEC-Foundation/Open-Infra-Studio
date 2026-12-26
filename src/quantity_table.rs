@@ -1,8 +1,7 @@
 use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 
 use ocs_plugin_api::host::codec::types::Vector3;
-use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::host::codec::{Color, EntityType, Handle};
 
 use crate::beside::{self, Sheet, Shows};
 use crate::bridge;
@@ -70,22 +69,31 @@ fn corner(there: &[EntityType]) -> Option<[f64; 2]> {
     there.iter().find_map(|e| if let EntityType::Line(line) = e { Some([line.start.x, line.start.y]) } else { None })
 }
 
+fn colour(colour: Color) -> String {
+    match colour {
+        Color::ByLayer => "layer".into(),
+        Color::ByBlock => "block".into(),
+        Color::None => "none".into(),
+        Color::Index(index) => index.to_string(),
+        Color::Rgb { r, g, b } => format!("{r} {g} {b}"),
+    }
+}
+
 fn look(there: &[EntityType]) -> Option<u64> {
     const STEPS_PER_UNIT: f64 = 1e4;
     const BESIDE_A_HALF_STEP: f64 = 0.137;
     let [x, y] = corner(there)?;
     let steps = |v: f64| (v * STEPS_PER_UNIT + BESIDE_A_HALF_STEP).round() as i64;
-    let from_the_corner = |at: Vector3| [steps(at.x - x), steps(at.y - y)];
-    let mut hash = std::hash::DefaultHasher::new();
-    for part in there {
-        (&part.common().layer, format!("{:?}", part.common().color)).hash(&mut hash);
-        match part {
-            EntityType::Line(line) => (from_the_corner(line.start), from_the_corner(line.end)).hash(&mut hash),
-            EntityType::Text(text) => (&text.value, from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation)).hash(&mut hash),
+    let from_the_corner = |at: Vector3| format!("{} {}", steps(at.x - x), steps(at.y - y));
+    let told = there.iter().map(|part| {
+        let drawn = match part {
+            EntityType::Line(line) => format!("line {} {}", from_the_corner(line.start), from_the_corner(line.end)),
+            EntityType::Text(text) => format!("text {} {} {} {}", from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation), text.value),
             _ => return None,
-        }
-    }
-    Some(hash.finish())
+        };
+        Some(format!("{} {} {drawn}\n", part.common().layer, colour(part.common().color)))
+    }).collect::<Option<String>>()?;
+    Some(crate::identity::hash(&told))
 }
 
 fn words<'a>(parts: impl IntoIterator<Item = &'a EntityType>) -> Vec<&'a str> {
@@ -140,5 +148,24 @@ pub(crate) fn follow() {
     }
     if let Some(why) = failed {
         bridge::push_error(&tr_format!("De hoeveelhedenstaat telt nog wat er eerst stond: {}.", "The bill of quantities still counts what was there before: {}.", why.trim_end_matches('.')));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ocs_plugin_api::host::codec::{Line, Text};
+
+    #[test]
+    fn a_later_version_still_knows_the_table_in_a_saved_drawing() {
+        let table = |x: f64, y: f64| {
+            let mut line = EntityType::Line(Line::from_points(Vector3::new(x, y, 0.0), Vector3::new(x + 95.0, y, 0.0)));
+            line.common_mut().layer = "B-XX-AL-X-G".into();
+            let mut count = EntityType::Text(Text::with_value("142", Vector3::new(x + 1.0, y - 1.5, 0.0)).with_height(1.25));
+            (count.common_mut().layer, count.common_mut().color) = ("B-XX-AL-X-T".into(), Color::Index(7));
+            [line, count]
+        };
+        assert_eq!(look(&table(0.0, 0.0)), Some(0xcc0ced79da3fd62e));
+        assert_eq!(look(&table(136757.0, 456224.0)), Some(0xcc0ced79da3fd62e));
     }
 }
