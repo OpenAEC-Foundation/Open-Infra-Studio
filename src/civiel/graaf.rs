@@ -530,11 +530,11 @@ mod tests {
     fn cross_sections_of(doc: &CadDocument, axis: Handle) -> Product {
         let layout = Snijlijnen { afstand: 20.0, links: 10.0, rechts: 10.0, eenheid: 1.0 };
         let opt = CivielOptions { section_every: 20.0, left: 10.0, right: 10.0, ..CivielOptions::default() };
-        product(doc, "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), None, None, &[]).unwrap()
+        product(&Terrains::of(doc), "dwarsprofielen", axis, None, &opt, Some((layout, doorsnede::cuttables(doc).as_slice())), None, None, &[]).unwrap()
     }
 
     fn length_profile_of(doc: &CadDocument, axis: Handle) -> Product {
-        product(doc, "lengteprofiel", axis, None, &CivielOptions::default(), None, None, None, &[]).unwrap()
+        product(&Terrains::of(doc), "lengteprofiel", axis, None, &CivielOptions::default(), None, None, None, &[]).unwrap()
     }
 
     fn set_z(doc: &mut CadDocument, h: Handle, z: &str) {
@@ -607,7 +607,7 @@ mod tests {
     fn an_infinite_layout_keeps_the_graph_readable() {
         let s = site();
         let layout = Snijlijnen { afstand: f64::INFINITY, links: 10.0, rechts: 10.0, eenheid: 1.0 };
-        let p = product(&s.doc, "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), None, None, &[]).unwrap();
+        let p = product(&Terrains::of(&s.doc), "dwarsprofielen", s.axis, None, &CivielOptions::default(), Some((layout, doorsnede::cuttables(&s.doc).as_slice())), None, None, &[]).unwrap();
         let back: Vec<Product> = serde_json::from_str(&serde_json::to_string(&[p]).unwrap()).expect("the graph still reads");
         assert_eq!(back.len(), 1);
         assert!(stale(&s.doc, &back)[0].is_some());
