@@ -1,6 +1,6 @@
 [package]
 name = "open-infra-gis"
-version = "2026.52.4"
+version = "2026.52.5"
 edition = "2021"
 description = "Open Infra — GIS: het GIS-lint en de werkbank voor Open CAD Studio."
 license = "GPL-3.0-only"
