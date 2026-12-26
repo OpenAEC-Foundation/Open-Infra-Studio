@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
-use crate::sources::form::{Delivery, Form, Layer, Meaning};
+use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
 use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
@@ -46,6 +46,7 @@ pub fn slug(text: &str) -> String {
 }
 
 pub fn start(spot: &Spot) -> Form {
+    let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
@@ -72,7 +73,7 @@ pub fn start(spot: &Spot) -> Form {
         request_crs: None,
         axis_order: Default::default(),
         limits: Default::default(),
-        tiles: None,
+        tiles: listed.then(|| form::Tiles { index: Some(techniques::folder_of(&spot.url)), ..Default::default() }),
         catalogue: None,
         sheets: None,
         answer: None,

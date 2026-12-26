@@ -18,6 +18,7 @@ use ::parquet::schema::types::{ColumnDescriptor, Type};
 use serde_json::{json, Map, Value as Json};
 
 use super::file;
+use super::ranges::{joined_up, total, Pieces, Remote, Span};
 use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
@@ -32,138 +33,40 @@ const NAMED: &str = ".parquet";
 const HEADER: u64 = 4 * 1024;
 const LONGEST_HEADER: u64 = 1024 * 1024;
 const READ_AT_ONCE: u64 = 128 * 1024;
-const WORTH_BRIDGING: u64 = 32 * 1024;
-const LARGEST_REQUEST: u64 = 16 * 1024 * 1024;
 const TRAILER: u64 = 8;
 const MOST_FILES: usize = 40;
 const DEEPEST: usize = 3;
-const KEPT_IN_MEMORY: usize = 64 * 1024 * 1024;
 const ROWS_AT_ONCE: usize = 4096;
 const FLOAT_IS_EXACT_TO: i64 = 1 << 53;
-
-type Span = Range<u64>;
-
-fn short(text: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
-    hex::encode(&digest.as_ref()[..8])
-}
-
-fn joined_up(mut spans: Vec<Span>, bridge: u64) -> Vec<Span> {
-    spans.sort_by_key(|s| s.start);
-    let mut out: Vec<Span> = Vec::new();
-    for span in spans {
-        match out.last_mut() {
-            Some(last) if span.start <= last.end + bridge => last.end = last.end.max(span.end),
-            _ => out.push(span),
-        }
-    }
-    out
-}
-
-fn total(spans: &[Span]) -> u64 {
-    spans.iter().map(|s| s.end - s.start).sum()
-}
 
 fn not_yet(what: &str) -> ParquetError {
     ParquetError::General(what.to_owned())
 }
 
-struct Pieces {
-    folder: PathBuf,
-    size: u64,
-    held: Mutex<BTreeMap<(u64, u64), Option<Bytes>>>,
-    used: Mutex<Vec<Span>>,
+struct Chunks {
+    pieces: Arc<Pieces>,
     wanted: Mutex<Option<Span>>,
     header_at: Mutex<Option<Span>>,
 }
 
-impl Pieces {
-    fn new(folder: PathBuf, size: u64) -> Pieces {
-        let names = std::fs::read_dir(&folder).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok());
-        let held = names.filter_map(|name| {
-            let (start, end) = name.split_once('-')?;
-            Some(((start.parse().ok()?, end.parse().ok()?), None))
-        }).collect();
-        Pieces { folder, size, held: Mutex::new(held), used: Mutex::default(), wanted: Mutex::default(), header_at: Mutex::default() }
-    }
-
-    fn loaded(&self, key: (u64, u64)) -> Option<Bytes> {
-        let mut held = self.held.lock().unwrap();
-        if let Some(bytes) = held.get(&key)? {
-            return Some(bytes.clone());
-        }
-        let read = std::fs::read(self.folder.join(format!("{}-{}", key.0, key.1))).ok().filter(|b| b.len() as u64 == key.1 - key.0).map(Bytes::from);
-        match &read {
-            Some(bytes) => held.insert(key, Some(bytes.clone())),
-            None => held.remove(&key),
-        };
-        read
-    }
-
-    fn holding(&self, start: u64) -> Option<(u64, u64)> {
-        self.held.lock().unwrap().keys().filter(|(s, e)| *s <= start && start < *e).max_by_key(|(_, e)| *e).copied()
-    }
-
-    fn holds(&self, span: &Span) -> bool {
-        self.holding(span.start).is_some_and(|(_, end)| end >= span.end)
-    }
-
-    fn from(&self, start: u64) -> Option<Bytes> {
-        loop {
-            let key = self.holding(start)?;
-            if let Some(bytes) = self.loaded(key) {
-                return Some(bytes.slice((start - key.0) as usize..));
-            }
-        }
-    }
-
-    fn cut(&self, span: Span) -> Option<Bytes> {
-        let length = (span.end - span.start) as usize;
-        let bytes = self.from(span.start).filter(|b| b.len() >= length)?.slice(..length);
-        self.used.lock().unwrap().push(span);
-        Some(bytes)
-    }
-
-    fn keep(&self, span: Span, bytes: Bytes) {
-        let name = format!("{}-{}", span.start, span.end);
-        let partial = self.folder.join(format!("{name}.{}.part", std::process::id()));
-        if std::fs::write(&partial, &bytes).is_ok() {
-            let _ = std::fs::rename(&partial, self.folder.join(name));
-        }
-        self.held.lock().unwrap().insert((span.start, span.end), Some(bytes));
-    }
-
-    fn used(&self) -> Vec<Span> {
-        self.used.lock().unwrap().clone()
-    }
-
-    fn make_room(&self) {
-        let mut held = self.held.lock().unwrap();
-        if held.values().flatten().map(Bytes::len).sum::<usize>() > KEPT_IN_MEMORY {
-            held.values_mut().for_each(|bytes| *bytes = None);
-        }
-    }
-}
-
-impl Length for Pieces {
+impl Length for Chunks {
     fn len(&self) -> u64 {
-        self.size
+        self.pieces.size
     }
 }
 
-impl ChunkReader for Pieces {
+impl ChunkReader for Chunks {
     type T = bytes::buf::Reader<Bytes>;
 
     fn get_read(&self, start: u64) -> Read<Self::T> {
-        match self.from(start) {
+        match self.pieces.from(start) {
             Some(bytes) => {
-                let seen = start..start + HEADER.min(bytes.len() as u64);
-                self.used.lock().unwrap().push(seen);
+                self.pieces.use_up(start..start + HEADER.min(bytes.len() as u64));
                 *self.header_at.lock().unwrap() = Some(start..start + bytes.len() as u64);
                 Ok(bytes.reader())
             }
             None => {
-                *self.wanted.lock().unwrap() = Some(start..(start + HEADER).min(self.size));
+                *self.wanted.lock().unwrap() = Some(start..(start + HEADER).min(self.pieces.size));
                 Err(not_yet("header"))
             }
         }
@@ -171,70 +74,10 @@ impl ChunkReader for Pieces {
 
     fn get_bytes(&self, start: u64, length: usize) -> Read<Bytes> {
         let span = start..start + length as u64;
-        self.cut(span.clone()).ok_or_else(|| {
+        self.pieces.cut(span.clone()).ok_or_else(|| {
             *self.wanted.lock().unwrap() = Some(span);
             not_yet("page")
         })
-    }
-}
-
-struct Remote<'a> {
-    server: &'a Server<'a>,
-    url: String,
-    pieces: Arc<Pieces>,
-}
-
-impl Remote<'_> {
-    fn open<'a>(server: &'a Server<'a>, url: &str, release: &Path) -> Result<Remote<'a>, Fault> {
-        let about = server.standing(url)?;
-        let size = about.size.ok_or_else(|| Fault::Failed(format!("{url} · {}", tr("de server zegt niet hoe groot dit bestand is", "the server does not say how large this file is"))))?;
-        let folder = release.join(short(url));
-        let stamp = format!("{size} {}", about.etag.or(about.modified).unwrap_or_default());
-        let kept_stamp = folder.join("stamp");
-        if std::fs::read_to_string(&kept_stamp).ok().as_ref() != Some(&stamp) {
-            let _ = std::fs::remove_dir_all(&folder);
-            std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&kept_stamp, &stamp)).map_err(|e| e.to_string())?;
-        }
-        Ok(Remote { server, url: url.to_owned(), pieces: Arc::new(Pieces::new(folder, size)) })
-    }
-
-    fn missing(&self, spans: &[Span]) -> Vec<Span> {
-        joined_up(spans.iter().filter(|s| !self.pieces.holds(s)).cloned().collect(), WORTH_BRIDGING)
-    }
-
-    fn get(&self, spans: &[Span]) -> Result<(), Fault> {
-        for span in self.missing(spans) {
-            let mut bytes = Vec::with_capacity((span.end - span.start) as usize);
-            let mut at = span.start;
-            while at < span.end {
-                let to = (at + LARGEST_REQUEST).min(span.end);
-                bytes.extend(self.server.part(&self.url, at, to - 1)?);
-                at = to;
-            }
-            self.pieces.keep(span, bytes.into());
-        }
-        Ok(())
-    }
-
-    fn with<T>(&self, work: impl Fn(&Arc<Pieces>) -> Read<T>) -> Result<T, Fault> {
-        loop {
-            self.pieces.header_at.lock().unwrap().take();
-            let error = match work(&self.pieces) {
-                Ok(found) => return Ok(found),
-                Err(error) => error,
-            };
-            let wanted = self.pieces.wanted.lock().unwrap().take();
-            let cut_off = || {
-                let seen = self.pieces.header_at.lock().unwrap().clone()?;
-                let length = seen.end - seen.start;
-                let longer = seen.start..(seen.start + (length * 16).max(HEADER)).min(self.pieces.size);
-                (length < LONGEST_HEADER && longer.end > seen.end).then_some(longer)
-            };
-            match wanted.or_else(cut_off) {
-                Some(span) => self.get(&[span])?,
-                None => return Err(Fault::Failed(format!("{} · Parquet: {error}", self.url))),
-            }
-        }
     }
 }
 
@@ -531,11 +374,11 @@ enum As {
     Bounds,
 }
 
-fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize], told: As) -> Read<Vec<Cell>> {
+fn cells(chunks: &Arc<Chunks>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize], told: As) -> Read<Vec<Cell>> {
     let of = meta.row_group(group);
     let chunk = of.column(column);
     let descriptor = chunk.column_descr_ptr();
-    let pages = SerializedPageReader::new(pieces.clone(), chunk, of.num_rows() as usize, None)?;
+    let pages = SerializedPageReader::new(chunks.clone(), chunk, of.num_rows() as usize, None)?;
     let mut out: Vec<Cell> = Vec::with_capacity(rows.len());
     let mut read = 0;
     macro_rules! read_with {
@@ -583,7 +426,7 @@ fn cells(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usi
     Ok(out)
 }
 
-fn pages_with(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize]) -> Read<Vec<Span>> {
+fn pages_with(chunks: &Arc<Chunks>, meta: &ParquetMetaData, group: usize, column: usize, rows: &[usize]) -> Read<Vec<Span>> {
     let of = meta.row_group(group);
     let chunk = of.column(column);
     let (start, length) = chunk.byte_range();
@@ -594,12 +437,12 @@ fn pages_with(pieces: &Arc<Pieces>, meta: &ParquetMetaData, group: usize, column
     if length <= READ_AT_ONCE {
         return Ok(vec![whole]);
     }
-    let mut reader = SerializedPageReader::new(pieces.clone(), chunk, of.num_rows() as usize, None)?;
+    let mut reader = SerializedPageReader::new(chunks.clone(), chunk, of.num_rows() as usize, None)?;
     let flat = chunk.column_descr().max_rep_level() == 0;
     let mut pages: Vec<(u64, bool)> = Vec::new();
     let mut row = 0;
     while let Some(page) = reader.peek_next_page()? {
-        let at = pieces.header_at.lock().unwrap().as_ref().map_or(start, |seen| seen.start);
+        let at = chunks.header_at.lock().unwrap().as_ref().map_or(start, |seen| seen.start);
         if page.is_dict {
             pages.push((at, true));
         } else {
@@ -635,6 +478,7 @@ struct Rows {
 
 struct Opened<'a> {
     remote: Remote<'a>,
+    chunks: Arc<Chunks>,
     meta: Arc<ParquetMetaData>,
     leaves: Vec<Leaf>,
     shape: usize,
@@ -686,7 +530,28 @@ impl<'a> Opened<'a> {
         let around: Option<Vec<usize>> = sides.iter().map(|spellings| said(spellings[0]).or_else(|| by_form(spellings))).collect();
         let crs = server.form.crs.clone().or_else(|| crs_said(geometry))
             .ok_or_else(|| wrong(tr("het bestand noemt geen stelsel met een code; zet crs in het formulier", "the file names no CRS with a code; set crs in the form")))?;
-        Ok(Opened { around: around.and_then(|a| a.try_into().ok()), shape, crs, meta: Arc::new(meta), leaves, remote })
+        Ok(Opened { around: around.and_then(|a| a.try_into().ok()), shape, crs, meta: Arc::new(meta), leaves, chunks: Arc::new(Chunks { pieces: remote.pieces.clone(), wanted: Mutex::default(), header_at: Mutex::default() }), remote })
+    }
+
+    fn with<T>(&self, work: impl Fn(&Arc<Chunks>) -> Read<T>) -> Result<T, Fault> {
+        loop {
+            self.chunks.header_at.lock().unwrap().take();
+            let error = match work(&self.chunks) {
+                Ok(found) => return Ok(found),
+                Err(error) => error,
+            };
+            let wanted = self.chunks.wanted.lock().unwrap().take();
+            let cut_off = || {
+                let seen = self.chunks.header_at.lock().unwrap().clone()?;
+                let length = seen.end - seen.start;
+                let longer = seen.start..(seen.start + (length * 16).max(HEADER)).min(self.remote.pieces.size);
+                (length < LONGEST_HEADER && longer.end > seen.end).then_some(longer)
+            };
+            match wanted.or_else(cut_off) {
+                Some(span) => self.remote.get(&[span])?,
+                None => return Err(Fault::Failed(format!("{} · Parquet: {error}", self.remote.file.url))),
+            }
+        }
     }
 
     fn chunk(&self, group: usize, column: usize) -> Span {
@@ -713,7 +578,7 @@ impl<'a> Opened<'a> {
     }
 
     fn values(&self, group: usize, column: usize, rows: &[usize]) -> Result<Vec<Cell>, Fault> {
-        self.remote.with(|pieces| cells(pieces, &self.meta, group, column, rows, if column == self.shape { As::Shape } else { As::Value }))
+        self.with(|chunks| cells(chunks, &self.meta, group, column, rows, if column == self.shape { As::Shape } else { As::Value }))
     }
 
     fn rows_near(&self, group: usize, bbox: [f64; 4]) -> Result<Rows, Fault> {
@@ -730,7 +595,7 @@ impl<'a> Opened<'a> {
     fn rows_with_a_shape_near(&self, group: usize, all: &[usize], bbox: [f64; 4]) -> Result<Rows, Fault> {
         self.remote.get(&[self.chunk(group, self.shape)])?;
         let mut rows = Rows::default();
-        for cell in self.remote.with(|pieces| cells(pieces, &self.meta, group, self.shape, all, As::Bounds))? {
+        for cell in self.with(|chunks| cells(chunks, &self.meta, group, self.shape, all, As::Bounds))? {
             match serde_json::from_value::<[f64; 4]>(cell.value) {
                 Ok(bounds) if meets(bounds, bbox) => rows.near.push(cell.row),
                 Ok(_) => {}
@@ -748,7 +613,7 @@ impl<'a> Opened<'a> {
     }
 
     fn without(&self, field: &str) -> Fault {
-        Fault::Failed(format!("{} · {field} · {}", self.remote.url, tr("het filter vraagt een kolom die dit bestand niet heeft; een veld in een lijst staat er als lijst[veld=waarde].veld", "the filter asks for a column this file does not have; a field inside a list is written as list[field=value].field")))
+        Fault::Failed(format!("{} · {field} · {}", self.remote.file.url, tr("het filter vraagt een kolom die dit bestand niet heeft; een veld in een lijst staat er als lijst[veld=waarde].veld", "the filter asks for a column this file does not have; a field inside a list is written as list[field=value].field")))
     }
 
     fn plain_fields(&self) -> Vec<Wanted> {
@@ -820,7 +685,7 @@ impl<'a> Catalogue<'a> {
             }
             None => (url.clone(), None),
         };
-        let folder = kept.join(short(&start));
+        let folder = kept.join(file::short(&start));
         for old in std::fs::read_dir(&kept).into_iter().flatten().filter_map(Result::ok).map(|e| e.path()).filter(|p| *p != folder) {
             let _ = std::fs::remove_dir_all(old);
         }
@@ -832,7 +697,7 @@ impl<'a> Catalogue<'a> {
         if self.release.is_none() {
             return self.server.json(url);
         }
-        let kept = self.folder.join(format!("{}.json", short(url)));
+        let kept = self.folder.join(format!("{}.json", file::short(url)));
         if let Some(page) = std::fs::read(&kept).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             return Ok(page);
         }
@@ -1006,7 +871,7 @@ impl Extract<'_> {
     fn spans(&self, file: &Opened, group: usize, rows: &[usize], columns: &BTreeSet<usize>) -> Result<Vec<Span>, Fault> {
         let mut out = Vec::new();
         for column in columns {
-            out.extend(file.remote.with(|pieces| pages_with(pieces, &file.meta, group, *column, rows))?);
+            out.extend(file.with(|chunks| pages_with(chunks, &file.meta, group, *column, rows))?);
         }
         Ok(out)
     }
